@@ -96,3 +96,20 @@ fn delta_is_atomic_and_scans_only_new_content() {
         .unwrap()
         .is_none());
 }
+
+#[test]
+fn computed_receiver_survives_intermediate_properties() {
+    let mut rt = runtime();
+    let source = "Procedure Main()\nA().B.C(); List[0].Item.Run(); Plain.Item.Run();\nEndProcedure";
+    let rev = rt
+        .apply(rt.index().revision(), [edit(PATH, source)], || true)
+        .unwrap()
+        .update
+        .revision;
+    let (m, b) = rt.index().lookup(rev, PATH).unwrap().unwrap();
+    assert_eq!(b.len(), 4);
+    assert_eq!(m.sites[0].column, m.sites[1].column);
+    assert_eq!(b[1], Err(Unresolved::ComputedReceiver));
+    assert_eq!(b[2], Err(Unresolved::ComputedReceiver));
+    assert_eq!(b[3], Err(Unresolved::UnsupportedReceiver));
+}

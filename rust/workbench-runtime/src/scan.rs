@@ -175,6 +175,8 @@ pub fn populate(module: &mut Module, source: &str) -> Result<(), Error> {
     let mut body = None;
     // Start of each postfix expression. Never recurse on nested or chained calls.
     let mut starts: Vec<usize> = (0..ts.len()).collect();
+    // Preserve computed evidence through the entire chain, e.g. A().B.C().
+    let mut computed = vec![false; ts.len()];
     let mut i = 0;
     while i < ts.len() {
         let t = &ts[i];
@@ -218,6 +220,7 @@ pub fn populate(module: &mut Module, source: &str) -> Result<(), Error> {
             {
                 body = None;
             } else if matches!(t.text, ")" | "]") {
+                computed[i] = true;
                 if let Some(open) = t.pair.filter(|&x| x >= first) {
                     starts[i] = if open > first
                         && (ts[open - 1].ident && !keyword(&ts[open - 1].text.to_lowercase())
@@ -231,6 +234,7 @@ pub fn populate(module: &mut Module, source: &str) -> Result<(), Error> {
             } else if t.ident {
                 if i >= first + 2 && ts[i - 1].text == "." {
                     starts[i] = starts[i - 2];
+                    computed[i] = computed[i - 2];
                 }
                 if next(1) == "(" && !keyword(&t.text.to_lowercase()) {
                     let start = starts[i];
@@ -239,10 +243,7 @@ pub fn populate(module: &mut Module, source: &str) -> Result<(), Error> {
                     } else {
                         String::new()
                     };
-                    let target = if prior == "."
-                        || !ts[start].ident
-                        || (start < i && matches!(ts[i - 2].text, ")" | "]"))
-                    {
+                    let target = if prior == "." || !ts[start].ident || computed[i] {
                         Target::Computed
                     } else if matches!(prior.as_str(), "новый" | "new") {
                         i += 1;

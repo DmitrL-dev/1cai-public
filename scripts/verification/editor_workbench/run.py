@@ -19,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 MAX_COMPANION_DELTA_ENTRIES = 32
 PHASE_FLAGS = {
     "peer": {"rust_navigation", "peer_overlap", "stale_refused"},
-    "first": {"rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
+    "first": {"cancelled_before_edit", "rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
               "concurrent_cli", "stale_refused", "revoked_write_refused", "forged_handle_refused",
               "crash_stage_committed", "snapshot_pinned_before_restart"},
     "restart": {"rust_delta", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
@@ -27,7 +27,7 @@ PHASE_FLAGS = {
                 "historical_bsl_bound", "source_unchanged"},
 }
 PHASE_CHECKPOINTS = {"environment", "activation", "initial-inventories", "final-inventories", "complete",
-    "peer.open", "peer.conflict", "first.snapshot", "first.metadata", "first.forged-handle", "first.manual-draft", "first.bsl",
+    "peer.open", "peer.conflict", "first.snapshot", "first.metadata", "first.forged-handle", "first.navigation", "first.cancel", "first.manual-draft", "first.bsl",
     "first.concurrent-edit", "first.revocation", "first.unobserved-commit", "first.advance-head",
     "first.persist-selection", "first.handoff", "restart.handoff", "restart.process", "restart.snapshot",
     "restart.selection", "restart.current-head", "restart.historical-draft", "restart.intent-recovery",
@@ -154,13 +154,19 @@ def reduce_phase(value):
                "revoked_write_refused", "forged_handle_refused", "crash_stage_committed", "snapshot_pinned_before_restart",
                "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored", "historical_draft_restored",
                "reconciled_unobserved_commit", "inspect_did_not_repeat_save", "historical_bsl_bound", "source_unchanged",
-               "checkpoint", "rust_delta", "rust_navigation", "rust_reused", "peer_overlap"}
+               "checkpoint", "open_us", "cancelled_before_edit", "rust_delta", "rust_navigation", "rust_reused", "peer_overlap"}
     require(value.get("accepted") is True and value.get("runtime") == "actual_windows_electron_extension_host", "No positive real editor receipt")
     required = PHASE_FLAGS
     require(value.get("phase") in required and all(value.get(key) is True for key in required[value["phase"]]), "Incomplete real editor phase receipt")
     require(value.get("schema") == 1 and type(value.get("process_id")) is int and value["process_id"] > 0
             and value.get("model_calls") == 0 and value.get("live_1c_apply") is False
             and value.get("fault_model") == "durable_intent_commit_unobserved", "Editor scope/provenance differs")
+    if value["phase"] == "first":
+        samples = value.get("open_us")
+        require(type(samples) is list and len(samples) == 5
+                and all(type(n) is int and 0 < n <= 360_000_000 for n in samples), "Invalid open timings")
+    else:
+        require("open_us" not in value, "Unexpected open timings")
     return {k: v for k, v in value.items() if k in allowed}
 
 
@@ -213,7 +219,7 @@ def reduce_phase_failure(value, phase):
     require(type(value) is dict and phase in PHASE_FLAGS, "Invalid failed editor phase")
     flags = set().union(*PHASE_FLAGS.values())
     metadata = {"schema", "accepted", "phase", "runtime", "process_id", "editor_api_version", "app_name", "scope",
-                "fault_model", "model_calls", "live_1c_apply", "bsl", "checkpoint", "error"}
+                "fault_model", "model_calls", "live_1c_apply", "bsl", "checkpoint", "error", "open_us"}
     require(set(value) <= metadata | flags and value.get("schema") == 1 and type(value["schema"]) is int
             and value.get("accepted") is False and value.get("phase") == phase
             and value.get("runtime") == "actual_windows_electron_extension_host"

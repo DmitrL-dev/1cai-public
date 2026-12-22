@@ -144,12 +144,33 @@ async function phaseOne(api, config, scenario, root, report) {
   checkpoint(report, 'first.forged-handle');
   await assert.rejects(vscode.commands.executeCommand('rentgen.editSource', 'forged-source-handle', {title: 'Refused'}), /UNKNOWN_VIEW_HANDLE/);
   report.forged_handle_refused = true;
-  checkpoint(report, 'first.manual-draft');
-  await vscode.commands.executeCommand('rentgen.openSelection', module.token);
-  assert.equal(vscode.window.activeTextEditor.selection.active.line, 1);
-  assert.equal(sha(Buffer.from(vscode.window.activeTextEditor.document.getText(), 'utf8')), scenario.original_sha256);
+  checkpoint(report, 'first.navigation');
+  report.open_us = [];
+  for (let i = 0; i < 5; i++) {
+    const started = process.hrtime.bigint();
+    await vscode.commands.executeCommand('rentgen.openSelection', module.token);
+    report.open_us.push(Number((process.hrtime.bigint() - started) / 1000n));
+    assert.equal(vscode.window.activeTextEditor.selection.active.line, 1);
+    assert.equal(sha(Buffer.from(vscode.window.activeTextEditor.document.getText(), 'utf8')), scenario.original_sha256);
+  }
   assert.equal(api.workbenchIndexStats().scans, 1);
+  assert.ok(api.workbenchIndexStats().hits >= 4);
   report.rust_navigation = true;
+  checkpoint(report, 'first.cancel');
+  const sessionsBefore = await api.editSessions();
+  const cancelled = vscode.commands.executeCommand('rentgen.editSource', module.token);
+  let done = false;
+  for (let i = 0; i < 20 && !done; i++) {
+    done = await Promise.race([cancelled.then(() => true), new Promise(resolve => setTimeout(() => resolve(false), 250))]);
+    if (!done) await vscode.commands.executeCommand('workbench.action.closeQuickOpen');
+  }
+  assert.equal(done, true);
+  assert.equal(await cancelled, null);
+  assert.deepEqual(await api.editSessions(), sessionsBefore);
+  await api.refreshDrafts();
+  assert.deepEqual(await api.drafts(), []);
+  report.cancelled_before_edit = true;
+  checkpoint(report, 'first.manual-draft');
   const sourceBefore = await fs.readFile(path.join(scenario.source, scenario.module));
   const session = await vscode.commands.executeCommand('rentgen.editSource', module.token, {title: 'Owned manual workbench draft'});
   assert.ok(session.id && session.file);
@@ -213,10 +234,11 @@ async function phaseOne(api, config, scenario, root, report) {
   // Explicit crash-stage fixture: actual journal intent + actual CLI commit.
   // Its receipt is deliberately never passed to a UI save presenter.
   checkpoint(report, 'first.unobserved-commit');
+  const beforeReopen = api.workbenchIndexStats().hits;
   const crashModule = await moduleRow(api, scenario);
   await vscode.commands.executeCommand('rentgen.openSelection', crashModule.token);
   assert.equal(api.workbenchIndexStats().scans, 1);
-  assert.ok(api.workbenchIndexStats().hits >= 1);
+  assert.ok(api.workbenchIndexStats().hits > beforeReopen);
   report.rust_reused = true;
   const crash = await vscode.commands.executeCommand('rentgen.editSource', crashModule.token, {title: 'Unobserved commit fixture'});
   const crashDocument = vscode.window.activeTextEditor.document;

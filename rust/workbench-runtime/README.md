@@ -4,7 +4,10 @@ Development code. The Rust library scans UTF-8 BSL, binds static calls with
 [workbench-index](../workbench-index/README.md) and joins literal Designer
 events from Core to declarations. It uses one-based Unicode coordinates for
 graph facts and zero-based editor rows. Dynamic dispatch, preprocessing and
-type inference remain outside the lexical model. Ambiguous names never choose
+type inference remain outside the lexical model. Rust recognizes Async and
+Асинх declarations, including their call sites. The original Go lexical
+scanner skips these declarations. Compare asynchronous routines separately
+when using that older scanner as a reference. Ambiguous names never choose
 a target. The installed Core remains responsible for access, capture and its
 persistent SQLite graph.
 

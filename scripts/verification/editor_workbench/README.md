@@ -31,6 +31,10 @@ in two consecutive snapshots. Exactly three scans are expected across four
 opens. The unchanged layer must reuse facts and the changed handler must
 move to the earlier row. A missing engine or a fallback fails acceptance.
 
+The first window records five consecutive openSelection calls in microseconds,
+including Core authorization and the editor command. The first call parses
+the module and four reuse the same tree handle. The host dismisses the actual
+title prompt before editing and verifies that neither draft nor session was created.
 
 1. Open the owned project; search the retained metadata descriptor and use its
    minted module handle. Create a manual draft, edit a real `TextDocument`, save
@@ -74,7 +78,7 @@ The editor ZIP, JDK ZIP and JAR must pass exact size/SHA verification before use
 ZIP extraction preflights all original names, aliases, duplicate/case-folding
 collisions and bounds before writing any destination. The installed BSL runtime
 also passes the product's own complete runtime pin verifier. Editor, JDK, Core,
-scanner, VSIX and installed runtime bytes are checked again after both hosts.
+scanner, VSIX and installed runtime bytes are checked again after all three hosts.
 Automatic editor/extension updates, telemetry and recommendations are disabled
 in this owned profile. No installed system editor or runtime is changed.
 
@@ -112,7 +116,7 @@ and assertion value types, safe integers, sizes or string hashes. Exception
 messages, stacks, object fields, source text and absolute paths are excluded.
 Missing, malformed or oversized private phase receipts produce a finite
 unavailable diagnostic and preserve the original process failure. Partial phase
-success never changes overall `accepted:false`; both phases and the final byte
+success never changes overall `accepted:false`; all three phases and the final byte
 and cleanup checks remain mandatory.
 Checkpoints update only the attempt's original regular, single-link acceptance
 file, with identity checks and a bounded write/flush/fsync. Other input and

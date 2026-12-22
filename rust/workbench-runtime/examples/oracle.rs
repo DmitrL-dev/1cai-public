@@ -11,8 +11,8 @@ fn main() {
     let mut runtime = Runtime::new(
         [1; 32],
         Limits {
-            modules: 256,
-            facts: 5000,
+            modules: 20_000,
+            facts: 3_000_000,
         },
     );
     let mut previous = BTreeMap::<String, String>::new();

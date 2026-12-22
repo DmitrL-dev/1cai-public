@@ -28,7 +28,7 @@ def modules(monkeypatch):
 def phase(which="first"):
     fields = {
         "peer": ["rust_navigation", "peer_overlap", "stale_refused"],
-        "first": ["rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
+        "first": ["cancelled_before_edit", "rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
                   "concurrent_cli", "stale_refused", "revoked_write_refused", "forged_handle_refused",
                   "crash_stage_committed", "snapshot_pinned_before_restart"],
         "restart": ["rust_delta", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
@@ -37,7 +37,8 @@ def phase(which="first"):
     }
     return {"schema": 1, "accepted": True, "runtime": "actual_windows_electron_extension_host", "phase": which,
             "process_id": 123, "model_calls": 0, "live_1c_apply": False,
-            "fault_model": "durable_intent_commit_unobserved", **dict.fromkeys(fields[which], True)}
+            "fault_model": "durable_intent_commit_unobserved", **dict.fromkeys(fields[which], True),
+            **({"open_us": [100, 95, 92, 89, 97]} if which == "first" else {})}
 
 
 def failed_phase():
@@ -261,6 +262,7 @@ def test_complete_receipt_reduced_without_private_body(modules, which):
 
 
 @pytest.mark.parametrize("changed", [
+    {"cancelled_before_edit": False}, {"open_us": [0] * 5}, {"open_us": [True] * 5},
     {"rust_navigation": False}, {"rust_reused": False},
     {"accepted": False}, {"runtime": "node_service_mock"}, {"phase": "other"},
     {"process_id": True}, {"process_id": 0}, {"model_calls": 1}, {"live_1c_apply": True},

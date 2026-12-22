@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const {createHash} = require('node:crypto');
 const CHECKPOINTS = Object.freeze(['environment', 'activation', 'initial-inventories',
-  'peer.open', 'peer.conflict', 'first.snapshot', 'first.metadata', 'first.forged-handle', 'first.manual-draft',
+  'peer.open', 'peer.conflict', 'first.snapshot', 'first.metadata', 'first.forged-handle', 'first.navigation', 'first.cancel', 'first.manual-draft',
   'first.bsl', 'first.concurrent-edit', 'first.revocation', 'first.unobserved-commit',
   'first.advance-head', 'first.persist-selection', 'first.handoff',
   'restart.handoff', 'restart.process', 'restart.snapshot', 'restart.selection',
