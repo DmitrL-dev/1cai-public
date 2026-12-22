@@ -22,7 +22,7 @@ PHASE_FLAGS = {
     "first": {"cancelled_before_edit", "rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
               "concurrent_cli", "stale_refused", "revoked_write_refused", "forged_handle_refused",
               "crash_stage_committed", "snapshot_pinned_before_restart", "semantic_cold", "text_index", "descriptor_identity", "module_input_bound", "revision_states", "bsl_cancel_requested"},
-    "restart": {"bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "bsl_update_read_only", "module_input_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "rust_delta", "edt_navigation", "edt_identity", "descriptor_reopened", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
+    "restart": {"bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "rust_delta", "edt_navigation", "edt_identity", "descriptor_reopened", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
                 "historical_draft_restored", "reconciled_unobserved_commit", "inspect_did_not_repeat_save",
                 "historical_bsl_bound", "bsl_unknown_reopened", "source_unchanged"},
 }
@@ -31,7 +31,8 @@ PHASE_CHECKPOINTS = {"environment", "activation", "initial-inventories", "final-
     "first.cancel-bsl", "restart.interrupted-bsl", "first.concurrent-edit", "first.revocation", "first.unobserved-commit", "first.advance-head",
     "first.persist-selection", "first.handoff", "restart.handoff", "restart.process", "restart.snapshot",
     "restart.selection", "restart.current-head", "restart.historical-draft", "restart.intent-recovery", "restart.compare",
-    "restart.receipt-replay", "restart.historical-bsl", "restart.source", "restart.edt", "first.update-drafts", "restart.bsl-updates", "first.semantic", "restart.semantic"}
+    "restart.receipt-replay", "restart.historical-bsl", "restart.source", "restart.edt", "first.update-drafts", "restart.bsl-updates",
+    "restart.git-base", "restart.git-preview", "restart.git-resolution", "first.semantic", "restart.semantic"}
 PHASE_ERROR_CODES = {"ERR_ASSERTION", "ETIMEDOUT", "PROJECT_FORBIDDEN", "DRAFT_CONFLICT",
     "WORKBENCH_STATE_INVALID", "WORKBENCH_PROFILE_MISMATCH", "UNKNOWN_VIEW_HANDLE",
     "TRUST_REQUIRED", "EDITOR_PROFILE_REQUIRED", "WINDOWS_PROFILE_REQUIRED"}
@@ -157,7 +158,7 @@ def reduce_phase(value):
                "checkpoint", "open_us", "cancelled_before_edit", "rust_delta", "rust_navigation", "rust_reused", "peer_overlap", "edt_navigation",
                "semantic_cold", "semantic_reopen", "semantic_delta", "source_batch_compare", "metadata_index", "text_index",
                "descriptor_identity", "descriptor_reopened", "edt_identity", "module_input_bound", "module_input_reopened",
-               "bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "bsl_update_read_only",
+               "bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only",
                "revision_states", "revision_reopened", "bsl_cancel_requested", "bsl_unknown_reopened"}
     require(value.get("accepted") is True and value.get("runtime") == "actual_windows_electron_extension_host", "No positive real editor receipt")
     required = PHASE_FLAGS
@@ -171,6 +172,13 @@ def reduce_phase(value):
                 and all(type(n) is int and 0 < n <= 360_000_000 for n in samples), "Invalid open timings")
     else:
         require("open_us" not in value, "Unexpected open timings")
+    if value["phase"] == "restart":
+        proof = value.get("git_proof")
+        require(type(proof) is dict and set(proof) == {"plan_id", "comparison_id", "evidence_id", "selection_id",
+                "selection_evidence_id", "resolution_id", "resolution_comparison_id"}
+                and all(type(item) is str and re.fullmatch("[0-9a-f]{64}", item) for item in proof.values())
+                and len(set(proof.values())) == 7, "Invalid editor Git proof")
+        allowed.add("git_proof")
     return {k: v for k, v in value.items() if k in allowed}
 
 
@@ -360,9 +368,17 @@ def verify(args):
         semantic = checkout / "rust/semantic-core/target/release/_rentgen_semantic.dll"
         semantic_hash = digest(semantic)
         profile = output / "profile"; profile.mkdir()
+        git_fixture = checkout / "rust/workbench-runtime/target/release/examples/editor_git.exe"
+        git_fixture_hash = digest(git_fixture)
         command([python, "-I", "-B", HERE / "fixture.py", "--root", profile, "--scanner", kit / "bsl-scan.exe",
+                 "--git-fixture", git_fixture,
                  "--wasm", wasm, "--semantic", semantic, "--java-home", roots[0], "--jar", downloads / "bsl.jar"], output, evidence, "prepare-fixture", timeout=240)
         require(digest(profile / "_rentgen_semantic.pyd") == semantic_hash, "Unbound semantic module")
+        git_pin = json.loads((profile / "profile.json").read_text("utf-8"))["semantic"]["git_base"]
+        git_dir = profile / "source/.git"
+        git_before = tree(git_dir)
+        require(Path(git_pin["repository"]) == git_dir.parent and digest(Path(git_pin["executable"])) == git_pin["sha256"]
+                and git_before and digest(git_fixture) == git_fixture_hash, "Unbound synthetic Git input")
         settings = output / "editor-user/User"; settings.mkdir(parents=True)
         save(settings / "settings.json", {"update.mode": "none", "extensions.autoCheckUpdates": False,
             "extensions.autoUpdate": False, "extensions.ignoreRecommendations": True,
@@ -410,6 +426,8 @@ def verify(args):
         attempt("restart", receipt, acceptance)
         require(phases["first"]["process_id"] != phases["restart"]["process_id"], "Fresh Host not observed")
         require(digest(profile / "workbench.wasm") == wasm_hash, "Rust runtime changed")
+        require(tree(git_dir) == git_before and digest(Path(git_pin["executable"])) == git_pin["sha256"],
+                "Synthetic Git repository or pinned executable changed")
         require(digest(profile / "_rentgen_semantic.pyd") == semantic_hash == digest(semantic), "Semantic module changed")
         require(tree(output / "editor") == editor_inventory, "Pinned editor files changed")
         require(tree(output / "java") == java_inventory, "Pinned JDK input files changed")
@@ -421,7 +439,7 @@ def verify(args):
         require(all(digest(runtime / name) == value for name, value in copied.items()), "Copied Python files changed")
         require(bind_checkout(checkout, args.expected_commit, args.trigger_head, vsix)["files"] == binding["files"], "Checkout changed during editor run")
         runtime_binding = {"schema": 1, "workbench_wasm_sha256": wasm_hash, "downloads": pins, "editor_files": len(editor_inventory),
-            "semantic_module_sha256": semantic_hash,
+            "semantic_module_sha256": semantic_hash, "git_sha256": git_pin["sha256"], "git_fixture_sha256": git_fixture_hash,
             "editor_exe_sha256": digest(editor), "jdk_input_files": len(java_inventory), "native_runtime_files": len(native_before),
             "kit_sha256": kit_sha, "wheel_sha256": digest(wheel), "scanner_sha256": digest(kit / "bsl-scan.exe"),
             "vsix_sha256": digest(vsix), "companion_files": len(extension_inventory), "installed_product_files": len(installed),

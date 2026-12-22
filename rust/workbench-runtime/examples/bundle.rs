@@ -16,6 +16,15 @@ fn editor_queries_checked(receipt: &Value) -> bool {
         && receipt["phases"]["restart"]["bsl_update_preview"] == true
         && receipt["phases"]["restart"]["bsl_update_conflict"] == true
         && receipt["phases"]["restart"]["bsl_update_resolution"] == true
+        && receipt["phases"]["restart"]["git_verified"] == true
+        && measurements::git_proof_valid(&receipt["phases"]["restart"]["git_proof"])
+        && ["git_sha256", "git_fixture_sha256"].iter().all(|key| {
+            receipt["artifact_bindings"][key].as_str().is_some_and(|v| {
+                v.len() == 64
+                    && v.bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            })
+        })
         && receipt["phases"]["restart"]["bsl_update_read_only"] == true
 }
 
@@ -45,6 +54,7 @@ fn native_verified(editor: &Value, bench: &Value, commit: &str, bytes: &[u8]) ->
         && editor["exact_source_and_installed_bytes_verified"] == true
         && editor["all_editor_process_trees_closed"] == true
         && editor_queries_checked(editor)
+        && editor["phases"]["restart"]["git_proof"] == bench["git_proof"]
         && bench["installed_mcp_identity_matched"] == true
         && bench["installed_mcp_module_source_matched"] == true
         && measurements::module_inputs_valid(&bench["module_inputs"])
@@ -169,6 +179,13 @@ fn main() {
     fs::write(out.join("NOTICES.txt"), licenses).unwrap();
 }
 
+#[cfg(test)]
+fn git_proof() -> Value {
+    serde_json::json!({"plan_id":"1".repeat(64),"comparison_id":"2".repeat(64),
+        "evidence_id":"3".repeat(64),"selection_id":"4".repeat(64),"selection_evidence_id":"5".repeat(64),
+        "resolution_id":"6".repeat(64),"resolution_comparison_id":"7".repeat(64)})
+}
+
 #[test]
 fn reject_substitution_or_incomplete_acceptance() {
     use serde_json::json;
@@ -179,7 +196,10 @@ fn reject_substitution_or_incomplete_acceptance() {
             "restart":{"revision_reopened":true,"bsl_unknown_reopened":true,"descriptor_reopened":true,"edt_identity":true,"module_input_reopened":true,
             "bsl_update_preview":true,"bsl_update_conflict":true,"bsl_update_resolution":true,"bsl_update_read_only":true}},
         "exact_source_and_installed_bytes_verified":true, "all_editor_process_trees_closed":true,
-        "artifact_bindings":{"workbench_wasm_sha256":format!("{:x}",Sha256::digest(bytes))}});
+        "artifact_bindings":{"workbench_wasm_sha256":format!("{:x}",Sha256::digest(bytes)),
+            "git_sha256":"a".repeat(64),"git_fixture_sha256":"b".repeat(64)}});
+    receipt["phases"]["restart"]["git_verified"] = json!(true);
+    receipt["phases"]["restart"]["git_proof"] = git_proof();
     assert!(accepted(&receipt, &commit, bytes));
     assert!(!accepted(&receipt, &commit, b"different"));
     assert!(!accepted(&receipt, &"b".repeat(40), bytes));
@@ -193,6 +213,8 @@ fn reject_substitution_or_incomplete_acceptance() {
         ("restart", "bsl_update_preview"),
         ("restart", "bsl_update_conflict"),
         ("restart", "bsl_update_resolution"),
+        ("restart", "git_verified"),
+        ("restart", "git_proof"),
         ("restart", "bsl_update_read_only"),
         ("first", "bsl_cancel_requested"),
         ("restart", "bsl_unknown_reopened"),
@@ -200,6 +222,14 @@ fn reject_substitution_or_incomplete_acceptance() {
     ] {
         let mut missing = receipt.clone();
         missing["phases"][phase][flag] = json!(false);
+        assert!(!accepted(&missing, &commit, bytes));
+    }
+    let mut alias = receipt.clone();
+    alias["phases"]["restart"]["git_proof"]["selection_id"] = json!("2".repeat(64));
+    assert!(!accepted(&alias, &commit, bytes));
+    for key in ["git_sha256", "git_fixture_sha256"] {
+        let mut missing = receipt.clone();
+        missing["artifact_bindings"][key] = Value::Null;
         assert!(!accepted(&missing, &commit, bytes));
     }
     receipt["accepted"] = json!(false);
@@ -228,9 +258,14 @@ fn native_bundle_needs_both_receipts_and_same_wheel() {
         "restart":{"semantic_reopen":true,"semantic_delta":true,"source_batch_compare":true,"metadata_index":true,"text_index":true,"module_input_reopened":true,
             "descriptor_reopened":true,"edt_identity":true,
             "bsl_update_preview":true,"bsl_update_conflict":true,"bsl_update_resolution":true,"bsl_update_read_only":true}},
-        "artifact_bindings":{"semantic_module_sha256":sha,"wheel_sha256":wheel}});
+        "artifact_bindings":{"semantic_module_sha256":sha,"wheel_sha256":wheel,
+            "git_sha256":"a".repeat(64),"git_fixture_sha256":"b".repeat(64)}});
+    let mut editor = editor;
+    editor["phases"]["restart"]["git_verified"] = json!(true);
+    editor["phases"]["restart"]["git_proof"] = git_proof();
     let mut probe = measurements::fixture();
     let attestations = json!({"schema":3,"source_commit":commit,"semantic_module_sha256":sha,"wheel_sha256":wheel,
+        "git_proof":git_proof(),
         "installed_mcp_module_source_matched":true,
         "module_inputs":{"base":"a".repeat(64),"draft":"b".repeat(64),"upstream":"c".repeat(64)},
         "installed_mcp_metadata_matched":true,"installed_mcp_text_matched":true,"installed_mcp_identity_matched":true,
@@ -244,6 +279,7 @@ fn native_bundle_needs_both_receipts_and_same_wheel() {
         "installed_mcp_identity_matched",
         "installed_mcp_module_source_matched",
         "module_inputs",
+        "git_proof",
         "installed_mcp_text_matched",
         "installed_mcp_metadata_matched",
         "medians",
@@ -255,6 +291,9 @@ fn native_bundle_needs_both_receipts_and_same_wheel() {
         missing.as_object_mut().unwrap().remove(field);
         assert!(!native_verified(&editor, &missing, &commit, b"module"));
     }
+    let mut wrong = probe.clone();
+    wrong["git_proof"]["plan_id"] = json!("a".repeat(64));
+    assert!(!native_verified(&editor, &wrong, &commit, b"module"));
     let mut wrong = probe.clone();
     wrong["module_inputs"]["draft"] = wrong["module_inputs"]["base"].clone();
     assert!(!native_verified(&editor, &wrong, &commit, b"module"));

@@ -4,6 +4,10 @@
 #![forbid(unsafe_code)]
 #[path = "paired_sources/capture.rs"]
 mod capture;
+#[path = "support/fixture_history.rs"]
+mod fixture_history;
+#[path = "paired_sources/git.rs"]
+mod git;
 #[path = "paired_sources/preview.rs"]
 mod preview;
 #[path = "support/preview_module.rs"]
@@ -106,11 +110,13 @@ fn main() {
     if bindings || args.first().is_some_and(|s| s == "--preview") {
         assert!(!bindings || previous.is_some());
         args.remove(0);
-        return preview::run(args, previous, None, bindings);
+        return preview::run(args, previous, None, bindings, None);
     }
-    if args.first().is_some_and(|s| s == "--preview-installed") {
+    let with_git = args.first().is_some_and(|s| s == "--preview-installed-git");
+    if with_git || args.first().is_some_and(|s| s == "--preview-installed") {
         assert!(previous.is_none());
         args.remove(0);
+        let git = with_git.then(|| args.split_off(6).try_into().unwrap());
         let [python, library, hash, root, scanner, scanner_sha]: [String; 6] =
             args.try_into().unwrap();
         assert_eq!(hex(digest(&fs::read(&library).unwrap())), hash);
@@ -120,6 +126,7 @@ fn main() {
             None,
             Some(scanner_sha),
             false,
+            git,
         );
     }
     let metadata = args.first().is_some_and(|s| s == "--metadata");

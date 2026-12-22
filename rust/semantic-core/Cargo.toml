@@ -10,10 +10,16 @@ publish = false
 name = "_rentgen_semantic"
 crate-type = ["cdylib"]
 
+[features]
+# Measurement control only. The installed product uses a grouped rev-parse.
+benchmark-separate-git-probes = []
+
 [dependencies]
 rentgen-workbench-runtime = { path = "../workbench-runtime" }
 pyo3 = { version = "=0.29.0", features = ["abi3-py311"] }
 serde_json = "=1.0.149"
+sha1 = "=0.10.6"
+sha2 = "=0.10.9"
 
 [build-dependencies]
 pyo3-build-config = "=0.29.0"

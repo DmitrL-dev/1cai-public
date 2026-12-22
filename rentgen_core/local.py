@@ -74,6 +74,47 @@ class LocalRuntime:
         return self._native_read(ctx, snapshot, config, "module-source", path,
                                  mcp=mcp, cli_id=cli_id, cancelled=cancelled)
 
+    def snapshot_git_base(self, ctx, *, base_snapshot, snapshot, base_commit, tip_commit,
+                          repository, git_executable, git_sha256, semantic_module, semantic_sha256):
+        """Supply typed catalog sessions and the pinned Git policy to the Rust verifier."""
+        from contextlib import ExitStack, contextmanager
+        import json
+        from .capabilities import require_operation
+        from .generation_verification import _catalog_session
+        from rentgen_graph.snapshot_adapter import RentgenGraphReaderFactory
+
+        require_operation("snapshot-git-base")
+
+        def binding():
+            with ctx.state.transaction(ctx.principal) as tx:
+                tx.require_all({"project:read", "analysis:run"})
+                rows = tx.get_project_head(), tx.get_snapshot(base_snapshot), tx.get_snapshot(snapshot)
+            project = self.registry.get(ctx.project_id)
+            if (project.state_root != ctx.state.path.parent or project.source_root != ctx.source_root
+                    or repository != project.source_root):
+                raise CoreError("GIT_SNAPSHOT_CONTEXT", "Expected the registered project repository")
+            return rows
+
+        initial = binding()
+        library = _semantic_module(semantic_module, semantic_sha256)
+        if not callable(getattr(library, "git_base", None)):
+            raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Git verification requires a compatible module")
+        factory = self.graph_reader_factory or RentgenGraphReaderFactory()
+
+        @contextmanager
+        def opened(catalog):
+            with ExitStack() as stack:
+                reader = getattr(library, "Checkpoints", None)
+                checkpoints = reader(ctx.state.path) if reader else None
+                if checkpoints is not None:
+                    from ._sqlite import close_checkpoints
+                    stack.callback(close_checkpoints, checkpoints)
+                with _catalog_session(ctx, catalog, factory, lambda: None, checkpoints=checkpoints) as session:
+                    yield session
+
+        return json.loads(library.git_base(ctx.project_id, (base_snapshot, snapshot, base_commit, tip_commit),
+            (repository, git_executable, git_sha256), initial, binding, opened))
+
     def _native_read(self, ctx, snapshot, config, operation, args, *, mcp=False, cli_id=None, cancelled):
         """Own the existing Core session. Rust closes it before any cache commit."""
         from contextlib import ExitStack

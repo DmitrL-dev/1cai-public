@@ -100,6 +100,20 @@ pub extern "C" fn resolve_bsl_update(offset: usize, decisions_len: usize) -> usi
 }
 
 #[no_mangle]
+pub extern "C" fn correlate_git_base(offset: usize, observation_size: usize) -> usize {
+    reply(|b| {
+        let Some((request, payload)) = b.split_at_checked(offset) else {
+            return json!({"error":"GIT_BASE_MISMATCH"});
+        };
+        let Some((observation, plan)) = payload.split_at_checked(observation_size) else {
+            return json!({"error":"GIT_BASE_MISMATCH"});
+        };
+        crate::git_binding::correlate_plan(request, observation, plan)
+            .unwrap_or_else(|e| json!({"error":e}))
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn run_operation(offset: usize) -> usize {
     reply(|b| {
         let Some((command, payload)) = b.split_at_checked(offset) else {

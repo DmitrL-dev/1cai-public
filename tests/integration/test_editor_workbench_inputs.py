@@ -14,6 +14,50 @@ import pytest
 HERE = Path(__file__).resolve().parents[2] / "scripts/verification/editor_workbench"
 
 
+@pytest.mark.skipif(not os.getenv("RENTGEN_TEST_EDITOR_GIT"), reason="Requires compiled editor_git")
+def test_rust_editor_git_fixture_exact_bytes_all_three_captures(tmp_path):
+    spec = importlib.util.spec_from_file_location("synthetic_fixture", HERE / "fixture.py")
+    fixture = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fixture)
+    executable = Path(os.environ["RENTGEN_TEST_EDITOR_GIT"]).resolve(strict=True)
+    source = tmp_path / "Снимки для проверки"
+    source.mkdir()
+    fixture.write_sources(source)
+    module = source / "base" / fixture.MODULE
+    module.write_bytes(b"unknown")
+    with pytest.raises(subprocess.CalledProcessError):
+        fixture.prepare_git(source, executable)
+    assert not (source / ".git").exists()
+    module.write_bytes(fixture.ORIGINAL.encode())
+    files = {p.relative_to(source).as_posix(): p.read_bytes() for p in source.rglob("*") if p.is_file()}
+    assert len(files) == 14
+    profile, ids = fixture.prepare_git(source, executable)
+    assert profile["sha256"] == hashlib.sha256(Path(profile["executable"]).read_bytes()).hexdigest()
+    assert profile["repository"] == str(source)
+
+    def git(*args):
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+        return subprocess.check_output([profile["executable"], "-C", source, *args], timeout=15, env=env)
+
+    revisions = [ids[name] for name in ("base_commit", "intermediate_commit", "tip_commit")]
+    assert git("rev-list", "--reverse", "HEAD").decode().splitlines() == revisions
+    assert all((source / p).read_bytes() == raw for p, raw in files.items())
+    for i, rev in enumerate(revisions):
+        if i == 1:
+            files["base/" + fixture.MODULE] = fixture.LATER.encode()
+        if i == 2:
+            files["base/" + fixture.UPDATE_PATH] = fixture.UPDATE_BASE.replace("Return 20;", "Return 21;").encode()
+        expected = {p: hashlib.sha1(f"blob {len(raw)}\0".encode() + raw, usedforsecurity=False).hexdigest()
+                    for p, raw in files.items()}
+        objects = git("ls-tree", "-rz", "--full-tree", rev).rstrip(b"\0").split(b"\0")
+        assert len(objects) == len(expected)
+        assert {line.split(b"\t")[1].decode(): line.split(b"\t")[0].split()[2].decode()
+                for line in objects} == expected
+    with pytest.raises(subprocess.CalledProcessError):
+        fixture.prepare_git(source, executable)
+    assert git("rev-parse", "HEAD").decode().strip() == ids["tip_commit"]
+
+
 def test_windows_benchmark_waits_for_accounting_and_never_prints_child_messages(monkeypatch):
     monkeypatch.syspath_prepend(str(HERE))
     from semantic_probe import wait_drained, failure_label
@@ -80,14 +124,30 @@ def phase(which="first"):
         "first": ["cancelled_before_edit", "rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
                   "concurrent_cli", "stale_refused", "revoked_write_refused", "forged_handle_refused",
                   "crash_stage_committed", "snapshot_pinned_before_restart", "semantic_cold", "text_index", "descriptor_identity", "module_input_bound", "revision_states", "bsl_cancel_requested"],
-        "restart": ["bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "bsl_update_read_only", "module_input_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "rust_delta", "edt_navigation", "edt_identity", "descriptor_reopened", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
+        "restart": ["bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "rust_delta", "edt_navigation", "edt_identity", "descriptor_reopened", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
                     "historical_draft_restored", "reconciled_unobserved_commit", "inspect_did_not_repeat_save",
                     "historical_bsl_bound", "bsl_unknown_reopened", "source_unchanged"],
     }
     return {"schema": 1, "accepted": True, "runtime": "actual_windows_electron_extension_host", "phase": which,
             "process_id": 123, "model_calls": 0, "live_1c_apply": False,
             "fault_model": "durable_intent_commit_unobserved", **dict.fromkeys(fields[which], True),
-            **({"open_us": [100, 95, 92, 89, 97]} if which == "first" else {})}
+            **({"open_us": [100, 95, 92, 89, 97]} if which == "first" else {}),
+            **({"git_proof": dict(plan_id="1"*64, comparison_id="2"*64, evidence_id="3"*64,
+                                 selection_id="4"*64, selection_evidence_id="5"*64, resolution_id="6"*64,
+                                 resolution_comparison_id="7"*64)} if which == "restart" else {})}
+
+
+def test_git_proof_is_mandatory_exact_and_contains_no_source_or_paths(modules):
+    _, runner = modules
+    value = phase("restart")
+    proof = value["git_proof"]
+    assert runner.reduce_phase(value)["git_proof"] == proof
+    for invalid in [None, {}, proof | {"path": "/private"}, proof | {"plan_id": "upper"},
+                    proof | {"resolution_comparison_id": proof["comparison_id"]},
+                    {k: v for k, v in proof.items() if not k.startswith("resolution")},
+                    proof | {"selection_id": proof["comparison_id"]}, proof | {"evidence_id": []}]:
+        with pytest.raises(RuntimeError, match="Git proof"):
+            runner.reduce_phase(value | {"git_proof": invalid})
 
 
 def failed_phase():
@@ -360,7 +420,7 @@ def test_incomplete_or_mislabelled_runtime_not_accepted(modules, changed):
         runner.reduce_phase(phase() | changed)
 
 
-@pytest.mark.parametrize("flag", ["bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "bsl_update_read_only", "module_input_reopened", "descriptor_reopened", "edt_identity", "bsl_unknown_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta"])
+@pytest.mark.parametrize("flag", ["bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "descriptor_reopened", "edt_identity", "bsl_unknown_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta"])
 def test_restart_requires_warm_read_and_real_delta(modules, flag):
     _, runner = modules
     with pytest.raises(RuntimeError):

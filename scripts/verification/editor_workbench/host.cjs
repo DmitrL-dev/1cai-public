@@ -231,6 +231,28 @@ async function prepareUpdates(cli, root, scenario) {
   return receipts;
 }
 
+function gitProof(result,base,upstream,base_commit,tip_commit,plan_id) {
+  const {git_base:git,correlation}=result;
+  assert.equal(git.merge_base,base_commit);
+  assert.deepEqual(git.head,upstream);
+  assert.equal(git.git_ancestry_verified,true);
+  for (const name of ['vendor_verified','capture_origin_verified','live_verified','write_allowed','full_tree_verified'])
+    assert.equal(git[name],false);
+  for (const [row,commit,snapshot] of [[git.base,base_commit,base],[git.upstream,tip_commit,upstream.snapshot]]) {
+    assert.equal(row.commit,commit);
+    assert.deepEqual(row.snapshot,snapshot);
+    assert.equal(row.files,14);
+    assert.equal(row.git_metadata_files,0);
+    assert.equal(row.tree_entries_outside_snapshot,0);
+    assert.equal(row.tree_entries_outside_layers,0);
+  }
+  assert.equal(correlation.plan_id,plan_id);
+  assert.equal(correlation.evidence_id,git.evidence_id);
+  assert.equal(correlation.write_allowed,false);
+  assert.equal(correlation.live_verified,false);
+  return correlation;
+}
+
 async function checkUpdates(api,cli,scenario,expected,report) {
   // A third owned capture keeps the first pair's single-file delta intact.
   const file=path.join(scenario.source,scenario.update_ref.relative_path);
@@ -245,6 +267,13 @@ async function checkUpdates(api,cli,scenario,expected,report) {
   const previous=await history();
   assert.equal(previous.items.length,2);
   const selection=api.workbenchSnapshot();
+  checkpoint(report,'restart.git-base');
+  const {base_commit,intermediate_commit,tip_commit}=scenario.git;
+  assert.deepEqual(api.selectedSnapshot(),expected.newer_head.snapshot);
+  const selected=await vscode.commands.executeCommand('rentgen.verifyGitBase',{base_commit:intermediate_commit,tip_commit});
+  const standalone=gitProof(selected,expected.newer_head.snapshot,head,intermediate_commit,tip_commit,null);
+  assert.deepEqual(api.workbenchSnapshot(),selection);
+  checkpoint(report,'restart.bsl-updates');
   assert.equal(expected.updates.length,2);
   for (const [index,receipt] of expected.updates.entries()) {
     const item=await api.draftDocument(receipt);
@@ -276,6 +305,25 @@ async function checkUpdates(api,cli,scenario,expected,report) {
       assert.deepEqual(plan.expected_diff,{current:[1],upstream:[0]});
       assert.deepEqual(plan.changes.map(c=>[c.name,c.action]),[['Shared','keep_current'],['Amount','take_upstream']]);
       report.bsl_update_preview=true;
+      checkpoint(report,'restart.git-preview');
+      await vscode.window.showTextDocument(left,{preview:false});
+      const seen=new Set(vscode.workspace.textDocuments.map(d=>d.uri.toString()));
+      const newPreviews=()=>vscode.workspace.textDocuments.filter(d=>d.uri.scheme==='rentgen-bsl-update' && !seen.has(d.uri.toString()));
+      await assert.rejects(vscode.commands.executeCommand('rentgen.previewBslWithGit',
+        {base_commit,tip_commit:intermediate_commit}),/GIT_HEAD_CHANGED/);
+      assert.deepEqual(newPreviews(),[]);
+      const proof=await vscode.commands.executeCommand('rentgen.previewBslWithGit',{base_commit,tip_commit});
+      assert.deepEqual(proof.plan,plan);
+      const bound=gitProof(proof,scenario.snapshot,head,base_commit,tip_commit,plan.plan_id);
+      assert.notEqual(bound.evidence_id,standalone.evidence_id);
+      assert.equal(newPreviews().length,1);
+      assert.equal(newPreviews()[0].getText(),merged);
+      assert.equal(newPreviews()[0].isDirty,false);
+      assert.equal(left.isDirty,false);
+      report.git_proof={plan_id:plan.plan_id,comparison_id:bound.comparison_id,evidence_id:bound.evidence_id,
+        selection_id:standalone.comparison_id,selection_evidence_id:standalone.evidence_id};
+      report.git_verified=true;
+      checkpoint(report,'restart.bsl-updates');
     } else {
       assert.equal(plan.status,'conflict');
       assert.equal(plan.conflicts.length,1);
@@ -312,6 +360,20 @@ async function checkUpdates(api,cli,scenario,expected,report) {
       assert.equal(left.getText(),item.text);
       assert.equal(left.isDirty,false);
       report.bsl_update_resolution=true;
+      checkpoint(report,'restart.git-resolution');
+      await vscode.window.showTextDocument(left,{preview:false});
+      const seen=new Set(vscode.workspace.textDocuments.map(d=>d.uri.toString()));
+      const proof=await vscode.commands.executeCommand('rentgen.resolveBslWithGit',{base_commit,tip_commit},request);
+      assert.deepEqual(proof.plan,decision);
+      const bound=gitProof(proof,scenario.snapshot,head,base_commit,tip_commit,decision.plan_id);
+      assert.equal(bound.evidence_id,report.git_proof.evidence_id);
+      assert.notEqual(bound.comparison_id,report.git_proof.comparison_id);
+      const right=vscode.workspace.textDocuments.filter(d=>d.uri.scheme==='rentgen-bsl-update' && !seen.has(d.uri.toString()));
+      assert.equal(right.length,1);
+      assert.equal(right[0].isDirty,false);
+      assert.equal(right[0].getText(),expectedText);
+      report.git_proof.resolution_id=decision.plan_id;
+      report.git_proof.resolution_comparison_id=bound.comparison_id;
     }
   }
   assert.deepEqual(await history(),previous);

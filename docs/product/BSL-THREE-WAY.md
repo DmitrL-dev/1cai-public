@@ -176,3 +176,29 @@ No choice can override an unrelated edit. The resulting
 and the candidate are checked as for an automatic preview. All write,
 ancestry and live verification flags stay false. These choices authorize
 no later operation. See the [paired measurements](INDEX-MEASUREMENTS.md#разбор-конфликтов-bsl).
+
+### Optional Git verification
+
+The development profile can request a [local Git observation](../../rust/semantic-core/README.md#проверка-предка-git)
+for two specific snapshots. The earlier commit must be an ancestor of the
+current Git HEAD. Core compares the retained sources with regular Git blobs
+and reports omissions separately. Neither working files nor index entries
+stand in for those blobs. The observation makes no claim about capture time,
+vendor identity, unrecorded files, the complete tree or a running database.
+
+`rentgen.verifyGitBase` uses the selected snapshot. `rentgen.previewBslWithGit`
+and `rentgen.resolveBslWithGit` use the saved draft's source snapshot. They
+use the same read-only plans as their ordinary counterparts. The interactive
+picker checks Git before asking for decisions and again on the refreshed
+inputs. A caller supplying choices directly must provide the conflict plan
+ID and the complete decisions object. Core still checks the two commits.
+
+Rust accepts a plan association only with the complete plan and verifies
+its digest, project, snapshots, head, source bindings and read-only scope.
+The reply has separate `plan`, `git_base` and `correlation` records. The
+`git-selection-v1` record binds `evidence_id` and `plan_id`, which is null
+for a selection alone. SHA-256 of the compact sorted UTF-8 record without
+`comparison_id` yields that ID. The receipt correlates a fresh trusted
+reply. A digest alone cannot authenticate a third-party report.
+`git_ancestry_verified` applies only to the named commits. Even a verified
+resolution leaves `plan.ancestry_verified` and `write_allowed` false.

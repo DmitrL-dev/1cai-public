@@ -1,0 +1,214 @@
+//! Independently replay the selection, BSL preview and conflict resolution
+//! using fresh processes of the installed CLI, after cache measurements.
+use super::{field, replay_input, sha, Path, STANDARD};
+use base64::Engine;
+use rentgen_workbench_runtime::{bsl_update, git_binding};
+use serde_json::{json, Value};
+
+fn plan(base: &Value, upstream: &Value, draft: &Value, head: &Value, original: &str) -> Value {
+    let receipt = &draft["receipt"];
+    let replacement = &draft["proposal"]["replacement"];
+    let (current, expected) = match receipt["revision"].as_u64() {
+        Some(1) => {
+            let current = original.replace("Value = 10;", "Value = 11;");
+            let merged = current.replace("Return 20;", "Return 21;");
+            (current, merged)
+        }
+        Some(2) => {
+            let edit = original.replace("Value = 10;", "Value = 12;");
+            (
+                edit.replace("Return 20;", "Return 90;"),
+                edit.replace("Return 20;", "Return 21;"),
+            )
+        }
+        _ => panic!("Unexpected draft revision"),
+    };
+    let incoming = original.replace("Return 20;", "Return 21;");
+    let raw = |page: &Value| STANDARD.decode(field(&page["source"], "data")).unwrap();
+    let before = raw(base);
+    let after = raw(upstream);
+    assert!(before == original.as_bytes() && after == incoming.as_bytes());
+    let header = json!({
+        "base":base["identity"],"upstream":upstream["identity"],"head":head,
+        "source_ref":base["source"]["ref"],"upstream_ref":upstream["source"]["ref"],
+        "draft":{"draft_id":receipt["draft_id"],"revision":receipt["revision"],
+            "operation_id":receipt["operation_id"],"sha256":replacement["raw_sha256"]},
+        "proposal_content_id":receipt["proposal_content_id"],"sizes":[before.len(),current.len(),after.len()]
+    });
+    let blocks = [before.as_slice(), current.as_bytes(), after.as_slice()].concat();
+    let header = serde_json::to_vec(&header).unwrap();
+    let mut answer = bsl_update::preview(&header, &blocks).unwrap();
+    if receipt["revision"] == 2 {
+        assert!(
+            answer["plan"]["status"] == "conflict"
+                && answer["plan"]["conflicts"][0]["name"] == "Amount"
+        );
+        let request = json!({"schema":1,"conflict_plan_id":answer["plan"]["plan_id"],
+                           "choices":[{"index":0,"side":"upstream"}]});
+        answer =
+            bsl_update::resolve(&header, &blocks, &serde_json::to_vec(&request).unwrap()).unwrap();
+        assert!(answer["plan"]["resolution"] == request);
+    }
+    let inputs = json!({"base":replay_input(base,None),"upstream":replay_input(upstream,None),
+        "draft":replay_input(base,Some((draft,&current)))});
+    assert!(
+        super::measurements::module_inputs_valid(&inputs)
+            && answer["module_inputs"] == inputs
+            && answer["candidate"] == expected
+            && answer["plan"]["expected_diff"] == json!({"current":[1],"upstream":[0]})
+            && answer["plan"]["status"] == "preview"
+            && answer["plan"]["write_allowed"] == false
+            && answer["plan"]["ancestry_verified"] == false
+    );
+    answer["plan"].clone()
+}
+
+pub fn verify(
+    profile: &Value,
+    scenario: &Value,
+    pair: &Value,
+    receipt: &Value,
+    launcher: &impl Fn(&str, &[&str]) -> Value,
+) -> Value {
+    let project = field(profile, "project_id");
+    let native = &profile["semantic"];
+    let git = &native["git_base"];
+    assert!(
+        git["sha256"] == receipt["artifact_bindings"]["git_sha256"]
+            && sha(Path::new(field(git, "executable"))) == git["sha256"]
+    );
+    let call = |name: &str, extra: &[&str]| {
+        let mut args = vec![
+            field(profile, "python"),
+            "-I",
+            "-B",
+            "-X",
+            "utf8",
+            "-m",
+            "rentgen_core",
+            name,
+            "--registry",
+            field(profile, "registry"),
+            "--project",
+            project,
+        ];
+        if matches!(name, "snapshot-git-base" | "module-source") {
+            args.extend([
+                "--semantic-module",
+                field(native, "module"),
+                "--semantic-sha256",
+                field(native, "sha256"),
+            ]);
+        }
+        args.extend_from_slice(extra);
+        let mut value = launcher("measure", &args);
+        value["payload"]["result"].take()
+    };
+    let head = call("project-head", &[]);
+    let (old, middle, tip) = (
+        field(&pair["snapshot"], "snapshot_id"),
+        field(&pair["newer_head"]["snapshot"], "snapshot_id"),
+        field(&head["snapshot"], "snapshot_id"),
+    );
+    assert!(old != middle && old != tip && middle != tip);
+    let module = |snapshot| {
+        let mut page = call(
+            "module-source",
+            &[
+                "--snapshot",
+                snapshot,
+                "--semantic-cache",
+                field(native, "cache"),
+                "--path",
+                "base/CommonModules/WorkbenchProbe/Ext/Module.bsl",
+            ],
+        );
+        page["module_source"].take()
+    };
+    let base = module(old);
+    let upstream = module(tip);
+    assert!(base["source"]["ref"] == scenario["update_ref"]);
+    let [preview, resolution] = [0usize, 1].map(|i| {
+        let saved = &pair["updates"][i];
+        let number = i + 1;
+        let draft = call(
+            "draft-get",
+            &[
+                "--draft-id",
+                field(saved, "draft_id"),
+                "--revision",
+                &number.to_string(),
+            ],
+        );
+        assert!(draft["receipt"] == *saved && saved["revision"] == number);
+        plan(
+            &base,
+            &upstream,
+            &draft,
+            &head,
+            field(scenario, "update_base"),
+        )
+    });
+    let commits = &scenario["git"];
+    let tip_commit = field(commits, "tip_commit");
+    let check = |pin: &str, key: &str, selected: &Value| {
+        let first = field(commits, key);
+        let probe = call(
+            "snapshot-git-base",
+            &[
+                "--base-snapshot",
+                pin,
+                "--snapshot",
+                tip,
+                "--base-commit",
+                first,
+                "--tip-commit",
+                tip_commit,
+                "--repository",
+                field(git, "repository"),
+                "--git-executable",
+                field(git, "executable"),
+                "--git-sha256",
+                field(git, "sha256"),
+            ],
+        );
+        let request = json!({"project_id":project,"head":head,"base_snapshot":pin,"snapshot":tip,
+            "git_sha256":git["sha256"],"base_commit":first,"tip_commit":tip_commit,"plan_id":selected["plan_id"]});
+        let observation = &probe["git_base"];
+        for key in ["base", "upstream"] {
+            let row = &observation[key];
+            assert!(
+                row["files"] == 14
+                    && row["git_metadata_files"] == 0
+                    && row["tree_entries_outside_snapshot"] == 0
+                    && row["tree_entries_outside_layers"] == 0
+            );
+        }
+        let plan_bytes = if selected.is_null() {
+            Vec::new()
+        } else {
+            serde_json::to_vec(selected).unwrap()
+        };
+        git_binding::correlate_plan(
+            &serde_json::to_vec(&request).unwrap(),
+            &serde_json::to_vec(observation).unwrap(),
+            &plan_bytes,
+        )
+        .unwrap()
+    };
+    let selected = check(middle, "intermediate_commit", &Value::Null);
+    let bound = check(old, "base_commit", &preview);
+    let resolved = check(old, "base_commit", &resolution);
+    assert_eq!(bound["evidence_id"], resolved["evidence_id"]);
+    assert!(call("project-head", &[]) == head);
+    let proof = json!({"plan_id":preview["plan_id"],"selection_id":selected["comparison_id"],
+        "selection_evidence_id":selected["evidence_id"],"comparison_id":bound["comparison_id"],
+        "resolution_id":resolution["plan_id"],"resolution_comparison_id":resolved["comparison_id"],
+        "evidence_id":bound["evidence_id"]});
+    assert!(
+        super::measurements::git_proof_valid(&proof)
+            && proof == receipt["phases"]["restart"]["git_proof"],
+        "The CLI and editor Git evidence must match"
+    );
+    proof
+}

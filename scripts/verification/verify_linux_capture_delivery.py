@@ -588,13 +588,16 @@ print(json.dumps({'version':importlib.metadata.version('rentgen-core'),
                  helper_sha256=sha(helper_bytes), measurement=timing))
             # A separate registry, profile and two actual Designer captures.
             # Rust owns the fixture and checks every read against its expected bytes.
-            code, raw, err = run([helper, "--preview-installed", python, library, sha(image),
-                                  workspace / "preview-project", output / "scanner-after-two", scanner_sha256],
+            git_program = Path("/usr/bin/git").resolve(strict=True)
+            git_hash = sha(git_program.read_bytes())
+            code, raw, err = run([helper, "--preview-installed-git", python, library, sha(image),
+                                  workspace / "preview-project", output / "scanner-after-two", scanner_sha256,
+                                  git_program, git_hash],
                                  cwd=workspace, timeout=300)
             if code or err:
                 stage = next((name for name in ("identity-init", "registry-init", "project-register", "layers-get",
                               "project-head", "capture", "publication-receipt", "proposal-create", "draft-save",
-                              "draft-get", "semantic-query", "source-read", "module-source")
+                              "draft-get", "semantic-query", "source-read", "module-source", "snapshot-git-base")
                               if ("failed at " + name).encode() in err or ("CLI failed: " + name).encode() in err), "probe")
                 raise VerificationError("Installed preview comparison failed at " + stage)
             timing = json.loads(raw)
@@ -602,6 +605,12 @@ print(json.dumps({'version':importlib.metadata.version('rentgen-core'),
                     and timing["module_sha256"] == timing["prior_module_sha256"] == sha(image)
                     and timing["scanner_sha256"] == scanner_sha256 and len(timing["samples"]) == 12,
                     "Installed preview evidence differs")
+            proof = timing["git"]
+            require(proof["observation"]["git_sha256"] == git_hash == sha(git_program.read_bytes())
+                    and proof["correlation"]["plan_id"] == timing["plan_id"]
+                    and proof["correlation"]["evidence_id"] == proof["observation"]["evidence_id"]
+                    and proof["working_files"] == 0 and proof["index_unchanged"] is True,
+                    "Installed Git selection differs")
             save(output / "preview-pairs.json", dict(source_commit=source_commit, wheel_sha256=sha(wheel_raw),
                  helper_sha256=sha(helper_bytes), measurement=timing))
         for publication, matches, scanned in [(first, 1, 1), (first, 1, 0), (second, 0, 0), (first, 1, 1)]:

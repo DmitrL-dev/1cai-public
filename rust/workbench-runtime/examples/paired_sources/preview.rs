@@ -27,6 +27,7 @@ pub(super) fn run(
     previous: Option<(String, String, String)>,
     scanner: Option<String>,
     bindings: bool,
+    git: Option<[String; 2]>,
 ) {
     let [python, launcher, library, hash, root]: [String; 5] = args.try_into().unwrap();
     let installed = scanner.is_some();
@@ -200,14 +201,27 @@ pub(super) fn run(
             && plan["expected_diff"] == json!({"current":[1],"upstream":[0]})
             && plan["write_allowed"] == false
     );
-    println!(
-        "{}",
-        json!({"schema":1,"installed":installed,"sizes":expected.map(|v|v.len()),
+    let mut report = json!({"schema":1,"installed":installed,"sizes":expected.map(|v|v.len()),
         "scanner_sha256":scanner,"base":header["base"]["snapshot"],"upstream":header["upstream"]["snapshot"],
         "plan_id":plan["plan_id"],"candidate_sha256":plan["candidate_sha256"],"module_inputs":inputs,
         "same_commands":bindings,
         "prior_module_sha256":old_hash,"module_sha256":hash,"identical_inputs":true,
         "samples":samples,"medians":medians,
-        "method":"alternating order, fresh CLI, sum wall times including /usr/bin/time, max process RSS across sequential calls"})
-    );
+        "method":"alternating order, fresh CLI, sum wall times including /usr/bin/time, max process RSS across sequential calls"});
+    if let Some(pins) = git {
+        assert!(installed && prior == "installed" && launcher == "installed");
+        report["git"] = super::git::verify(root, &header, plan, pins, |cmd, args| {
+            let mut params = args.to_vec();
+            if cmd == "snapshot-git-base" {
+                params.extend([
+                    "--semantic-module",
+                    library.as_str(),
+                    "--semantic-sha256",
+                    hash.as_str(),
+                ]);
+            }
+            measure(&python, &launcher, cmd, &common, &params)
+        });
+    }
+    println!("{report}");
 }

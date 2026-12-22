@@ -8,6 +8,8 @@ use rentgen_workbench_runtime::{
 use serde_json::{json, Value};
 use std::{env, fs, io::Write, path::Path, process::Command};
 
+#[path = "support/git_replay.rs"]
+mod git_replay;
 #[path = "support/measurements.rs"]
 mod measurements;
 use measurements::{medians, session_counts_valid, BASE, CASES, TRIALS};
@@ -472,6 +474,8 @@ fn main() {
             && receipt["phases"]["restart"]["bsl_update_preview"] == true
             && receipt["phases"]["restart"]["bsl_update_conflict"] == true
             && receipt["phases"]["restart"]["bsl_update_resolution"] == true
+            && receipt["phases"]["restart"]["git_verified"] == true
+            && measurements::git_proof_valid(&receipt["phases"]["restart"]["git_proof"])
             && receipt["phases"]["restart"]["bsl_update_read_only"] == true
             && receipt["phases"]["restart"]["semantic_reopen"] == true
             && receipt["phases"]["restart"]["semantic_delta"] == true
@@ -755,8 +759,10 @@ fn main() {
             && inputs["draft"] == pair["draft_input_id"],
         "Installed SDK, historical CLI and editor bindings differ"
     );
+    let git_proof = git_replay::verify(&profile, &scenario, &pair, &receipt, &launcher);
     println!("{medians}");
     let report = json!({"schema":3,"source_commit":commit,"baseline_commit":BASE,
+        "git_proof":git_proof,
         "baseline_exe_sha256":sha(Path::new(&old)),"semantic_module_sha256":hash,
         "wheel_sha256":receipt["artifact_bindings"]["wheel_sha256"],
         "scope":"installed Windows CPython, four modules and three forms, page of references, shared OS cache",

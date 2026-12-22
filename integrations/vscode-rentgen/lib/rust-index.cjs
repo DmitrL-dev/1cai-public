@@ -53,7 +53,7 @@ async function loadIndex(root, expected, observationHash) {
     let result;
     try { result = JSON.parse(buffer.toString()); } finally { buffer.fill(0); }
     if (['WORKBENCH_STATE_INVALID','WORKBENCH_STATE_CONFLICT','WORKBENCH_BINDING_MISMATCH',
-      'RUN_RECOVERY_INVALID','RUN_RECOVERY_MISMATCH'].includes(result?.error)) throw new Error(result.error);
+      'RUN_RECOVERY_INVALID','RUN_RECOVERY_MISMATCH','GIT_BASE_MISMATCH'].includes(result?.error)) throw new Error(result.error);
     return result;
   }
   function update(binding, base, current, upstream, resolution) {
@@ -136,6 +136,11 @@ async function loadIndex(root, expected, observationHash) {
     storageVersion: typeof wasm.workbench_version !== 'function' ? undefined : (header, payload) =>
       exchange(wasm.workbench_version, header, payload, 128).version,
     compareRevision: typeof wasm.compare_revision === 'function' ? compareRevision : undefined,
+    correlateGitBase: typeof wasm.correlate_git_base === 'function' ? (request,observation,plan) => {
+      const bytes=Buffer.from(JSON.stringify(observation));
+      const payload=plan ? Buffer.concat([bytes,Buffer.from(JSON.stringify(plan))]) : bytes;
+      return exchange(offset=>wasm.correlate_git_base(offset,bytes.length),request,payload,4096);
+    } : undefined,
     previewBslUpdate: typeof wasm.preview_bsl_update === 'function' && typeof wasm.reserve_update === 'function'
       ? (binding,base,current,upstream)=>update(binding,base,current,upstream) : undefined,
     resolveBslUpdate: typeof wasm.resolve_bsl_update === 'function' && typeof wasm.reserve_resolution === 'function'

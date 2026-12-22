@@ -122,6 +122,18 @@ def write_sources(source):
         b"Procedure AutoComplete()\r\nEndProcedure\r\nProcedure CodeChanged()\r\nEndProcedure\r\n")
 
 
+def prepare_git(source, fixture):
+    git = Path(shutil.which("git")).resolve(strict=True)
+    digest = hashlib.sha256(git.read_bytes()).hexdigest()
+    run = subprocess.run([fixture.resolve(strict=True), git, source], check=True, timeout=60,
+                         stdin=subprocess.DEVNULL, capture_output=True)
+    commits = json.loads(run.stdout)
+    if (commits.pop("git_sha256") != digest or set(commits) != {"base_commit", "intermediate_commit", "tip_commit"}
+            or len(set(commits.values())) != 3):
+        raise RuntimeError("Unexpected synthetic Git history")
+    return dict(repository=str(source), executable=str(git), sha256=digest), commits
+
+
 def prepare(args):
     import rentgen_core
     from rentgen_core.local_identity import current_local_principal
@@ -177,6 +189,9 @@ def prepare(args):
         profile["semantic"] = dict(module=str(lib), sha256=hashlib.sha256(lib.read_bytes()).hexdigest(),
                                    cache=str(cache), source_batch=True, metadata_search=True,
                                    text_search=True, module_identity=True, module_source=True)
+    commits = None
+    if args.git_fixture:
+        profile["semantic"]["git_base"], commits = prepare_git(source, args.git_fixture)
     write(root / "profile.json", profile)
     write(root / "principal.json", asdict(current_local_principal()))
     from rentgen_core.authorization import OWNER_PERMISSIONS
@@ -188,6 +203,8 @@ def prepare(args):
                 "edited": EDITED, "later": LATER, "runtime": runtime,
                 "update_ref": update, "update_base": UPDATE_BASE,
                 "local_app_data": str(local), "workspace": str(workspace)}
+    if commits:
+        scenario["git"] = commits
     write(root / "scenario.json", scenario)
     return {"prepared": True, "project_id": project, "snapshot_id": ref["snapshot"]["snapshot_id"], "runtime": runtime}
 
@@ -197,6 +214,7 @@ if __name__ == "__main__":
     for name in ("root", "scanner", "java-home", "jar", "wasm"):
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--semantic", type=Path)
+    parser.add_argument("--git-fixture", type=Path)
     parser.add_argument("--durable-navigation", action="store_true")
     try:
         result = prepare(parser.parse_args())

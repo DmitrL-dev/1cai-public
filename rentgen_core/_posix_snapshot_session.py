@@ -357,6 +357,13 @@ class _PosixSnapshotSession:
     def entries(self):
         return self._call(lambda: self._entries)
 
+    def layer_roots(self):
+        """Expose the same verified manifest projection as SnapshotReadSession."""
+        return self._call(lambda: {
+            layer["layer_id"]: layer["root_relative_path"]
+            for layer in self._document["source"]["layers"]
+        })
+
     def manifest_bytes(self):
         return self._call(lambda: self._manifest)
 

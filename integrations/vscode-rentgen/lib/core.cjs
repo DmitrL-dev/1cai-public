@@ -142,7 +142,16 @@ function profileConfig(value) {
         (pin.module_source === true && pin.module_identity === true)) &&
       (!Object.hasOwn(pin,'text_search') || typeof pin.text_search === 'boolean') &&
       typeof pin.sha256 === 'string' && hash.test(pin.sha256), 'INVALID_EDITOR_PROFILE');
+    const git = pin.git_base;
+    if (Object.hasOwn(pin,'git_base')) {
+      const path = p => local(p) && !/[%*?<>|":]/.test(p.slice(2)) && !/[. ](?:\\|$)/.test(p);
+      requireValue(runtime.workbench_wasm_sha256 && git && !Array.isArray(git) &&
+        Object.keys(git).sort().join(',') === 'executable,repository,sha256' &&
+        path(git.repository) && path(git.executable) && win32.basename(git.executable).toLowerCase() === 'git.exe' &&
+        typeof git.sha256 === 'string' && hash.test(git.sha256), 'INVALID_EDITOR_PROFILE');
+    }
     runtime.semantic = Object.freeze({module:pin.module, sha256:pin.sha256, cache:pin.cache,
+      ...(Object.hasOwn(pin,'git_base') ? {git_base:Object.freeze({...git})} : {}),
       ...(pin.module_identity === true ? {module_identity:true} : {}),
       ...(pin.module_source === true ? {module_source:true} : {}),
       ...(pin.metadata_search === true ? {metadata_search:true} : {}),
@@ -322,6 +331,19 @@ function createClient(config, { execute, trusted = () => true }) {
     semanticAvailable: !!config.semantic,
     textSearchAvailable: config.semantic?.text_search === true,
     sourceBatchAvailable: config.semantic?.source_batch === true,
+    async gitBase(base, selected, pins) {
+      const pin = config.semantic, git = pin?.git_base;
+      requireValue(git,'GIT_BASE_UNAVAILABLE');
+      const first = snapshot(base, config.project_id), last = snapshot(selected, config.project_id);
+      const {base_commit,tip_commit} = gitCommits(pins);
+      requireValue(first.snapshot_id !== last.snapshot_id, 'GIT_BASE_SAME');
+      const {git_base} = await call('snapshot-git-base', ['--base-snapshot',first.snapshot_id,
+        '--snapshot',last.snapshot_id,'--base-commit',base_commit,'--tip-commit',tip_commit,
+        '--repository',git.repository,'--git-executable',git.executable,'--git-sha256',git.sha256,
+        '--semantic-module',pin.module,'--semantic-sha256',pin.sha256]);
+      requireValue(git_base && typeof git_base === 'object' && !Array.isArray(git_base), 'GIT_BASE_MISMATCH');
+      return git_base;
+    },
     async sourceBatch(refs) {
       const pin = config.semantic;
       requireValue(pin?.source_batch === true, 'SOURCE_BATCH_UNAVAILABLE');
@@ -651,4 +673,12 @@ function createClient(config, { execute, trusted = () => true }) {
     },
   });
 }
-module.exports = { createClient, takeSource, sourceText, draftText, sourceRef, draftTitle, profileConfig, MAX_OUTPUT };
+function gitCommits(value) {
+  const valid = s => typeof s === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(s);
+  const {base_commit,tip_commit} = value ?? {};
+  requireValue(valid(base_commit) && valid(tip_commit) && base_commit !== tip_commit &&
+    base_commit.length === tip_commit.length && Object.keys(value).sort().join(',') === 'base_commit,tip_commit',
+    'GIT_BASE_INVALID');
+  return Object.freeze({base_commit,tip_commit});
+}
+module.exports = { createClient, takeSource, sourceText, draftText, sourceRef, draftTitle, profileConfig, gitCommits, MAX_OUTPUT };

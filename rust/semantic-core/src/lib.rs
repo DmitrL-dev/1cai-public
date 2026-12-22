@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 #[cfg(unix)]
 mod checkpoints;
+mod git_base;
 
 use pyo3::{prelude::*, types::PyBytes};
 use rentgen_workbench_runtime::{
@@ -383,6 +384,7 @@ fn _rentgen_semantic(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<checkpoints::Checkpoints>()?;
     m.add_function(wrap_pyfunction!(metadata, m)?)?;
     m.add_function(wrap_pyfunction!(identity, m)?)?;
+    m.add_function(wrap_pyfunction!(git_base::git_base, m)?)?;
     m.add_function(wrap_pyfunction!(module_source, m)?)?;
     m.add_function(wrap_pyfunction!(sources, m)?)?;
     m.add_function(wrap_pyfunction!(query, m)?)

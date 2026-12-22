@@ -120,6 +120,7 @@ def _parser():
         "semantic-query",
         "source-batch",
         "module-source",
+        "snapshot-git-base",
         "metadata-summary",
         "metadata-search",
         "metadata-object",
@@ -182,11 +183,18 @@ def _parser():
         command.add_argument("--identity-profile", type=Path, action=_Once)
         if name not in ("registry-init", "project-register", "project-list"):
             command.add_argument("--project", required=True, action=_Once)
-        if name in {"semantic-query", "source-batch", "module-source"}:
+        if name in {"semantic-query", "source-batch", "module-source", "snapshot-git-base"}:
             command.add_argument("--snapshot", required=True, action=_Once)
             command.add_argument("--semantic-module", type=Path, required=True, action=_Once)
             command.add_argument("--semantic-sha256", required=True, action=_Once)
-        if name == "source-batch":
+        if name == "snapshot-git-base":
+            command.add_argument("--base-snapshot", required=True, action=_Once)
+            command.add_argument("--base-commit", required=True, action=_Once)
+            command.add_argument("--tip-commit", required=True, action=_Once)
+            command.add_argument("--repository", type=Path, required=True, action=_Once)
+            command.add_argument("--git-executable", type=Path, required=True, action=_Once)
+            command.add_argument("--git-sha256", required=True, action=_Once)
+        elif name == "source-batch":
             command.add_argument("--refs", required=True, action=_Once)
         elif name == "module-source":
             command.add_argument("--semantic-cache", type=Path, required=True, action=_Once)
@@ -1333,7 +1341,7 @@ def _execute(args, *, proposal_scope=None):
     permissions = (
         {"project:read", "analysis:run"}
         if args.command
-        in {"metadata-materialize", "owner-report-build", "owner-report-save", "export-analyze"}
+        in {"metadata-materialize", "owner-report-build", "owner-report-save", "export-analyze", "snapshot-git-base"}
         else {"project:read"}
         if args.command
         in {
@@ -1413,6 +1421,15 @@ def _execute(args, *, proposal_scope=None):
         else set()
     )
     ctx = runtime.state_context(principal, args.project, permissions=permissions)
+    if args.command == "snapshot-git-base":
+        if proposal_scope is not None:
+            proposal_scope.context = ctx
+            proposal_scope.permissions = frozenset(permissions)
+        value = runtime.snapshot_git_base(ctx, base_snapshot=args.base_snapshot, snapshot=args.snapshot,
+            base_commit=args.base_commit, tip_commit=args.tip_commit, repository=args.repository,
+            git_executable=args.git_executable, git_sha256=args.git_sha256,
+            semantic_module=args.semantic_module, semantic_sha256=args.semantic_sha256)
+        return _ProposalCommandResult(value, ctx, frozenset(permissions))
     if args.command in {"semantic-query", "source-batch", "module-source"}:
         if proposal_scope is not None:
             proposal_scope.context = ctx

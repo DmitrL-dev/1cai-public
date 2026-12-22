@@ -8,6 +8,7 @@ const { createRunner } = require('./lib/process.cjs');
 const {loadIndex} = require('./lib/rust-index.cjs');
 const {createRevisionUI} = require('./lib/revision-ui.cjs');
 const {createBslUpdate} = require('./lib/bsl-update.cjs');
+const {createGitBase} = require('./lib/git-base.cjs');
 const { createViews } = require('./lib/views.cjs');
 const { createRepairService } = require('./lib/repair.cjs');
 const { createRepairUI } = require('./lib/repair-ui.cjs');
@@ -38,6 +39,7 @@ exports.activate = async context => {
   await vscode.commands.executeCommand('setContext', 'rentgen.revisionAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.bslUpdateAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.bslResolutionAvailable', false);
+  await vscode.commands.executeCommand('setContext', 'rentgen.gitBaseAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.repairAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.repairRunning', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.platformAvailable', false);
@@ -73,7 +75,11 @@ exports.activate = async context => {
       config = profileConfig(JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes.subarray(0, read.bytesRead))));
     } finally { await file.close(); }
     runner = createRunner(); context.subscriptions.push(runner);
-    const client = createClient(config, {execute: runner.execute, trusted: () => vscode.workspace.isTrusted});
+    const gitRunner = config.semantic?.git_base ? createRunner({timeout:185000}) : null;
+    if (gitRunner) context.subscriptions.push(gitRunner);
+    const client = createClient(config, {execute:(command,args)=>
+      (gitRunner && args[3]==='snapshot-git-base' ? gitRunner : runner).execute(command,args),
+      trusted: () => vscode.workspace.isTrusted});
     context.subscriptions.push(client);
     const rustIndex = config.workbench_wasm_sha256 ?
       await loadIndex(root, config.workbench_wasm_sha256, config.workbench_observations_sha256) : null;
@@ -109,7 +115,8 @@ exports.activate = async context => {
     const editService=createEditService({root,config,client,trusted:()=>vscode.workspace.isTrusted});
     const edit=createEditUI(vscode,editService,views,context,repairAvailable);
     const revisionStatus=createRevisionUI(vscode,context,{config,views,edit:editService,client,rustIndex});
-    const bslUpdateAvailable=createBslUpdate(vscode,context,{config,views,client,rustIndex});
+    const gitBase=createGitBase(vscode,context,{config,views,client,rustIndex});
+    const bslUpdateAvailable=createBslUpdate(vscode,context,{config,views,client,rustIndex,gitBase});
     let bslRunner;
     const bslClient=createClient(config,{trusted:()=>vscode.workspace.isTrusted,execute:async(command,args)=>{
       const owned=createRunner({timeout:args[3]==='proposal-check'?180000:30000});bslRunner=owned;
@@ -141,6 +148,7 @@ exports.activate = async context => {
     await vscode.commands.executeCommand('setContext','rentgen.sourceBatchAvailable',client.sourceBatchAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.revisionAvailable',!!rustIndex?.compareRevision);
     await vscode.commands.executeCommand('setContext','rentgen.bslUpdateAvailable',bslUpdateAvailable);
+    await vscode.commands.executeCommand('setContext','rentgen.gitBaseAvailable',!!gitBase);
     await vscode.commands.executeCommand('setContext','rentgen.bslResolutionAvailable',
       bslUpdateAvailable && !!rustIndex?.resolveBslUpdate);
     await vscode.commands.executeCommand('setContext','rentgen.repairAvailable',repairAvailable);

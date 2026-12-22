@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use unicode_normalization::UnicodeNormalization;
 pub mod bsl_update;
 mod edt;
+pub mod git_binding;
 pub mod module_identity;
 mod scan;
 

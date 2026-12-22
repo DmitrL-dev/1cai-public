@@ -2,9 +2,15 @@
 //! The parent verifier owns the process group and the offline venv.
 use super::{digest, fs, hex, json, preview_module::module, Command, Path, Stdio, Value};
 
-const MODULE: &str = "CommonModules/Склад/Ext/Module.bsl";
+pub(super) const MODULE: &str = "CommonModules/Склад/Ext/Module.bsl";
 const UUID: &str = "1779fb0b-402b-4da9-ae35-b3d5c5d22fff";
-const DECLARATION: &str = "CommonModules/Склад.xml";
+pub(super) const DECLARATION: &str = "CommonModules/Склад.xml";
+
+pub(super) fn declaration() -> String {
+    format!(
+        r#"<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses"><CommonModule uuid="{UUID}"><Properties><Name>Склад</Name></Properties></CommonModule></MetaDataObject>"#
+    )
+}
 
 fn cli(python: &str, root: &Path, command: &str, args: &[&str], recovery: Option<&Value>) -> Value {
     let result = Command::new(python)
@@ -87,9 +93,7 @@ pub(super) fn prepare(python: &str, root: &Path, scanner: &str, sha: &str) {
     fs::create_dir(&folder).unwrap();
     let source = root.join("source");
     fs::create_dir_all(source.join(MODULE).parent().unwrap()).unwrap();
-    let xml = format!(
-        r#"<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses"><CommonModule uuid="{UUID}"><Properties><Name>Склад</Name></Properties></CommonModule></MetaDataObject>"#
-    );
+    let xml = declaration();
     fs::write(source.join(DECLARATION), &xml).unwrap();
     let texts = [
         module(false, false),

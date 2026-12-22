@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {createClient} = require('../lib/core.cjs');
 const {createBslUpdate} = require('../lib/bsl-update.cjs');
+const {createGitBase} = require('../lib/git-base.cjs');
 const {loadIndex} = require('../lib/rust-index.cjs');
 const sha = s=>createHash('sha256').update(s).digest('hex');
 const wasm = process.env.RENTGEN_TEST_WORKBENCH_WASM;
@@ -36,15 +37,36 @@ async function runtime(t,file=wasm) {
   await fs.writeFile(path.join(dir,'workbench.wasm'),bytes);
   return loadIndex(dir,sha(bytes));
 }
-function ui(rustIndex, upstream=incoming, beforeReturn=()=>{}, joint=false) {
-  const config=joint?{...cfg,semantic:{...cfg.semantic,module_source:true}}:cfg;
+const gitConfig={repository:'C:\\Repo',executable:'C:\\Kit\\git.exe',sha256:'6'.repeat(64)};
+const pins=width=>({base_commit:'1'.repeat(width),tip_commit:'2'.repeat(width)});
+function observation(args) {
+  const arg=key=>args[args.indexOf(key)+1];
+  const commit=arg('--base-commit'), tip=arg('--tip-commit');
+  const entry=(c,id)=>({snapshot:snapshot(c),commit:id,object_format:id.length===40?'sha1':'sha256',
+    tree:'e'.repeat(id.length),source_digest:sha(c),files:7,git_metadata_files:id.length===40?1:0,
+    tree_entries_outside_snapshot:2,tree_entries_outside_layers:3});
+  const value={schema:1,scope:'retained-git-base-v1',project_id,git_sha256:gitConfig.sha256,merge_base:commit,
+    head:{project_id,source_revision:1,revision:15,snapshot:snapshot('b')},base:entry('a',commit),upstream:entry('b',tip),
+    git_ancestry_verified:true,capture_origin_verified:false,vendor_verified:false,full_tree_verified:false,
+    write_allowed:false,live_verified:false};
+  const keys=new Set();
+  JSON.stringify(value,(key,v)=>{keys.add(key);return v;});
+  value.evidence_id=sha(JSON.stringify(value,[...keys].sort()));
+  return value;
+}
+function ui(rustIndex, upstream=incoming, beforeReturn=()=>{}, joint=false, git=false) {
+  const config={...cfg,semantic:{...cfg.semantic,...(joint?{module_source:true}:{}),...(git?{git_base:gitConfig}:{})}};
   const calls=[],diffs=[],errors=[],notes=[],warnings=[],context={subscriptions:[]};
   const document={uri:{scheme:'rentgen-view',authority:'draft'},version:1,getText:()=>display(current)};
-  const host={doc:document,views:{revisionBinding:()=>({ref:before,receipt}),contextVersion:()=>17}};
+  const host={doc:document,views:{revisionBinding:()=>({ref:before,receipt}),contextVersion:()=>17,
+    selectedSnapshot:()=>before.snapshot}};
   const vscode={Uri:{from:v=>v},window:{activeTextEditor:{document},
     showErrorMessage:msg=>errors.push(msg),showInformationMessage:msg=>notes.push(msg),showWarningMessage:msg=>warnings.push(msg)},
     commands:{registerCommand(name,fn){
         if(name==='rentgen.previewBslUpdate') host.compare=fn;
+        else if(name==='rentgen.previewBslWithGit') host.prove=fn;
+        else if(name==='rentgen.resolveBslWithGit') host.resolveGit=fn;
+        else if(name==='rentgen.verifyGitBase') host.verify=fn;
         else {assert.equal(name,'rentgen.resolveBslUpdate');host.resolve=fn;}
         return {dispose(){}};
       },
@@ -66,6 +88,7 @@ function ui(rustIndex, upstream=incoming, beforeReturn=()=>{}, joint=false) {
     const first=selected===before.snapshot.snapshot_id, item=first?before:ref('b',upstream);
     let result;
     if(cmd==='project-head') result={project_id,source_revision:1,revision:15,snapshot:snapshot('b')};
+    else if(cmd==='snapshot-git-base') result={git_base:observation(args)};
     else if(cmd==='source-read') {
       assert.deepEqual(args.slice(-5),['--snapshot',item.snapshot.snapshot_id,'--layer=base','--path='+before.relative_path,'--base64']);
       result=source(item,first?base:upstream);
@@ -85,9 +108,118 @@ function ui(rustIndex, upstream=incoming, beforeReturn=()=>{}, joint=false) {
     beforeReturn({cmd,result,first,host,vscode,calls});
     return {code:0,stdout:Buffer.from(JSON.stringify({result}))};
   }});
-  const ready=createBslUpdate(vscode,context,{config,client,views:host.views,rustIndex});
+  const gitBase=createGitBase(vscode,context,{config,client,views:host.views,rustIndex});
+  const ready=createBslUpdate(vscode,context,{config,client,views:host.views,rustIndex,gitBase});
   return Object.assign(host,{vscode,calls,diffs,errors,notes,warnings,ready,context});
 }
+
+test('the same Git proof describes a selection or accompanies a concrete read-only BSL plan',{skip:!wasm},async t=>{
+  const engine=await runtime(t);
+  const plain=ui(engine,incoming,undefined,true);
+  const control=await plain.compare();
+  assert.equal(plain.verify,undefined);
+  assert.equal(plain.prove,undefined);
+  for (const width of [40,64]) {
+    const f=ui(engine,incoming,undefined,true,true), ids=pins(width);
+    const prompts=Object.values(ids);
+    f.vscode.window.showInputBox=async()=>prompts.shift();
+    const selection=await f.verify();
+    assert.equal(selection.correlation.plan_id,null);
+    assert.equal(selection.git_base.git_ancestry_verified,true);
+    assert.deepEqual(f.calls,['project-head','snapshot-git-base','project-head']);
+    const request=f.prove(ids);
+    ids.tip_commit=ids.base_commit;
+    const result=await request;
+    assert.deepEqual(result.plan,control);
+    assert.equal(result.plan.ancestry_verified,false);
+    assert.equal(result.git_base.vendor_verified,false);
+    assert.equal(result.git_base.write_allowed,false);
+    assert.equal(result.correlation.plan_id,control.plan_id);
+    assert.equal(result.correlation.evidence_id,selection.git_base.evidence_id);
+    assert.equal(result.correlation.evidence_id,result.git_base.evidence_id);
+    assert.equal(result.git_base.base.git_metadata_files,width===40?1:0);
+    assert.notEqual(result.correlation.comparison_id,selection.correlation.comparison_id);
+    assert.equal(f.calls.length,10);
+    assert.match(f.diffs[0][2],/Git 111111111111 → 222222222222/);
+    assert.equal(f.right,plain.right);
+    assert.doesNotMatch(JSON.stringify(result),/комментарий|C:\\\\/);
+  }
+});
+
+test('a Git conflict choice is bound to the same history before and after the picker',{skip:!wasm},async t=>{
+  const engine=await runtime(t), target=incoming.replace('X = 1','X = 3');
+  assert.equal(ui(engine,target,undefined,true).resolveGit,undefined);
+  const prior=await ui(engine,target,undefined,true,true).prove(pins(40));
+  const request={schema:1,conflict_plan_id:prior.plan.plan_id,choices:[{index:0,side:'upstream'}]};
+  for (const interactive of [true,false]) {
+    const f=ui(engine,target,undefined,true,true);
+    const prompts=Object.values(pins(40));
+    f.vscode.window.showInputBox=async()=>prompts.shift();
+    f.vscode.window.showQuickPick=async items=>{
+      assert.equal(f.calls.filter(c=>c==='snapshot-git-base').length,1);
+      return items[2];
+    };
+    const decisions=structuredClone(request);
+    const pending=interactive?f.resolveGit():f.resolveGit(pins(40),decisions);
+    decisions.choices[0].side='current';
+    const result=await pending;
+    assert.deepEqual(result.plan.resolution,request);
+    assert.equal(f.calls.filter(c=>c==='snapshot-git-base').length,interactive?2:1);
+    assert.equal(result.correlation.plan_id,result.plan.plan_id);
+    assert.equal(result.correlation.evidence_id,prior.correlation.evidence_id);
+    assert.notEqual(result.correlation.comparison_id,prior.correlation.comparison_id);
+    assert.equal(result.plan.write_allowed,false);
+    assert.equal(f.right,target);
+    assert.equal(f.diffs.length,1);
+  }
+  let count=0;
+  const changed=ui(engine,target,({cmd,result})=>{
+    if(cmd!=='snapshot-git-base'||++count!==2)return;
+    const report=result.git_base;
+    report.upstream.source_digest=sha('changed catalog');
+    delete report.evidence_id;
+    const keys=new Set();
+    JSON.stringify(report,(key,v)=>{keys.add(key);return v;});
+    report.evidence_id=sha(JSON.stringify(report,[...keys].sort()));
+  },true,true);
+  changed.vscode.window.showQuickPick=async items=>items[1];
+  await assert.rejects(changed.resolveGit(pins(40)),/GIT_BASE_MISMATCH/);
+  assert.equal(count,2);
+  assert.deepEqual(changed.diffs,[]);
+  const cancel=ui(engine,target,undefined,true,true);
+  cancel.vscode.window.showQuickPick=async()=>undefined;
+  assert.equal(await cancel.resolveGit(pins(40)),undefined);
+  assert.deepEqual(cancel.diffs,[]);
+});
+
+test('Git cancellation, stale versions, revocation or a mismatched proof cannot display a diff',{skip:!wasm},async t=>{
+  const engine=await runtime(t);
+  for (const command of ['verify','prove']) {
+    for (const values of [[],[pins(40).base_commit]]) {
+      const f=ui(engine,incoming,undefined,true,true);
+      f.vscode.window.showInputBox=async()=>values.shift();
+      assert.equal(await f[command](),undefined);
+      assert.deepEqual(f.calls,[]);
+      assert.deepEqual(f.errors,[]);
+    }
+    for (const change of ['trust','denied','evidence','head','context','git','disposed']) {
+      const f=ui(engine,incoming,({cmd,result,host,vscode,calls})=>{
+        if (cmd==='project-head' && calls.includes('snapshot-git-base') && change==='head') result.revision++;
+        if (cmd!=='snapshot-git-base') return;
+        if (change==='denied') throw new Error('PROJECT_FORBIDDEN');
+        if (change==='trust') vscode.workspace.isTrusted=false;
+        if (change==='context') host.views.contextVersion=()=>19;
+        if (change==='evidence') result.git_base.base.files++;
+        if (change==='git') result.git_base.upstream.commit='3'.repeat(40);
+        if (change==='disposed') host.context.subscriptions.forEach(x=>x.dispose());
+      },true,true);
+      await assert.rejects(f[command](pins(40)),/HEAD_CONFLICT|PROJECT_FORBIDDEN|TRUST_REQUIRED|EDIT_BUFFER_CHANGED|GIT_BASE_MISMATCH/);
+      assert.deepEqual(f.diffs,[]);
+      assert.deepEqual(f.notes,[]);
+      assert.equal(f.right,undefined);
+    }
+  }
+});
 
 test('no update command without a compatible pinned runtime',()=>{
   assert.equal(ui({}).ready,false);

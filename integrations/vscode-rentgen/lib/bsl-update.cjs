@@ -5,8 +5,10 @@ const {randomUUID} = require('node:crypto');
 const {isDeepStrictEqual} = require('node:util');
 const {sourceRef,draftText} = require('./core.cjs');
 const {sameDisplay,readModule} = require('./revision-ui.cjs');
+const {gitMessages} = require('./git-base.cjs');
 const scheme = 'rentgen-bsl-update';
 const messages = {
+  ...gitMessages,
   BSL_UPDATE_DRAFT:'Откройте сохранённую версию черновика BSL только для чтения.',
   BSL_UPDATE_SAME:'Текущий снимок совпадает с исходным снимком черновика.',
   BSL_UPDATE_HEAD:'Во время сравнения сменился текущий снимок. Запустите сравнение заново.',
@@ -49,7 +51,7 @@ function pickerText(text) {
   };
 }
 
-function createBslUpdate(vscode, context, {config,views,client,rustIndex}) {
+function createBslUpdate(vscode, context, {config,views,client,rustIndex,gitBase}) {
   if (!config.semantic?.module_identity || !rustIndex?.previewBslUpdate) return false;
   let active = false, disposed = false, pending;
   const checkTrust = () => {
@@ -100,7 +102,7 @@ function createBslUpdate(vscode, context, {config,views,client,rustIndex}) {
       const a=pickerText(current), b=pickerText(next.text);
       const hints=plan.conflicts.map((row,i)=>({
         current:a(row.current.lines,common_prefix_lines[i]),upstream:b(row.upstream.lines,common_prefix_lines[i])}));
-      return {plan,hints};
+      return {plan,hints,ref,head};
     }
     return {plan,text:plan.status==='conflict'?next.text:candidate,ref,revision,head};
   }
@@ -126,7 +128,7 @@ function createBslUpdate(vscode, context, {config,views,client,rustIndex}) {
     return {schema:1,conflict_plan_id:plan.plan_id,choices};
   }
 
-  async function compare(resolving,supplied) {
+  async function compare(resolving,supplied,git) {
     checkTrust();
     const doc=vscode.window.activeTextEditor?.document;
     if (doc?.uri.scheme!=='rentgen-view' || doc.isDirty) throw new Error('BSL_UPDATE_DRAFT');
@@ -137,21 +139,31 @@ function createBslUpdate(vscode, context, {config,views,client,rustIndex}) {
           vscode.window.activeTextEditor?.document!==doc || views.contextVersion()!==generation)
         throw new Error('EDIT_BUFFER_CHANGED');
     };
-    let resolution;
-    if (resolving) {
-      if (supplied===undefined) {
-        const prompt=await read(doc,check,undefined,true);
+    let resolution, pins, evidence;
+    if (resolving && supplied!==undefined) resolution=structuredClone(supplied);
+    if (git) {
+      pins=await gitBase.select(git.pins,check);
+      check();
+      if (!pins) return undefined;
+    }
+    if (resolving && supplied===undefined) {
+      const prompt=await read(doc,check,undefined,true);
+      check();
+      if (git && prompt.plan.status==='conflict') {
+        const prior=await gitBase.probe(prompt.ref.snapshot,prompt.head,pins,check,prompt.plan);
         check();
-        resolution=await choose(prompt,check);
-        if (!resolution) return undefined;
-      } else {
-        resolution=structuredClone(supplied);
+        evidence=prior.correlation.evidence_id;
       }
+      resolution=await choose(prompt,check);
+      if (!resolution) return undefined;
     }
     // After a manual choice read all three versions again. The plan ID
     // binds the choices to the first complete conflict observation.
     const {plan,text,ref,revision,head}=await read(doc,check,resolution);
     check();
+    const proof=git ? await gitBase.probe(ref.snapshot,head,pins,check,plan) : null;
+    check();
+    if (evidence && proof.correlation.evidence_id!==evidence) throw new Error('GIT_BASE_MISMATCH');
     const conflict=plan.status==='conflict';
     const label=conflict?'Текущий снимок':'Предпросмотр';
     const uri=vscode.Uri.from({scheme,authority:randomUUID(),path:'/'+label+'.bsl'});
@@ -161,30 +173,40 @@ function createBslUpdate(vscode, context, {config,views,client,rustIndex}) {
     const right=await vscode.workspace.openTextDocument(uri);
     check();
     if (pending || right.isClosed || right.isDirty || !sameDisplay(text,right)) throw new Error('EDIT_BUFFER_CHANGED');
-    const title='Черновик v'+revision+' ↔ '+label+' · '+ref.snapshot.snapshot_id.slice(0,10)+' → '+head.snapshot.snapshot_id.slice(0,10);
+    const title='Черновик v'+revision+' ↔ '+label+' · '+ref.snapshot.snapshot_id.slice(0,10)+' → '+head.snapshot.snapshot_id.slice(0,10)+
+      (proof?' · Git '+pins.base_commit.slice(0,12)+' → '+pins.tip_commit.slice(0,12):'');
     await vscode.commands.executeCommand('vscode.diff',doc.uri,uri,title,{preview:false});
     checkTrust();
     if (conflict) {
       const names=plan.conflicts.slice(0,4).map(row=>row.name+' (стр. '+row.current.lines[0]+')').join(', ');
       void vscode.window.showWarningMessage('Конфликтов в блоках BSL — '+plan.conflicts.length+'. '+names+
         '. Открыты версии черновика и снимка. Результат не собран.'+
-        (rustIndex.resolveBslUpdate?' На вкладке черновика выберите «Рентген: разобрать конфликты BSL».':''));
+        (rustIndex.resolveBslUpdate?' На вкладке черновика выберите «Рентген: разобрать конфликты BSL'+
+          (proof?' с проверкой истории Git':'')+'».':''));
     } else {
       void vscode.window.showInformationMessage('Предпросмотр BSL. Изменений к черновику — '+plan.expected_diff.current.length+
         ', к снимку — '+plan.expected_diff.upstream.length+'. Проверка в 1С и запись не выполнялись.');
     }
+    if (proof) {
+      void vscode.window.showInformationMessage(gitBase.summary(proof));
+      return Object.freeze({plan,...proof});
+    }
     return plan;
   }
-  async function run(resolving,supplied) {
+  async function run(resolving,supplied,git) {
     if (active) throw new Error('BSL_UPDATE_BUSY');
     active=true;
-    try { return await compare(resolving,supplied); }
+    try { return await compare(resolving,supplied,git); }
     catch (error) {
       if (!disposed) void vscode.window.showErrorMessage(messages[error.message] || 'Не удалось сравнить версии модуля BSL.');
       throw error;
     } finally { pending=undefined; active=false; }
   }
   context.subscriptions.push(vscode.commands.registerCommand('rentgen.previewBslUpdate',()=>run(false)));
+  if (gitBase) context.subscriptions.push(
+    vscode.commands.registerCommand('rentgen.previewBslWithGit',pins=>run(false,undefined,{pins})));
+  if (gitBase && rustIndex.resolveBslUpdate) context.subscriptions.push(
+    vscode.commands.registerCommand('rentgen.resolveBslWithGit',(pins,decisions)=>run(true,decisions,{pins})));
   if (rustIndex.resolveBslUpdate) context.subscriptions.push(
     vscode.commands.registerCommand('rentgen.resolveBslUpdate',decisions=>run(true,decisions)));
   return true;

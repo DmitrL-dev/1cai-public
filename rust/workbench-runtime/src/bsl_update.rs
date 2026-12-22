@@ -47,15 +47,13 @@ fn sha(bytes: impl AsRef<[u8]>) -> String {
 }
 
 impl Inputs {
-    fn documents<'a>(&self, payload: &'a [u8]) -> Result<[&'a str; 3]> {
-        let [a, b, c] = self.sizes;
+    fn validate_binding(&self) -> Result<()> {
         if self.sizes.iter().any(|n| *n > MAX_SOURCE) {
             return Err(LIMIT);
         }
         let (base, upstream, head) = (&self.base, &self.upstream, &self.head);
         let valid_rev = 1..=9_007_199_254_740_991u64;
-        if payload.len() != a + b + c
-            || !hash(&self.proposal_content_id)
+        if !hash(&self.proposal_content_id)
             || !valid_rev.contains(&head.revision)
             || !valid_rev.contains(&head.source_revision)
             || !self.source_ref.matches(base)
@@ -75,6 +73,16 @@ impl Inputs {
         {
             return Err(CHANGED);
         }
+        Ok(())
+    }
+
+    fn documents<'a>(&self, payload: &'a [u8]) -> Result<[&'a str; 3]> {
+        self.validate_binding()?;
+        let [a, b, c] = self.sizes;
+        if payload.len() != a + b + c {
+            return Err(MISMATCH);
+        }
+        let (base, upstream) = (&self.base, &self.upstream);
         let checked = |data: &'a [u8], pin: &str| -> Result<&'a str> {
             if sha(data) != pin {
                 return Err(MISMATCH);
@@ -147,6 +155,66 @@ impl Resolution {
 
 fn plan_id(body: &Value) -> Result<String> {
     Ok(sha(serde_json::to_vec(body).map_err(|_| INVALID)?))
+}
+
+// The plan has already been computed from freshly authorized bytes. Rebind
+// its exact contents to this Git observation without retaining source text.
+// Return the minimum number of distinct paths needed in each retained tree.
+pub(crate) fn git_plan_files(
+    raw: &[u8],
+    id: &str,
+    project: &str,
+    base: &str,
+    tip: &str,
+    head: &Value,
+) -> Result<usize> {
+    if raw.is_empty() || raw.len() > 1024 * 1024 {
+        return Err(LIMIT);
+    }
+    let mut plan: Value = serde_json::from_slice(raw).map_err(|_| INVALID)?;
+    let recorded = plan
+        .as_object_mut()
+        .ok_or(INVALID)?
+        .remove("plan_id")
+        .ok_or(INVALID)?;
+    if recorded != id
+        || plan_id(&plan)? != id
+        || plan["schema"] != 1
+        || !matches!(
+            plan["scope"].as_str(),
+            Some("bsl-body-preview-v1" | "bsl-body-resolution-v1")
+        )
+        || !matches!(plan["status"].as_str(), Some("preview" | "conflict"))
+        || plan["write_allowed"] != false
+        || plan["live_verified"] != false
+        || plan["ancestry_verified"] != false
+        || plan["inputs"]["head"] != *head
+    {
+        return Err(MISMATCH);
+    }
+    let inputs: Inputs = serde_json::from_value(plan["inputs"].take()).map_err(|_| INVALID)?;
+    inputs.validate_binding()?;
+    inputs.draft.digest().map_err(|_| INVALID)?;
+    let b = &inputs.base;
+    if b.project_id != project || b.snapshot != base || inputs.upstream.snapshot != tip {
+        return Err(MISMATCH);
+    }
+    // Binding::valid derives the two descriptor locations from the module.
+    // No selected path may be part of the Git metadata excluded by Core.
+    let mut paths = vec![&b.path, &b.object.path];
+    if let Some(owner) = &b.owner {
+        if owner.path != b.object.path {
+            paths.push(&owner.path);
+        }
+    }
+    if paths.iter().any(|p| {
+        p.split('/')
+            .skip(1)
+            .any(|segment| segment.eq_ignore_ascii_case(".git"))
+    }) {
+        return Err(MISMATCH);
+    }
+    Ok(paths.len())
 }
 
 fn decide(base: &str, current: &str, upstream: &str) -> Action {

@@ -112,6 +112,23 @@ project head across all commands. Packaging requires `bsl_update_preview`,
 `bsl_update_conflict`, `bsl_update_resolution` and `bsl_update_read_only`. The setup writes only
 owned synthetic inputs. No native 1C or vendor update is executed.
 
+### Replaying a local Git selection
+
+The Rust `editor_git` fixture verifies the 14 original synthetic files and
+creates an exclusive `.git` directory with three commits. It does not check
+out the two later versions. The ordinary editor test still owns every edit.
+The supervisor compares the Git inventory before and after the test.
+
+After the third capture the host checks the second snapshot against the tip,
+rejects the wrong tip without displaying a document and verifies the draft
+from the first snapshot. It checks both the independent edits and the
+explicit resolution against the same Git evidence. A separate Rust verifier
+reopens both draft revisions and the original and incoming modules through
+installed CLI processes, recomputes both plans and replays the observations.
+Packaging requires `git_verified` and the same seven distinct digests in
+both reports. The comparison covers local retained bytes and the two
+specified commit relationships. Vendor and native checks remain open.
+
 ## Fixed public inputs and licenses
 
 The complete versions, byte sizes and SHA256 pins are in `inputs.py`.

@@ -16,19 +16,36 @@ pub const CASES: [&str; 8] = [
 ];
 const READS: [u64; CASES.len()] = [7, 0, 1, 0, 2, 5, 0, 3];
 
-pub fn module_inputs_valid(inputs: &Value) -> bool {
-    inputs.as_object().is_some_and(|v| v.len() == 3)
-        && ["base", "upstream", "draft"].iter().all(|key| {
+fn exact_distinct_ids(inputs: &Value, keys: &[&str]) -> bool {
+    inputs.as_object().is_some_and(|v| v.len() == keys.len())
+        && keys.iter().enumerate().all(|(i, key)| {
             inputs[key].as_str().is_some_and(|id| {
                 id.len() == 64
                     && id
                         .bytes()
                         .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                    && keys[..i].iter().all(|other| inputs[other] != id)
             })
         })
-        && inputs["base"] != inputs["upstream"]
-        && inputs["base"] != inputs["draft"]
-        && inputs["upstream"] != inputs["draft"]
+}
+
+pub fn module_inputs_valid(inputs: &Value) -> bool {
+    exact_distinct_ids(inputs, &["base", "upstream", "draft"])
+}
+
+pub fn git_proof_valid(proof: &Value) -> bool {
+    exact_distinct_ids(
+        proof,
+        &[
+            "plan_id",
+            "evidence_id",
+            "comparison_id",
+            "selection_id",
+            "selection_evidence_id",
+            "resolution_id",
+            "resolution_comparison_id",
+        ],
+    )
 }
 
 pub fn session_counts_valid(counts: &Value) -> bool {
