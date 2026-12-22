@@ -14,7 +14,11 @@ use corpus::Corpus;
 
 fn main() {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    assert_eq!(args.len(), 4, "DATA CACHE identity-{{full,index}} PATH");
+    assert_eq!(
+        args.len(),
+        4,
+        "DATA CACHE identity-{{full,index,verify}} PATH"
+    );
     let root = PathBuf::from(&args[0]);
     let cache = Path::new(&args[1]);
     let mode = args[2].to_str().unwrap();
@@ -33,7 +37,6 @@ fn main() {
     }
     let snapshot = h.finalize().into();
     let inventory_ms = start.elapsed().as_secs_f64() * 1000.;
-    assert!(matches!(mode, "identity-full" | "identity-index"));
     let layers = [("base".to_owned(), "designer_xml".to_owned())];
     let req = identity::Request {
         project: "11111111-1111-4111-8111-111111111111",
@@ -44,10 +47,11 @@ fn main() {
         path: args[3].to_str().unwrap(),
     };
     let start = Instant::now();
-    let page = if mode == "identity-full" {
-        req.full_scan(&mut corpus)
-    } else {
-        req.run(&mut corpus)
+    let page = match mode {
+        "identity-full" => req.full_scan(&mut corpus),
+        "identity-index" => req.run(&mut corpus),
+        "identity-verify" => req.verify_inputs(&mut corpus),
+        _ => panic!("unknown identity measurement"),
     }
     .unwrap();
     let operation_ms = start.elapsed().as_secs_f64() * 1000.;

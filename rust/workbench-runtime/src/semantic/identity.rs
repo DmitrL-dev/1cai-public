@@ -2,8 +2,8 @@
 //! accelerates duplicate detection. Selected declarations are always reparsed
 //! from the retained bytes, even when their directory entries are current.
 use super::{
-    check, descriptors::identity::Document, hex, read, BatchOutput, Capture, Entry, Failure,
-    Result, Store,
+    check, descriptors::identity::Document, hex, with_verified, BatchOutput, Capture, Entry,
+    Failure, Result, Store,
 };
 use crate::{
     digest,
@@ -42,7 +42,16 @@ pub struct Reply {
     pub identities: usize,
     pub module_input_id: String,
     pub source_set: crate::revision::SourceSet,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verification: Option<crate::revision::Verification>,
     pub identity: Binding,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ReadPlan {
+    Indexed(Option<usize>),
+    Independent,
+    VerifyInputs(Option<usize>),
 }
 
 struct Descriptor {
@@ -61,11 +70,9 @@ impl Descriptor {
         }
     }
     fn parse(&self, source: &mut impl Capture, mdo: bool) -> Result<Document> {
-        let bytes = source.read(&self.entry)?;
-        if bytes.len() != self.entry.size || digest(&bytes) != self.entry.sha {
-            return Err(Failure::InvalidSource);
-        }
-        Document::parse(&bytes, self.kind, &self.entry.path[self.name.clone()], mdo)
+        with_verified(source, &self.entry, |bytes| {
+            Document::parse(bytes, self.kind, &self.entry.path[self.name.clone()], mdo)
+        })
     }
 }
 
@@ -78,6 +85,7 @@ struct Inventory<'a> {
     other_bytes: u64,
     count: usize,
     files: Vec<Descriptor>,
+    peers: Vec<Entry>,
     selected: Target<'a>,
 }
 
@@ -218,7 +226,7 @@ fn directory<'a>(
 }
 
 impl<'a> Request<'a> {
-    fn inventory(&self, source: &mut impl Capture) -> Result<Inventory<'_>> {
+    fn inventory(&self, source: &mut impl Capture, plan: ReadPlan) -> Result<Inventory<'_>> {
         if self.path.len() > 4353 || self.layers.is_empty() || self.layers.len() > 64 {
             return Err(Failure::InvalidQuery);
         }
@@ -258,6 +266,7 @@ impl<'a> Request<'a> {
         let mut unique = HashSet::with_capacity(count);
         entries.sort_unstable_by(|a, b| a.path.cmp(&b.path));
         let mut other_bytes = 0_u64;
+        let mut peers = Vec::new();
         for entry in entries {
             check(source)?;
             if !unique.insert(folded_path(&entry.path)?.into_boxed_str()) {
@@ -282,10 +291,15 @@ impl<'a> Request<'a> {
             field(&mut other, &entry.path)?;
             other.update(size.to_le_bytes());
             other.update(entry.sha);
-            if id != layer {
-                continue;
-            }
-            let Some((kind, name, mdo)) = candidate(relative)? else {
+            let descriptor = if id == layer {
+                candidate(relative)?
+            } else {
+                None
+            };
+            let Some((kind, name, mdo)) = descriptor else {
+                if matches!(plan, ReadPlan::VerifyInputs(_)) {
+                    peers.push(entry);
+                }
                 continue;
             };
             if (mdo && format != "edt") || *profile.get_or_insert(mdo) != mdo {
@@ -338,22 +352,43 @@ impl<'a> Request<'a> {
             other_bytes,
             count,
             files,
+            peers,
             selected,
         })
     }
 
     pub fn run(&self, source: &mut impl Capture) -> Result<Reply> {
-        self.execute(source, true, None).map(|(page, _)| page)
+        self.execute(source, ReadPlan::Indexed(None))
+            .map(|(page, _)| page)
     }
 
-    /// Only this explicit read returns the module. Ordinary identity queries
-    /// drop it before opening the directory, even when the index is cold.
+    /// Only explicit module reads return source bytes. Ordinary identity
+    /// queries drop them before opening the directory.
     pub fn module_source(
         &self,
         source: &mut impl Capture,
         output: BatchOutput<'_>,
     ) -> Result<Vec<u8>> {
-        let (reply, bytes) = self.execute(source, true, Some(output.limit()))?;
+        self.frame(source, output, ReadPlan::Indexed(Some(output.limit())))
+    }
+
+    /// Produce the same bounded frame while verifying every retained file
+    /// in the same reader that supplied the selected module.
+    pub fn verified_module_source(
+        &self,
+        source: &mut impl Capture,
+        output: BatchOutput<'_>,
+    ) -> Result<Vec<u8>> {
+        self.frame(source, output, ReadPlan::VerifyInputs(Some(output.limit())))
+    }
+
+    fn frame(
+        &self,
+        source: &mut impl Capture,
+        output: BatchOutput<'_>,
+        plan: ReadPlan,
+    ) -> Result<Vec<u8>> {
+        let (reply, bytes) = self.execute(source, plan)?;
         let frame = output.module(&reply, bytes.ok_or(Failure::InvalidSource)?)?;
         check(source)?;
         source.authorize()?;
@@ -362,25 +397,38 @@ impl<'a> Request<'a> {
 
     /// Full independent rebuild for comparing the directory and read costs.
     pub fn full_scan(&self, source: &mut impl Capture) -> Result<Reply> {
-        self.execute(source, false, None).map(|(page, _)| page)
+        self.execute(source, ReadPlan::Independent)
+            .map(|(page, _)| page)
+    }
+
+    /// Validate all retained bytes in one reader. Bypass the directory
+    /// entirely, even when it happens to match the selected snapshot.
+    pub fn verify_inputs(&self, source: &mut impl Capture) -> Result<Reply> {
+        self.execute(source, ReadPlan::VerifyInputs(None))
+            .map(|(page, _)| page)
     }
 
     fn execute(
         &self,
         source: &mut impl Capture,
-        indexed: bool,
-        limit: Option<usize>,
+        plan: ReadPlan,
     ) -> Result<(Reply, Option<String>)> {
         check(source)?;
         source.authorize()?;
-        let inv = self.inventory(source)?;
+        let inv = self.inventory(source, plan)?;
         let selected = &inv.selected;
         // Read the actual module, not just its name or its catalogue digest.
+        let limit = match plan {
+            ReadPlan::Indexed(limit) | ReadPlan::VerifyInputs(limit) => limit,
+            ReadPlan::Independent => None,
+        };
         if limit.is_some_and(|max| inv.module.size > max) {
             return Err(Failure::Limit);
         }
-        let verified = read(source, &inv.module)?;
-        let module = limit.is_some().then_some(verified);
+        let module = with_verified(source, &inv.module, |bytes| {
+            let text = std::str::from_utf8(bytes).map_err(|_| Failure::InvalidSource)?;
+            Ok(limit.map(|_| text.to_owned()))
+        })?;
         let key = digest(
             &[
                 PROFILE.as_bytes(),
@@ -395,7 +443,7 @@ impl<'a> Request<'a> {
             ]
             .concat(),
         );
-        let store = indexed
+        let store = matches!(plan, ReadPlan::Indexed(_))
             .then(|| Store::acquire(self.cache, key))
             .transpose()?;
         let bytes = store
@@ -485,6 +533,12 @@ impl<'a> Request<'a> {
         if !identity.valid() {
             return Err(Failure::InvalidSource);
         }
+        // Only VerifyInputs retains these entries. They may be binary and
+        // need no text decoding. Release each buffer before the next read.
+        for entry in inv.peers {
+            check(source)?;
+            with_verified(source, &entry, |_| Ok(()))?;
+        }
         check(source)?;
         source.finish()?;
         if let (Some(s), Some(out)) = (store, output) {
@@ -505,6 +559,10 @@ impl<'a> Request<'a> {
             hex(inv.other_sha256),
         )
         .map_err(|_| Failure::InvalidSource)?;
+        let verification = matches!(plan, ReadPlan::VerifyInputs(_))
+            .then(|| source_set.verification(inv.module.size))
+            .transpose()
+            .map_err(|_| Failure::InvalidSource)?;
         let reply = Reply {
             profile: PROFILE,
             scope: hex(self.scope),
@@ -516,6 +574,7 @@ impl<'a> Request<'a> {
             identities: ids.len(),
             module_input_id,
             source_set,
+            verification,
             identity,
         };
         Ok((reply, module))

@@ -143,8 +143,8 @@ The keys are `schema` (1), `scope` (`retained-sources-v1`), `layers`, `files`
 (`rentgen.build-inputs`), `source_set_id` and the **saved** `module_input_id`.
 An exact draft replaces only the selected slot. The reported IDs do not
 include the editor buffer or the database. They cover the retained inventory
-only. The reader does not reopen every other file, attest a toolchain or
-establish that a compiler consumed these inputs.
+only. Ordinary identity queries use the digests recorded for peer files.
+They do not establish that a compiler consumed these inputs.
 
 With schema 3 on the observation and artifact, include both `module_input_id`
 and `build_inputs_id` before computing the artifact and transition IDs.
@@ -162,6 +162,36 @@ UUIDs, descriptors and other files separately. Identical contents can have
 different input IDs after a save or capture. `inputs_match` refers only
 to saved inputs. Display `editor` and `save_unresolved` even for a match.
 The result never grants write or execution authority.
+
+### Verifying the retained bytes
+
+The explicit [Core requests](../semantic-core/README.md#проверка-всех-сохранённых-файлов)
+use a single authorized capture, bypass the UUID directory and compare
+length and SHA-256 for every entry. `Capture::with_bytes` can borrow the
+reader's immutable bytes. The default implementation works with existing
+owned readers. The receipt is issued after exit and authorization checks.
+It contains no source text and carries no rights to write or apply.
+
+`verify_retained_inputs(offset)` reads a 32 KiB maximum JSON header
+containing `selection` and `verification`. The remainder is the exact
+snapshot module, followed only for a draft by the saved replacement
+(up to 1 MiB per part). Use `reserve_update`. The split comes from
+`verification.module_bytes`. Rust checks both digests and the full receipt
+against the selected source set. `verification.bytes` counts original
+bytes, `saved_bytes` substitutes the saved draft. Editor state does not
+change either count. The client must read the authorized inputs afresh.
+Passing a copied receipt to this pure function only checks consistency.
+
+Run the `identity` example in `identity-verify` mode with the same arguments
+as `identity-full` to include peer file reads. For the private macOS
+comparison, use the existing `RENTGEN_SEMANTIC_MODULE` and
+`RENTGEN_TEST_PAIRED_SOURCES` paths and set `RENTGEN_TEST_PRIOR_CORE` and
+`RENTGEN_TEST_PRIOR_MODULE` to the checkout and library under comparison.
+Run `python -m pytest -s tests/unit/test_semantic_core.py::test_internal_input_pairs`.
+The baseline needs support for `source_set`. The fixture covers empty and
+32 MiB binary entries. Each arm runs in a fresh process, with six pairs
+in alternating order. The split arm sums elapsed time and uses the higher
+of the two child RSS readings.
 
 ## Durable navigation
 

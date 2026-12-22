@@ -12,6 +12,8 @@ use std::{env, fs, io::Write, path::Path, process::Command};
 mod git_replay;
 #[path = "support/measurements.rs"]
 mod measurements;
+#[path = "support/verified_inputs.rs"]
+mod verified_inputs;
 use measurements::{medians, session_counts_valid, BASE, CASES, TRIALS};
 const TARGET: &str = "base/Documents/Order/Forms/Item/Ext/Form/Module.bsl";
 
@@ -737,6 +739,7 @@ fn main() {
     sdk[1] = first;
     sdk[2] = TARGET;
     let historical = launcher("module-sdk", &sdk);
+    let checked = launcher("verified-sdk", &sdk);
     let manual = &pair["manual"];
     let saved = launcher(
         "measure",
@@ -774,6 +777,25 @@ fn main() {
     let build_inputs = pins("build_inputs_id");
     let selected =
         replay_selection(&historical, Some((draft, field(&scenario, "edited")))).unwrap();
+    let verification = verified_inputs::replay(
+        &checked,
+        &selected,
+        Some(field(&scenario, "edited").as_bytes()),
+    )
+    .expect("Installed SDK input verification differs from the saved draft");
+    assert!(
+        checked["scope"] == hex(scope(registry, project))
+            && checked["source"] == historical["source"]
+            && checked["scanned"] == 3
+            && verification["build_inputs_id"] == build_inputs["draft"]
+            && verification["module_input_id"] == inputs["draft"]
+    );
+    for phase in ["first", "restart"] {
+        assert_eq!(
+            receipt["phases"][phase]["verified_set_id"],
+            verification["verification"]["source_set_id"]
+        );
+    }
     let comparison = rentgen_workbench_runtime::revision::compare_inputs(
         &serde_json::to_vec(&selected).unwrap(),
         &serde_json::to_vec(&latest).unwrap(),
@@ -825,6 +847,7 @@ fn main() {
         "installed_mcp_batch_matched":true,"installed_mcp_text_matched":true,"installed_mcp_identity_matched":true,
         "installed_mcp_module_source_matched":true,"module_inputs":inputs,
         "build_inputs":build_inputs,"source_sets":source_sets,"input_comparison":comparison,
+        "verified_draft":verification,
         "module_source":"Same wheel, source-read plus identity vs module-source, sum time and max peak of sequential Jobs",
         "metadata":"Legacy metadata-search versus the persistent descriptor index, five descriptors across three layers",
         "session_counts":counts,"installed_mcp_metadata_matched":true,
@@ -862,6 +885,35 @@ fn sdk_and_historical_draft_must_replay_the_exact_module() {
     let updated = replay_revision(&page, Some((&saved, text))).unwrap();
     assert_eq!(base["source_set"], updated["source_set"]);
     assert_ne!(base["build_inputs_id"], updated["build_inputs_id"]);
+    let exact_selection = replay_selection(&page, Some((&saved, text))).unwrap();
+    let check =
+        |page: &Value| verified_inputs::replay(page, &exact_selection, Some(text.as_bytes()));
+    assert!(check(&page).is_none());
+    let mut verified = page.clone();
+    verified["profile"] = json!("module-identity-v1");
+    verified["snapshot"] = selected["identity"]["snapshot"].clone();
+    verified["coverage"] = json!("partial");
+    verified["materialization_allowed"] = json!(false);
+    verified["scanned"] = json!(3);
+    verified["reused"] = json!(0);
+    verified["verification"] = json!({"schema":1,"scope":"verified-retained-sources-v1",
+        "files":14,"module_bytes":text.len(),"bytes":1024+text.len(),
+        "source_set_id":verified["source_set"]["source_set_id"],"write_allowed":false,"live_verified":false});
+    assert_eq!(
+        check(&verified).unwrap()["build_inputs_id"],
+        updated["build_inputs_id"]
+    );
+    for pointer in [
+        "/verification/bytes",
+        "/source/data",
+        "/identity/sha256",
+        "/source_set/files",
+        "/reused",
+    ] {
+        let mut bad = verified.clone();
+        *bad.pointer_mut(pointer).unwrap() = json!(1);
+        assert!(check(&bad).is_none(), "{pointer}");
+    }
     let mut wrong = page.clone();
     wrong["source_set"]["files"] = json!(9);
     assert!(replay_revision(&wrong, None).is_none());

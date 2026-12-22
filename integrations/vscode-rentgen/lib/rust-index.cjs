@@ -115,6 +115,27 @@ async function loadIndex(root, expected, observationHash) {
     if (result.source_set) Object.freeze(result.source_set);
     return Object.freeze(result);
   }
+  function verifyRetainedInputs(selection,verification,original,saved) {
+    const texts=selection.draft?[original,saved]:[original];
+    if (texts.some(s=>typeof s!=='string'||Buffer.byteLength(s)>1048576)) throw new Error('WORKBENCH_STATE_INVALID');
+    const bytes=Buffer.alloc(texts.reduce((n,s)=>n+Buffer.byteLength(s),0));
+    let result;
+    try {
+      let start=0;
+      for (const text of texts) start+=bytes.write(text,start);
+      result=exchange(wasm.verify_retained_inputs,{selection,verification},bytes,8192,wasm.reserve_update);
+    } finally { bytes.fill(0); }
+    if (result?.schema!==1 || result.scope!=='retained-input-verification-v1' ||
+        result.write_allowed!==false || result.live_verified!==false ||
+        !isDeepStrictEqual(result.verification,verification) ||
+        result.selected_snapshot!==selection.source_ref.snapshot.snapshot_id ||
+        result.saved_sha256!==(selection.draft?.sha256??selection.source_ref.raw_sha256) ||
+        result.saved_bytes!==selection.source_set.other_bytes+Buffer.byteLength(texts.at(-1)) ||
+        ![result.module_input_id,result.build_inputs_id].every(id=>/^[a-f0-9]{64}$/.test(id)))
+      throw new Error('INVALID_WORKBENCH_REPLY');
+    Object.freeze(result.verification);
+    return Object.freeze(result);
+  }
   function compareRetainedInputs(selection,target) {
     const bytes=Buffer.from(JSON.stringify(target));
     if (bytes.length>32768) throw new Error('WORKBENCH_STATE_INVALID');
@@ -171,6 +192,8 @@ async function loadIndex(root, expected, observationHash) {
     },
     compareRevision: typeof wasm.compare_revision === 'function' ? compareRevision : undefined,
     compareRetainedInputs: typeof wasm.compare_retained_inputs === 'function' ? compareRetainedInputs : undefined,
+    verifyRetainedInputs: typeof wasm.verify_retained_inputs === 'function' && typeof wasm.reserve_update === 'function'
+      ? verifyRetainedInputs : undefined,
     correlateGitBase: typeof wasm.correlate_git_base === 'function' ? (request,observation,plan) => {
       const bytes=Buffer.from(JSON.stringify(observation));
       const payload=plan ? Buffer.concat([bytes,Buffer.from(JSON.stringify(plan))]) : bytes;

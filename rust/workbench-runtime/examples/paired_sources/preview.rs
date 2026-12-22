@@ -263,7 +263,7 @@ pub(super) fn run(
             && plan["expected_diff"] == json!({"current":[1],"upstream":[0]})
             && plan["write_allowed"] == false
     );
-    let mut report = json!({"schema":1,"installed":installed,"sizes":expected.map(|v|v.len()),
+    let mut report = json!({"schema":1,"installed":installed,"sizes":expected.each_ref().map(|v|v.len()),
         "scanner_sha256":scanner,"base":header["base"]["snapshot"],"upstream":header["upstream"]["snapshot"],
         "plan_id":plan["plan_id"],"candidate_sha256":plan["candidate_sha256"],"module_inputs":inputs,
         "same_commands":bindings,
@@ -272,6 +272,44 @@ pub(super) fn run(
         "method":"alternating order, fresh CLI, sum wall times including /usr/bin/time, max process RSS across sequential calls"});
     if installed || sets.get("base").is_some() {
         let (ids, comparison) = replay_sets(&header, &sets, &inputs, installed);
+        // Keep extra full reads outside both timing arms, using the same
+        // installed launcher, immutable pins and existing private cache.
+        let mut checked = json!({});
+        for side in ["base", "upstream"] {
+            let (_, _, mut response) = measure(
+                &python,
+                &launcher,
+                "module-source",
+                &common,
+                &[
+                    "--snapshot",
+                    header[side]["snapshot"].as_str().unwrap(),
+                    "--semantic-module",
+                    &library,
+                    "--semantic-sha256",
+                    &hash,
+                    "--semantic-cache",
+                    caches[1].to_str().unwrap(),
+                    "--path",
+                    header[side]["path"].as_str().unwrap(),
+                    "--verify-inputs",
+                ],
+            );
+            let page = response["module_source"].take();
+            assert!(page["scope"] == expected_scope);
+            let mut verify = |name: &str, replacement: Option<&[u8]>| {
+                let selected = selection(&header, side, replacement.is_some(), Some(&sets[side]));
+                let proof = super::verified_inputs::replay(&page, &selected, replacement).unwrap();
+                assert_eq!(proof["build_inputs_id"], ids[name]);
+                assert_eq!(proof["module_input_id"], inputs[name]);
+                checked[name] = proof;
+            };
+            verify(side, None);
+            if side == "base" {
+                verify("draft", Some(&expected[1]));
+            }
+        }
+        report["verified_inputs"] = checked;
         report["build_inputs"] = ids;
         report["input_comparison"] = comparison;
         report["source_sets"] = sets;

@@ -54,20 +54,22 @@ function sameDisplay(text, document) {
   return actual === expected || (expected.startsWith('\ufeff') && actual === expected.slice(1));
 }
 
-async function readModule(config, client, ref, check, selected) {
+async function readModule(config, client, ref, check, selected, options) {
   let row;
   if (config.semantic?.module_source) {
-    row = await client.moduleSource(ref, selected);
+    row = await client.moduleSource(ref, selected, options);
     check();
   } else {
     const source = selected === undefined ? {ref,text:await client.source(ref)} :
       await client.sourceAtSnapshot(ref,selected);
     check();
     if (!config.semantic?.module_identity) return source;
-    let snapshot_input_id, source_set;
-    const identity = await client.moduleIdentity(source.ref,(id,set)=>{snapshot_input_id=id; source_set=set;});
+    let snapshot_input_id, source_set, verification;
+    const identity = await client.moduleIdentity(source.ref,(id,set,proof)=>{
+      snapshot_input_id=id; source_set=set; verification=proof;
+    },options);
     check();
-    row = {...source,identity,snapshot_input_id,source_set};
+    row = {...source,identity,snapshot_input_id,source_set,...(verification?{verification}:{})};
   }
   if (!row?.identity) throw new Error('SOURCE_REF_MISMATCH');
   return row;
@@ -87,11 +89,26 @@ function inputsDetail(result) {
     .filter(Boolean).join('\n');
 }
 
+function verificationDetail(result) {
+  const read=result.verification;
+  return ['Снимок · '+result.selected_snapshot,
+    'Проверено файлов · '+read.files+' · байт '+read.bytes,
+    result.origin==='draft' && 'Сохранённый черновик v'+result.revision+' заменяет модуль в проверенном наборе.',
+    'Байт с учётом сохранённой версии · '+result.saved_bytes,
+    editor[result.editor],result.save_unresolved && reasons.save_outcome_unknown,
+    'Сохранённый модуль · SHA-256 '+result.saved_sha256,'Входы сборки · '+result.build_inputs_id,
+    'Проверены сохранённые данные Core. Буфер редактора, запуск сборки и состояние базы в проверку не входят.']
+    .filter(Boolean).join('\n');
+}
+
 function createRevisionUI(vscode, context, {config, views, edit, client, rustIndex}) {
-  async function inspect(compare) {
+  async function inspect(mode) {
+    const compare=mode==='compare', verify=mode==='verify';
     if (!vscode.workspace.isTrusted) throw new Error('TRUST_REQUIRED');
     if (!rustIndex?.compareRevision) throw new Error('WORKBENCH_RUNTIME_REQUIRED');
     if (compare && !rustIndex.compareRetainedInputs) throw new Error('WORKBENCH_RUNTIME_OUTDATED');
+    if (verify && !rustIndex.verifyRetainedInputs) throw new Error('WORKBENCH_RUNTIME_OUTDATED');
+    if (verify && !config.semantic?.module_identity) throw new Error('RETAINED_INPUTS_UNAVAILABLE');
     const doc = vscode.window.activeTextEditor?.document;
     if (!doc || !['file','rentgen-view'].includes(doc.uri.scheme)) throw new Error('UNKNOWN_EDIT_DOCUMENT');
     const {version, isDirty} = doc, generation = views.contextVersion();
@@ -104,8 +121,9 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
     const bound = doc.uri.scheme === 'file' ? await edit.revision(doc.uri.fsPath) : views.revisionBinding(doc.uri);
     check();
     const ref = sourceRef(bound.ref,config.project_id);
-    const source = await readModule(config,client,ref,check);
+    const source = await readModule(config,client,ref,check,undefined,verify?{verifyInputs:true}:undefined);
     check();
+    if (verify && (!source.source_set || !source.verification)) throw new Error('RETAINED_INPUTS_UNAVAILABLE');
     let saved = source.text;
     const selection = {source_ref:ref,expected_database_id:config.workbench_database_id};
     if (source.identity) selection.identity = source.identity;
@@ -144,9 +162,11 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
       selection.working = {...bound.working,dirty:isDirty};
     } else if (isDirty || !sameDisplay(saved,doc)) throw new Error('EDIT_BUFFER_CHANGED');
     check();
+    if (verify) return rustIndex.verifyRetainedInputs(selection,source.verification,source.text,saved);
     return compare ? rustIndex.compareRetainedInputs(selection,target) : rustIndex.compareRevision(selection);
   }
-  const revisionStatus=()=>inspect(false), compareRetainedInputs=()=>inspect(true);
+  const revisionStatus=()=>inspect('status'), compareRetainedInputs=()=>inspect('compare');
+  const verifyRetainedInputs=()=>inspect('verify');
   function register(name,read,title,describe) {
     context.subscriptions.push(vscode.commands.registerCommand(name, async () => {
       try {
@@ -162,7 +182,9 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
           SEMANTIC_MODULE_UNAVAILABLE:'Для сверки описаний нужен совместимый модуль Core.',
           SOURCE_REF_MISMATCH:'Ссылка на исходник или описание не соответствует выбранной версии.',
           SNAPSHOT_REQUIRED:'В проекте нет текущего снимка.',
-          RETAINED_INPUTS_UNAVAILABLE:'Для сравнения нужны сведения о наборе исходников из текущего модуля Core.',
+          RETAINED_INPUTS_UNAVAILABLE:'Для проверки нужны сведения о наборе исходников из совместимого модуля Core.',
+          SNAPSHOT_CORRUPT:'Снимок не прошёл проверку целостности. Проверьте сохранённую версию в Core.',
+          OPERATION_INTERRUPTED:'Проверка прервана. Результат не подтверждён.',
           WORKBENCH_HEAD_CHANGED:'Текущая версия проекта изменилась. Повторите сверку.',
           WORKBENCH_BINDING_MISMATCH:'Квитанция не соответствует своим входным данным.',
           WORKBENCH_RUNTIME_OUTDATED:'Для этой сверки обновите модуль WASM рабочего места.',
@@ -174,6 +196,7 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
   }
   register('rentgen.inspectRevision',revisionStatus,'Версия, сборка и база',detail);
   register('rentgen.compareRetainedInputs',compareRetainedInputs,'Сравнение с текущим снимком',inputsDetail);
-  return {revisionStatus,compareRetainedInputs};
+  register('rentgen.verifyRetainedInputs',verifyRetainedInputs,'Проверка сохранённых исходников',verificationDetail);
+  return {revisionStatus,compareRetainedInputs,verifyRetainedInputs};
 }
 module.exports = {createRevisionUI,sameDisplay,readModule};

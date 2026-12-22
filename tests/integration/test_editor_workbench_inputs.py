@@ -183,11 +183,25 @@ def phase(which="first"):
     return {"schema": 1, "accepted": True, "runtime": "actual_windows_electron_extension_host", "phase": which,
             "process_id": 123, "model_calls": 0, "live_1c_apply": False,
             "fault_model": "durable_intent_commit_unobserved", **dict.fromkeys(fields[which], True),
+            **({"verified_set_id": "a"*64} if which in {"first","restart"} else {}),
             **({"open_us": [100, 95, 92, 89, 97]} if which == "first" else {}),
             **({"retained_inputs": dict(base="1"*64, upstream="2"*64, draft="3"*64, addon="4"*64, addon_upstream="5"*64),
                 "git_proof": dict(plan_id="1"*64, comparison_id="2"*64, evidence_id="3"*64,
                                  selection_id="4"*64, selection_evidence_id="5"*64, resolution_id="6"*64,
                                  resolution_comparison_id="7"*64)} if which == "restart" else {})}
+
+
+@pytest.mark.parametrize("name",["first","restart"])
+def test_editor_verification_requires_a_set_in_both_hosts(modules,name):
+    _, runner = modules
+    value = phase(name)
+    assert runner.reduce_phase(value)["verified_set_id"] == "a"*64
+    for key in [None, True, "a"*63, "A"*64, "a"*64+"\n"]:
+        with pytest.raises(RuntimeError, match="verified source set"):
+            runner.reduce_phase(value | {"verified_set_id":key})
+    value.pop("verified_set_id")
+    with pytest.raises(RuntimeError, match="verified source set"):
+        runner.reduce_phase(value)
 
 
 @pytest.mark.parametrize("flag",["fixture_read_revoked","fixture_read_reopened","fixture_dirty_preserved"])

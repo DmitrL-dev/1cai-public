@@ -160,6 +160,14 @@ impl Capture for Batch {
     }
 
     fn read(&mut self, entry: &Entry) -> Result<Vec<u8>> {
+        self.with_bytes(entry, |data| Ok(data.to_owned()))
+    }
+
+    fn with_bytes<T: Send>(
+        &mut self,
+        entry: &Entry,
+        inspect: impl FnOnce(&[u8]) -> Result<T> + Send,
+    ) -> Result<T> {
         self.core(|this, py| {
             let source = this
                 .refs
@@ -173,9 +181,10 @@ impl Capture for Batch {
             if data.len() != entry.size {
                 return Err(invalid(py, Failure::InvalidSource));
             }
-            // Request also verifies the digest of these exact bytes.
-            Ok(data.to_owned())
-        })
+            // raw keeps the immutable PyBytes alive across detach. Neither
+            // the GIL nor an extra full-sized Vec is needed for hashing.
+            Ok(py.detach(|| inspect(data)))
+        })?
     }
 
     fn finish(&mut self) -> Result<()> {
@@ -318,13 +327,17 @@ fn identity(
     let (query, Some(path), None, 0) = args else {
         return Err(invalid(py, Failure::InvalidQuery));
     };
-    if query != "identity" {
+    if !matches!(query.as_str(), "identity" | "inputs") {
         return Err(invalid(py, Failure::InvalidQuery));
     }
     let request = identity_request(&paths, &pin, &layers, &path).map_err(|e| invalid(py, e))?;
     let mut batch = Batch::new(pin.clone(), session, hooks);
     py.detach(|| {
-        let reply = request.run(&mut batch)?;
+        let reply = if query == "inputs" {
+            request.verify_inputs(&mut batch)?
+        } else {
+            request.run(&mut batch)?
+        };
         serde_json::to_string(&reply).map_err(|_| Failure::Limit)
     })
     .map_err(|e| batch.error.unwrap_or_else(|| invalid(py, e)))
@@ -339,7 +352,11 @@ fn output(mcp: bool, id: Option<&str>) -> Result<BatchOutput<'_>> {
     }
 }
 
-#[pyfunction]
+#[pyfunction(signature=(paths, pin, selection, layers, session, hooks, *, verify_inputs=false))]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Preserve ABI 1 positional arguments"
+)]
 fn module_source(
     py: Python<'_>,
     paths: (String, String),
@@ -348,13 +365,20 @@ fn module_source(
     layers: Vec<(String, String)>,
     session: Py<PyAny>,
     hooks: Hooks,
+    verify_inputs: bool,
 ) -> PyResult<Py<PyBytes>> {
     let (path, mcp, id) = selection;
     let output = output(mcp, id.as_deref()).map_err(|e| invalid(py, e))?;
     let request = identity_request(&paths, &pin, &layers, &path).map_err(|e| invalid(py, e))?;
     let mut batch = Batch::new(pin.clone(), session, hooks);
     let bytes = py
-        .detach(|| request.module_source(&mut batch, output))
+        .detach(|| {
+            if verify_inputs {
+                request.verified_module_source(&mut batch, output)
+            } else {
+                request.module_source(&mut batch, output)
+            }
+        })
         .map_err(|e| batch.error.unwrap_or_else(|| invalid(py, e)))?;
     Ok(PyBytes::new(py, &bytes).unbind())
 }
@@ -380,6 +404,7 @@ fn sources(
 #[pymodule]
 fn _rentgen_semantic(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ABI", 1_u32)?;
+    m.add("RETAINED_INPUTS_SCHEMA", 1_u32)?;
     #[cfg(unix)]
     m.add_class::<checkpoints::Checkpoints>()?;
     m.add_function(wrap_pyfunction!(metadata, m)?)?;

@@ -70,9 +70,10 @@ class LocalRuntime:
         return self._native_read(ctx, snapshot, config, "source-batch", refs,
                                  mcp=mcp, cli_id=cli_id, cancelled=cancelled)
 
-    def module_source(self, ctx, snapshot, config, path, *, mcp=False, cli_id=None, cancelled=lambda: False):
+    def module_source(self, ctx, snapshot, config, path, *, mcp=False, cli_id=None, cancelled=lambda: False,
+                      verify_inputs=False):
         return self._native_read(ctx, snapshot, config, "module-source", path,
-                                 mcp=mcp, cli_id=cli_id, cancelled=cancelled)
+                                 mcp=mcp, cli_id=cli_id, cancelled=cancelled, verify_inputs=verify_inputs)
 
     def snapshot_git_base(self, ctx, *, base_snapshot, snapshot, base_commit, tip_commit,
                           repository, git_executable, git_sha256, semantic_module, semantic_sha256):
@@ -115,7 +116,8 @@ class LocalRuntime:
         return json.loads(library.git_base(ctx.project_id, (base_snapshot, snapshot, base_commit, tip_commit),
             (repository, git_executable, git_sha256), initial, binding, opened))
 
-    def _native_read(self, ctx, snapshot, config, operation, args, *, mcp=False, cli_id=None, cancelled):
+    def _native_read(self, ctx, snapshot, config, operation, args, *, mcp=False, cli_id=None, cancelled,
+                     verify_inputs=False):
         """Own the existing Core session. Rust closes it before any cache commit."""
         from contextlib import ExitStack
         import json
@@ -128,7 +130,10 @@ class LocalRuntime:
         library, sha256, cache = config
         pin = SnapshotRef(ctx.project_id, snapshot, snapshot)
         metadata = operation == "semantic-query" and args["query"] == "metadata"
-        module_identity = operation == "module-source" or operation == "semantic-query" and args["query"] == "identity"
+        if operation == "semantic-query":
+            verify_inputs = args["query"] == "inputs"
+        module_identity = verify_inputs or operation == "module-source" or (
+            operation == "semantic-query" and args["query"] == "identity")
         if operation == "semantic-query" and (
                 metadata and args.get("path") is not None or not metadata and (
                     args.get("layer") is not None or args.get("metadata_type") is not None)):
@@ -168,6 +173,8 @@ class LocalRuntime:
             raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Module source requires a compatible module")
         if operation == "semantic-query" and module_identity and not callable(getattr(module, "identity", None)):
             raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Module identity requires a compatible module")
+        if verify_inputs and getattr(module, "RETAINED_INPUTS_SCHEMA", None) != 1:
+            raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Retained input verification requires a compatible module")
         factory = self.graph_reader_factory or RentgenGraphReaderFactory()
         with ExitStack() as stack:
             # Older ABI 1 builds and Windows keep their existing per-check connections.
@@ -186,7 +193,8 @@ class LocalRuntime:
             elif operation == "module-source":
                 raw = module.module_source(
                     (str(self.registry_path), str(cache)), identity, (args, mcp, cli_id),
-                    [(layer.layer_id, layer.source_format) for layer in layers], session, hooks)
+                    [(layer.layer_id, layer.source_format) for layer in layers], session, hooks,
+                    **({"verify_inputs": True} if verify_inputs else {}))
             elif module_identity:
                 raw = module.identity(
                     (str(self.registry_path), str(cache)), identity,

@@ -46,6 +46,8 @@ struct Source {
     offline: bool,
     bad: bool,
     cancel: bool,
+    corrupt_path: Option<String>,
+    read_log: Vec<String>,
     exit_error: bool,
     closed: usize,
     budget: Option<usize>,
@@ -80,8 +82,9 @@ impl Capture for Source {
     fn read(&mut self, e: &Entry) -> Result<Vec<u8>> {
         assert!(!self.offline, "unexpected source read");
         self.reads += 1;
+        self.read_log.push(e.path.clone());
         let mut b = self.files[&e.path].as_bytes().to_vec();
-        if self.bad {
+        if self.bad || self.corrupt_path.as_deref() == Some(e.path.as_str()) {
             b[0] ^= 1;
         }
         Ok(b)
@@ -616,6 +619,109 @@ fn identity_request<'a>(dir: &'a Temp, layers: &'a [(String, String)]) -> identi
 }
 
 #[test]
+fn verify_inputs_reads_every_retained_byte_once_without_using_or_replacing_the_index() {
+    let dir = Temp::new();
+    let layers = [
+        ("base".into(), "designer_xml".into()),
+        ("addon".into(), "designer_xml".into()),
+    ];
+    let request = identity_request(&dir, &layers);
+    let mut src = identity_sources();
+    src.files
+        .insert("addon/Forms/Empty.form".into(), String::new());
+    src.files
+        .insert("addon/Прочее/Ext/Module.bsl".into(), PRIVATE.into());
+    let light = serde_json::to_value(request.run(&mut src).unwrap()).unwrap();
+    assert!(light.get("verification").is_none());
+    let image = fs::read_dir(&dir.0)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|s| s == "rgs"))
+        .unwrap();
+    let old = fs::read(&image).unwrap();
+    for reverse in [true, false] {
+        src.reverse = reverse;
+        src.read_log.clear();
+        let prior = src.closed;
+        let proof = serde_json::to_value(request.verify_inputs(&mut src).unwrap()).unwrap();
+        assert_eq!(src.closed, prior + 1);
+        src.read_log.sort();
+        assert_eq!(src.read_log, src.files.keys().cloned().collect::<Vec<_>>());
+        for key in [
+            "identity",
+            "module_input_id",
+            "source_set",
+            "scanned",
+            "scope",
+            "snapshot",
+        ] {
+            assert_eq!(proof[key], light[key]);
+        }
+        assert_eq!(proof["reused"], 0);
+        assert!(!proof.to_string().contains(PRIVATE));
+        let observed = &proof["verification"];
+        assert_eq!(observed["schema"], 1);
+        assert_eq!(observed["scope"], "verified-retained-sources-v1");
+        assert_eq!(
+            observed["source_set_id"],
+            light["source_set"]["source_set_id"]
+        );
+        assert_eq!(observed["files"], src.files.len());
+        assert_eq!(
+            observed["bytes"],
+            src.files.values().map(String::len).sum::<usize>()
+        );
+        assert_eq!(observed["module_bytes"], src.files[FORM_MODULE].len());
+        assert_eq!(observed["write_allowed"], false);
+        assert_eq!(observed["live_verified"], false);
+        assert_eq!(fs::read(&image).unwrap(), old);
+    }
+}
+
+#[test]
+fn verify_inputs_refuses_unselected_damage_cancellation_and_late_revocation() {
+    let dir = Temp::new();
+    let layers = [
+        ("base".into(), "designer_xml".into()),
+        ("addon".into(), "designer_xml".into()),
+    ];
+    let req = identity_request(&dir, &layers);
+    for file in identity_sources().files.into_keys() {
+        let mut src = identity_sources();
+        src.corrupt_path = Some(file.clone());
+        assert_eq!(
+            req.verify_inputs(&mut src).unwrap_err(),
+            Failure::InvalidSource,
+            "{file}"
+        );
+        assert!(src.read_log.contains(&file));
+    }
+    let mut denied = identity_sources();
+    denied.refuse = 1;
+    assert_eq!(req.verify_inputs(&mut denied).unwrap_err(), Failure::Access);
+    assert_eq!(denied.reads, 0);
+    let mut cancelled = identity_sources();
+    cancelled.cancel = true;
+    assert_eq!(
+        req.verify_inputs(&mut cancelled).unwrap_err(),
+        Failure::Cancelled
+    );
+    assert_eq!(cancelled.reads, 1);
+    for exit_error in [true, false] {
+        let mut src = identity_sources();
+        src.exit_error = exit_error;
+        if !exit_error {
+            src.refuse = 2;
+        }
+        assert_eq!(req.verify_inputs(&mut src).unwrap_err(), Failure::Access);
+        assert_eq!(src.closed, 1);
+        assert_eq!(src.reads, src.files.len());
+    }
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
+}
+
+#[test]
 fn source_set_accounts_for_every_layer_without_extra_source_reads() {
     use serde_json::to_value;
     let dir = Temp::new();
@@ -740,6 +846,58 @@ fn module_source_reuses_the_verified_read_and_keeps_source_out_of_index_and_quer
     let next = request.module_source(&mut src, BatchOutput::Page);
     assert!(matches!(next, Err(Failure::Access)));
     assert_eq!(src.checks, src.refuse);
+}
+
+#[test]
+fn verified_module_frame_reuses_the_selected_bytes_and_checks_access_after_encoding() {
+    let dir = Temp::new();
+    let layers = [
+        ("base".into(), "designer_xml".into()),
+        ("addon".into(), "designer_xml".into()),
+    ];
+    let req = identity_request(&dir, &layers);
+    let mut src = identity_sources();
+    let id = "11111111-1111-4111-8111-111111111111";
+    let wire = req
+        .verified_module_source(&mut src, BatchOutput::Cli(id))
+        .unwrap();
+    let page: serde_json::Value = serde_json::from_slice(&wire).unwrap();
+    let verified = &page["result"]["module_source"];
+    assert_eq!(page["request_id"], id);
+    assert_eq!(verified["verification"]["files"], src.files.len());
+    assert_eq!(
+        verified["source"]["size_bytes"],
+        verified["verification"]["module_bytes"]
+    );
+    assert_eq!((src.reads, src.closed, src.checks), (src.files.len(), 1, 3));
+    src.read_log.sort();
+    assert_eq!(src.read_log, src.files.keys().cloned().collect::<Vec<_>>());
+    let mut denied = identity_sources();
+    denied.refuse = 3;
+    assert_eq!(
+        req.verified_module_source(&mut denied, BatchOutput::Mcp)
+            .unwrap_err(),
+        Failure::Access
+    );
+    assert_eq!((denied.closed, denied.checks), (1, 3));
+    let mut damaged = identity_sources();
+    damaged.corrupt_path = Some(ADDON.into());
+    assert_eq!(
+        req.verified_module_source(&mut damaged, BatchOutput::Page)
+            .unwrap_err(),
+        Failure::InvalidSource
+    );
+    let mut large = identity_sources();
+    large
+        .files
+        .insert(FORM_MODULE.into(), "z".repeat(640 * 1024 + 1));
+    assert_eq!(
+        req.verified_module_source(&mut large, BatchOutput::Mcp)
+            .unwrap_err(),
+        Failure::Limit
+    );
+    assert_eq!(large.reads, 0);
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
 }
 
 #[test]

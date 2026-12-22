@@ -14,6 +14,28 @@ const valid = {
   rows:[{kind:'definition',path:'base/a.bsl',sha256:'d'.repeat(64),line:3,name:'work'}],
 };
 
+test('startup discovery shares an in-flight read only and evaluates each group independently',async()=>{
+  let calls=0;
+  const client=createClient(config,{execute:async(_,args)=>{
+    assert.deepEqual(args.slice(3),['capabilities']);
+    calls++;
+    if(calls===1)throw new Error('CLI_TIMEOUT');
+    const result={contract_version:1,platform:'win32',scope:'os-adapter-support',capabilities:{
+      'snapshot.retained.read':{supported:true,operations:calls===2?{}:['metadata-summary','metadata-search','metadata-object']},
+      'native.evidence.read':{supported:calls===2,operations:['test-run-qualify']}}};
+    return {code:0,stdout:Buffer.from(JSON.stringify({result}))};
+  }});
+  const both=()=>Promise.allSettled([client.navigationCapability(),client.testQualifyCapability()]);
+  assert.deepEqual((await both()).map(item=>item.status),['rejected','rejected']);
+  assert.equal(calls,1);
+  const partial=await both();
+  assert.equal(calls,2);
+  assert.equal(partial[0].status,'rejected');
+  assert.deepEqual(partial[1].value,{supported:true});
+  assert.deepEqual((await both()).map(item=>item.value.supported),[true,false]);
+  assert.equal(calls,3);
+});
+
 test('module identity requires pinned independent observations for the exact source and layer', async()=>{
   const semantic={...pin,module_identity:true}, workbench_wasm_sha256='b'.repeat(64);
   assert.throws(()=>profileConfig({...config,semantic}),/INVALID_EDITOR_PROFILE/);
@@ -65,6 +87,43 @@ test('module identity requires pinned independent observations for the exact sou
     await assert.rejects(client.moduleIdentity(ref),/SOURCE_REF_MISMATCH/);
   }
   await assert.rejects(createClient(config,{execute:async()=>assert.fail()}).moduleIdentity(ref),/SEMANTIC_MODULE_UNAVAILABLE/);
+});
+
+test('full input verification is explicit on both retained readers and refuses incomplete replies',async()=>{
+  const raw=Buffer.from('\ufeff// форма\r\n');
+  const ref={snapshot:selected,layer_id:'base',relative_path:'CommonModules/Пример/Ext/Module.bsl',
+    raw_sha256:createHash('sha256').update(raw).digest('hex')};
+  const identity={project_id,snapshot:selected.snapshot_id,path:'base/'+ref.relative_path,sha256:ref.raw_sha256};
+  const module_input_id='3'.repeat(64),source_set_id='4'.repeat(64);
+  const source_set={schema:1,scope:'retained-sources-v1',snapshot_input_id:module_input_id,source_set_id};
+  const verification={schema:1,scope:'verified-retained-sources-v1',source_set_id,files:2,
+    module_bytes:raw.length,bytes:raw.length+256,write_allowed:false,live_verified:false};
+  const page={scope:valid.scope,snapshot:valid.snapshot,profile:'module-identity-v1',coverage:'partial',
+    identities:1,materialization_allowed:false,identity,scanned:1,reused:0,module_input_id,source_set,verification};
+  for (const joint of [true,false]) {
+    let change;
+    const semantic={...pin,module_identity:true,...(joint?{module_source:true}:{})};
+    const client=createClient({...config,workbench_wasm_sha256:'b'.repeat(64),semantic},{execute:async(_,args)=>{
+      assert.equal(args[3],joint?'module-source':'semantic-query');
+      assert.deepEqual(args.slice(joint?-3:-4),joint?['--path',identity.path,'--verify-inputs']:
+        ['--query','inputs','--path',identity.path]);
+      const answer={...page,...change};
+      if (joint) answer.source={ref,raw_sha256:ref.raw_sha256,encoding:'base64',size_bytes:raw.length,data:raw.toString('base64')};
+      const result={[joint?'module_source':'semantic']:answer};
+      return {code:0,stdout:Buffer.from(JSON.stringify({result}))};
+    }});
+    const read=async()=>{
+      if (joint) return (await client.moduleSource(ref,undefined,{verifyInputs:true})).verification;
+      let value;
+      await client.moduleIdentity(ref,(_id,_set,v)=>{value=v;},{verifyInputs:true});
+      return value;
+    };
+    assert.deepEqual(await read(),verification);
+    for (change of [{verification:undefined},{source_set:undefined},{reused:1,identities:2},
+        {verification:{...verification,source_set_id:'9'.repeat(64)}}]) {
+      await assert.rejects(read(),/SOURCE_REF_MISMATCH|RETAINED_INPUTS_UNAVAILABLE/);
+    }
+  }
 });
 
 test('source batch binds every row, order, bytes, scope and selected snapshot before returning text', async()=>{

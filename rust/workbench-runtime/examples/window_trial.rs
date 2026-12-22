@@ -62,6 +62,12 @@ fn reason_label(host: &Value) -> &str {
             | "WORKBENCH_NOT_VISIBLE"
             | "WORKBENCH_FOCUS_UNCONFIRMED"
             | "WORKBENCH_FOCUS_UNAVAILABLE"
+            | "FOCUS_FILE"
+            | "FOCUS_OUTPUT"
+            | "FOCUS_UNTITLED"
+            | "FOCUS_OTHER"
+            | "EDIT_BUFFER_CHANGED"
+            | "UNKNOWN_EDIT_DOCUMENT"
             | "UNKNOWN_VIEW_HANDLE"
             | "WORKBENCH_STATE_INVALID"
             | "WORKBENCH_STATE_CONFLICT"
@@ -98,7 +104,10 @@ fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
             ],
             &["stale_save_us", "stale_reset_us", "reload_us"],
         ),
-        "nav-reopen" => (&["source_verified"], &["source_activation_us"]),
+        "nav-reopen" => (
+            &["source_verified", "source_rechecked"],
+            &["source_activation_us", "recheck_us"],
+        ),
         _ => return None,
     };
     if host["phase"] != phase
@@ -262,6 +271,7 @@ mod tests {
             "selection_restored":true,"ready_ms":22,"host_rss_bytes":525,"selection_published":true,"stale_save_refused":true,
             "stale_reset_refused":true,"selection_reloaded":true,"dirty_retained":true,"source_verified":true,
             "dirty_before_reload":true,"explicit_save_verified":true,"source_activation":"direct","source_activation_us":42,
+            "source_rechecked":true,"recheck_us":143,
             "stale_save_us":12,"stale_reset_us":23,"reload_us":22,"change_us":11,"private":"unpublished"}),
             json!({"schema":1,"mode":phase,"editor_process_id":7,"runtime":"actual_windows_process_tree",
             "credential_environment":"explicit_allowlist","cleanup_complete":true,"accepted":true,"peak_job_bytes":909}),
@@ -277,6 +287,12 @@ mod tests {
             "WORKBENCH_NOT_VISIBLE",
             "WORKBENCH_FOCUS_UNCONFIRMED",
             "WORKBENCH_FOCUS_UNAVAILABLE",
+            "FOCUS_FILE",
+            "FOCUS_OUTPUT",
+            "FOCUS_UNTITLED",
+            "FOCUS_OTHER",
+            "EDIT_BUFFER_CHANGED",
+            "UNKNOWN_EDIT_DOCUMENT",
             "RESTORE_FAILED",
             "NO_API",
         ] {
@@ -356,6 +372,7 @@ mod tests {
                             | "dirty_retained"
                             | "explicit_save_verified"
                             | "source_verified"
+                            | "source_rechecked"
                             | "selection_reloaded"
                     )
             }) {

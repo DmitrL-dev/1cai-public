@@ -10,10 +10,14 @@ mod capture;
 mod fixture_history;
 #[path = "paired_sources/git.rs"]
 mod git;
+#[path = "paired_sources/inputs.rs"]
+mod inputs;
 #[path = "paired_sources/preview.rs"]
 mod preview;
 #[path = "support/preview_module.rs"]
 mod preview_module;
+#[path = "support/verified_inputs.rs"]
+mod verified_inputs;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rentgen_workbench_runtime::{
     digest,
@@ -108,6 +112,10 @@ fn main() {
     } else {
         None
     };
+    if args.first().is_some_and(|s| s == "--input-checks") {
+        args.remove(0);
+        return inputs::run(args, previous.expect("Expected --sessions baseline"));
+    }
     let bindings = args.first().is_some_and(|s| s == "--preview-bindings");
     if bindings || args.first().is_some_and(|s| s == "--preview") {
         assert!(!bindings || previous.is_some());

@@ -31,7 +31,7 @@ function ui(runtime, edit = null, config = profile) {
   const client = {source:async target=>{assert.deepEqual(target,ref);return original;}};
   const {revisionStatus:inspect,compareRetainedInputs:compare} = createRevisionUI(vscode,context,{config,views,edit,client,rustIndex:runtime});
   return {doc,client,views,vscode,inspect,notes,compare,command:commands.get('rentgen.inspectRevision'),
-    compareCommand:commands.get('rentgen.compareRetainedInputs')};
+    verifyCommand:commands.get('rentgen.verifyRetainedInputs'),compareCommand:commands.get('rentgen.compareRetainedInputs')};
 }
 
 test('revision profile requires independent pins and a bounded explicit target',()=>{
@@ -182,6 +182,71 @@ function canonicalId(row) {
   return sha(JSON.stringify(row,(_,v)=>v && typeof v==='object' && !Array.isArray(v)
     ? Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])) : v));
 }
+
+test('verify retained inputs binds the fresh Core read to exact saved bytes and discards stale responses',
+  {skip:!wasm},async t=>{
+    const {config,engine}=await runtime(t);
+    const {selection}=JSON.parse(await fs.readFile(path.join(path.dirname(observations),'revision-bound-draft.json')));
+    const {identity,snapshot_input_id,draft,proposal_content_id}=selection;
+    const set={schema:1,scope:'retained-sources-v1',layers:2,files:5,other_bytes:812,
+      other_sha256:'a'.repeat(64),snapshot_input_id};
+    const source_set={...set,source_set_id:canonicalId(set)};
+    const proof={schema:1,scope:'verified-retained-sources-v1',files:5,source_set_id:source_set.source_set_id,
+      module_bytes:Buffer.byteLength(original),bytes:812+Buffer.byteLength(original),write_allowed:false,live_verified:false};
+    const receipt={project_id:profile.project_id,draft_id:draft.draft_id,operation_id:draft.operation_id,
+      revision:draft.revision,proposal_content_id,source_ref:ref};
+    for (const joint of [true,false]) {
+      for (const stage of ['saved','draft','dirty','denied','stale','lost','trust','old','bytes','file','switched']) {
+        const working=stage==='dirty'||stage==='file';
+        const bound={ref,receipt,text:original,working:{disk_sha256:sha(original),save_unresolved:working}};
+        let checks=0;
+        const f=ui(engine,{revision:async()=>++checks===2&&stage==='file'?{...bound,text:''}:bound},
+          {...config,semantic:{module_source:joint,module_identity:true}});
+        const replacement='// Проверенный черновик\r\n';
+        if (working) {
+          f.doc.uri={scheme:'file',fsPath:'checked.bsl'};
+          f.doc.isDirty=true;f.doc.getText=()=>replacement+'// not saved';
+        } else if(stage!=='saved') {
+          f.views.revisionBinding=()=>({ref,receipt});
+          f.doc.getText=()=>replacement;
+        }
+        if (joint) f.client.source=async()=>assert.fail('unexpected separate source');
+        const read=options=>{
+          assert.deepEqual(options,{verifyInputs:true});
+          if(stage==='denied') throw new Error('PROJECT_FORBIDDEN');
+          if(stage==='trust') f.vscode.workspace.isTrusted=false;
+          if(stage==='lost') f.vscode.window.activeTextEditor=undefined;
+          if(stage==='stale') f.doc.version++;
+          if(stage==='switched') f.views.contextVersion=()=>2;
+          return stage==='old'?undefined:stage==='bytes'?{...proof,bytes:proof.bytes+1}:proof;
+        };
+        f.client.moduleSource=async(_,pin,options)=>{
+          assert.equal(pin,undefined);
+          return {identity,ref,text:original,snapshot_input_id,source_set,verification:read(options)};
+        };
+        f.client.moduleIdentity=async(_,cb,options)=>{cb(snapshot_input_id,source_set,read(options));return identity;};
+        f.client.proposal=async()=>({receipt,proposal:{source_ref:ref,original:{raw_sha256:ref.raw_sha256},
+          content_id:proposal_content_id,replacement:{raw_sha256:sha(replacement),size_bytes:Buffer.byteLength(replacement),
+            base64:Buffer.from(replacement).toString('base64')}}});
+        if (['saved','draft','dirty'].includes(stage)) {
+          const result=await f.verifyCommand();
+          assert.deepEqual(result.verification,proof);
+          assert.equal(result.saved_bytes,812+Buffer.byteLength(stage==='saved'?original:replacement));
+          assert.equal(result.saved_sha256,sha(stage==='saved'?original:replacement));
+          assert.equal(result.save_unresolved,working);
+          assert.equal(result.editor,working?'dirty':'read_only');
+          assert.equal(result.write_allowed,false);
+          assert.equal(result.live_verified,false);
+          assert.match(f.notes[0],/Проверено файлов.*5/);
+          assert.ok(!JSON.stringify(result).includes('Проверенный черновик'));
+          if (working) assert.match(f.notes[0],/несохранённый текст/);
+        } else {
+          await assert.rejects(f.verifyCommand(),/WORKBENCH_BINDING_MISMATCH|RETAINED_INPUTS_UNAVAILABLE|PROJECT_FORBIDDEN|EDIT_BUFFER_CHANGED|TRUST_REQUIRED/);
+          assert.equal(f.notes.length,0);
+        }
+      }
+    }
+  });
 
 test('saved vs head rechecks access and document state and exposes peer changes on combined and split readers',
   {skip:!wasm},async t=>{

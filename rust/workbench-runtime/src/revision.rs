@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 mod retained;
-pub use retained::compare_inputs;
+pub use retained::{compare_inputs, verify_inputs, Verification};
 
 const INVALID: &str = "WORKBENCH_STATE_INVALID";
 const MISMATCH: &str = "WORKBENCH_BINDING_MISMATCH";

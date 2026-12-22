@@ -38,6 +38,7 @@ exports.activate = async context => {
   await vscode.commands.executeCommand('setContext', 'rentgen.sourceBatchAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.revisionAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.retainedInputsAvailable', false);
+  await vscode.commands.executeCommand('setContext', 'rentgen.verifyInputsAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.bslUpdateAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.bslResolutionAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.gitBaseAvailable', false);
@@ -88,16 +89,12 @@ exports.activate = async context => {
       navigationStorage(vscode, root, rustIndex, context.workspaceState) : context.workspaceState;
     const workbench = createWorkbenchState(storage, config);
     const views = createViews(vscode, client, context, {workbench, rustIndex, trusted:()=>vscode.workspace.isTrusted, projectId:config.project_id});
-    await vscode.commands.executeCommand('setContext','rentgen.profileLoaded',true);
-    // A damaged or unavailable restored pin never silently falls back to HEAD.
-    // Keep the explicit reset command available so the user can resolve it.
-    try {await views.initialize();}
-    catch (error) {
-      void vscode.window.showErrorMessage('Рентген: сохранённый рабочий контекст не открыт. ' + error.message + '. Для явного выбора последнего снимка используйте «Сбросить рабочий контекст».');
-    }
-    let navigation = {supported:false}, navigationReason = '';
-    try {navigation = await client.navigationCapability();}
-    catch (error) {navigationReason = error.message;}
+    const [metadataProbe,testProbe]=await Promise.allSettled([
+      client.navigationCapability(),client.testQualifyCapability()
+    ]);
+    const navigation=metadataProbe.status==='fulfilled'?metadataProbe.value:{supported:false};
+    const navigationReason=metadataProbe.status==='rejected'?metadataProbe.reason.message:'';
+    const qualifyAvailable=testProbe.status==='fulfilled' && testProbe.value.supported;
     const metadata = createMetadataView(vscode, client, views, context, {
       enabled:navigation.supported, reason:navigationReason, trusted:()=>vscode.workspace.isTrusted, rustIndex});
     const problems = createBslProblems(vscode, {trusted:()=>vscode.workspace.isTrusted, readDraft:views.draftDocument});
@@ -113,7 +110,7 @@ exports.activate = async context => {
     const repair = createRepairUI(vscode, createRepairService({root,extensionRoot:context.extensionPath,config,client,trusted:()=>vscode.workspace.isTrusted}),views,context,repairAvailable);
     const editService=createEditService({root,config,client,trusted:()=>vscode.workspace.isTrusted});
     const edit=createEditUI(vscode,editService,views,context,repairAvailable);
-    const {revisionStatus,compareRetainedInputs}=createRevisionUI(vscode,context,{config,views,edit:editService,client,rustIndex});
+    const {revisionStatus,compareRetainedInputs,verifyRetainedInputs}=createRevisionUI(vscode,context,{config,views,edit:editService,client,rustIndex});
     const gitBase=createGitBase(vscode,context,{config,views,client,rustIndex});
     const bslUpdateAvailable=createBslUpdate(vscode,context,{config,views,client,rustIndex,gitBase});
     let bslRunner;
@@ -129,8 +126,6 @@ exports.activate = async context => {
       try{return await owned.execute(command,args);}finally{owned.dispose();if(testRunner===owned)testRunner=null;}
     }});
     context.subscriptions.push(testClient);
-    let qualifyAvailable=false;
-    try {qualifyAvailable=(await testClient.testQualifyCapability()).supported;} catch {qualifyAvailable=false;}
     const tests=createTestsUI(vscode,createTestService({root,config,rustIndex,client:testClient,trusted:()=>vscode.workspace.isTrusted,cancel:()=>testRunner?.dispose()}),views,context,nativeAvailable,{qualifyAvailable});
     let nativeRunner;
     const nativeClient = createClient(config,{trusted:()=>vscode.workspace.isTrusted,execute:async(command,args)=>{
@@ -141,13 +136,14 @@ exports.activate = async context => {
     context.subscriptions.push(nativeClient);
     const platform = createPlatformUI(vscode,createPlatformService({root,config,rustIndex,client:nativeClient,
       trusted:()=>vscode.workspace.isTrusted,cancel:()=>nativeRunner?.dispose()}),views,context,nativeAvailable);
-    await vscode.commands.executeCommand('setContext', 'rentgen.ready', views.workbenchError() === undefined);
     await vscode.commands.executeCommand('setContext','rentgen.metadataAvailable',navigation.supported);
     await vscode.commands.executeCommand('setContext','rentgen.semanticAvailable',client.semanticAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.sourceBatchAvailable',client.sourceBatchAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.revisionAvailable',!!rustIndex?.compareRevision);
     await vscode.commands.executeCommand('setContext','rentgen.retainedInputsAvailable',
       !!rustIndex?.compareRetainedInputs && !!(config.semantic?.module_source || config.semantic?.module_identity));
+    await vscode.commands.executeCommand('setContext','rentgen.verifyInputsAvailable',
+      !!rustIndex?.verifyRetainedInputs && !!config.semantic?.module_identity);
     await vscode.commands.executeCommand('setContext','rentgen.bslUpdateAvailable',bslUpdateAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.gitBaseAvailable',!!gitBase);
     await vscode.commands.executeCommand('setContext','rentgen.bslResolutionAvailable',
@@ -158,10 +154,19 @@ exports.activate = async context => {
     await vscode.commands.executeCommand('setContext','rentgen.bslAvailable',nativeAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.testsAvailable',nativeAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.testQualifyAvailable',qualifyAvailable);
+    // Complete capability reads and UI setup before asking the shell for the
+    // saved editor. Do not leave more CLI round trips after focus confirmation.
+    await vscode.commands.executeCommand('setContext','rentgen.profileLoaded',true);
+    try {await views.initialize();}
+    catch (error) {
+      // Keep explicit recovery available. Never replace an unavailable pin with HEAD.
+      void vscode.window.showErrorMessage('Рентген: сохранённый рабочий контекст не открыт. ' + error.message + '. Для явного выбора последнего снимка используйте «Сбросить рабочий контекст».');
+    }
+    await vscode.commands.executeCommand('setContext','rentgen.ready', views.workbenchError() === undefined);
     return Object.freeze({
       get ready() {return views.workbenchError() === undefined;},
       get error() {return views.workbenchError();},
-      workbenchIndexStats: () => rustIndex?.stats(), revisionStatus,compareRetainedInputs,
+      workbenchIndexStats: () => rustIndex?.stats(), revisionStatus,compareRetainedInputs,verifyRetainedInputs,
       navigationStorage:config.workbench_navigation ?? 'workspaceState',
       projectId: config.project_id, ...views, navigationAvailable:navigation.supported,
       metadataRoots:metadata.roots, metadataChildren:metadata.children, metadataSearch:metadata.search,

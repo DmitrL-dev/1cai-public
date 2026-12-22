@@ -199,6 +199,7 @@ def _parser():
         elif name == "module-source":
             command.add_argument("--semantic-cache", type=Path, required=True, action=_Once)
             command.add_argument("--path", required=True, action=_Once)
+            command.add_argument("--verify-inputs", action="store_true")
         elif name == "semantic-query":
             command.add_argument("--semantic-cache", type=Path, required=True, action=_Once)
             command.add_argument("--query", required=True, action=_Once)
@@ -1438,7 +1439,8 @@ def _execute(args, *, proposal_scope=None):
             cli_id = proposal_scope.request_id if proposal_scope is not None else None
             if args.command == "module-source":
                 value = runtime.module_source(ctx, args.snapshot,
-                    (args.semantic_module, args.semantic_sha256, args.semantic_cache), args.path, cli_id=cli_id)
+                    (args.semantic_module, args.semantic_sha256, args.semantic_cache), args.path,
+                    cli_id=cli_id, verify_inputs=args.verify_inputs)
             else:
                 value = runtime.source_batch(ctx, args.snapshot,
                     (args.semantic_module, args.semantic_sha256, None), args.refs, cli_id=cli_id)

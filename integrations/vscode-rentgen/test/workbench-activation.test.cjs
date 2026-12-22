@@ -9,24 +9,29 @@ const bytes=Buffer.from('Процедура Проверка()\r\nКонецПр
 const moduleRef={snapshot:selected,layer_id:'base',relative_path:'CommonModules/Probe/Ext/Module.bsl',raw_sha256:createHash('sha256').update(bytes).digest('hex')};
 const objectRef={...moduleRef,relative_path:'CommonModules/Probe.xml',raw_sha256:'b'.repeat(64)};
 const config={schema:1,core_version:'0.1.0.dev19',project_id:project,python:'C:\\installed\\python.exe',registry:'C:\\registry.sqlite3'};
-function fixture({metadata=true,stored}={}){
+function fixture({metadata=true,stored,onCapabilities,render=false}={}){
  const calls=[],commands=new Map(),contexts=new Map(),providers=new Map(),panels=new Map(),messages=[];let state=stored;
  class EventEmitter{constructor(){this.rows=new Set();this.event=fn=>{this.rows.add(fn);return {dispose:()=>this.rows.delete(fn)};};}fire(value){for(const fn of this.rows)fn(value);}dispose(){this.rows.clear();}}
  const editor={EventEmitter,TreeItem:class{},ThemeIcon:class{},TreeItemCollapsibleState:{None:0,Collapsed:1},
   Uri:{from:value=>({query:'',fragment:'',...value}),file:fsPath=>({scheme:'file',fsPath})},
   workspace:{isTrusted:true,registerTextDocumentContentProvider:(scheme,provider)=>{providers.set(scheme,provider);return {dispose(){}};},
    onDidCloseTextDocument:()=>({dispose(){}}),onDidChangeTextDocument:()=>({dispose(){}}),
-   openTextDocument:async uri=>({uri,getText:()=> '',isDirty:false})},
+   openTextDocument:async uri=>{
+    const text=render ? await providers.get(uri.scheme).provideTextDocumentContent(uri) : '';
+    return {uri,getText:()=>text,isDirty:false};
+   }},
   languages:{createDiagnosticCollection:()=>({clear(){},dispose(){},set(){}})},
   commands:{registerCommand:(name,fn)=>{commands.set(name,fn);return {dispose:()=>commands.delete(name)};},
    executeCommand:async(name,key,value)=>{if(name==='setContext')contexts.set(key,value);}},
   window:{createTreeView:(id,options)=>{const panel={...options,dispose(){}};panels.set(id,panel);return panel;},
-   showTextDocument:async()=>{},showErrorMessage:message=>messages.push(message),showInputBox:async()=>undefined,showQuickPick:async()=>undefined}};
+   showTextDocument:async document=>{editor.window.activeTextEditor={document};},
+   showErrorMessage:message=>messages.push(message),showInputBox:async()=>undefined,showQuickPick:async()=>undefined}};
  const descriptor={source_ref:objectRef,type:'CommonModule',name:'Probe',synonym:null,observed_uuid:null,uuid_status:'unverified'};
  const navigation={schema:1,snapshot:selected,identity_status:'source_path_only',parser_profiles:['designer_xml_v1'],
   completeness:'supported_layer_inventory',truncated:false,layers:[{layer_id:'base',status:'supported',completeness:'supported_layer_inventory'}],source_refs:[objectRef,moduleRef]};
  const runner={dispose(){},execute:async(_,args)=>{
   calls.push(args);let value;
+  if(args[3]==='capabilities')onCapabilities?.(editor);
   if(args[3]==='project-head')value={project_id:project,snapshot:selected};
   else if(args[3]==='capabilities')value={contract_version:1,platform:'win32',scope:'os-adapter-support',capabilities:{'snapshot.retained.read':{
    supported:true,operations:metadata?['source-list','metadata-summary','metadata-search','metadata-object']:['source-list'],
@@ -48,8 +53,60 @@ function fixture({metadata=true,stored}={}){
  }});
  vm.runInContext(source,sandbox);
  const context={subscriptions:[],extensionPath:root,workspaceState:{get:()=>state,update:async(_,value)=>{state=value;}}};
- return {activate:()=>sandbox.exports.activate(context),commands,contexts,calls,panels,messages,providers,state:()=>state,context};
+ return {activate:()=>sandbox.exports.activate(context),commands,contexts,calls,panels,messages,providers,state:()=>state,context,editor};
 }
+async function savedSource(){
+ const initial=fixture(),api=await initial.activate();
+ await api.openSourceRef(moduleRef);
+ return initial.state();
+}
+test('a late startup file cannot displace a restored source during capability discovery',async()=>{
+ const stored=await savedSource();
+ for(const dirty of [false,true]){
+  const file={uri:{scheme:'file'},isDirty:dirty};
+  const f=fixture({stored,render:true,onCapabilities:editor=>{editor.window.activeTextEditor={document:file};}});
+  const api=await f.activate();
+  assert.equal(api.ready,true);
+  const doc=f.editor.window.activeTextEditor.document;
+  assert.equal(doc.uri.scheme,dirty?'file':'rentgen-view');
+  if (dirty) assert.equal(doc,file);
+  else {
+   assert.equal(doc.getText(),bytes.toString());
+   assert.deepEqual(api.revisionBinding(doc.uri).ref,moduleRef);
+  }
+  assert.equal(f.calls.filter(args=>args[3]==='capabilities').length,1);
+  assert.equal(f.calls.filter(args=>args[3]==='source-read').length,1);
+  assert.deepEqual(f.state(),stored);
+ }
+});
+
+test('a failure of the shared capability request keeps both optional paths closed',async()=>{
+ const f=fixture({stored:await savedSource(),render:true,onCapabilities:()=>{throw new Error('CLI_TIMEOUT');}});
+ const api=await f.activate();
+ assert.equal(api.ready,true);
+ assert.equal(api.navigationAvailable,false);
+ assert.equal(api.testQualifyAvailable,false);
+ assert.equal(f.editor.window.activeTextEditor.document.uri.scheme,'rentgen-view');
+ assert.equal(f.calls.filter(args=>args[3]==='capabilities').length,1);
+});
+
+if(process.env.RENTGEN_MEASURE_ACTIVATION==='1') test('measure activation with a retained source', async()=>{
+ const stored=await savedSource(),count=128;
+ let queries=0;
+ const run=async()=>{
+  const f=fixture({stored,render:true});
+  const api=await f.activate();
+  assert.equal(api.ready,true);
+  assert.equal(f.editor.window.activeTextEditor.document.getText(),bytes.toString());
+  queries+=f.calls.filter(args=>args[3]==='capabilities').length;
+  for(const resource of f.context.subscriptions.reverse())resource.dispose();
+ };
+ for(let i=0;i<16;i++)await run();
+ queries=0;
+ const start=process.hrtime.bigint();
+ for(let i=0;i<count;i++)await run();
+ console.log('RENTGEN_ACTIVATE '+JSON.stringify({count,queries,ns:Number(process.hrtime.bigint()-start),rss_kib:process.resourceUsage().maxRSS}));
+});
 test('published dev19 without navigation commands retains existing modules and draft activation',async()=>{
  const f=fixture({metadata:false}),api=await f.activate();assert.equal(api.ready,true);assert.equal(api.navigationAvailable,false);
  assert.equal(f.contexts.get('rentgen.ready'),true);assert.equal(f.contexts.get('rentgen.metadataAvailable'),false);

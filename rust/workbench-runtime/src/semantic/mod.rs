@@ -93,6 +93,19 @@ pub trait Capture {
     fn authorize(&mut self) -> Result<()>;
     fn inventory(&mut self) -> Result<Vec<Entry>>;
     fn read(&mut self, entry: &Entry) -> Result<Vec<u8>>;
+    /// Borrow an immutable reader-owned buffer for the duration of one
+    /// operation. The callback cannot retain a reference to the bytes.
+    /// Existing transports can keep returning an owned allocation.
+    fn with_bytes<T: Send>(
+        &mut self,
+        entry: &Entry,
+        inspect: impl FnOnce(&[u8]) -> Result<T> + Send,
+    ) -> Result<T>
+    where
+        Self: Sized,
+    {
+        inspect(&self.read(entry)?)
+    }
     /// Complete the retained read and all exit checks before publishing any
     /// derived facts. A paged client already closes every read separately.
     fn finish(&mut self) -> Result<()> {
@@ -142,11 +155,25 @@ fn check(source: &impl Capture) -> Result<()> {
         Err(Failure::Cancelled)
     }
 }
-fn read(source: &mut impl Capture, entry: &Entry) -> Result<String> {
-    let bytes = source.read(entry)?;
-    if entry.size != bytes.len() || digest(&bytes) != entry.sha {
+fn verify_bytes(entry: &Entry, bytes: &[u8]) -> Result<()> {
+    if entry.size != bytes.len() || digest(bytes) != entry.sha {
         return Err(Failure::InvalidSource);
     }
+    Ok(())
+}
+fn with_verified<T: Send>(
+    source: &mut impl Capture,
+    entry: &Entry,
+    inspect: impl FnOnce(&[u8]) -> Result<T> + Send,
+) -> Result<T> {
+    source.with_bytes(entry, |bytes| {
+        verify_bytes(entry, bytes)?;
+        inspect(bytes)
+    })
+}
+fn read(source: &mut impl Capture, entry: &Entry) -> Result<String> {
+    let bytes = source.read(entry)?;
+    verify_bytes(entry, &bytes)?;
     String::from_utf8(bytes).map_err(|_| Failure::InvalidSource)
 }
 

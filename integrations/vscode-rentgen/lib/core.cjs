@@ -283,7 +283,7 @@ function metadataEnvelope(value, selected, {objectRef = null, limit = 100, layer
   }
   return value;
 }
-function moduleBinding(config,page,ref,onInput) {
+function moduleBinding(config,page,ref,onInput,verifyInputs=false) {
   const snapshot=ref.snapshot.snapshot_id, path=ref.layer_id+'/'+ref.relative_path;
   const scope = createHash('sha256').update('semantic-v1\0'+config.registry+'\0'+config.project_id).digest('hex');
   const identity = page?.identity;
@@ -299,7 +299,11 @@ function moduleBinding(config,page,ref,onInput) {
   const set=page.source_set;
   requireValue(set===undefined || (input!==undefined && set?.schema===1 && set.scope==='retained-sources-v1' &&
     set.snapshot_input_id===input && typeof set.source_set_id==='string' && hash.test(set.source_set_id)),'SOURCE_REF_MISMATCH');
-  if (input!==undefined) onInput?.(input,set);
+  if (verifyInputs) {
+    requireValue(set && page.reused===0 && page.verification?.source_set_id===set.source_set_id,
+      'RETAINED_INPUTS_UNAVAILABLE');
+  }
+  if (input!==undefined) onInput?.(input,set,verifyInputs?page.verification:undefined);
   // The revision WASM validates the typed owner, declaration and module route.
   return freeze(identity);
 }
@@ -308,6 +312,14 @@ function createClient(config, { execute, trusted = () => true }) {
   const rejections = new Set();
   let tail = Promise.resolve(), pending = 0, disposed = false;
   const trust = () => requireValue(!disposed && trusted(), 'TRUST_REQUIRED');
+  // Both startup consumers need the same unscoped OS capability response.
+  // Share only an in-flight request. Later queries must contact Core again.
+  let discovery;
+  function capabilities() {
+    trust();
+    discovery ??= call('capabilities', [], false).finally(()=>{discovery=undefined;});
+    return discovery;
+  }
   async function call(command, args = [], scoped = true) {
     trust();
     requireValue(pending < 8, 'CLI_QUEUE_FULL');
@@ -384,7 +396,7 @@ function createClient(config, { execute, trusted = () => true }) {
       requireValue(page.sources.reduce((n,row) => n+row.size_bytes,0) === page.total_bytes);
       return Object.freeze(texts);
     },
-    async moduleIdentity(ref,onInput) {
+    async moduleIdentity(ref,onInput,{verifyInputs=false}={}) {
       const pin = config.semantic;
       requireValue(pin?.module_identity === true, 'SEMANTIC_MODULE_UNAVAILABLE');
       ref = sourceRef(ref,config.project_id);
@@ -392,10 +404,10 @@ function createClient(config, { execute, trusted = () => true }) {
       const snapshot = ref.snapshot.snapshot_id;
       const {semantic:page} = await call('semantic-query', ['--snapshot',snapshot,
         '--semantic-module',pin.module,'--semantic-sha256',pin.sha256,'--semantic-cache',pin.cache,
-        '--query','identity','--path',path]);
-      return moduleBinding(config,page,ref,onInput);
+        '--query',verifyInputs?'inputs':'identity','--path',path]);
+      return moduleBinding(config,page,ref,onInput,verifyInputs);
     },
-    async moduleSource(original, selected) {
+    async moduleSource(original, selected, {verifyInputs=false}={}) {
       const pin = config.semantic;
       requireValue(pin?.module_source === true, 'SEMANTIC_MODULE_UNAVAILABLE');
       original = sourceRef(original,config.project_id);
@@ -404,14 +416,15 @@ function createClient(config, { execute, trusted = () => true }) {
       requireValue(!layer_id.includes('/'), 'SOURCE_REF_MISMATCH');
       const {module_source:page} = await call('module-source',['--snapshot',target.snapshot_id,
         '--semantic-module',pin.module,'--semantic-sha256',pin.sha256,'--semantic-cache',pin.cache,
-        '--path',layer_id+'/'+relative_path]);
+        '--path',layer_id+'/'+relative_path,...(verifyInputs?['--verify-inputs']:[])]);
       // Only the new snapshot may supply a new digest. The original is
       // independently pinned by the saved receipt or the editor's binding.
       const ref = target.snapshot_id === original.snapshot.snapshot_id ? original :
         sourceRef({snapshot:target,layer_id,relative_path,raw_sha256:page?.source?.raw_sha256},config.project_id);
-      const identity = moduleBinding(config,page,ref);
+      const identity = moduleBinding(config,page,ref,undefined,verifyInputs);
       const input=page.module_input_id;
       return Object.freeze({ref,identity,text:sourceText(page.source,ref),
+        ...(verifyInputs?{verification:page.verification}:{}),
         ...(page.source_set===undefined?{}:{source_set:page.source_set}),
         ...(input===undefined?{}:{snapshot_input_id:input})});
     },
@@ -469,7 +482,7 @@ function createClient(config, { execute, trusted = () => true }) {
       return semantic;
     },
     async navigationCapability() {
-      const value = await call('capabilities', [], false);
+      const value = await capabilities();
       requireValue(value?.contract_version === 1 && value.platform === 'win32' &&
         value.scope === 'os-adapter-support', 'INVALID_CAPABILITIES_RESPONSE');
       const retained = value.capabilities?.['snapshot.retained.read'];
@@ -634,7 +647,7 @@ function createClient(config, { execute, trusted = () => true }) {
       return validateTests(await call('proposal-test',['--snapshot',saved.source_ref.snapshot.snapshot_id,'--proposal-json',file,'--test-profile',profile.profile_id,'--operation-id',id]),id,saved,proposal,profile);
     },
     async testQualifyCapability() {
-      const value = await call('capabilities', [], false);
+      const value = await capabilities();
       requireValue(value?.contract_version === 1 && typeof value.platform === 'string' &&
         value.scope === 'os-adapter-support', 'INVALID_CAPABILITIES_RESPONSE');
       const group = value.capabilities?.['native.evidence.read'];

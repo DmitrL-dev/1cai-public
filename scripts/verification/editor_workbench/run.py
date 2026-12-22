@@ -169,6 +169,10 @@ def reduce_phase(value):
     require(value.get("schema") == 1 and type(value.get("process_id")) is int and value["process_id"] > 0
             and value.get("model_calls") == 0 and value.get("live_1c_apply") is False
             and value.get("fault_model") == "durable_intent_commit_unobserved", "Editor scope/provenance differs")
+    if value["phase"] in {"first","restart"}:
+        verified = value.get("verified_set_id")
+        require(type(verified) is str and re.fullmatch("[0-9a-f]{64}", verified), "Missing verified source set")
+        allowed.add("verified_set_id")
     if value["phase"] == "first":
         samples = value.get("open_us")
         require(type(samples) is list and len(samples) == 5
@@ -433,6 +437,8 @@ def verify(args):
         require(phases["first"]["process_id"] != phases["peer"]["process_id"], "Two hosts required")
         attempt("restart", receipt, acceptance)
         require(phases["first"]["process_id"] != phases["restart"]["process_id"], "Fresh Host not observed")
+        require(phases["first"]["verified_set_id"] == phases["restart"]["verified_set_id"],
+                "Restart verified a different source set")
         require(digest(profile / "workbench.wasm") == wasm_hash, "Rust runtime changed")
         require(tree(git_dir) == git_before and digest(Path(git_pin["executable"])) == git_pin["sha256"],
                 "Synthetic Git repository or pinned executable changed")

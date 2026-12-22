@@ -183,6 +183,16 @@ pub extern "C" fn retained_source_set_schema() -> usize {
 }
 
 #[no_mangle]
+pub extern "C" fn verify_retained_inputs(offset: usize) -> usize {
+    reply(|b| {
+        let Some((header, payload)) = b.split_at_checked(offset) else {
+            return json!({"error":"WORKBENCH_STATE_INVALID"});
+        };
+        crate::revision::verify_inputs(header, payload).unwrap_or_else(|e| json!({"error":e}))
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn compare_retained_inputs(offset: usize) -> usize {
     reply(|b| {
         let Some((selection, head)) = b.split_at_checked(offset) else {

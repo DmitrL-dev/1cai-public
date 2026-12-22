@@ -49,6 +49,28 @@ async function replace(document, text, beforeSave) {
   assert.equal(document.isDirty, false);
 }
 
+async function checkedInputs(api,selected,savedBytes) {
+  const before=api.selectedSnapshot();
+  const checked=await api.verifyRetainedInputs();
+  assert.equal(checked.scope,'retained-input-verification-v1');
+  for(const key of ['origin','editor','saved_sha256','module_input_id','build_inputs_id'])
+    assert.equal(checked[key],selected[key]);
+  assert.equal(checked.selected_snapshot,selected.identity.snapshot);
+  assert.equal(checked.saved_bytes,selected.source_set.other_bytes+savedBytes);
+  assert.equal(checked.save_unresolved,false);
+  assert.equal(checked.live_verified,false);
+  assert.equal(checked.write_allowed,false);
+  const proof=checked.verification;
+  assert.equal(proof.scope,'verified-retained-sources-v1');
+  assert.equal(proof.files,14);
+  assert.equal(proof.source_set_id,selected.source_set.source_set_id);
+  assert.equal(proof.bytes,selected.source_set.other_bytes+proof.module_bytes);
+  assert.equal(proof.live_verified,false);
+  assert.equal(proof.write_allowed,false);
+  assert.deepEqual(api.selectedSnapshot(),before);
+  return proof;
+}
+
 async function compareInputs(api,selected,snapshot,moduleMatches,otherFilesMatch) {
   const before=api.selectedSnapshot();
   const comparison=await api.compareRetainedInputs();
@@ -503,6 +525,9 @@ async function phaseOne(api, config, scenario, root, report) {
     assert.equal(dirty.module_input_id,first.module_input_id);
     assert.equal(dirty.build_inputs_id,first.build_inputs_id);
     assert.equal(await compareInputs(api,dirty,scenario.snapshot,true,true),first.build_inputs_id);
+    const proof=await checkedInputs(api,dirty,sourceBefore.length);
+    assert.equal(proof.module_bytes,sourceBefore.length);
+    report.verified_set_id=proof.source_set_id;
   });
   const modified = await revision(api, 'snapshot', 'modified', scenario.original_sha256);
   assert.equal(modified.module_input_id,first.module_input_id);
@@ -537,6 +562,7 @@ async function phaseOne(api, config, scenario, root, report) {
   assert.deepEqual(clean.source_set,first.source_set);
   assert.notEqual(clean.build_inputs_id,first.build_inputs_id);
   assert.equal(await compareInputs(api,clean,scenario.snapshot,false,true),first.build_inputs_id);
+  assert.equal((await checkedInputs(api,clean,Buffer.byteLength(scenario.edited))).source_set_id,report.verified_set_id);
   report.retained_inputs_checked=true;
   await replace(staleDocument, scenario.edited + '// stale local edit\r\n');
   await fs.mkdir(path.join(root, 'first-editing'));
@@ -767,6 +793,7 @@ async function phaseTwo(api, config, scenario, root, report) {
   assert.equal(previous.module_input_id,expected.draft_input_id);
   assert.equal(previous.source_set.source_set_id,expected.first_set_id);
   assert.equal(previous.build_inputs_id,expected.draft_build_inputs_id);
+  report.verified_set_id=(await checkedInputs(api,previous,Buffer.byteLength(scenario.edited))).source_set_id;
   const upstream=await compareInputs(api,previous,expected.newer_head.snapshot,false,true);
   report.retained_inputs={base:expected.first_build_inputs_id,draft:previous.build_inputs_id,upstream};
   assert.notEqual(previous.module_input_id,expected.first_input_id);

@@ -98,7 +98,7 @@ def count_session_calls(run, args, session_type):
     return dict(counts=counts, result=json.loads(captured.getvalue())["result"])
 
 
-async def sdk(args, *, batch=False, metadata=False, text=False, identity=False, module_source=False,
+async def sdk(args, *, batch=False, metadata=False, text=False, identity=False, module_source=False, verify_inputs=False,
               entrypoint=("-m", "rentgen_core.stdio_mcp")):
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
@@ -116,10 +116,12 @@ async def sdk(args, *, batch=False, metadata=False, text=False, identity=False, 
         query = dict(project_id=project, snapshot_id=snapshot)
         if module_source:
             query.update(path=target)
+            if verify_inputs:
+                query.update(verify_inputs=True)
         elif batch:
             query.update(refs=json.loads(target))
         elif identity:
-            query.update(query="identity", path=target)
+            query.update(query="inputs" if verify_inputs else "identity", path=target)
         elif metadata:
             query.update(query="metadata", name=target)
         elif text:
@@ -152,13 +154,13 @@ if __name__ == "__main__":
             del os.environ[key]
     action, *args = sys.argv[1:]
     try:
-        if action in {"sdk", "batch-sdk", "metadata-sdk", "text-sdk", "identity-sdk", "module-sdk"}:
+        if action in {"sdk", "batch-sdk", "metadata-sdk", "text-sdk", "identity-sdk", "module-sdk", "verified-sdk"}:
             import asyncio
             async def run():
                 async with asyncio.timeout(90):
                     return await sdk(args, batch=action == "batch-sdk", metadata=action == "metadata-sdk",
                                      text=action == "text-sdk", identity=action == "identity-sdk",
-                                     module_source=action == "module-sdk")
+                                     module_source=action in {"module-sdk","verified-sdk"}, verify_inputs=action == "verified-sdk")
             value = asyncio.run(run())
         elif action == "measure":
             value = measure(args)

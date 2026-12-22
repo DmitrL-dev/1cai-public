@@ -1,4 +1,4 @@
-use rentgen_workbench_runtime::revision::{compare, compare_inputs};
+use rentgen_workbench_runtime::revision::{compare, compare_inputs, verify_inputs};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -164,6 +164,80 @@ fn inspect(selected: &Value, latest: &Value) -> Result<Value, &'static str> {
         selected.to_string().as_bytes(),
         latest.to_string().as_bytes(),
     )
+}
+
+#[test]
+fn checked_inputs_bind_original_and_saved_bytes_without_covering_a_dirty_editor() {
+    let original = "\u{feff}Процедура Тест()\r\nКонецПроцедуры\r\n".as_bytes();
+    let replacement = "// новая версия\n".as_bytes();
+    let mut ids = Vec::new();
+    for draft in [false, true] {
+        let (mut selected, _) = retained(draft, &"a".repeat(64));
+        let mut payload = original.to_vec();
+        if draft {
+            selected["draft"]["sha256"] = json!(format!("{:x}", Sha256::digest(replacement)));
+            selected["working"] =
+                json!({"dirty":true,"disk_sha256":"e".repeat(64),"save_unresolved":true});
+            payload.extend_from_slice(replacement);
+        }
+        let proof = json!({"schema":1,"scope":"verified-retained-sources-v1","files":4,
+            "module_bytes":original.len(),"bytes":290+original.len(),
+            "source_set_id":selected["source_set"]["source_set_id"],"live_verified":false,"write_allowed":false});
+        let header = json!({"selection":selected,"verification":proof});
+        let verify = |meta: &Value, data: &[u8]| verify_inputs(meta.to_string().as_bytes(), data);
+        let observed = verify(&header, &payload).unwrap();
+        assert_eq!(observed["scope"], "retained-input-verification-v1");
+        assert_eq!(observed["verification"], proof);
+        assert_eq!(
+            observed["saved_bytes"],
+            290 + if draft {
+                replacement.len()
+            } else {
+                original.len()
+            }
+        );
+        assert_eq!(
+            observed["editor"],
+            if draft { "dirty" } else { "read_only" }
+        );
+        assert_eq!(observed["save_unresolved"], draft);
+        assert_eq!(observed["live_verified"], false);
+        assert_eq!(observed["write_allowed"], false);
+        assert_eq!(
+            observed["build_inputs_id"],
+            compare(selected.to_string().as_bytes(), b"").unwrap()["build_inputs_id"]
+        );
+        assert!(!observed.to_string().contains("Тест()"));
+        ids.push(observed["build_inputs_id"].clone());
+        for n in [0, payload.len() - 1] {
+            let mut data = payload.clone();
+            data[n] ^= 1;
+            assert!(verify(&header, &data).is_err());
+        }
+        for (field, value) in [
+            ("schema", json!(2)),
+            ("scope", json!("retained-sources-v1")),
+            ("files", json!(3)),
+            ("module_bytes", json!(original.len() + 1)),
+            ("bytes", json!(0)),
+            ("source_set_id", json!("f".repeat(64))),
+            ("write_allowed", json!(true)),
+            ("live_verified", json!(true)),
+            ("unknown", json!(false)),
+        ] {
+            let mut bad = header.clone();
+            bad["verification"][field] = value;
+            assert!(verify(&bad, &payload).is_err(), "{field}");
+        }
+        let mut other = header.clone();
+        inventory(&mut other["selection"], &"e".repeat(64));
+        assert!(verify(&other, &payload).is_err());
+        assert!(verify(&header, &payload[..payload.len() - 1]).is_err());
+        payload.push(0);
+        assert!(verify(&header, &payload).is_err());
+        assert!(verify(&header, &vec![0; 2 * 1024 * 1024 + 1]).is_err());
+    }
+    assert_ne!(ids[0], ids[1]);
 }
 
 #[test]

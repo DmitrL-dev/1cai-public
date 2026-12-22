@@ -324,7 +324,8 @@ _SCHEMAS = {
     _MODULE_TOOL: _object({
         **_PIN,
         "path": {"type": "string", "minLength": 1, "maxLength": 4353},
-    }),
+        "verify_inputs": {"type": "boolean"},
+    }, ("project_id", "snapshot_id", "path")),
     _BATCH_TOOL: _object({
         **_PIN,
         "refs": {"type": "array", "minItems": 1, "maxItems": 32, "items": _SOURCE_REF},
@@ -332,7 +333,7 @@ _SCHEMAS = {
     _SEMANTIC_TOOL: _object({
         **_PIN,
         "query": {"type": "string", "maxLength": 11,
-                  "pattern": r"^(summary|definitions|module|references|dynamic|handlers|metadata|text|identity)$"},
+                  "pattern": r"^(summary|definitions|module|references|dynamic|handlers|metadata|text|identity|inputs)$"},
         "layer": _SOURCE["layer_id"],
         "metadata_type": {"type":"string","minLength":1,"maxLength":256},
         "path": {"type": "string", "minLength": 1, "maxLength": 4353},
@@ -342,7 +343,8 @@ _SCHEMAS = {
 }
 _DESCRIPTIONS[_MODULE_TOOL] = (
     "Read one verified BSL module and its object identity at an explicit snapshot and layer/path. "
-    "Returns the exact bytes in Base64, up to 640 KiB. Requires matching retained descriptors."
+    "Returns the exact bytes in Base64, up to 640 KiB. Requires matching retained descriptors. "
+    "Set verify_inputs to true to verify all retained file bytes in the same read."
 )
 _DESCRIPTIONS[_BATCH_TOOL] = (
     "Read 1 to 32 distinct SourceRefs in request order from one pinned snapshot. "
@@ -353,6 +355,7 @@ _DESCRIPTIONS[_SEMANTIC_TOOL] = (
     "layer/path, references requires both. Dynamic candidates are hypotheses. "
     "metadata searches objects, synonyms and fields with optional name, layer and metadata_type. "
     "identity requires an exact layer/path to a module and returns partial read-only descriptor evidence. "
+    "inputs requires the same path and verifies every retained file without returning source text. "
     "text requires a literal name and returns case-sensitive module locations, including comments and strings."
 )
 
@@ -1135,7 +1138,8 @@ def _execute(
                     scope.semantic, _json(arguments["refs"]), mcp=True, cancelled=cancelled)
             elif name == _MODULE_TOOL:
                 value = runtime.module_source(proposal_context, arguments["snapshot_id"],
-                    scope.semantic, arguments["path"], mcp=True, cancelled=cancelled)
+                    scope.semantic, arguments["path"], mcp=True, cancelled=cancelled,
+                    verify_inputs=arguments.get("verify_inputs", False))
             else:
                 value = runtime.semantic_query(proposal_context, arguments["snapshot_id"],
                     scope.semantic, arguments, cancelled=cancelled)

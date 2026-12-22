@@ -54,6 +54,11 @@ def test_explicit_semantic_scope_only(tmp_path, monkeypatch, platform, enabled):
         mcp.McpScope(PROJECT, [MODULE_SOURCE], (*config[:2], None))
     only_module = mcp.McpScope(PROJECT, [MODULE_SOURCE], config)
     mcp.validate_arguments(MODULE_SOURCE, module_args, scope=only_module)
+    for flag in (False, True):
+        mcp.validate_arguments(MODULE_SOURCE, module_args | {"verify_inputs": flag}, scope=only_module)
+    for flag in (1, "true", None):
+        with pytest.raises(CoreError):
+            mcp.validate_arguments(MODULE_SOURCE, module_args | {"verify_inputs": flag}, scope=only_module)
     with pytest.raises(CoreError):
         mcp.validate_arguments(TOOL, ARGS, scope=only_module)
     for bad in [module_args | {"path": ""}, module_args | {"query": "identity"},
@@ -230,13 +235,90 @@ def test_module_identity_binds_independent_descriptor_bytes_to_cli_and_mcp(insta
     assert source["ref"] == dict(snapshot=asdict(g.snapshot), layer_id="base", relative_path=module,
                                  raw_sha256=identity["sha256"])
     assert source["raw_sha256"] == identity["sha256"] and source["size_bytes"] == len(FORM_BSL)
+    assert "verification" not in page
+    mcp.validate_arguments(TOOL, ARGS | {"query": "inputs", "path": path},
+                           scope=mcp.McpScope(PROJECT, [TOOL], (lib, digest, cache)))
+    assert cli.main([*args[:-3], "inputs", "--path", path]) == 0
+    verified = json.loads(capsys.readouterr().out)["result"]["semantic"]
+    assert verified == write(installed, sdk(installed, query="inputs", path=path))["result"]["semantic"]
+    assert verified == page | {"verification": dict(schema=1, scope="verified-retained-sources-v1",
+        files=len(g.contents), bytes=other_bytes + len(FORM_BSL), module_bytes=len(FORM_BSL),
+        source_set_id=source_set["source_set_id"], write_allowed=False, live_verified=False)}
+    assert cli.main(["module-source", *args[1:-4], "--path", path, "--verify-inputs"]) == 0
+    joint = json.loads(capsys.readouterr().out)["result"]["module_source"]
+    assert joint == verified | {"source": source}
+    assert joint == write(installed, sdk(installed, tool=MODULE_SOURCE, path=path, verify_inputs=True))["result"]["module_source"]
     for bad in ({"name": "Item"}, {"offset": 1}, {"metadata_type":"Form"}, {"layer":"base"}):
         assert "error" in write(installed, sdk(installed, query="identity", path=path, **bad))
+        assert "error" in write(installed, sdk(installed, query="inputs", path=path, **bad))
+    held = sdk(installed, query="inputs", path=path)
     withheld = sdk(installed, query="identity", path=path)
     with g.state.transaction(g.owner, write=True) as tx:
         revoke_membership(tx, g.principal)
+    assert "error" in write(installed, held)
+    assert "error" in write(installed, sdk(installed, query="inputs", path=path))
     assert "error" in write(installed, withheld)
     assert "error" in write(installed, sdk(installed, query="identity", path=path))
+
+
+@native
+@pytest.mark.parametrize("installed", [BOUND_FORM], indirect=True)
+def test_verify_inputs_refuses_old_abi_one_without_changing_identity(installed, monkeypatch):
+    from rentgen_core import local
+    _, _, (lib, digest, _) = installed
+    module = local._semantic_module(lib, digest)
+    legacy = SimpleNamespace(ABI=1, identity=module.identity)
+    monkeypatch.setattr(local, "_semantic_module", lambda *_: legacy)
+    path = "base/" + FORM_MODULE
+    assert "verification" not in write(installed, sdk(installed, query="identity", path=path))["result"]["semantic"]
+    refused = write(installed, sdk(installed, query="inputs", path=path))
+    assert refused["error"]["code"] == "SEMANTIC_MODULE_UNAVAILABLE" and "result" not in refused
+    refused = write(installed, sdk(installed, tool=MODULE_SOURCE, path=path, verify_inputs=True))
+    assert refused["error"]["code"] == "SEMANTIC_MODULE_UNAVAILABLE" and "result" not in refused
+
+
+@native
+@pytest.mark.parametrize("installed", [BOUND_FORM], indirect=True)
+def test_verify_inputs_reopens_all_sources_and_refuses_a_damaged_peer(installed, monkeypatch):
+    g, _, (_, _, cache) = installed
+    path = "base/" + FORM_MODULE
+    page = write(installed, sdk(installed, query="identity", path=path))["result"]["semantic"]
+    image, = cache.glob("*.rgs")
+    saved = image.read_bytes()
+    reads = []
+    corrupt_transport = False
+    original = posix._PosixSnapshotSession.read_source
+
+    def read(session, ref):
+        reads.append((session, ref.relative_path))
+        data = original(session, ref)
+        if corrupt_transport and ref.relative_path == MODULE:
+            return bytes([data[0] ^ 1]) + data[1:]
+        return data
+
+    monkeypatch.setattr(posix._PosixSnapshotSession, "read_source", read)
+    checked = write(installed, sdk(installed, query="inputs", path=path))["result"]["semantic"]
+    assert checked["source_set"] == page["source_set"] and checked["reused"] == 0
+    assert sorted(p for _, p in reads) == sorted(g.contents)
+    session = reads[0][0]
+    assert all(s is session for s, _ in reads) and session._phase == "closed" and not session._buffers
+    assert MODULE != FORM_MODULE and len(g.contents[MODULE]) > 0
+    # Exercise Rust after the POSIX session has checked its private copy.
+    corrupt_transport = True
+    reads.clear()
+    refusal = write(installed, sdk(installed, query="inputs", path=path))
+    assert "error" in refusal and "result" not in refusal
+    assert any(name == MODULE for _, name in reads)
+    assert reads[0][0]._phase == "closed" and not reads[0][0]._buffers
+    refusal = write(installed, sdk(installed, tool=MODULE_SOURCE, path=path, verify_inputs=True))
+    assert "error" in refusal and "result" not in refusal
+    # Damage on disk must abort the session before its first read_source.
+    corrupt_transport = False
+    reads.clear()
+    (g.path / "sources" / "base" / MODULE).write_bytes(b"x" * len(g.contents[MODULE]))
+    refusal = write(installed, sdk(installed, query="inputs", path=path))
+    assert "error" in refusal and "result" not in refusal and not reads
+    assert image.read_bytes() == saved
 
 
 @native
@@ -556,14 +638,22 @@ def test_installed_host_sources_have_matching_descriptors_in_real_scoped_sdk(
             entrypoint = [str(private_launcher(tmp_path,server=True))]
             evidence = await through_stdio([PROJECT,pin,path,*opts], identity=True, entrypoint=entrypoint)
             combined = await through_stdio([PROJECT,pin,path,*opts], module_source=True, entrypoint=entrypoint)
-            return evidence, combined
-    reopened, joint = asyncio.run(run())
+            verified = await through_stdio([PROJECT,pin,path,*opts], module_source=True,
+                                           verify_inputs=True, entrypoint=entrypoint)
+            check = await through_stdio([PROJECT,pin,path,*opts], identity=True,
+                                        verify_inputs=True, entrypoint=entrypoint)
+            return evidence, combined, verified, check
+    reopened, joint, verified, check = asyncio.run(run())
     parsed = 1 if layer == "edt" else 2
     assert reopened == first | {"scanned": parsed, "reused": first["scanned"] - parsed}
     row = joint.pop("source")
     assert joint == reopened
     assert base64.b64decode(row["data"], validate=True) == inputs[module]
     assert row["ref"]["relative_path"] == module and row["raw_sha256"] == first["identity"]["sha256"]
+    assert verified == check | {"source": row}
+    assert verified["source_set"] == first["source_set"] and verified["reused"] == 0
+    assert verified["verification"]["bytes"] == sum(len(raw) for raw in g.contents.values())
+    assert verified == invoke("module-source", *common, *opts, "--path", path, "--verify-inputs")["module_source"]
 
 
 @native
@@ -735,6 +825,37 @@ def test_private_metadata_process_pairs(tmp_path, monkeypatch, make_generation):
         assert set(data["medians"]) == {"before_cold", "before_reopen", "after_cold", "after_reopen"}
     (tmp_path / "measurements.json").write_bytes(result.stdout)
     print(data["medians"])
+
+
+@native
+@pytest.mark.skipif(sys.platform != "darwin" or not all(os.environ.get(key) for key in (
+    "RENTGEN_TEST_PAIRED_SOURCES", "RENTGEN_TEST_PRIOR_CORE", "RENTGEN_TEST_PRIOR_MODULE")),
+    reason="Opt-in comparison with prior module-source and retained source set support")
+@pytest.mark.parametrize("size", [0, 32 * 1024**2])
+def test_internal_input_pairs(tmp_path, monkeypatch, make_generation, size):
+    extra = BOUND_FORM[1] | {"data/opaque.bin": b"\xff" * size}
+    g, runtime, (lib, digest, cache) = owned_installation(
+        tmp_path, monkeypatch, make_generation, ("designer_xml", extra))
+    previous = tmp_path / "baseline"
+    previous.mkdir(mode=0o700)
+    root = Path(os.environ["RENTGEN_TEST_PRIOR_CORE"])
+    old = Path(os.environ["RENTGEN_TEST_PRIOR_MODULE"])
+    assert root.is_absolute() and (root / "rentgen_core" / "local.py").is_file()
+    assert old.is_absolute() and old.name == "_rentgen_semantic.so"
+    before = hashlib.sha256(old.read_bytes()).hexdigest()
+    result = subprocess.run([os.environ["RENTGEN_TEST_PAIRED_SOURCES"], "--sessions",
+        private_launcher(previous, root=root), old, before, "--input-checks", sys.executable,
+        private_launcher(tmp_path), runtime.registry_path, lib, digest, PROJECT, g.snapshot.snapshot_id,
+        "base/" + FORM_MODULE, cache], check=True, capture_output=True, timeout=720, cwd=tmp_path)
+    data = json.loads(result.stdout)
+    assert not result.stderr and data["method"] == "retained-inputs-posix-v1" and data["installed"] is False
+    assert data["module_sha256"] == digest and data["prior_module_sha256"] == before
+    assert data["verification"]["bytes"] == sum(len(f) for f in g.contents.values())
+    assert data["verification"]["files"] == len(g.contents) and len(data["samples"]) == 24
+    assert set(data["medians"]) == {"before", "ordinary", "joint", "separate"}
+    assert not list((cache / "joint").iterdir())
+    (tmp_path / "measurements.json").write_bytes(result.stdout)
+    print(size, data["medians"])
 
 
 @pytest.mark.skipif(sys.platform != "darwin" or not os.environ.get("RENTGEN_TEST_PAIRED_SOURCES"),

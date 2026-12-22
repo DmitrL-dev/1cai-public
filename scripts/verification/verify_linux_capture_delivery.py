@@ -350,6 +350,26 @@ def inspect_generation(state_root, project, publication, images, scanner_sha256)
                 files=len(expected), source_files=len(images), counts=counts)
 
 
+def verify_input_reads(timing):
+    checks = timing.get("verified_inputs")
+    require(type(checks) is dict and set(checks) == {"base", "draft", "upstream"}, "Missing full input reads")
+    for position, name in enumerate(("base", "draft", "upstream")):
+        side = "base" if name == "draft" else name
+        inventory = timing["source_sets"][side]
+        row = checks[name]
+        require(type(row) is dict and row.get("scope") == "retained-input-verification-v1"
+                and row.get("selected_snapshot") == timing[side]
+                and row.get("module_input_id") == timing["module_inputs"][name]
+                and row.get("build_inputs_id") == timing["build_inputs"][name]
+                and row.get("saved_bytes") == inventory["other_bytes"] + timing["sizes"][position]
+                and row.get("write_allowed") is row.get("live_verified") is False, "Verified revision differs")
+        module_bytes = timing["sizes"][2 if side == "upstream" else 0]
+        expected = dict(schema=1, scope="verified-retained-sources-v1", files=inventory["files"],
+                        module_bytes=module_bytes, bytes=inventory["other_bytes"] + module_bytes,
+                        source_set_id=inventory["source_set_id"], write_allowed=False, live_verified=False)
+        require(canonical(row.get("verification")) == canonical(expected), "Retained byte counts differ")
+
+
 def verify(wheel, scanner, scanner_sha256, output, expected_version, source_commit, semantic_module=None,
            paired_sources=None):
     host()  # Before input IO or output creation; never fake a Linux runtime.
@@ -606,6 +626,7 @@ print(json.dumps({'version':importlib.metadata.version('rentgen-core'),
                     and timing["module_sha256"] == timing["prior_module_sha256"] == sha(image)
                     and timing["scanner_sha256"] == scanner_sha256 and len(timing["samples"]) == 12,
                     "Installed preview evidence differs")
+            verify_input_reads(timing)
             proof = timing["git"]
             bindings = timing["build_inputs"]
             comparison = timing["input_comparison"]

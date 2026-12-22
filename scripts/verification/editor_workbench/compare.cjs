@@ -162,6 +162,9 @@ exports.run = async ({moduleRow,replace,problems}) => {
         report.checkpoint='nav-source-clean';
         assert.ok(!document.isClosed && !document.isDirty);
         report.checkpoint='nav-source-scheme';
+        if (document.uri.scheme!=='rentgen-view') {
+          report.reason=({file:'FOCUS_FILE',untitled:'FOCUS_UNTITLED',output:'FOCUS_OUTPUT'})[document.uri.scheme]??'FOCUS_OTHER';
+        }
         assert.equal(document.uri.scheme,'rentgen-view');
         report.checkpoint='nav-source-binding';
         assert.deepEqual(api.revisionBinding(document.uri),{ref:scenario.ref,receipt:null});
@@ -175,6 +178,16 @@ exports.run = async ({moduleRow,replace,problems}) => {
         assert.ok(Number.isSafeInteger(focus.elapsed_us) && focus.elapsed_us>0);
         report.source_activation=focus.path;
         report.source_activation_us=focus.elapsed_us;
+        // Require the same active model across a real fresh Core read.
+        // Do not open any document or change selection in this check.
+        const checked=await mark('recheck',()=>api.revisionStatus());
+        assert.equal(checked.origin,'snapshot');
+        assert.equal(checked.editor,'read_only');
+        assert.equal(checked.saved_sha256,scenario.original_sha256);
+        assert.equal(vscode.window.activeTextEditor?.document,document);
+        assert.deepEqual(api.revisionBinding(document.uri),{ref:scenario.ref,receipt:null});
+        assert.deepEqual(api.workbenchSnapshot().selection,restored);
+        report.source_rechecked=true;
         report.source_verified=true;
       }
     } else if (phase === 'resume') {
@@ -240,7 +253,8 @@ exports.run = async ({moduleRow,replace,problems}) => {
     report.passed=true;
   } catch (error) {
     report.error=failure(error);
-    if (['BSL_PROBLEMS_MISMATCH','TRUST_REQUIRED','BSL_REQUIRES_DEV8','BSL_CANCELLED','UNKNOWN_VIEW_HANDLE'].includes(error.message))
+    if (['BSL_PROBLEMS_MISMATCH','TRUST_REQUIRED','BSL_REQUIRES_DEV8','BSL_CANCELLED','UNKNOWN_VIEW_HANDLE',
+      'EDIT_BUFFER_CHANGED','SOURCE_REF_MISMATCH','UNKNOWN_EDIT_DOCUMENT','PROJECT_FORBIDDEN'].includes(error.message))
       report.reason=error.message;
   } finally {
     report.host_rss_bytes = process.memoryUsage().rss;
