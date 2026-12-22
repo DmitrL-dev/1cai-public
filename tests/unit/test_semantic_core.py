@@ -260,6 +260,47 @@ def test_literal_in_comments_calls_and_definitions_is_not_a_symbol_binding(insta
 
 
 @native
+@pytest.mark.parametrize("installed", [{f"Page{i}.bsl": "// 😀ИскомыйТекст\r\n".encode()*50
+                                        for i in range(10)}], indirect=True)
+def test_literal_pages_share_verified_module_counts_across_cli_and_sdk(installed, monkeypatch, capsys):
+    from rentgen_core import resolver
+    g, runtime, (lib, digest, cache) = installed
+    if sys.platform == "darwin":
+        monkeypatch.setattr(resolver, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(cli, "current_local_principal", lambda: g.principal)
+    term = "ИскомыйТекст"
+    args = ["semantic-query", "--registry", str(runtime.registry_path), "--project", PROJECT,
+            "--snapshot", g.snapshot.snapshot_id, "--semantic-module", str(lib),
+            "--semantic-sha256", digest, "--semantic-cache", str(cache), "--query", "text", "--name", term]
+    assert cli.main(args) == 0
+    first = json.loads(capsys.readouterr().out)["result"]["semantic"]
+    assert first["next_offset"] == 200 and first["total_matches"] == 500
+    reads = []
+    original = posix._PosixSnapshotSession.read_source
+
+    def count(self, ref):
+        reads.append(ref.relative_path)
+        return original(self, ref)
+
+    monkeypatch.setattr(posix._PosixSnapshotSession, "read_source", count)
+    second = write(installed, sdk(installed, query="text", name=term, offset=200))["result"]["semantic"]
+    assert reads == [f"Page{i}.bsl" for i in range(4, 8)]
+    assert second["read_modules"] == 4 and second["next_offset"] == 400
+    reads.clear()
+    assert cli.main([*args, "--offset", "400"]) == 0
+    last = json.loads(capsys.readouterr().out)["result"]["semantic"]
+    assert reads == ["Page8.bsl", "Page9.bsl"] and last["next_offset"] is None
+    rows = first["rows"] + second["rows"] + last["rows"]
+    assert [(r["path"], r["line"], r["column"]) for r in rows] == [
+        (f"base/Page{i}.bsl", line, 5) for i in range(10) for line in range(1, 51)]
+    withheld = sdk(installed, query="text", name=term, offset=400)
+    with g.state.transaction(g.owner, write=True) as tx:
+        revoke_membership(tx, g.principal)
+    assert "error" in write(installed, withheld)
+    assert "error" in write(installed, sdk(installed, query="text", name=term, offset=200))
+
+
+@native
 @pytest.mark.parametrize("installed", [{"Documents/Order.xml": DOC}], indirect=True)
 def test_real_sdk_uses_project_scoped_stdio_and_reopens_cli_pages(installed, monkeypatch, tmp_path):
     """Run the same SDK probe as on Windows using the private POSIX fixture."""

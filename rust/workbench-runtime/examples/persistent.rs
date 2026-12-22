@@ -63,7 +63,7 @@ fn main() {
     let args: Vec<_> = env::args_os().skip(1).collect();
     assert!(
         matches!(args.len(), 3 | 4),
-        "DATA CACHE EXPECTED_SCANS [METADATA_NAME] or DATA CACHE literal-{{full,index,audit}} NAME"
+        "DATA CACHE EXPECTED_SCANS [METADATA_NAME] or DATA CACHE literal-{{full,index,audit,pages}} NAME"
     );
     let root = PathBuf::from(&args[0]);
     let cache = Path::new(&args[1]);
@@ -83,7 +83,10 @@ fn main() {
     }
     let snapshot = h.finalize().into();
     let inventory_ms = start.elapsed().as_secs_f64() * 1000.;
-    if matches!(mode, "literal-full" | "literal-index" | "literal-audit") {
+    if matches!(
+        mode,
+        "literal-full" | "literal-index" | "literal-audit" | "literal-pages"
+    ) {
         let name = args[3].to_str().unwrap();
         let scope = [8; 32];
         let req = text::Request {
@@ -95,6 +98,10 @@ fn main() {
         };
         if mode == "literal-audit" {
             audit(req, &mut corpus);
+            return;
+        }
+        if mode == "literal-pages" {
+            pages(req, &mut corpus, inventory_ms);
             return;
         }
         let start = Instant::now();
@@ -176,6 +183,56 @@ fn main() {
     assert_eq!(
         reply.scanned + reply.reused,
         reply.counts.modules + reply.counts.forms
+    );
+}
+
+// Use the same harness on both implementations. Retain just one page and
+// stream the canonical array into the digest used by the independent oracle.
+fn pages(mut request: text::Request<'_>, corpus: &mut Corpus, inventory_ms: f64) {
+    let mut digest = Sha256::new();
+    digest.update(b"[");
+    let mut matches = 0;
+    let mut samples = Vec::new();
+    let mut total = None;
+    let mut operation_us = 0u128;
+    let mut reads = 0;
+    let mut bytes = 0u64;
+    loop {
+        let start = Instant::now();
+        let reply = request.run(corpus).unwrap();
+        let elapsed = start.elapsed().as_micros();
+        operation_us += elapsed;
+        assert_eq!(
+            reply.total_matches,
+            *total.get_or_insert(reply.total_matches)
+        );
+        assert_eq!(reply.scanned + reply.reused, reply.modules);
+        for row in &reply.rows {
+            if matches != 0 {
+                digest.update(b",");
+            }
+            digest.update(serde_json::to_vec(row).unwrap());
+            matches += 1;
+        }
+        reads += reply.read_modules;
+        bytes += reply.read_bytes as u64;
+        samples.push(json!({"offset":request.offset,"rows":reply.rows.len(),
+            "read_modules":reply.read_modules,"read_bytes":reply.read_bytes,
+            "elapsed_us":elapsed}));
+        if let Some(next) = reply.next_offset {
+            assert!(next == matches && next > request.offset && next < reply.total_matches);
+            request.offset = next;
+        } else {
+            assert_eq!(matches, reply.total_matches);
+            break;
+        }
+    }
+    digest.update(b"]");
+    println!(
+        "{}",
+        json!({"inventory_ms":inventory_ms,"operation_us":operation_us,
+        "pages":samples.len(),"samples":samples,"read_modules":reads,"read_bytes":bytes,
+        "matches":matches,"sha256":hex(digest.finalize().into())})
     );
 }
 

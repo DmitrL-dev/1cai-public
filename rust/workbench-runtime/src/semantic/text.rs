@@ -1,6 +1,7 @@
 //! Case-sensitive literal occurrences, including comments and strings.
-//! Only a membership filter is persisted. A positive test is never a hit:
-//! every occurrence is checked against the authorized module bytes.
+//! Persist a membership filter and counts for at most one paged search.
+//! Every displayed occurrence is checked against authorized module bytes.
+mod pages;
 use super::{check, hex, query::Page, Capture, Entry, Failure, Result, Store, LIMITS, MAX_FILES};
 use crate::{digest, path_key};
 use memchr::{memchr2_iter, memmem::Finder};
@@ -12,6 +13,9 @@ use std::{collections::BTreeMap, path::Path};
 pub const PROFILE: &str = "module-literal-v1";
 pub fn storage_scope(scope: Digest) -> Digest {
     digest(&[PROFILE.as_bytes(), b"\0symbols256-gram12-step3\0", &scope].concat())
+}
+pub fn counts_scope(scope: Digest) -> Digest {
+    digest(&[PROFILE.as_bytes(), b"\0page-counts-v1\0", &scope].concat())
 }
 
 pub struct Request<'a> {
@@ -62,26 +66,34 @@ fn index(window: &[u8], bytes: usize) -> (usize, u8) {
     let bit = (((hash >> 32) * (bytes * 8) as u64) >> 32) as usize;
     (bit / 8, 1 << (bit % 8))
 }
-fn filter(text: &str, source: &impl Capture) -> Result<Vec<u8>> {
-    let data = text.as_bytes();
-    let mut out = vec![0; capacity(data.len())];
-    let (symbols, bits) = out.split_at_mut(SYMBOLS);
-    // Record ASCII bytes unconditionally. In valid UTF-8 a non-ASCII
-    // character cannot contain one. D0/D1 introduce the Cyrillic range.
-    let mut ascii = [0u8; 256];
-    let mut cyrillic = [0u8; 128];
+fn symbols(text: &str) -> [u8; SYMBOLS] {
+    // In valid UTF-8 D0/D1 always consume exactly one continuation byte.
+    // Route that byte to the Cyrillic bank. Positions 128..256 are scratch
+    // for other non-ASCII bytes. A single store records either alphabet.
+    let mut seen = [0u8; 384];
     let mut previous = 0u8;
-    for &b in data {
-        ascii[b as usize] = 1;
-        if previous & 0xfe == 0xd0 {
-            let idx = ((previous & 1) << 6) | (b & 63);
-            cyrillic[idx as usize] = 1;
-        }
+    for b in text.bytes() {
+        let pos = if previous & 0xfe == 0xd0 {
+            256 + (((previous & 1) << 6) | (b & 63)) as usize
+        } else {
+            b as usize
+        };
+        seen[pos] = 1;
         previous = b;
     }
-    for (i, &flag) in ascii[..128].iter().chain(&cyrillic).enumerate() {
-        symbols[i / 8] |= flag << (i % 8);
+    let mut flags = [0u8; SYMBOLS];
+    for (i, &flag) in seen[..128].iter().chain(&seen[256..]).enumerate() {
+        flags[i / 8] |= flag << (i % 8);
     }
+    flags
+}
+fn append_filter(out: &mut Vec<u8>, text: &str, source: &impl Capture) -> Result<()> {
+    let data = text.as_bytes();
+    let start = out.len();
+    out.reserve(capacity(data.len()));
+    out.extend_from_slice(&symbols(text));
+    out.resize(start + capacity(data.len()), 0);
+    let bits = &mut out[start + SYMBOLS..];
     for (i, w) in data.windows(WINDOW).step_by(STEP).enumerate() {
         if i % 65536 == 0 {
             check(source)?;
@@ -89,7 +101,7 @@ fn filter(text: &str, source: &impl Capture) -> Result<Vec<u8>> {
         let (idx, mask) = index(w, bits.len());
         bits[idx] |= mask;
     }
-    Ok(out)
+    Ok(())
 }
 fn may_contain(data: &[u8], needle: &str) -> bool {
     let (symbols, bits) = data.split_at(SYMBOLS);
@@ -187,8 +199,14 @@ impl Request<'_> {
         let store = indexed
             .then(|| Store::acquire(self.cache, storage_scope(self.scope)))
             .transpose()?;
+        let pages = if indexed && self.offset != 0 {
+            pages::load(self, &inventory, modules)?
+        } else {
+            None
+        };
         let image = store
             .as_ref()
+            .filter(|_| pages.is_none())
             .map(Store::load)
             .transpose()?
             .unwrap_or_default();
@@ -204,6 +222,7 @@ impl Request<'_> {
                 .map(|(_, bits)| *bits)
         };
         let publish = store.is_some()
+            && pages.is_none()
             && (image.is_empty()
                 || records.snapshot != self.snapshot
                 || records.entries.len() != modules
@@ -216,10 +235,22 @@ impl Request<'_> {
         let (mut scanned, mut reused, mut read_modules, mut read_bytes, mut total_matches) =
             (0, 0, 0, 0, 0);
         let mut page = Page::new(self.offset, source.page_bytes());
-        for entry in inventory.values().flatten() {
+        let mut counts = if indexed && pages.is_none() {
+            vec![0u32; modules]
+        } else {
+            Vec::new()
+        };
+        for (pos, entry) in inventory.values().flatten().enumerate() {
             check(source)?;
             let bits = cached(entry);
-            if let Some(data) = bits {
+            let known = pages.as_ref().map(|c| c[pos] as usize);
+            if let Some(n) = known {
+                reused += 1;
+                if page.skip_group(n) {
+                    total_matches += n;
+                    continue;
+                }
+            } else if let Some(data) = bits {
                 reused += 1;
                 if let Some(buf) = &mut out {
                     Store::record(buf, &entry.path, entry.sha, |buf| {
@@ -245,13 +276,12 @@ impl Request<'_> {
             read_modules += 1;
             if bits.is_none() {
                 if let Some(buf) = &mut out {
-                    let data = filter(text, source)?;
                     Store::record(buf, &entry.path, entry.sha, |buf| {
-                        buf.extend_from_slice(&data);
-                        Ok(())
+                        append_filter(buf, text, source)
                     })?;
                 }
             }
+            let before = total_matches;
             occurrences(text, &finder, |line, column| {
                 if total_matches % 1024 == 0 {
                     check(source)?;
@@ -265,6 +295,14 @@ impl Request<'_> {
                     "line":line,"column":column,"length":name.chars().count()})
                 })
             })?;
+            let found = total_matches - before;
+            if let Some(n) = known {
+                if found != n {
+                    return Err(Failure::Corrupt);
+                }
+            } else if indexed {
+                counts[pos] = found as u32;
+            }
         }
         let (rows, next_offset) = page.finish(self.offset)?;
         drop(records);
@@ -277,6 +315,9 @@ impl Request<'_> {
                 check(source)?;
                 source.authorize()
             })?;
+        }
+        if indexed && pages.is_none() && (next_offset.is_some() || total_matches > 200) {
+            pages::save(self, &inventory, &counts, source)?;
         }
         check(source)?;
         source.authorize()?;
@@ -309,6 +350,22 @@ mod tests {
         })
         .unwrap();
         rows
+    }
+
+    #[test]
+    fn byte_membership_equals_scalar_membership_for_both_alphabets() {
+        for c in (0..=0x500)
+            .filter_map(char::from_u32)
+            .chain(['😀', '𐀀', '界', '€'])
+        {
+            for sample in [c.to_string(), format!("😀{c}ё{c}АA{c}"), format!("{c}{c}")] {
+                let mut expected = [0; SYMBOLS];
+                for i in sample.chars().filter_map(slot) {
+                    expected[i / 8] |= 1 << (i % 8);
+                }
+                assert_eq!(symbols(&sample), expected);
+            }
+        }
     }
 
     #[test]

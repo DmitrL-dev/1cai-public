@@ -50,6 +50,19 @@ impl Page {
         let next = self.more.then_some(offset + self.rows.len());
         Ok((self.rows, next))
     }
+    // Skip a complete group only when none of its rows can enter this
+    // page. The first omitted match must still establish a next page.
+    pub(super) fn skip_group(&mut self, rows: usize) -> bool {
+        if rows <= self.skip {
+            self.skip -= rows;
+            true
+        } else if self.more || self.rows.len() == 200 {
+            self.more = true;
+            true
+        } else {
+            false
+        }
+    }
     pub(super) fn push(&mut self, row: impl FnOnce() -> Value) -> Result<()> {
         if self.skip > 0 {
             self.skip -= 1;

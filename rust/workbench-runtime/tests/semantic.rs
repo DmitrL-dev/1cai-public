@@ -361,6 +361,114 @@ fn literal_index_excludes_only_impossible_files_and_keeps_no_source_text() {
     assert_eq!(rebuilt.scanned, 4);
 }
 #[test]
+fn subsequent_literal_pages_read_only_their_modules_and_recheck_the_bytes() {
+    let dir = Temp::new();
+    let mut src = Source::default();
+    let word = "Совпадение_0123456";
+    for n in 0..12 {
+        src.files.insert(
+            format!("base/{n:02}.bsl"),
+            format!("\u{feff}{}", format!("// {word}\r\n").repeat(50)),
+        );
+    }
+    let mut req = literal(&dir, word);
+    let first = req.run(&mut src).unwrap();
+    assert_eq!(
+        (first.total_matches, first.next_offset, first.read_modules),
+        (600, Some(200), 12)
+    );
+    req.offset = 200;
+    let expected = req.full_scan(&mut src).unwrap();
+    let second = req.run(&mut src).unwrap();
+    assert_eq!(second.rows, expected.rows);
+    assert_eq!(
+        (
+            second.read_modules,
+            second.total_matches,
+            second.next_offset
+        ),
+        (4, 600, Some(400))
+    );
+    assert_eq!((second.scanned, second.reused), (0, 12));
+    src.bad = true;
+    assert!(matches!(req.run(&mut src), Err(Failure::InvalidSource)));
+    src.bad = false;
+    req.offset = 201;
+    let middle = req.run(&mut src).unwrap();
+    assert_eq!(middle.read_modules, 5);
+    assert_eq!(middle.rows, req.full_scan(&mut src).unwrap().rows);
+    src.budget = Some(320);
+    let narrow = req.run(&mut src).unwrap();
+    let expected = req.full_scan(&mut src).unwrap();
+    assert_eq!(
+        (narrow.rows, narrow.next_offset),
+        (expected.rows, expected.next_offset)
+    );
+    src.budget = None;
+    req.offset = 400;
+    let last = req.run(&mut src).unwrap();
+    assert_eq!(
+        (last.read_modules, last.next_offset, last.total_matches),
+        (4, None, 600)
+    );
+    req.offset = 600;
+    let empty = req.run(&mut src).unwrap();
+    assert!(empty.rows.is_empty() && empty.next_offset.is_none());
+    req.offset = 601;
+    assert!(matches!(req.run(&mut src), Err(Failure::InvalidQuery)));
+    req.offset = 200;
+    src.refuse = src.checks + 2;
+    assert!(matches!(req.run(&mut src), Err(Failure::Access)));
+    src.refuse = 0;
+    src.reads = 0;
+    src.cancel = true;
+    assert!(matches!(req.run(&mut src), Err(Failure::Cancelled)));
+    src.cancel = false;
+    src.exit_error = true;
+    assert!(matches!(req.run(&mut src), Err(Failure::Access)));
+}
+
+#[test]
+fn page_counts_are_disposable_and_bound_to_query_snapshot_and_complete_inventory() {
+    let dir = Temp::new();
+    let mut src = Source::default();
+    let text = "секретный_фрагмент_01234567";
+    src.files
+        .insert(MAIN.into(), format!("{text}\n").repeat(202));
+    src.files.insert(API.into(), "Другое".repeat(231));
+    let mut req = literal(&dir, text);
+    req.run(&mut src).unwrap();
+    let counts = dir
+        .0
+        .join(format!("{}.rgs", hex(text::counts_scope(req.scope))));
+    let saved = fs::read(&counts).unwrap();
+    assert!(saved.len() < 1024);
+    assert!(!saved.windows(text.len()).any(|w| w == text.as_bytes()));
+    assert!(!saved.windows(32).any(|w| w == digest(text.as_bytes())));
+    req.offset = 200;
+    for corrupt in [vec![], b"truncated".to_vec(), vec![1; 150000]] {
+        fs::write(&counts, corrupt).unwrap();
+        assert_eq!(
+            req.run(&mut src).unwrap().rows,
+            req.full_scan(&mut src).unwrap().rows
+        );
+    }
+    fs::write(&counts, &saved).unwrap();
+    req.name = "Другое";
+    assert_eq!(req.run(&mut src).unwrap().total_matches, 231);
+    req.name = text;
+    req.snapshot = [71; 32];
+    assert_eq!(req.run(&mut src).unwrap().total_matches, 202);
+    assert_ne!(fs::read(&counts).unwrap(), saved);
+    src.files.insert(API.into(), format!("{text}\n").repeat(7));
+    let changed = req.run(&mut src).unwrap();
+    assert_eq!(changed.total_matches, 209);
+    assert_eq!(changed.rows, req.full_scan(&mut src).unwrap().rows);
+    src.files.remove(MAIN);
+    assert!(matches!(req.run(&mut src), Err(Failure::InvalidQuery)));
+}
+
+#[test]
 fn literal_limits_paging_cancellation_and_permissions_apply_to_warm_and_cold() {
     let dir = Temp::new();
     let mut src = Source::default();

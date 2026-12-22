@@ -474,6 +474,12 @@ jobs:
           ref: 1e8e3d849c1c4ee5f56466944c070958512447d3
           path: baseline
           sparse-checkout: rust
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          ref: f76a39209d6ac9cce9e7cc8ecb880f3ea6a2ea8a
+          path: page-control
+          sparse-checkout: rust
       - name: Compare full and incremental graphs and reopen the persisted index
         shell: bash
         run: |
@@ -482,6 +488,8 @@ jobs:
           # Only the measurement harness is shared. The two engines build separately.
           cp rust/workbench-runtime/examples/project.rs baseline/rust/workbench-runtime/examples/project.rs
           cargo +1.92.0 build --release --locked --manifest-path baseline/rust/workbench-runtime/Cargo.toml --example project
+          cp rust/workbench-runtime/examples/persistent.rs page-control/rust/workbench-runtime/examples/persistent.rs
+          cargo +1.92.0 build --release --locked --manifest-path page-control/rust/workbench-runtime/Cargo.toml --example persistent
           cargo +1.92.0 build --release --locked --manifest-path rust/workbench-runtime/Cargo.toml --examples
           sha=8c2a054484eb243989825f74d56b6855c3618dfb
           cd "$RUNNER_TEMP"
@@ -557,6 +565,43 @@ jobs:
               .all_rows_identical and .matches == $total and .matched_modules == $files and
               .pages == ([1,($total / 200 | ceil)] | max)
             ' "measurements/oracle-$query.json"
+          done
+          control="$GITHUB_WORKSPACE/page-control/rust/workbench-runtime/target/release/examples"
+          sha256sum "$control/persistent" "$new/persistent" | sed "s|$GITHUB_WORKSPACE/||" > measurements/engines.sha256
+          for trial in 0 1 2 3 4 5; do
+            order=(before after)
+            if (( trial % 2 )); then order=(after before); fi
+            for pass in "${order[@]}"; do
+              bin="$control"
+              if [[ $pass == after ]]; then bin="$new"; fi
+              for mode in index pages; do
+                dir="$mode-$trial-$pass"
+                mkdir "$dir"
+                dest="measurements/$dir"
+                term=СкопироватьФайл
+                if [[ $mode == pages ]]; then term=Пользователь; fi
+                /usr/bin/time -f '%M' -o "$dest.kib" "$bin/persistent" data "$dir" "literal-$mode" "$term" > "$dest.json"
+                test "$(cat "$dest.kib")" -gt 0
+                if [[ $mode == index ]]; then
+                  jq -e --slurpfile ref measurements/oracle-0.json '
+                    .modules == 2109 and .scanned == 2109 and .read_modules == 2109 and
+                    .total_matches == 22 and .result_sha256 == $ref[0].sha256 and .operation_ms > 0
+                  ' "$dest.json" > /dev/null
+                else
+                  jq -e --slurpfile ref measurements/oracle-1.json '
+                    .matches == 9368 and .sha256 == $ref[0].sha256 and .pages == 47 and
+                    (.samples | length) == .pages and .samples[0].read_modules == 2109 and
+                    [.samples[].offset] == [range(0; .matches; 200)] and
+                    all(.samples[]; .elapsed_us > 0 and .rows > 0 and .rows <= 200) and
+                    ([.samples[].rows] | add) == .matches and ([.samples[].elapsed_us] | add) == .operation_us and
+                    ([.samples[].read_modules] | add) == .read_modules and ([.samples[].read_bytes] | add) == .read_bytes
+                  ' "$dest.json" > /dev/null
+                fi
+              done
+            done
+            cmp "index-$trial-before/"*.rgs "index-$trial-after/"*.rgs
+            jq -e -s '.[0].read_modules > .[1].read_modules and .[0].read_bytes > .[1].read_bytes' \
+              "measurements/pages-$trial-before.json" "measurements/pages-$trial-after.json"
           done
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:

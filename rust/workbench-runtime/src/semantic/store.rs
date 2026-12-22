@@ -62,12 +62,15 @@ impl Store {
         })
     }
     pub fn load(&self) -> Result<Vec<u8>> {
+        self.load_bounded(MAX_IMAGE)
+    }
+    pub fn load_bounded(&self, limit: usize) -> Result<Vec<u8>> {
         if !regular(&self.path)? {
             return Ok(Vec::new());
         }
         let file = File::open(&self.path)?;
         let n = file.metadata()?.len();
-        if n > MAX_IMAGE as u64 {
+        if n > limit.min(MAX_IMAGE) as u64 {
             return Ok(Vec::new());
         }
         let mut bytes = Vec::with_capacity(n as usize);
