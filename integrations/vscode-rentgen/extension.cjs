@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createClient, profileConfig } = require('./lib/core.cjs');
 const { createRunner } = require('./lib/process.cjs');
+const {loadIndex} = require('./lib/rust-index.cjs');
 const { createViews } = require('./lib/views.cjs');
 const { createRepairService } = require('./lib/repair.cjs');
 const { createRepairUI } = require('./lib/repair-ui.cjs');
@@ -67,7 +68,8 @@ exports.activate = async context => {
     const client = createClient(config, {execute: runner.execute, trusted: () => vscode.workspace.isTrusted});
     context.subscriptions.push(client);
     const workbench = createWorkbenchState(context.workspaceState, config);
-    const views = createViews(vscode, client, context, {workbench, trusted:()=>vscode.workspace.isTrusted, projectId:config.project_id});
+    const rustIndex = config.workbench_wasm_sha256 ? await loadIndex(root, config.workbench_wasm_sha256) : null;
+    const views = createViews(vscode, client, context, {workbench, rustIndex, trusted:()=>vscode.workspace.isTrusted, projectId:config.project_id});
     await vscode.commands.executeCommand('setContext','rentgen.profileLoaded',true);
     // A damaged or unavailable restored pin never silently falls back to HEAD.
     // Keep the explicit reset command available so the user can resolve it.
@@ -128,6 +130,7 @@ exports.activate = async context => {
     await vscode.commands.executeCommand('setContext','rentgen.testsAvailable',nativeAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.testQualifyAvailable',qualifyAvailable);
     return Object.freeze({ready: restorationError === null, ...(restorationError ? {error:restorationError} : {}),
+      workbenchIndexStats: () => rustIndex?.stats(),
       projectId: config.project_id, ...views, navigationAvailable:navigation.supported,
       metadataRoots:metadata.roots, metadataChildren:metadata.children, metadataSearch:metadata.search,
       repairRuns:repair.runs,platformRuns:platform.runs,editSessions:edit.sessions,bslRuns:bsl.runs,testRuns:tests.runs,testQualifyAvailable:qualifyAvailable});

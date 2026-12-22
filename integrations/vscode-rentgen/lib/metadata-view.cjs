@@ -66,9 +66,11 @@ function createMetadataView(vscode, client, views, context, {enabled = true, rea
         if (!path.endsWith('/Ext/Form.xml')) continue;
         const ref = modules.get(path.slice(0, -4) + '/Module.bsl');
         if (!ref || ref.layer_id !== form.source_ref.layer_id) continue;
-        for (const handler of new Set(form.events?.items || [])) {
+        const binding = Object.freeze({owner:result.object.source_ref, form:form.source_ref,
+          events:Object.freeze([...(form.events?.items || [])])});
+        for (const handler of new Set(binding.events)) {
           if (!remaining) break;
-          rows.push(views.registerSource(ref, handler));
+          rows.push(views.registerSource(ref, handler, binding));
           remaining--;
         }
       }

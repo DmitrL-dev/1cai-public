@@ -348,6 +348,14 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.11.9'
+      - name: Build the pinned Rust editor index
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.92.0 --profile minimal --target wasm32-unknown-unknown
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.92.0 build --locked --release --lib --target wasm32-unknown-unknown --manifest-path rust/workbench-runtime/Cargo.toml
+      - name: Check Rust WebAssembly transport and compare editor lookups
+        run: node scripts/verification/benchmark_rust_editor.cjs rust/workbench-runtime/target/wasm32-unknown-unknown/release/rentgen_workbench_runtime.wasm
       - name: Install pinned editor verifier test tools
         run: python -m pip install -r requirements-test.txt
       - name: Verify editor archive, provenance and receipt guards

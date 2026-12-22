@@ -9,10 +9,10 @@ import sys
 
 
 def editor_command(launch, base, mode):
-    if mode not in {"install", "first", "restart"}:
+    if mode not in {"install", "first", "peer", "restart"}:
         raise ValueError("Unknown editor mode")
     editor = Path(launch["editor"])
-    common = ["--user-data-dir", str(base / "editor-user"), "--extensions-dir", str(base / "extensions")]
+    common = ["--user-data-dir", str(base / ("peer-user" if mode == "peer" else "editor-user")), "--extensions-dir", str(base / "extensions")]
     if mode == "install":
         return [str(editor), str(editor.parent / "resources/app/out/cli.js"), *common,
                 "--install-extension", launch["vsix"]]
@@ -25,7 +25,7 @@ def editor_command(launch, base, mode):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--launch", required=True, type=Path)
-    parser.add_argument("--mode", required=True, choices=("install", "first", "restart"))
+    parser.add_argument("--mode", required=True, choices=("install", "first", "peer", "restart"))
     args = parser.parse_args()
     if sys.platform != "win32":
         raise RuntimeError("Real Windows editor required")

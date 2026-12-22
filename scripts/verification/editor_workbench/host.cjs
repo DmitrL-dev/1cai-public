@@ -41,18 +41,60 @@ async function replace(document, text) {
   assert.equal(document.isDirty, false);
 }
 
-async function moduleRow(api, scenario) {
+// Each barrier is an atomic directory creation in the new private CI profile.
+async function barrier(root, name, otherPhase) {
+  for (let n = 0; n < 600; n++) {
+    const files = await fs.readdir(root);
+    if (files.includes(name)) return;
+    if (files.includes('phase-' + otherPhase + '.json')) throw new Error('EDITOR_PEER_EXITED');
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  throw Object.assign(new Error('EDITOR_BARRIER_TIMEOUT'), {code:'ETIMEDOUT'});
+}
+
+async function peerWindow(api, scenario, root, report) {
+  checkpoint(report, 'peer.open');
+  await api.selectSnapshot(scenario.snapshot);
+  const mod = await moduleRow(api, scenario);
+  await vscode.commands.executeCommand('rentgen.openSelection', mod.token);
+  assert.equal(vscode.window.activeTextEditor.selection.active.line, 1);
+  assert.equal(api.workbenchIndexStats().scans, 1);
+  report.rust_navigation = true;
+  await barrier(root, 'first-editing', 'first');
+  await api.refreshDrafts();
+  const drafts = (await api.drafts()).filter(row => row.receipt);
+  assert.equal(drafts.length, 1);
+  assert.equal(drafts[0].receipt.revision, 1);
+  await vscode.commands.executeCommand('rentgen.editDraft', drafts[0].token);
+  const doc = vscode.window.activeTextEditor.document;
+  const local = scenario.edited + '// peer edit\r\n';
+  await replace(doc, local);
+  await fs.mkdir(path.join(root, 'peer-editing'));
+  checkpoint(report, 'peer.conflict');
+  await barrier(root, 'concurrent-saved', 'first');
+  report.peer_overlap = true;
+  const result = await vscode.commands.executeCommand('rentgen.saveDraftEdit');
+  assert.equal(result.status, 'unresolved');
+  assert.equal(result.error, 'DRAFT_CONFLICT');
+  assert.equal(doc.getText(), local);
+  report.stale_refused = true;
+  await fs.mkdir(path.join(root, 'peer-refused'));
+}
+
+async function moduleRow(api, scenario, layer = 'base') {
   const groups = await api.metadataSearch('Срок поставки');
   assert.ok(groups.length > 0 && groups.every(row => row.kind === 'metadata-type'));
   const rows = (await Promise.all(groups.map(group => api.metadataChildren(group.token)))).flat();
   assert.deepEqual(rows.map(row => row.object.source_ref.layer_id).sort(), ['addon', 'base']);
   assert.ok(rows.every(row => row.object.name === 'Order' && row.object.matched_field.name === 'DueDate'));
-  const object = rows.find(row => row.object.source_ref.layer_id === 'base');
+  const object = rows.find(row => row.object.source_ref.layer_id === layer);
   assert.ok(object, 'Real metadata search did not find the owned descriptor');
   const children = await api.metadataChildren(object.token);
-  const module = children.find(row => row.kind === 'source' && row.ref.relative_path === scenario.module && row.handler === 'Probe');
+  const module = children.find(row => row.kind === 'source' && row.ref.relative_path === scenario.module && row.handler === (layer === 'base' ? 'Probe' : 'Other'));
   assert.ok(module, 'Metadata object did not mint the expected module handle');
-  assert.deepEqual(module.ref, scenario.ref);
+  if (layer === 'base') assert.deepEqual(module.ref, scenario.ref);
+  assert.equal(module.ref.layer_id, layer);
+  assert.deepEqual(module.ref.snapshot, scenario.snapshot);
   return module;
 }
 
@@ -106,6 +148,8 @@ async function phaseOne(api, config, scenario, root, report) {
   await vscode.commands.executeCommand('rentgen.openSelection', module.token);
   assert.equal(vscode.window.activeTextEditor.selection.active.line, 1);
   assert.equal(sha(Buffer.from(vscode.window.activeTextEditor.document.getText(), 'utf8')), scenario.original_sha256);
+  assert.equal(api.workbenchIndexStats().scans, 1);
+  report.rust_navigation = true;
   const sourceBefore = await fs.readFile(path.join(scenario.source, scenario.module));
   const session = await vscode.commands.executeCommand('rentgen.editSource', module.token, {title: 'Owned manual workbench draft'});
   assert.ok(session.id && session.file);
@@ -129,11 +173,15 @@ async function phaseOne(api, config, scenario, root, report) {
   const stale = await vscode.commands.executeCommand('rentgen.editDraft', row.token);
   const staleDocument = vscode.window.activeTextEditor.document;
   await replace(staleDocument, scenario.edited + '// stale local edit\r\n');
+  await fs.mkdir(path.join(root, 'first-editing'));
+  await barrier(root, 'peer-editing', 'peer');
   const concurrent = await proposal(cli, root, scenario.ref, scenario.later, 'concurrent');
   const concurrentFile = path.join(root, 'concurrent-proposal.json'); await write(concurrentFile, concurrent);
   const concurrentReceipt = await cli('draft-save', '--draft-id', manual.draft_id, '--operation-id', randomUUID(),
     '--expected-revision', 1, '--snapshot', scenario.snapshot.snapshot_id, '--proposal-json', concurrentFile, '--title', manual.title);
   assert.equal(concurrentReceipt.revision, 2);
+  await fs.mkdir(path.join(root, 'concurrent-saved'));
+  await barrier(root, 'peer-refused', 'peer');
   const staleResult = await vscode.commands.executeCommand('rentgen.saveDraftEdit');
   assert.equal(staleResult.status, 'unresolved'); assert.equal(staleResult.error, 'DRAFT_CONFLICT');
   assert.equal((await cli('draft-history', '--draft-id', manual.draft_id)).items.length, 2);
@@ -167,6 +215,9 @@ async function phaseOne(api, config, scenario, root, report) {
   checkpoint(report, 'first.unobserved-commit');
   const crashModule = await moduleRow(api, scenario);
   await vscode.commands.executeCommand('rentgen.openSelection', crashModule.token);
+  assert.equal(api.workbenchIndexStats().scans, 1);
+  assert.ok(api.workbenchIndexStats().hits >= 1);
+  report.rust_reused = true;
   const crash = await vscode.commands.executeCommand('rentgen.editSource', crashModule.token, {title: 'Unobserved commit fixture'});
   const crashDocument = vscode.window.activeTextEditor.document;
   await replace(crashDocument, scenario.edited + '// durable intent commit unobserved\r\n');
@@ -251,13 +302,27 @@ async function phaseTwo(api, config, scenario, root, report) {
   checkpoint(report, 'restart.source');
   assert.equal(sha(await fs.readFile(path.join(scenario.source, scenario.module))), expected.current_source_sha256);
   report.source_unchanged = true;
+  // Reopen both modules in each snapshot after proving restoration.
+  for (const [i, current] of [scenario, {...scenario, snapshot:expected.newer_head.snapshot,
+    ref:{...scenario.ref, snapshot:expected.newer_head.snapshot, raw_sha256:expected.current_source_sha256}}].entries()) {
+    await api.selectSnapshot(current.snapshot);
+    for (const layer of ['base','addon']) {
+      const mod = await moduleRow(api, current, layer);
+      await vscode.commands.executeCommand('rentgen.openSelection', mod.token);
+      assert.equal(vscode.window.activeTextEditor.selection.active.line, i && layer === 'base' ? 0 : 1);
+      assert.equal(sha(Buffer.from(vscode.window.activeTextEditor.document.getText())), mod.ref.raw_sha256);
+    }
+    assert.equal(api.workbenchIndexStats().scans, 2 + i);
+  }
+  assert.ok(api.workbenchIndexStats().hits >= 1);
+  report.rust_delta = true;
 }
 
 exports.run = async () => {
   assert.equal(process.platform, 'win32');
   const root = process.env.RENTGEN_EDITOR_PROFILE;
   const phase = process.env.RENTGEN_WORKBENCH_PHASE;
-  assert.ok(root && ['first', 'restart'].includes(phase));
+  assert.ok(root && ['first', 'peer', 'restart'].includes(phase));
   const config = await read(path.join(root, 'profile.json'));
   const scenario = await read(path.join(root, 'scenario.json'));
   const launch = await read(process.env.RENTGEN_WORKBENCH_LAUNCH);
@@ -280,6 +345,7 @@ exports.run = async () => {
     checkpoint(report, 'initial-inventories');
     for (const name of ['repairRuns', 'platformRuns', 'testRuns']) assert.deepEqual(await api[name](), []);
     if (phase === 'first') await phaseOne(api, config, scenario, root, report);
+    else if (phase === 'peer') await peerWindow(api, scenario, root, report);
     else await phaseTwo(api, config, scenario, root, report);
     checkpoint(report, 'final-inventories');
     for (const name of ['repairRuns', 'platformRuns', 'testRuns']) assert.deepEqual(await api[name](), []);

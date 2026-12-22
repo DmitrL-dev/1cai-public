@@ -114,7 +114,7 @@ def bind_checkout(checkout, expected, trigger_head, vsix):
     require(all(re.fullmatch(r"[0-9a-f]{40}", value) for value in (expected, trigger_head)), "Exact source SHAs required")
     actual = subprocess.check_output(["git", "-C", str(checkout), "rev-parse", "HEAD"], timeout=15).decode().strip()
     require(actual == expected, "Checkout source differs from event")
-    paths = ["rentgen_core", "rentgen_graph", "rentgen_diagnostics", "integrations/vscode-rentgen",
+    paths = ["rust/workbench-index", "rust/workbench-runtime", "rentgen_core", "rentgen_graph", "rentgen_diagnostics", "integrations/vscode-rentgen",
              "integrations/open-editor", "scripts/verification/editor_workbench",
              "scripts/verification/kit_inputs.py", "scripts/verification/verify_service_scm_delivery.py", "pyproject.toml"]
     tree = subprocess.check_output(["git", "-C", str(checkout), "ls-tree", "-rz", actual, "--", *paths], timeout=15)

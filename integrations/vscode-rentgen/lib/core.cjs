@@ -82,7 +82,12 @@ function profileConfig(value) {
   }
   const context_tokens = Object.hasOwn(value, 'context_tokens') ? value.context_tokens : 32768;
   requireValue(Number.isInteger(context_tokens) && [8192, 16384, 32768].includes(context_tokens), 'INVALID_EDITOR_PROFILE');
-  return Object.freeze({ schema: 1, core_version: value.core_version, python: value.python, registry: value.registry, project_id: value.project_id, context_tokens });
+  const runtime = {};
+  if (Object.hasOwn(value, 'workbench_wasm_sha256')) {
+    requireValue(typeof value.workbench_wasm_sha256 === 'string' && hash.test(value.workbench_wasm_sha256), 'INVALID_EDITOR_PROFILE');
+    runtime.workbench_wasm_sha256 = value.workbench_wasm_sha256;
+  }
+  return Object.freeze({ ...runtime, schema: 1, core_version: value.core_version, python: value.python, registry: value.registry, project_id: value.project_id, context_tokens });
 }
 function metadataEnvelope(value, selected, {objectRef = null, limit = 100, layer = null} = {}) {
   const valid = condition => requireValue(condition, 'INVALID_METADATA_RESPONSE');

@@ -6,8 +6,8 @@ const { Page, Handles } = require('./state.cjs');
 const {sourceRef} = require('./core.cjs');
 const {ModuleIndex} = require('./module-index.cjs');
 
-function createViews(vscode, client, context, {workbench = null, trusted = () => true, projectId = null} = {}) {
-  const modules = new ModuleIndex();
+function createViews(vscode, client, context, {workbench = null, rustIndex = null, trusted = () => true, projectId = null} = {}) {
+  const modules = rustIndex || new ModuleIndex();
   const sources = new Page(), drafts = new Page(1000);
   const sourceHandles = new Handles(), draftHandles = new Handles();
   const documents = new Handles(128), histories = new Map(), draftDocuments = new Map();
@@ -119,6 +119,7 @@ function createViews(vscode, client, context, {workbench = null, trusted = () =>
     try {head = await client.head(); check();}
     catch (error) {if (generation === selectionGeneration) unavailable(error); throw error;}
     if (generation !== selectionGeneration) return;
+    if (!sameSnapshot(selected, head.snapshot)) rustIndex?.resetHandles();
     selected = head.snapshot; selection = null;
     sourceHandles.clear(); sources.reset(); sourceDescription(); sourceEvents.fire(); changed();
     await persist();
@@ -138,6 +139,7 @@ function createViews(vscode, client, context, {workbench = null, trusted = () =>
     // Capability validation is delegated to Core before the UI adopts identity.
     await client.sources(target, {query}); check();
     if (generation !== selectionGeneration) return null;
+    if (!sameSnapshot(selected, target)) rustIndex?.resetHandles();
     selected = target;
     selection = null; sourceHandles.clear(); sources.reset(); sourceDescription(); sourceEvents.fire(); changed();
     await persist(); return selected;
@@ -172,7 +174,12 @@ function createViews(vscode, client, context, {workbench = null, trusted = () =>
       check();
       const record = documents.get(uri.authority);
       if (uri.query || uri.fragment || uri.path !== '/' + record.basename) throw new Error('UNKNOWN_VIEW_HANDLE');
-      if (record.kind === 'source') return client.source(record.ref);
+      if (record.kind === 'source') {
+        const text = await client.source(record.ref);
+        check();
+        record.onSource?.(text);
+        return text;
+      }
       const result = await client.draft(record.receipt.draft_id, record.receipt.revision);
       // A revision from a list/history may never be substituted under its URI.
       if (JSON.stringify(result.receipt) !== JSON.stringify(record.receipt)) throw new Error('DRAFT_REVISION_MISMATCH');
@@ -195,13 +202,21 @@ function createViews(vscode, client, context, {workbench = null, trusted = () =>
     const current = (...args) => ticket === contextGeneration && isCurrent(...args);
     if (record.kind === 'source') {
       const basename = `[${record.ref.snapshot.snapshot_id.slice(0, 12)}] ${posix.basename(record.ref.relative_path)}`;
-      const uri = document({...record, basename}, basename);
+      // Use the verified bytes before the editor normalizes BOM or newlines.
+      let location;
+      const onSource = rustIndex && record.handler ? text => {
+        if (current() && sameSnapshot(selected, record.ref.snapshot)) {
+          location = modules.locate(record.ref, text, record.handler, record.binding);
+        }
+      } : undefined;
+      const uri = document({...record, basename, onSource}, basename);
       try {
         const document = await vscode.workspace.openTextDocument(uri); check();
         if (!current()) {documents.delete(uri.authority); return null;}
         const options = {preview:false};
         if (record.handler) {
-          const line = modules.locate(record.ref, document.getText(), record.handler);
+          const line = rustIndex ? location : modules.locate(record.ref, document.getText(), record.handler);
+          if (line === undefined) throw new Error('INVALID_FORM_BINDING');
           options.selection = new vscode.Range(line, 0, line, 0);
         }
         await vscode.window.showTextDocument(document, options); check();
@@ -320,11 +335,18 @@ function createViews(vscode, client, context, {workbench = null, trusted = () =>
       return Object.freeze({snapshot:api.selectedSnapshot(), query, selection:savedSelection});
     },
     onDidChangeContext:contextEvents.event,
-    registerSource(ref, handler = null) {
+    registerSource(ref, handler = null, binding = null) {
       check(); if (!selected) throw new Error('SNAPSHOT_REQUIRED');
       ref = sourceRef(ref, selected.project_id);
       if (!sameSnapshot(selected, ref.snapshot)) throw new Error('SOURCE_REF_MISMATCH');
-      return row('source', handler ? {ref, handler} : {ref}, sourceHandles);
+      if (!handler) return row('source', {ref}, sourceHandles);
+      if (rustIndex) {
+        const owner = sourceRef(binding?.owner, selected.project_id);
+        const form = sourceRef(binding?.form, selected.project_id);
+        binding = Object.freeze({owner, form, events:Object.freeze([...binding.events])});
+      }
+      const token = sourceHandles.add({kind:'source', ref, handler, binding});
+      return Object.freeze({kind:'source', ref, handler, token});
     },
     async openSourceRef(ref) {const value = api.registerSource(ref); return openSelection(value.token);},
     async draftDocument(receipt) {

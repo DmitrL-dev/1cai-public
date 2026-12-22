@@ -128,7 +128,9 @@ def prepare(args):
     workspace = root / "workspace"
     workspace.mkdir()
     (workspace / "README.txt").write_text("Owned synthetic workbench acceptance. No AI or live1C apply.\n", "utf-8")
-    profile = {"schema": 1, "core_version": importlib.metadata.version("rentgen-core"),
+    wasm = root / "workbench.wasm"
+    shutil.copyfile(args.wasm, wasm)
+    profile = {"workbench_wasm_sha256": hashlib.sha256(wasm.read_bytes()).hexdigest(), "schema": 1, "core_version": importlib.metadata.version("rentgen-core"),
                "python": sys.executable, "registry": str(registry), "project_id": project}
     write(root / "profile.json", profile)
     write(root / "principal.json", asdict(current_local_principal()))
@@ -146,7 +148,7 @@ def prepare(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("root", "scanner", "java-home", "jar"):
+    for name in ("root", "scanner", "java-home", "jar", "wasm"):
         parser.add_argument("--" + name, required=True, type=Path)
     try:
         result = prepare(parser.parse_args())

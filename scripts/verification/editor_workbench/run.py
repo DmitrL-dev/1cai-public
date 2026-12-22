@@ -1,5 +1,6 @@
-"""Qualify one installed Windows workbench slice in two real editor processes."""
+"""Qualify one installed Windows workbench slice in concurrent editor processes and after restart."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -17,15 +18,16 @@ from inputs import PINS, bind_checkout, digest, download, load, require, save
 HERE = Path(__file__).resolve().parent
 MAX_COMPANION_DELTA_ENTRIES = 32
 PHASE_FLAGS = {
-    "first": {"opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
+    "peer": {"rust_navigation", "peer_overlap", "stale_refused"},
+    "first": {"rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
               "concurrent_cli", "stale_refused", "revoked_write_refused", "forged_handle_refused",
               "crash_stage_committed", "snapshot_pinned_before_restart"},
-    "restart": {"fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
+    "restart": {"rust_delta", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
                 "historical_draft_restored", "reconciled_unobserved_commit", "inspect_did_not_repeat_save",
                 "historical_bsl_bound", "source_unchanged"},
 }
 PHASE_CHECKPOINTS = {"environment", "activation", "initial-inventories", "final-inventories", "complete",
-    "first.snapshot", "first.metadata", "first.forged-handle", "first.manual-draft", "first.bsl",
+    "peer.open", "peer.conflict", "first.snapshot", "first.metadata", "first.forged-handle", "first.manual-draft", "first.bsl",
     "first.concurrent-edit", "first.revocation", "first.unobserved-commit", "first.advance-head",
     "first.persist-selection", "first.handoff", "restart.handoff", "restart.process", "restart.snapshot",
     "restart.selection", "restart.current-head", "restart.historical-draft", "restart.intent-recovery",
@@ -152,7 +154,7 @@ def reduce_phase(value):
                "revoked_write_refused", "forged_handle_refused", "crash_stage_committed", "snapshot_pinned_before_restart",
                "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored", "historical_draft_restored",
                "reconciled_unobserved_commit", "inspect_did_not_repeat_save", "historical_bsl_bound", "source_unchanged",
-               "checkpoint"}
+               "checkpoint", "rust_delta", "rust_navigation", "rust_reused", "peer_overlap"}
     require(value.get("accepted") is True and value.get("runtime") == "actual_windows_electron_extension_host", "No positive real editor receipt")
     required = PHASE_FLAGS
     require(value.get("phase") in required and all(value.get(key) is True for key in required[value["phase"]]), "Incomplete real editor phase receipt")
@@ -283,6 +285,7 @@ def phase_attempt(command_args, *, output, evidence, profile, phase, receipt, ac
     try:
         command(command_args, output, evidence, "host-" + phase, timeout=390)
         reduced = reduce_phase(read_phase_file(profile, phase))
+        require(reduced["phase"] == phase, "Unexpected editor phase")
         supervisor = json.loads((evidence / ("supervisor-" + phase + ".json")).read_text("utf-8"))
         require(supervisor["accepted"] is True and supervisor["cleanup_complete"] is True, "Editor descendants not proved closed")
     except Exception:
@@ -341,14 +344,19 @@ def verify(args):
         require(editor.is_file() and (editor.parent / "resources/app/out/cli.js").is_file(), "Pinned editor CLI missing")
         require(any("license" in name.casefold() for name in editor_inventory), "Editor license notice missing")
         require(any("thirdpartynotices" in name.casefold() for name in editor_inventory), "Editor third-party notices missing")
+        wasm = checkout / "rust/workbench-runtime/target/wasm32-unknown-unknown/release/rentgen_workbench_runtime.wasm"
+        wasm_hash = digest(wasm)
         profile = output / "profile"; profile.mkdir()
         command([python, "-I", "-B", HERE / "fixture.py", "--root", profile, "--scanner", kit / "bsl-scan.exe",
-                 "--java-home", roots[0], "--jar", downloads / "bsl.jar"], output, evidence, "prepare-fixture", timeout=240)
+                 "--wasm", wasm, "--java-home", roots[0], "--jar", downloads / "bsl.jar"], output, evidence, "prepare-fixture", timeout=240)
         settings = output / "editor-user/User"; settings.mkdir(parents=True)
         save(settings / "settings.json", {"update.mode": "none", "extensions.autoCheckUpdates": False,
             "extensions.autoUpdate": False, "extensions.ignoreRecommendations": True,
             "telemetry.telemetryLevel": "off", "files.autoSave": "off", "window.restoreWindows": "none",
             "workbench.startupEditor": "none", "security.workspace.trust.enabled": False})
+        peer_settings = output / "peer-user/User"
+        peer_settings.mkdir(parents=True)
+        shutil.copyfile(settings / "settings.json", peer_settings / "settings.json")
         launch = {"schema": 1, "editor": str(editor), "editor_exe_sha256": digest(editor),
                   "editor_api_version": PINS["editor"]["api_version"], "vsix": str(vsix),
                   "harness": str(HERE), "companion_id": binding["companion_id"], "companion_version": binding["companion_version"]}
@@ -366,11 +374,28 @@ def verify(args):
         launch_file.write_text(json.dumps(launch, indent=2) + "\n", "utf-8")
         native_before = tree(profile / "local-app-data/Rentgen/runtimes")
         phases = receipt["phases"] = {}
-        for phase in ("first", "restart"):
+        def attempt(phase, state, target):
             phase_attempt([python, "-I", "-B", HERE / "supervisor.py", "--launch", launch_file, "--mode", phase],
-                          output=output, evidence=evidence, profile=profile, phase=phase, receipt=receipt,
-                          acceptance=acceptance)
+                          output=output, evidence=evidence, profile=profile, phase=phase, receipt=state,
+                          acceptance=target)
+
+        # Only one writer per receipt. Wait for both owned process trees even on failure.
+        peer = {}
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            other = pool.submit(attempt, "peer", peer, AcceptanceReceipt(evidence / "peer.json"))
+            try:
+                attempt("first", receipt, acceptance)
+            finally:
+                try:
+                    other.result()
+                finally:
+                    if peer.get("phase_failures"):
+                        receipt.setdefault("phase_failures", {}).update(peer["phase_failures"])
+                    phases.update(peer.get("phases", {}))
+        require(phases["first"]["process_id"] != phases["peer"]["process_id"], "Two hosts required")
+        attempt("restart", receipt, acceptance)
         require(phases["first"]["process_id"] != phases["restart"]["process_id"], "Fresh Host not observed")
+        require(digest(profile / "workbench.wasm") == wasm_hash, "Rust runtime changed")
         require(tree(output / "editor") == editor_inventory, "Pinned editor files changed")
         require(tree(output / "java") == java_inventory, "Pinned JDK input files changed")
         require(tree(profile / "local-app-data/Rentgen/runtimes") == native_before, "Installed BSL runtime files changed")
@@ -380,7 +405,7 @@ def verify(args):
         require(installed_files(wheel, runtime, binding) == installed, "Installed Core files changed")
         require(all(digest(runtime / name) == value for name, value in copied.items()), "Copied Python files changed")
         require(bind_checkout(checkout, args.expected_commit, args.trigger_head, vsix)["files"] == binding["files"], "Checkout changed during editor run")
-        runtime_binding = {"schema": 1, "downloads": pins, "editor_files": len(editor_inventory),
+        runtime_binding = {"schema": 1, "workbench_wasm_sha256": wasm_hash, "downloads": pins, "editor_files": len(editor_inventory),
             "editor_exe_sha256": digest(editor), "jdk_input_files": len(java_inventory), "native_runtime_files": len(native_before),
             "kit_sha256": kit_sha, "wheel_sha256": digest(wheel), "scanner_sha256": digest(kit / "bsl-scan.exe"),
             "vsix_sha256": digest(vsix), "companion_files": len(extension_inventory), "installed_product_files": len(installed),

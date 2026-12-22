@@ -108,16 +108,19 @@ def states(root):
     yield "unchanged", target + ":1"
 
 
-def main(scanner, driver):
+def main(scanner, driver, runtime=None):
     if not __debug__ or not scanner.is_absolute() or not driver.is_absolute():
         raise SystemExit("Use assertions and absolute paths to bsl-scan and fixture")
-    stream, cases = [], []
+    stream, cases, sources = [], [], []
     with TemporaryDirectory() as work:
         root = Path(work) / "src"
         for label, expected in states(root):
             raw, report, rows = scan(scanner, root)
             files = json.loads(report)["files"]
             stream.extend(facts(files, rows))
+            if runtime:
+                sources.append(json.dumps({f["source_path"]: (root / f["source_path"]).read_bytes().decode("utf-8")
+                                           for f in files}))
             results = reference(raw, report, files, rows)
             assert any(x.endswith("\t" + expected) for x in results), (label, expected, results)
             cases.append(dict(name=label, sqlite=results))
@@ -137,6 +140,11 @@ def main(scanner, driver):
     for case in cases:
         assert sorted(case["rust"]) == case["sqlite"], case
     assert cases[-1]["relinked"] == 0
+    if runtime:
+        out = subprocess.check_output([runtime], input="\n".join(sources) + "\n", encoding="utf-8", timeout=20)
+        for case, line in zip(cases, out.splitlines(), strict=True):
+            case["rust_from_source"] = sorted(json.loads(line))
+            assert case["rust_from_source"] == case["sqlite"], case
     print(json.dumps(cases, indent=2))
 
 

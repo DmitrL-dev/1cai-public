@@ -27,10 +27,11 @@ def modules(monkeypatch):
 
 def phase(which="first"):
     fields = {
-        "first": ["opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
+        "peer": ["rust_navigation", "peer_overlap", "stale_refused"],
+        "first": ["rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
                   "concurrent_cli", "stale_refused", "revoked_write_refused", "forged_handle_refused",
                   "crash_stage_committed", "snapshot_pinned_before_restart"],
-        "restart": ["fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
+        "restart": ["rust_delta", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
                     "historical_draft_restored", "reconciled_unobserved_commit", "inspect_did_not_repeat_save",
                     "historical_bsl_bound", "source_unchanged"],
     }
@@ -172,6 +173,9 @@ def test_editor_install_still_uses_exact_vsix_and_unknown_launch_mode_refuses(mo
     command = supervisor.editor_command(launch, tmp_path, "install")
     assert command[1] == str(tmp_path / "resources/app/out/cli.js")
     assert command[-2:] == ["--install-extension", launch["vsix"]]
+    peer = supervisor.editor_command(launch, tmp_path, "peer")
+    assert peer[peer.index("--user-data-dir") + 1] == str(tmp_path / "peer-user")
+    assert peer[-1] == str(tmp_path / "profile/workspace")
     assert not any(arg.startswith("--extensionDevelopmentPath") for arg in command)
     with pytest.raises(ValueError, match="Unknown editor mode"):
         supervisor.editor_command(launch, tmp_path, "unknown")
@@ -257,6 +261,7 @@ def test_complete_receipt_reduced_without_private_body(modules, which):
 
 
 @pytest.mark.parametrize("changed", [
+    {"rust_navigation": False}, {"rust_reused": False},
     {"accepted": False}, {"runtime": "node_service_mock"}, {"phase": "other"},
     {"process_id": True}, {"process_id": 0}, {"model_calls": 1}, {"live_1c_apply": True},
     {"fault_model": "real_tcp_loss"}, {"stale_refused": False}, {"real_bsl": "true"},
@@ -443,3 +448,11 @@ def test_real_runtime_never_skips_on_non_windows(modules, monkeypatch):
     monkeypatch.setattr(runner.sys, "platform", "linux")
     with pytest.raises(RuntimeError, match="Real Windows"):
         runner.verify(None)
+
+def test_peer_requires_overlap_and_its_own_refusal(modules):
+    _, runner = modules
+    valid = phase("peer")
+    assert runner.reduce_phase(valid) == valid
+    for flag in ("rust_navigation", "peer_overlap", "stale_refused"):
+        with pytest.raises(RuntimeError):
+            runner.reduce_phase(valid | {flag: False})

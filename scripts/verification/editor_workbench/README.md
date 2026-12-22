@@ -17,7 +17,20 @@ PR HEAD is recorded separately. The VSIX must reproduce that same checkout.
 Every installed product file is compared with the wheel and bound Git bytes.
 No source checkout is placed on the installed interpreter's import path.
 
-## Two real editor processes
+## Concurrent editor windows and restart
+
+The job builds the locked Rust WebAssembly library with Rust 1.92.0, copies
+it to the private trusted profile and records its SHA-256. The VSIX remains
+text-only. Independent user-data directories open the same project. Atomic
+barriers require both windows to edit version 1 before the CLI commits version
+2. Both stale saves must refuse and preserve distinct local buffers. Each
+supervisor owns its process tree. Only the first window is restarted.
+
+After verifying recovery, the fresh host opens the base and addon handlers
+in two consecutive snapshots. Exactly three scans are expected across four
+opens. The unchanged layer must reuse facts and the changed handler must
+move to the earlier row. A missing engine or a fallback fails acceptance.
+
 
 1. Open the owned project; search the retained metadata descriptor and use its
    minted module handle. Create a manual draft, edit a real `TextDocument`, save

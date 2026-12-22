@@ -1,0 +1,121 @@
+//! In-memory projection over Core-admitted source references. No file or network access.
+use caseless::Caseless;
+pub use rentgen_workbench_index::Error;
+use rentgen_workbench_index::{Changes, Digest, Index, Key, Limits, Module, Revision, Update};
+use sha2::{Digest as _, Sha256};
+use std::collections::BTreeSet;
+use unicode_normalization::UnicodeNormalization;
+mod scan;
+
+pub fn key(input: &str) -> Key {
+    input.nfc().default_case_fold().collect::<String>().into()
+}
+pub fn digest(raw: &[u8]) -> Digest {
+    Sha256::digest(raw).into()
+}
+pub fn path_key(path: &str) -> Result<Key, Error> {
+    if path.len() > 4353
+        || path.contains([':', '\\', '\0'])
+        || path.split('/').any(|s| matches!(s, "" | "." | ".."))
+        || !path.contains('/')
+    {
+        return Err(Error::BadDelta);
+    }
+    Ok(key(path))
+}
+pub struct Edit<'a> {
+    pub path: &'a str,
+    // None deletes the path. A digest alone may only reuse verified facts.
+    pub content: Option<(Digest, Option<&'a str>)>,
+}
+pub struct Runtime {
+    pub(crate) index: Index,
+    limits: Limits,
+}
+pub struct Batch {
+    pub scanned: usize,
+    pub update: Update,
+}
+impl Runtime {
+    pub fn new(scope: Digest, limits: Limits) -> Self {
+        Self {
+            index: Index::new(scope, limits),
+            limits,
+        }
+    }
+    pub fn index(&self) -> &Index {
+        &self.index
+    }
+    pub fn apply<'a>(
+        &mut self,
+        rev: Revision,
+        edits: impl IntoIterator<Item = Edit<'a>>,
+        mut active: impl FnMut() -> bool,
+    ) -> Result<Batch, Error> {
+        if rev != self.index.revision() {
+            return Err(Error::Stale);
+        }
+        let mut changes = Changes::new();
+        let mut touched = BTreeSet::new();
+        let mut scanned = 0;
+        let mut facts = 0;
+        for edit in edits {
+            if !active() {
+                return Err(Error::Cancelled);
+            }
+            let path = path_key(edit.path)?;
+            if !path.ends_with(".bsl") || !touched.insert(path.clone()) {
+                return Err(Error::BadDelta);
+            }
+            if touched.len() > self.limits.modules.saturating_mul(2) {
+                return Err(Error::Capacity);
+            }
+            let Some((sha, source)) = edit.content else {
+                changes.insert(path, None);
+                continue;
+            };
+            if let Some(text) = source {
+                if text.len() > 16 * 1024 * 1024 {
+                    return Err(Error::Capacity);
+                }
+                if digest(text.as_bytes()) != sha {
+                    return Err(Error::BadDelta);
+                }
+            }
+            if self
+                .index
+                .lookup(rev, &path)?
+                .is_some_and(|(m, _)| m.digest == sha)
+            {
+                continue;
+            }
+            let text = source.ok_or(Error::BadDelta)?;
+            let parts: Vec<_> = path.split('/').collect();
+            let common = match parts.as_slice() {
+                [.., "commonmodules", name, "ext", "module.bsl"] => Some(Key::from(*name)),
+                _ => None,
+            };
+            let mut m = Module {
+                digest: sha,
+                common,
+                definitions: Default::default(),
+                sites: vec![],
+            };
+            scan::populate(&mut m, text)?;
+            facts += m.sites.len() + m.definitions.len();
+            if facts > self.limits.facts {
+                return Err(Error::Capacity);
+            }
+            scanned += 1;
+            changes.insert(path, Some(m));
+        }
+        Ok(Batch {
+            scanned,
+            update: self.index.apply(rev, changes, active)?,
+        })
+    }
+}
+
+pub mod navigation;
+#[cfg(target_arch = "wasm32")]
+mod wasm;
