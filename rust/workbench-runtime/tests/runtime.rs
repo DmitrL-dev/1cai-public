@@ -113,3 +113,32 @@ fn computed_receiver_survives_intermediate_properties() {
     assert_eq!(b[2], Err(Unresolved::ComputedReceiver));
     assert_eq!(b[3], Err(Unresolved::UnsupportedReceiver));
 }
+#[test]
+fn path_validation_and_folding_keep_exact_boundaries_for_inventory_keys() {
+    use rentgen_workbench_runtime::path_key;
+    for (a, b) in [
+        ("Base/Ёж/ФОРМА.bsl", "base/ёж/форма.bsl"),
+        ("B/e\u{301}/Straße", "b/é/strasse"),
+        ("A/Документ/XML", "a/документ/xml"),
+    ] {
+        assert_eq!(path_key(a).unwrap().as_ref(), b);
+    }
+    for path in [
+        "",
+        "missing",
+        "/x",
+        "а/",
+        "b//c",
+        "b/./d",
+        "b/../e",
+        "слой/д:о",
+        "слой/яч\\ейка",
+        "слой/п\0уть",
+    ] {
+        assert!(path_key(path).is_err());
+    }
+    let limit = format!("b/{}x", "я".repeat(2175));
+    assert_eq!(limit.len(), 4353);
+    assert!(path_key(&limit).is_ok());
+    assert!(path_key(&(limit + "y")).is_err());
+}

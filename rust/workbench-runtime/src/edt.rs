@@ -19,10 +19,42 @@ struct Pair {
 }
 
 pub(crate) fn identifier(name: &str) -> bool {
+    fn letter(c: char) -> bool {
+        matches!(c, '_' | 'A'..='Z' | 'a'..='z' | 'А'..='я' | 'ё' | 'Ё') || c.is_alphabetic()
+    }
     let mut chars = name.chars();
-    chars.next().is_some_and(|c| c == '_' || c.is_alphabetic())
-        && chars.all(|c| c == '_' || c.is_alphanumeric())
-        && name.chars().count() <= 256
+    chars.next().is_some_and(letter)
+        && chars.all(|c| c.is_ascii_digit() || letter(c) || c.is_numeric())
+        && (name.len() <= 256 || name.chars().count() <= 256)
+}
+
+#[test]
+fn descriptor_identifiers_obey_unicode_and_scalar_length_limits() {
+    for name in [
+        "Т1",
+        "Ё",
+        "ё2",
+        "İ",
+        "Ф_забор",
+        "单号",
+        "𝛁",
+        "e\u{301}",
+        "",
+        "1A",
+        "_",
+        "не-так",
+        "Ω_2",
+        "A३",
+    ] {
+        let mut chars = name.chars();
+        let valid = chars.next().is_some_and(|c| c == '_' || c.is_alphabetic())
+            && chars.all(|c| c == '_' || c.is_alphanumeric());
+        assert_eq!(identifier(name), valid, "{name}");
+    }
+    for c in ['я', 'x', '𐐀'] {
+        assert!(identifier(&c.to_string().repeat(256)));
+        assert!(!identifier(&c.to_string().repeat(257)));
+    }
 }
 
 pub fn handlers(text: &str) -> Result<Handlers, &'static str> {

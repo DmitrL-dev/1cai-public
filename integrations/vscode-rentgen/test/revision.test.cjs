@@ -29,8 +29,9 @@ function ui(runtime, edit = null, config = profile) {
     commands:{registerCommand:(name,fn)=>{commands.set(name,fn);return {dispose(){}};}}};
   const views = {contextVersion:()=>1,revisionBinding:()=>({ref})};
   const client = {source:async target=>{assert.deepEqual(target,ref);return original;}};
-  const inspect = createRevisionUI(vscode,context,{config,views,edit,client,rustIndex:runtime});
-  return {doc,client,views,vscode,inspect,notes,command:commands.get('rentgen.inspectRevision')};
+  const {revisionStatus:inspect,compareRetainedInputs:compare} = createRevisionUI(vscode,context,{config,views,edit,client,rustIndex:runtime});
+  return {doc,client,views,vscode,inspect,notes,compare,command:commands.get('rentgen.inspectRevision'),
+    compareCommand:commands.get('rentgen.compareRetainedInputs')};
 }
 
 test('revision profile requires independent pins and a bounded explicit target',()=>{
@@ -174,6 +175,150 @@ test('a v2 build input pins the exact draft even if several revisions have the o
       await assert.rejects(previous.f.inspect(),/WORKBENCH_RUNTIME_OUTDATED/);
       previous.f.views.revisionBinding=()=>({ref});
       assert.equal((await previous.f.inspect()).build,'passed');
+    }
+  });
+
+function canonicalId(row) {
+  return sha(JSON.stringify(row,(_,v)=>v && typeof v==='object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])) : v));
+}
+
+test('saved vs head rechecks access and document state and exposes peer changes on combined and split readers',
+  {skip:!wasm},async t=>{
+    const {config,engine}=await runtime(t);
+    const {selection}=JSON.parse(await fs.readFile(path.join(path.dirname(observations),'revision-bound-draft.json')));
+    const snapshot={...ref.snapshot,snapshot_id:'c'.repeat(64),manifest_hash:'c'.repeat(64)};
+    const head={project_id:profile.project_id,revision:6,source_revision:5,snapshot};
+    const row=(snapshot,other)=>{
+      const identity={...selection.identity,snapshot:snapshot.snapshot_id};
+      const snapshot_input_id=canonicalId({schema:1,kind:'rentgen.snapshot-module',identity});
+      const set={schema:1,scope:'retained-sources-v1',layers:2,files:5,other_bytes:812,
+        other_sha256:other.repeat(64),snapshot_input_id};
+      return {ref:{...ref,snapshot},identity,text:original,snapshot_input_id,
+        source_set:{...set,source_set_id:canonicalId(set)}};
+    };
+    for (const combined of [true,false]) {
+      for (const stage of ['other','same','moved','denied','context','edited','focus','old','identity','trust','absent']) {
+        const f=ui(engine,null,{...config,semantic:{module_identity:true,module_source:combined}});
+        let calls=0;
+        f.client.head=async()=>{
+          if (stage==='absent') return {...head,snapshot:null};
+          if (++calls===2) {
+            if (stage==='moved') return {...head,revision:7};
+            if (stage==='denied') throw new Error('PROJECT_FORBIDDEN');
+            if (stage==='context') f.views.contextVersion=()=>4;
+            if (stage==='focus') f.vscode.window.activeTextEditor=undefined;
+            if (stage==='trust') f.vscode.workspace.isTrusted=false;
+          }
+          return stage==='same'?{...head,snapshot:ref.snapshot}:head;
+        };
+        const read=s=>{
+          if (s.snapshot_id===ref.snapshot.snapshot_id) return row(ref.snapshot,'a');
+          const latest=row(snapshot,'b');
+          if (stage==='edited') f.doc.version++;
+          if (stage==='old') delete latest.source_set;
+          if (stage==='identity') latest.source_set.other_bytes++;
+          return latest;
+        };
+        f.client.moduleSource=async(r,s)=>read(s??r.snapshot);
+        f.client.sourceAtSnapshot=async(_,s)=>read(s);
+        f.client.moduleIdentity=async(r,notify)=>{
+          const v=read(r.snapshot);
+          notify(v.snapshot_input_id,v.source_set);
+          return v.identity;
+        };
+        if (['same','other'].includes(stage)) {
+          const result=await f.compareCommand();
+          assert.equal(calls,2);
+          assert.equal(result.module_matches,true);
+          assert.equal(result.inputs_match,stage==='same');
+          assert.equal(result.other_files_match,stage==='same');
+          assert.equal(result.write_allowed,false);
+          assert.equal(result.live_verified,false);
+          assert.equal(result.same_snapshot,stage==='same');
+          assert.equal(f.notes.length,1);
+          assert.ok(f.notes[0].includes(result.head.snapshot.snapshot_id));
+          assert.ok(f.notes[0].includes(result.selected_inputs_id));
+          if(stage==='other') assert.match(f.notes[0],/Остальные файлы отличаются/);
+        } else {
+          const error=({moved:'WORKBENCH_HEAD_CHANGED',denied:'PROJECT_FORBIDDEN',old:'RETAINED_INPUTS_UNAVAILABLE',
+            identity:'WORKBENCH_BINDING_MISMATCH',trust:'TRUST_REQUIRED',absent:'SNAPSHOT_REQUIRED'})[stage]??'EDIT_BUFFER_CHANGED';
+          await assert.rejects(f.compareCommand(),new RegExp(error),stage);
+          assert.deepEqual(f.notes,[]);
+        }
+      }
+    }
+    await assert.rejects(ui({compareRevision:engine.compareRevision}).compare(),/WORKBENCH_RUNTIME_OUTDATED/);
+  });
+
+test('a v3 build compares every retained input and rejects substituted sets without changing module receipts',
+  {skip:!wasm},async t=>{
+    const {file,config,open,root}=await runtime(t);
+    const vector=JSON.parse(await fs.readFile(path.join(path.dirname(observations),'revision-bound-draft.json')));
+    const {identity,draft,snapshot_input_id,proposal_content_id}=vector.selection;
+    const id=canonicalId;
+    const makeSet=digest=>{
+      const set={schema:1,scope:'retained-sources-v1',layers:2,files:5,other_bytes:812,
+        other_sha256:digest,snapshot_input_id};
+      return {...set,source_set_id:id(set)};
+    };
+    const receipt={project_id:profile.project_id,draft_id:draft.draft_id,operation_id:draft.operation_id,
+      revision:draft.revision,proposal_content_id,source_ref:ref};
+    const source={ref,text:original,identity,snapshot_input_id,source_set:makeSet('b'.repeat(64))};
+    const obs=vector.observations;
+    const module_input_id=obs.artifact.module_input_id;
+    const build_inputs_id=id({schema:1,kind:'rentgen.build-inputs',module_input_id,source_set_id:source.source_set.source_set_id});
+    obs.schema=3;
+    const {artifact_id,transition_id,transition,...build}=obs.artifact;
+    build.schema=3;
+    build.build_inputs_id=build_inputs_id;
+    obs.artifact={...build,artifact_id:id(build),transition};
+    obs.artifact.transition_id=id(obs.artifact);
+    delete obs.applied.transition_id;
+    obs.applied.artifact_id=obs.applied.readback.artifact_id=obs.artifact.artifact_id;
+    obs.applied.transition_id=id(obs.applied);
+    const bytes=Buffer.from(JSON.stringify(obs));
+    await fs.writeFile(file,bytes);
+    const index=await open(sha(bytes));
+    for (const combined of [true,false]) {
+      const f=ui(index,null,{...config,semantic:{module_identity:true,module_source:combined}});
+      f.views.revisionBinding=()=>({ref,receipt});
+      f.client.moduleSource=async()=>source;
+      f.client.moduleIdentity=async(_,notify)=>{notify(snapshot_input_id,source.source_set);return identity;};
+      f.client.proposal=async()=>({receipt,proposal:{source_ref:ref,original:{raw_sha256:ref.raw_sha256},
+        content_id:proposal_content_id,replacement:{raw_sha256:sha(original),
+          size_bytes:Buffer.byteLength(original),base64:Buffer.from(original).toString('base64')}}});
+      source.source_set=makeSet('b'.repeat(64));
+      const exact=await f.command();
+      assert.equal(exact.receipts_match,true);
+      assert.equal(exact.live_verified,false);
+      assert.equal(exact.build_inputs_id,build_inputs_id);
+      assert.equal(exact.build_inputs_binding,'matched');
+      assert.ok(f.notes[0].includes(build_inputs_id));
+      f.client.head=async()=>({project_id:profile.project_id,revision:3,source_revision:1,snapshot:ref.snapshot});
+      const saved=await f.compare();
+      assert.equal(saved.origin,'draft');
+      assert.equal(saved.inputs_match,true);
+      assert.equal(saved.selected_inputs_id,build_inputs_id);
+      assert.notEqual(saved.selected_inputs_id,saved.head_inputs_id);
+      assert.equal(f.notes.length,1);
+      source.source_set=makeSet('c'.repeat(64));
+      const stale=await f.command();
+      assert.equal(stale.module_input_id,module_input_id);
+      assert.equal(stale.build,'stale');
+      assert.equal(stale.database,'stale');
+      assert.match(f.notes[1],/набор исходников/i);
+      source.source_set.other_bytes++;
+      await assert.rejects(f.inspect(),/WORKBENCH_BINDING_MISMATCH/);
+      delete source.source_set;
+      assert.equal((await f.inspect()).build_inputs_binding,'unverified');
+    }
+    if (process.env.RENTGEN_TEST_V2_REVISION_WASM) {
+      const old=await fs.readFile(process.env.RENTGEN_TEST_V2_REVISION_WASM);
+      await fs.writeFile(path.join(root,'workbench.wasm'),old);
+      const prior=await loadIndex(root,sha(old),sha(bytes));
+      assert.throws(()=>prior.compareRevision({...vector.selection,source_set:makeSet('b'.repeat(64))}),
+        /WORKBENCH_RUNTIME_OUTDATED|WORKBENCH_STATE_INVALID/);
     }
   });
 

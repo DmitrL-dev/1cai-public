@@ -296,7 +296,10 @@ function moduleBinding(config,page,ref,onInput) {
     identity.path === path && identity.sha256 === ref.raw_sha256,'SOURCE_REF_MISMATCH');
   const input=page.module_input_id;
   requireValue(input===undefined || (typeof input==='string' && hash.test(input)),'SOURCE_REF_MISMATCH');
-  if (input!==undefined) onInput?.(input);
+  const set=page.source_set;
+  requireValue(set===undefined || (input!==undefined && set?.schema===1 && set.scope==='retained-sources-v1' &&
+    set.snapshot_input_id===input && typeof set.source_set_id==='string' && hash.test(set.source_set_id)),'SOURCE_REF_MISMATCH');
+  if (input!==undefined) onInput?.(input,set);
   // The revision WASM validates the typed owner, declaration and module route.
   return freeze(identity);
 }
@@ -409,6 +412,7 @@ function createClient(config, { execute, trusted = () => true }) {
       const identity = moduleBinding(config,page,ref);
       const input=page.module_input_id;
       return Object.freeze({ref,identity,text:sourceText(page.source,ref),
+        ...(page.source_set===undefined?{}:{source_set:page.source_set}),
         ...(input===undefined?{}:{snapshot_input_id:input})});
     },
     async semantic(selected, query, {name, path, offset = 0} = {}) {

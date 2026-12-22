@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+mod retained;
+pub use retained::compare_inputs;
+
 const INVALID: &str = "WORKBENCH_STATE_INVALID";
 const MISMATCH: &str = "WORKBENCH_BINDING_MISMATCH";
 type Result<T> = std::result::Result<T, &'static str>;
@@ -16,6 +19,24 @@ pub(crate) struct Snapshot {
     project_id: String,
     snapshot_id: String,
     manifest_hash: String,
+}
+#[derive(Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Head {
+    pub(crate) snapshot: Snapshot,
+    pub(crate) project_id: String,
+    revision: u64,
+    source_revision: u64,
+}
+
+impl Head {
+    pub(crate) fn matches(&self, project: &str, snapshot: &str) -> bool {
+        let valid = 1..=9_007_199_254_740_991;
+        self.project_id == project
+            && self.snapshot.matches(project, snapshot)
+            && valid.contains(&self.revision)
+            && valid.contains(&self.source_revision)
+    }
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -48,6 +69,7 @@ struct Selection {
     source_ref: Source,
     identity: Option<crate::module_identity::Binding>,
     snapshot_input_id: Option<String>,
+    source_set: Option<SourceSet>,
     draft: Option<Draft>,
     proposal_content_id: Option<String>,
     working: Option<Working>,
@@ -90,6 +112,12 @@ struct Artifact {
         deserialize_with = "required_id"
     )]
     module_input_id: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "required_id"
+    )]
+    build_inputs_id: Option<String>,
     artifact_sha256: String,
     backend: String,
     check: Check,
@@ -204,6 +232,73 @@ pub(crate) fn draft_input_id(snapshot: &str, draft: &Draft, proposal: &str) -> R
     }))
 }
 
+/// Projection of the retained inventory. The selected slot has its own
+/// binding so one draft can replace its bytes without rehashing its peers.
+/// Does not attest a compiler, platform, filesystem tree or running session.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceSet {
+    schema: u8,
+    scope: String,
+    layers: usize,
+    files: usize,
+    other_bytes: u64,
+    other_sha256: String,
+    snapshot_input_id: String,
+    source_set_id: String,
+}
+
+impl SourceSet {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn create(
+        snapshot_input_id: String,
+        layers: usize,
+        files: usize,
+        other_bytes: u64,
+        other_sha256: String,
+    ) -> Result<Self> {
+        let mut value = Self {
+            schema: 1,
+            scope: "retained-sources-v1".into(),
+            layers,
+            files,
+            other_bytes,
+            other_sha256,
+            snapshot_input_id,
+            source_set_id: String::new(),
+        };
+        value.source_set_id = value.digest()?;
+        Ok(value)
+    }
+
+    fn digest(&self) -> Result<String> {
+        if self.schema != 1
+            || self.scope != "retained-sources-v1"
+            || !(1..=64).contains(&self.layers)
+            || !(2..=20_000).contains(&self.files)
+            || self.other_bytes > (self.files as u64 - 1) * 64 * 1024 * 1024
+            || !hash(&self.other_sha256)
+            || !hash(&self.snapshot_input_id)
+        {
+            return Err(INVALID);
+        }
+        let mut fields = serde_json::to_value(self).map_err(|_| INVALID)?;
+        fields
+            .as_object_mut()
+            .ok_or(INVALID)?
+            .remove("source_set_id");
+        id(&fields)
+    }
+
+    fn build_id(&self, snapshot: &str, module: &str) -> Result<String> {
+        if self.digest()? != self.source_set_id || snapshot != self.snapshot_input_id {
+            return Err(MISMATCH);
+        }
+        id(&json!({"schema":1,"kind":"rentgen.build-inputs",
+            "source_set_id":self.source_set_id,"module_input_id":module}))
+    }
+}
+
 fn transition<T: Serialize>(receipt: &T) -> Result<Value> {
     let mut body = serde_json::to_value(receipt).map_err(|_| INVALID)?;
     let expected = body
@@ -219,9 +314,10 @@ fn transition<T: Serialize>(receipt: &T) -> Result<Value> {
 impl Artifact {
     fn validate(&self) -> Result<()> {
         if !matches!(
-            (self.schema, &self.module_input_id),
-            (1, None) | (2, Some(_))
+            (self.schema, &self.module_input_id, &self.build_inputs_id),
+            (1, None, None) | (2, Some(_), None) | (3, Some(_), Some(_))
         ) || self.module_input_id.as_deref().is_some_and(|v| !hash(v))
+            || self.build_inputs_id.as_deref().is_some_and(|v| !hash(v))
             || self.transition != "build"
             || !uuid(&self.operation_id)
             || !uuid(&self.project_id)
@@ -362,6 +458,16 @@ fn assessment(input: &Selection, evidence: Option<&Observations>) -> Result<Valu
     let s = &input.source_ref;
     let saved = input.saved()?;
     let module_input_id = input.module_input_id()?;
+    let build_inputs_id = input
+        .source_set
+        .as_ref()
+        .map(|set| {
+            set.build_id(
+                input.snapshot_input_id.as_deref().ok_or(INVALID)?,
+                module_input_id.as_deref().ok_or(INVALID)?,
+            )
+        })
+        .transpose()?;
     let mut reasons = vec![];
     let editor = match &input.working {
         None => "read_only",
@@ -395,14 +501,18 @@ fn assessment(input: &Selection, evidence: Option<&Observations>) -> Result<Valu
     if let Some(id) = &module_input_id {
         report["module_input_id"] = json!(id);
     }
+    if let (Some(set), Some(id)) = (&input.source_set, &build_inputs_id) {
+        report["source_set"] = json!(set);
+        report["build_inputs_id"] = json!(id);
+    }
     if let Some(obs) = evidence {
         let source = &obs.source;
-        if !matches!(obs.schema, 1 | 2)
+        if !matches!(obs.schema, 1..=3)
             || obs
                 .artifact
                 .as_ref()
                 .is_some_and(|a| a.schema != obs.schema)
-            || (obs.schema == 2 && obs.artifact.is_none())
+            || (obs.schema >= 2 && obs.artifact.is_none())
             || !matches!(obs.source_format.as_str(), "designer_xml" | "edt")
             || !uuid(&source.project_id)
             || !uuid(&source.object_uuid)
@@ -469,6 +579,21 @@ fn assessment(input: &Selection, evidence: Option<&Observations>) -> Result<Valu
                 }
                 (Some(_), Some(_)) => "matched",
             });
+            if a.build_inputs_id.is_some() || build_inputs_id.is_some() {
+                report["build_inputs_binding"] =
+                    json!(match (&a.build_inputs_id, &build_inputs_id) {
+                        (None, _) => "not_recorded",
+                        (Some(_), None) => {
+                            reasons.push("build_inputs_unverified");
+                            "unverified"
+                        }
+                        (Some(expected), Some(actual)) if expected != actual => {
+                            reasons.push("build_inputs_differ");
+                            "different"
+                        }
+                        (Some(_), Some(_)) => "matched",
+                    });
+            }
             let aligned = reasons.len() == editor_reasons;
             if a.check.status != "passed" {
                 reasons.push("build_check_not_passed");

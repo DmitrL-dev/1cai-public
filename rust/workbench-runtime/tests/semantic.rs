@@ -40,6 +40,7 @@ impl Drop for Temp {
 struct Source {
     files: BTreeMap<String, String>,
     checks: usize,
+    reverse: bool,
     refuse: usize,
     reads: usize,
     offline: bool,
@@ -62,7 +63,7 @@ impl Capture for Source {
         }
     }
     fn inventory(&mut self) -> Result<Vec<Entry>> {
-        Ok(self
+        let mut entries: Vec<_> = self
             .files
             .iter()
             .map(|(p, s)| Entry {
@@ -70,7 +71,11 @@ impl Capture for Source {
                 size: s.len(),
                 sha: digest(s.as_bytes()),
             })
-            .collect())
+            .collect();
+        if self.reverse {
+            entries.reverse();
+        }
+        Ok(entries)
     }
     fn read(&mut self, e: &Entry) -> Result<Vec<u8>> {
         assert!(!self.offline, "unexpected source read");
@@ -611,6 +616,66 @@ fn identity_request<'a>(dir: &'a Temp, layers: &'a [(String, String)]) -> identi
 }
 
 #[test]
+fn source_set_accounts_for_every_layer_without_extra_source_reads() {
+    use serde_json::to_value;
+    let dir = Temp::new();
+    let layers = [
+        ("base".into(), "designer_xml".into()),
+        ("addon".into(), "designer_xml".into()),
+    ];
+    let request = identity_request(&dir, &layers);
+    let mut src = identity_sources();
+    let read = |src: &mut Source| to_value(request.run(src).unwrap()).unwrap();
+    let original = read(&mut src);
+    assert_eq!((src.reads, src.closed), (4, 1));
+    let proof = &original["source_set"];
+    assert_eq!(proof["schema"], 1);
+    assert_eq!(proof["scope"], "retained-sources-v1");
+    assert_eq!(proof["layers"], 2);
+    assert_eq!(proof["files"], src.files.len());
+    let others: usize = src
+        .files
+        .iter()
+        .filter(|(p, _)| p.as_str() != FORM_MODULE)
+        .map(|(_, v)| v.len())
+        .sum();
+    assert_eq!(proof["other_bytes"], others);
+    assert_eq!(proof["snapshot_input_id"], original["module_input_id"]);
+    assert_eq!(proof["source_set_id"].as_str().unwrap().len(), 64);
+    src.reverse = true;
+    assert_eq!(read(&mut src)["source_set"], *proof);
+    assert_eq!((src.reads, src.closed), (7, 2));
+    for peer in [API, ADDON, "addon/Прочее/empty.txt"] {
+        let mut other = identity_sources();
+        other.files.entry(peer.into()).or_default().push('x');
+        let changed = read(&mut other);
+        assert_eq!(changed["module_input_id"], original["module_input_id"]);
+        assert_ne!(changed["source_set"]["other_sha256"], proof["other_sha256"]);
+        assert_ne!(
+            changed["source_set"]["source_set_id"],
+            proof["source_set_id"]
+        );
+    }
+    let reversed = [layers[1].clone(), layers[0].clone()];
+    let swapped = to_value(identity_request(&dir, &reversed).run(&mut src).unwrap()).unwrap();
+    assert_ne!(swapped["source_set"]["other_sha256"], proof["other_sha256"]);
+    src.files
+        .get_mut(FORM_MODULE)
+        .unwrap()
+        .push_str("// replacement");
+    let selected = read(&mut src);
+    assert_eq!(
+        selected["source_set"]["other_sha256"],
+        proof["other_sha256"]
+    );
+    assert_ne!(
+        selected["source_set"]["source_set_id"],
+        proof["source_set_id"]
+    );
+    assert!(!proof.to_string().contains("CommonModules"));
+}
+
+#[test]
 fn module_source_reuses_the_verified_read_and_keeps_source_out_of_index_and_queries() {
     use base64::{engine::general_purpose::STANDARD, Engine};
     use serde_json::{json, Value};
@@ -715,6 +780,58 @@ fn module_source_checks_each_transport_limit_before_read_and_discards_failed_rea
         src.cancel = true;
         assert!(request.module_source(&mut src, output).is_err());
     }
+}
+
+#[test]
+fn ordered_directory_reuses_only_complete_sorted_records_across_insertions_and_deletions() {
+    let dir = Temp::new();
+    let layers = [
+        ("base".into(), "designer_xml".into()),
+        ("addon".into(), "designer_xml".into()),
+    ];
+    let req = identity_request(&dir, &layers);
+    let mut src = identity_sources();
+    req.run(&mut src).unwrap();
+    let file = fs::read_dir(&dir.0)
+        .unwrap()
+        .flatten()
+        .map(|f| f.path())
+        .find(|p| p.extension().is_some_and(|s| s == "rgs"))
+        .unwrap();
+    let image = fs::read(&file).unwrap();
+    let prefix = 6 + 32 + 32;
+    let end = image.len() - 32;
+    let first = &image[prefix..];
+    let path_len = u32::from_le_bytes(first[..4].try_into().unwrap()) as usize;
+    let off = 4 + path_len + 32;
+    let payload = u32::from_le_bytes(first[off..off + 4].try_into().unwrap()) as usize;
+    let split = prefix + off + 4 + payload;
+    assert!(split < end);
+    for mut body in [
+        [&image[..prefix], &image[split..end], &image[prefix..split]].concat(),
+        [&image[..end], &image[prefix..split]].concat(),
+        image[..end - 1].to_vec(),
+    ] {
+        body.extend(digest(&body));
+        fs::write(&file, body).unwrap();
+        let fresh = req.run(&mut src).unwrap();
+        assert_eq!((fresh.scanned, fresh.reused), (3, 0));
+        assert_eq!(fs::read(&file).unwrap(), image);
+    }
+    let extra = "base/CommonModules/AAA.xml";
+    let descriptor = src.files["base/CommonModules/Api.xml"]
+        .replace(">Api<", ">AAA<")
+        .replace(
+            "9c0642aa-3bb0-48f0-81f2-362bab9205a1",
+            "9c0642aa-3bb0-48f0-81f2-362bab9205a2",
+        );
+    src.files.insert(extra.into(), descriptor);
+    let inserted = req.run(&mut src).unwrap();
+    assert_eq!((inserted.scanned, inserted.reused), (3, 1));
+    src.files.remove(extra);
+    let removed = req.run(&mut src).unwrap();
+    assert_eq!((removed.scanned, removed.reused), (2, 1));
+    assert_eq!(fs::read(&file).unwrap(), image);
 }
 
 #[test]

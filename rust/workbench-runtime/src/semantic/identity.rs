@@ -8,11 +8,12 @@ use super::{
 use crate::{
     digest,
     edt::identifier,
+    folded_path,
     module_identity::{folder_kind, target, Binding, Object, Target},
-    path_key,
 };
 use rentgen_workbench_index::Digest;
 use serde::Serialize;
+use sha2::{Digest as _, Sha256};
 use std::{collections::HashSet, path::Path};
 
 pub const PROFILE: &str = "module-identity-v1";
@@ -40,19 +41,20 @@ pub struct Reply {
     pub reused: usize,
     pub identities: usize,
     pub module_input_id: String,
+    pub source_set: crate::revision::SourceSet,
     pub identity: Binding,
 }
 
 struct Descriptor {
     entry: Entry,
     kind: &'static str,
-    name: String,
+    name: std::ops::Range<usize>,
 }
 impl Descriptor {
     fn object(&self, id: &str) -> Object {
         Object {
             kind: self.kind.into(),
-            name: self.name.clone(),
+            name: self.entry.path[self.name.clone()].into(),
             uuid: id.into(),
             path: self.entry.path.clone(),
             sha256: hex(self.entry.sha),
@@ -63,7 +65,7 @@ impl Descriptor {
         if bytes.len() != self.entry.size || digest(&bytes) != self.entry.sha {
             return Err(Failure::InvalidSource);
         }
-        Document::parse(&bytes, self.kind, &self.name, mdo)
+        Document::parse(&bytes, self.kind, &self.entry.path[self.name.clone()], mdo)
     }
 }
 
@@ -72,8 +74,20 @@ struct Inventory<'a> {
     format: &'a str,
     encoding: &'static str,
     module: Entry,
+    other_sha256: Digest,
+    other_bytes: u64,
+    count: usize,
     files: Vec<Descriptor>,
     selected: Target<'a>,
+}
+
+// Lengths are bytes. Raw names stay private to the current read. The
+// manifest layer order matters, the iteration order of the reader does not.
+fn field(hash: &mut Sha256, value: &str) -> Result<()> {
+    let size = u32::try_from(value.len()).map_err(|_| Failure::Limit)?;
+    hash.update(size.to_le_bytes());
+    hash.update(value.as_bytes());
+    Ok(())
 }
 
 // The strict reader has already validated and canonicalized every UUID.
@@ -102,8 +116,8 @@ fn pack(ids: &[String]) -> Result<Vec<u8>> {
 fn candidate(relative: &str) -> Result<Option<(&'static str, &str, bool)>> {
     let mdo = relative.ends_with(".mdo");
     if !mdo && !relative.ends_with(".xml") {
-        let folded = relative.to_ascii_lowercase();
-        if folded.ends_with(".xml") || folded.ends_with(".mdo") {
+        let suffix = &relative.as_bytes()[relative.len().saturating_sub(4)..];
+        if suffix.eq_ignore_ascii_case(b".xml") || suffix.eq_ignore_ascii_case(b".mdo") {
             return Err(Failure::InvalidSource);
         }
         return Ok(None);
@@ -117,36 +131,90 @@ fn candidate(relative: &str) -> Result<Option<(&'static str, &str, bool)>> {
     let stem = relative
         .strip_suffix(if mdo { ".mdo" } else { ".xml" })
         .ok_or(Failure::InvalidSource)?;
-    let parts: Vec<_> = stem.split('/').collect();
-    let Some((&name, containers)) = parts.split_last() else {
+    let Some((containers, name)) = stem.rsplit_once('/') else {
         return Err(Failure::InvalidSource);
     };
-    if !identifier(name) || containers.iter().any(|s| !identifier(s)) {
+    if !identifier(name) {
         return Err(Failure::InvalidSource);
     }
-    let kind = match (mdo, containers) {
-        (true, [folder, dir]) if *dir == name => folder_kind(folder),
-        (false, ["CommonPictures"]) => Some("CommonPicture"),
-        (false, ["Languages"]) => Some("Language"),
-        (false, ["StyleItems"]) => Some("StyleItem"),
-        (false, [folder]) => folder_kind(folder),
-        (false, [folder, _, leaf]) if folder_kind(folder).is_some() => match *leaf {
-            "Forms" => Some("Form"),
-            "Commands" => Some("Command"),
-            "Templates" => Some("Template"),
-            "Subsystems" if *folder == "Subsystems" => Some("Subsystem"),
-            _ => None,
+    // All accepted literal directory names are identifiers. Only user names
+    // require a character walk. Do not allocate a Vec for each cached path.
+    let kind = match (mdo, containers.split_once('/')) {
+        (true, Some((folder, dir))) if dir == name => folder_kind(folder),
+        (false, None) => match containers {
+            "CommonPictures" => Some("CommonPicture"),
+            "Languages" => Some("Language"),
+            "StyleItems" => Some("StyleItem"),
+            folder => folder_kind(folder),
         },
-        (false, [.., "Subsystems"])
-            if containers.len() % 2 == 1
-                && containers.iter().step_by(2).all(|v| *v == "Subsystems") =>
-        {
-            Some("Subsystem")
+        (false, Some((folder, rest))) if folder_kind(folder).is_some() => {
+            let (owner, leaf) = rest.split_once('/').ok_or(Failure::InvalidSource)?;
+            if !identifier(owner) {
+                return Err(Failure::InvalidSource);
+            }
+            match leaf {
+                "Forms" => Some("Form"),
+                "Commands" => Some("Command"),
+                "Templates" => Some("Template"),
+                _ if folder == "Subsystems" && nested_subsystems(leaf) => Some("Subsystem"),
+                _ => None,
+            }
         }
         _ => None,
     }
     .ok_or(Failure::InvalidSource)?;
     Ok(Some((kind, name, mdo)))
+}
+
+fn nested_subsystems(path: &str) -> bool {
+    let mut parts = path.split('/');
+    while parts.next() == Some("Subsystems") {
+        match parts.next() {
+            None => return true,
+            Some(owner) if identifier(owner) => (),
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Merge the sorted UUID directory and selected layer by exact path. A
+/// missing or changed record is a cache miss. A malformed stream invalidates
+/// the entire directory, including its already matched prefix.
+fn directory<'a>(
+    store: &Store,
+    bytes: &'a [u8],
+    snapshot: Digest,
+    files: &[Descriptor],
+) -> Result<(Vec<Option<&'a [u8]>>, bool)> {
+    let mut slots = vec![None; files.len()];
+    let mut next = 0;
+    let mut previous = None;
+    let mut seen = 0;
+    let pin = store.visit(bytes, |path, sha, raw| {
+        if previous.is_some_and(|prior| prior >= path) || seen >= MAX_DESCRIPTORS {
+            return Err(Failure::Corrupt);
+        }
+        previous = Some(path);
+        seen += 1;
+        while next < files.len() && files[next].entry.path.as_str() < path {
+            next += 1;
+        }
+        if let Some(file) = files.get(next) {
+            if file.entry.path == path
+                && file.entry.sha == sha
+                && !raw.is_empty()
+                && raw.len() <= MAX_IDS * 16
+                && raw.len().is_multiple_of(16)
+            {
+                slots[next] = Some(raw);
+                next += 1;
+            }
+        }
+        Ok(())
+    })?;
+    let update = pin != snapshot || seen != files.len() || slots.iter().any(Option::is_none);
+    Ok((slots, update))
 }
 
 impl<'a> Request<'a> {
@@ -156,7 +224,10 @@ impl<'a> Request<'a> {
         }
         let (layer, _) = self.path.split_once('/').ok_or(Failure::InvalidQuery)?;
         let mut known = HashSet::new();
-        for (name, _) in self.layers {
+        let mut other = Sha256::new();
+        other.update(b"rentgen.retained-sources-v1\0");
+        other.update((self.layers.len() as u32).to_le_bytes());
+        for (name, format) in self.layers {
             if name.is_empty()
                 || name.len() > 64
                 || name.contains('/')
@@ -164,6 +235,8 @@ impl<'a> Request<'a> {
             {
                 return Err(Failure::InvalidSource);
             }
+            field(&mut other, name)?;
+            field(&mut other, format)?;
         }
         let (_, format) = self
             .layers
@@ -174,30 +247,42 @@ impl<'a> Request<'a> {
             return Err(Failure::InvalidSource);
         }
         let mut files = Vec::new();
-        let mut unique = HashSet::new();
         let mut module = None;
         let mut profile = None;
         let mut total = 0usize;
-        for entry in source.inventory()? {
+        let mut entries = source.inventory()?;
+        let count = entries.len();
+        if count > 20_000 {
+            return Err(Failure::Limit);
+        }
+        let mut unique = HashSet::with_capacity(count);
+        entries.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+        let mut other_bytes = 0_u64;
+        for entry in entries {
             check(source)?;
-            if unique.len() >= 20_000 {
-                return Err(Failure::Limit);
-            }
-            if !unique.insert(path_key(&entry.path)?) {
+            if !unique.insert(folded_path(&entry.path)?.into_boxed_str()) {
                 return Err(Failure::InvalidSource);
             }
             let (id, relative) = entry.path.split_once('/').ok_or(Failure::InvalidSource)?;
             if !known.contains(id) {
                 return Err(Failure::InvalidSource);
             }
-            if id != layer {
-                continue;
-            }
             if entry.path == self.path {
                 if entry.size > 16 * 1024 * 1024 {
                     return Err(Failure::Limit);
                 }
                 module = Some(entry);
+                continue;
+            }
+            let size = u64::try_from(entry.size).map_err(|_| Failure::Limit)?;
+            if size > 64 * 1024 * 1024 {
+                return Err(Failure::Limit);
+            }
+            other_bytes += size;
+            field(&mut other, &entry.path)?;
+            other.update(size.to_le_bytes());
+            other.update(entry.sha);
+            if id != layer {
                 continue;
             }
             let Some((kind, name, mdo)) = candidate(relative)? else {
@@ -214,13 +299,16 @@ impl<'a> Request<'a> {
             {
                 return Err(Failure::Limit);
             }
+            // Both validated suffixes have four ASCII bytes. Keep one copy
+            // of the path until an actual descriptor has to be read.
+            let end = entry.path.len() - 4;
             files.push(Descriptor {
                 kind,
-                name: name.into(),
+                name: end - name.len()..end,
                 entry,
             });
         }
-        files.sort_unstable_by(|a, b| a.entry.path.cmp(&b.entry.path));
+        // Descriptors retain the order of the sorted inventory.
         let module = module.ok_or(Failure::SourceNotFound)?;
         let encoding = if profile.ok_or(Failure::InvalidSource)? {
             "mdo"
@@ -246,6 +334,9 @@ impl<'a> Request<'a> {
             format,
             encoding,
             module,
+            other_sha256: other.finalize().into(),
+            other_bytes,
+            count,
             files,
             selected,
         })
@@ -312,39 +403,24 @@ impl<'a> Request<'a> {
             .map(|s| s.load_bounded(24 * 1024 * 1024))
             .transpose()?
             .unwrap_or_default();
-        let records = store
+        let (slots, update) = store
             .as_ref()
-            .and_then(|s| s.parse(&bytes).ok())
-            .unwrap_or_default();
-        let mut ids = HashSet::new();
+            .and_then(|s| directory(s, &bytes, self.snapshot, &inv.files).ok())
+            .unwrap_or_else(|| (Vec::new(), true));
+        let mut ids = HashSet::with_capacity(inv.files.len() * 2);
         let mut root = None;
         let mut leaf = None;
         let mut reused = 0;
-        let cached_ids = |file: &Descriptor| {
-            records
-                .entries
-                .get(file.entry.path.as_str())
-                .filter(|(sha, raw)| {
-                    sha == &file.entry.sha
-                        && !raw.is_empty()
-                        && raw.len() <= MAX_IDS * 16
-                        && raw.len().is_multiple_of(16)
-                })
-                .map(|(_, raw)| *raw)
-        };
-        let update = records.snapshot != self.snapshot
-            || records.entries.len() != inv.files.len()
-            || inv.files.iter().any(|file| cached_ids(file).is_none());
         let mut output = store
             .as_ref()
             .filter(|_| update)
             .map(|s| s.start(self.snapshot));
-        for file in &inv.files {
+        for (index, file) in inv.files.iter().enumerate() {
             check(source)?;
             let path = &file.entry.path;
             let is_root = *path == selected.root;
             let is_form = selected.form.as_ref().is_some_and(|(_, p)| p == path);
-            let cached = cached_ids(file);
+            let cached = slots.get(index).copied().flatten();
             let data;
             let raw = if let Some(raw) = cached.filter(|_| !is_root && !is_form) {
                 reused += 1;
@@ -419,6 +495,16 @@ impl<'a> Request<'a> {
         }
         check(source)?;
         source.authorize()?;
+        let module_input_id =
+            crate::revision::snapshot_input_id(&identity).map_err(|_| Failure::InvalidSource)?;
+        let source_set = crate::revision::SourceSet::create(
+            module_input_id.clone(),
+            self.layers.len(),
+            inv.count,
+            inv.other_bytes,
+            hex(inv.other_sha256),
+        )
+        .map_err(|_| Failure::InvalidSource)?;
         let reply = Reply {
             profile: PROFILE,
             scope: hex(self.scope),
@@ -428,10 +514,74 @@ impl<'a> Request<'a> {
             scanned: inv.files.len() - reused,
             reused,
             identities: ids.len(),
-            module_input_id: crate::revision::snapshot_input_id(&identity)
-                .map_err(|_| Failure::InvalidSource)?,
+            module_input_id,
+            source_set,
             identity,
         };
         Ok((reply, module))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognize_only_eligible_descriptors_including_nested_subsystems() {
+        for (path, kind, name, edt) in [
+            ("Configuration.xml", "Configuration", "Configuration", false),
+            (
+                "Configuration/Configuration.mdo",
+                "Configuration",
+                "Configuration",
+                true,
+            ),
+            ("Catalogs/Заказ.xml", "Catalog", "Заказ", false),
+            ("Catalogs/Заказ/Forms/Поиск.xml", "Form", "Поиск", false),
+            ("Catalogs/Заказ/Заказ.mdo", "Catalog", "Заказ", true),
+            (
+                "CommonPictures/Иконка.xml",
+                "CommonPicture",
+                "Иконка",
+                false,
+            ),
+            (
+                "Subsystems/A/Subsystems/Б/Subsystems/С.xml",
+                "Subsystem",
+                "С",
+                false,
+            ),
+            (
+                "Subsystems/A/Subsystems/Б/Subsystems/С/Subsystems/末.xml",
+                "Subsystem",
+                "末",
+                false,
+            ),
+        ] {
+            assert_eq!(candidate(path).unwrap(), Some((kind, name, edt)));
+        }
+        for path in [
+            "Other.xml",
+            "Catalogs/Заказ/Ext/Form.xml",
+            "Ext/A.xml",
+            "Subsystems/Ext/A.xml",
+            "Ext/Form.form",
+            "Module.bsl",
+        ] {
+            assert_eq!(candidate(path).unwrap(), None);
+        }
+        for path in [
+            "Catalogs/A/B.mdo",
+            "Unknown/A.xml",
+            "Catalogs/1.xml",
+            "Catalogs/Заказ/Blank/Поиск.xml",
+            "Catalogs/A/Subsystems/B/Subsystems/C.xml",
+            "Subsystems/A/Subsystems/Б/Forms/С.xml",
+            "Subsystems/A/Subsystems/Б/Subsystems/1.xml",
+            "Subsystems/A/С.xml",
+            "Catalogs/Пример.XmL",
+        ] {
+            assert!(candidate(path).is_err(), "{path}");
+        }
     }
 }

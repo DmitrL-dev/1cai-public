@@ -5,21 +5,74 @@ use super::{
 };
 
 fn input_id(header: &Value, key: &str, is_draft: bool) -> Value {
+    revision(header, key, is_draft, None)["module_input_id"].clone()
+}
+
+fn selection(header: &Value, key: &str, is_draft: bool, set: Option<&Value>) -> Value {
     let reference = if key == "base" {
         "source_ref"
     } else {
         "upstream_ref"
     };
     let mut selection = json!({"source_ref":header[reference],"identity":header[key]});
+    if let Some(set) = set {
+        selection["source_set"] = set.clone();
+        selection["snapshot_input_id"] = set["snapshot_input_id"].clone();
+    }
     if is_draft {
         selection["draft"] = header["draft"].clone();
         selection["proposal_content_id"] = header["proposal_content_id"].clone();
     }
+    selection
+}
+
+fn revision(header: &Value, key: &str, is_draft: bool, set: Option<&Value>) -> Value {
+    let selection = selection(header, key, is_draft, set);
     let report =
         rentgen_workbench_runtime::revision::compare(&serde_json::to_vec(&selection).unwrap(), b"")
             .unwrap();
     assert_eq!(report["module_input_id"].as_str().unwrap().len(), 64);
-    report["module_input_id"].clone()
+    report
+}
+
+fn replay_sets(header: &Value, sets: &Value, inputs: &Value, installed: bool) -> (Value, Value) {
+    // The installed scanner sees the module and its XML. The local pytest
+    // generation also owns three control entries, covered by the same hash.
+    let expected_files = if installed { 2 } else { 5 };
+    let mut ids = json!({});
+    for (name, key) in [
+        ("base", "base"),
+        ("upstream", "upstream"),
+        ("draft", "base"),
+    ] {
+        let set = &sets[key];
+        let report = revision(header, key, name == "draft", Some(set));
+        assert_eq!(set["files"], expected_files);
+        assert!(set["layers"] == 1 && report["source_set"] == *set);
+        assert_eq!(inputs[name], report["module_input_id"]);
+        let id = report["build_inputs_id"].as_str().unwrap();
+        assert!(id.len() == 64 && ids.as_object().unwrap().values().all(|v| v != id));
+        ids[name] = json!(id);
+    }
+    let selected = selection(header, "base", true, Some(&sets["base"]));
+    let mut latest = selection(header, "upstream", false, Some(&sets["upstream"]));
+    latest["head"] = header["head"].clone();
+    let comparison = rentgen_workbench_runtime::revision::compare_inputs(
+        &serde_json::to_vec(&selected).unwrap(),
+        &serde_json::to_vec(&latest).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        comparison["selected_inputs_id"] == ids["draft"]
+            && comparison["head_inputs_id"] == ids["upstream"]
+            && comparison["module_matches"] == false
+            && comparison["inputs_match"] == false
+            && comparison["descriptors_match"] == true
+            && comparison["other_files_match"] == true
+            && comparison["write_allowed"] == false
+            && comparison["live_verified"] == false
+    );
+    (ids, comparison)
 }
 
 pub(super) fn run(
@@ -66,6 +119,7 @@ pub(super) fn run(
     let expected_scope = hex(scope(registry, project));
     assert_ne!(header["base"]["snapshot"], header["upstream"]["snapshot"]);
     let mut samples = Vec::with_capacity(TRIALS * 2);
+    let mut sets = json!({});
     let paths = ["before", "after"];
     let caches = paths.map(|name| {
         let path = root.join(format!("private-{name}"));
@@ -146,6 +200,14 @@ pub(super) fn run(
                 if installed || kind == 1 || page.get("module_input_id").is_some() {
                     assert_eq!(page["module_input_id"], inputs[name]);
                 }
+                if installed || page.get("source_set").is_some() {
+                    let set = &page["source_set"];
+                    assert!(set.is_object() && set["snapshot_input_id"] == inputs[name]);
+                    if sets.get(name).is_none() {
+                        sets[name] = set.clone();
+                    }
+                    assert_eq!(sets[name], *set);
+                }
                 let raw = STANDARD.decode(row["data"].as_str().unwrap()).unwrap();
                 assert!(
                     raw == expected[file]
@@ -208,6 +270,12 @@ pub(super) fn run(
         "prior_module_sha256":old_hash,"module_sha256":hash,"identical_inputs":true,
         "samples":samples,"medians":medians,
         "method":"alternating order, fresh CLI, sum wall times including /usr/bin/time, max process RSS across sequential calls"});
+    if installed || sets.get("base").is_some() {
+        let (ids, comparison) = replay_sets(&header, &sets, &inputs, installed);
+        report["build_inputs"] = ids;
+        report["input_comparison"] = comparison;
+        report["source_sets"] = sets;
+    }
     if let Some(pins) = git {
         assert!(installed && prior == "installed" && launcher == "installed");
         report["access"] = super::access::verify(

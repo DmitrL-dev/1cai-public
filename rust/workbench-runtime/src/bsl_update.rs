@@ -3,7 +3,7 @@
 //! No native validation, write capability, filesystem, execution or inference of ancestry.
 use crate::{
     module_identity::Binding,
-    revision::{draft_input_id, hash, snapshot_input_id, Draft, Snapshot, Source},
+    revision::{draft_input_id, hash, snapshot_input_id, Draft, Head, Source},
     scan::blocks::{layout, Layout, LAYOUT, LIMIT},
 };
 use serde::{Deserialize, Serialize};
@@ -19,15 +19,6 @@ pub const MAX_RESOLUTION: usize = 16 * 1024;
 pub const MAX_SOURCE: usize = 1 << 20;
 const MAX_EDITS: usize = 256;
 type Result<T> = std::result::Result<T, &'static str>;
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Head {
-    snapshot: Snapshot,
-    project_id: String,
-    revision: u64,
-    source_revision: u64,
-}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -52,14 +43,10 @@ impl Inputs {
             return Err(LIMIT);
         }
         let (base, upstream, head) = (&self.base, &self.upstream, &self.head);
-        let valid_rev = 1..=9_007_199_254_740_991u64;
         if !hash(&self.proposal_content_id)
-            || !valid_rev.contains(&head.revision)
-            || !valid_rev.contains(&head.source_revision)
             || !self.source_ref.matches(base)
             || !self.upstream_ref.matches(upstream)
-            || !head.snapshot.matches(&head.project_id, &upstream.snapshot)
-            || head.project_id != upstream.project_id
+            || !head.matches(&upstream.project_id, &upstream.snapshot)
             || head.project_id != base.project_id
             || base.snapshot == upstream.snapshot
         {

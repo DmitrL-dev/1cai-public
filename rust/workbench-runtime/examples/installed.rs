@@ -194,16 +194,30 @@ fn source_pairs(
     );
 }
 
+fn replay_input(page: &Value, saved: Option<(&Value, &str)>) -> Option<String> {
+    Some(
+        replay_revision(page, saved)?["module_input_id"]
+            .as_str()?
+            .to_string(),
+    )
+}
+
 /// Compare two serial reads and a single bound read on the same wheel.
 /// Replay the installed MCP page and the historical CLI receipt through the
 /// same typed Rust comparison used in WASM. Export only the input IDs.
-fn replay_input(page: &Value, saved: Option<(&Value, &str)>) -> Option<String> {
+fn replay_revision(page: &Value, saved: Option<(&Value, &str)>) -> Option<Value> {
+    let selection = replay_selection(page, saved)?;
+    let bytes = serde_json::to_vec(&selection).ok()?;
+    rentgen_workbench_runtime::revision::compare(&bytes, b"").ok()
+}
+
+fn replay_selection(page: &Value, saved: Option<(&Value, &str)>) -> Option<Value> {
     let row = &page["source"];
     let reference = &row["ref"];
     check_rows(&json!([row]), std::slice::from_ref(reference))?;
     let pin = page["module_input_id"].as_str()?;
-    let mut selection =
-        json!({"source_ref":reference,"identity":page["identity"],"snapshot_input_id":pin});
+    let mut selection = json!({"source_ref":reference,"identity":page["identity"],"snapshot_input_id":pin,
+            "source_set":page["source_set"]});
     if let Some((saved, text)) = saved {
         let receipt = &saved["receipt"];
         let proposal = &saved["proposal"];
@@ -223,9 +237,7 @@ fn replay_input(page: &Value, saved: Option<(&Value, &str)>) -> Option<String> {
             "operation_id":receipt["operation_id"],"sha256":replacement["raw_sha256"]});
         selection["proposal_content_id"] = receipt["proposal_content_id"].clone();
     }
-    let bytes = serde_json::to_vec(&selection).ok()?;
-    let report = rentgen_workbench_runtime::revision::compare(&bytes, b"").ok()?;
-    Some(report["module_input_id"].as_str()?.to_owned())
+    Some(selection)
 }
 
 /// Both paths reuse the already verified directory from identity-sdk.
@@ -247,7 +259,7 @@ fn module_pairs(
     let pin = field(evidence, "snapshot");
     let (layer, path) = TARGET.split_once('/').unwrap();
     assert!(
-        replay_input(&combined, None).is_some(),
+        replay_revision(&combined, None).is_some(),
         "Invalid latest SDK binding"
     );
     let row = combined.as_object_mut().unwrap().remove("source").unwrap();
@@ -468,7 +480,9 @@ fn main() {
             && receipt["phases"]["first"]["semantic_cold"] == true
             && receipt["phases"]["first"]["descriptor_identity"] == true
             && receipt["phases"]["first"]["module_input_bound"] == true
+            && receipt["phases"]["first"]["retained_inputs_checked"] == true
             && receipt["phases"]["restart"]["module_input_reopened"] == true
+            && receipt["phases"]["restart"]["retained_inputs_reopened"] == true
             && receipt["phases"]["restart"]["descriptor_reopened"] == true
             && receipt["phases"]["restart"]["edt_identity"] == true
             && receipt["phases"]["restart"]["bsl_update_preview"] == true
@@ -673,10 +687,14 @@ fn main() {
             && binding["owner"]["uuid"] == "6d493a08-e8f2-4c4b-a94b-0e5ef9e61331",
         "Installed SDK did not recheck both module descriptors"
     );
+    let combined = launcher("module-sdk", &sdk);
+    let upstream = replay_revision(&combined, None).expect("Invalid upstream module");
+    let mut latest = replay_selection(&combined, None).unwrap();
+    latest["head"] = pair["newer_head"].clone();
     module_pairs(
         &profile,
         &identity,
-        launcher("module-sdk", &sdk),
+        combined,
         &mut samples,
         &mut counts,
         &launcher,
@@ -748,13 +766,49 @@ fn main() {
             && manual["revision"] == 1,
         "Historical SDK page or draft-get receipt differs"
     );
-    let inputs = json!({
-        "base": replay_input(&historical, None),
-        "upstream": identity["module_input_id"],
-        "draft": replay_input(&historical, Some((draft, field(&scenario, "edited"))))
-    });
+    let base = replay_revision(&historical, None).expect("Invalid base module");
+    let saved = replay_revision(&historical, Some((draft, field(&scenario, "edited"))))
+        .expect("Invalid historical draft");
+    let pins = |key: &str| json!({"base":base[key],"upstream":upstream[key],"draft":saved[key]});
+    let inputs = pins("module_input_id");
+    let build_inputs = pins("build_inputs_id");
+    let selected =
+        replay_selection(&historical, Some((draft, field(&scenario, "edited")))).unwrap();
+    let comparison = rentgen_workbench_runtime::revision::compare_inputs(
+        &serde_json::to_vec(&selected).unwrap(),
+        &serde_json::to_vec(&latest).unwrap(),
+    )
+    .expect("The historical comparison could not be replayed");
+    let editor_inputs = &receipt["phases"]["restart"]["retained_inputs"];
+    assert!(
+        ["base", "draft", "upstream"]
+            .into_iter()
+            .all(|key| editor_inputs[key] == build_inputs[key])
+            && comparison["selected_inputs_id"] == build_inputs["draft"]
+            && comparison["head_inputs_id"] == build_inputs["upstream"]
+            && comparison["module_matches"] == false
+            && comparison["inputs_match"] == false
+            && comparison["descriptors_match"] == true
+            && comparison["other_files_match"] == true
+            && comparison["write_allowed"] == false
+            && comparison["live_verified"] == false
+    );
+    let source_sets = json!({"base":base["source_set"],"upstream":upstream["source_set"]});
+    for side in ["base", "upstream"] {
+        assert!(
+            source_sets[side]["files"] == 14
+                && source_sets[side]["layers"] == 3
+                && source_sets[side]["snapshot_input_id"] == inputs[side]
+        );
+    }
     assert!(
         measurements::module_inputs_valid(&inputs)
+            && measurements::module_inputs_valid(&build_inputs)
+            && base["source_set"] == saved["source_set"]
+            && base["source_set"]["source_set_id"] == pair["first_set_id"]
+            && build_inputs["base"] == pair["first_build_inputs_id"]
+            && build_inputs["draft"] == pair["draft_build_inputs_id"]
+            && inputs["upstream"] == identity["module_input_id"]
             && inputs["base"] == pair["first_input_id"]
             && inputs["draft"] == pair["draft_input_id"],
         "Installed SDK, historical CLI and editor bindings differ"
@@ -770,6 +824,7 @@ fn main() {
         "two_sources":"base and extension, same relative path, identical bytes by SourceRef, sum time and max peak of sequential Jobs",
         "installed_mcp_batch_matched":true,"installed_mcp_text_matched":true,"installed_mcp_identity_matched":true,
         "installed_mcp_module_source_matched":true,"module_inputs":inputs,
+        "build_inputs":build_inputs,"source_sets":source_sets,"input_comparison":comparison,
         "module_source":"Same wheel, source-read plus identity vs module-source, sum time and max peak of sequential Jobs",
         "metadata":"Legacy metadata-search versus the persistent descriptor index, five descriptors across three layers",
         "session_counts":counts,"installed_mcp_metadata_matched":true,
@@ -799,6 +854,17 @@ fn sdk_and_historical_draft_must_replay_the_exact_module() {
         "source_ref":reference,"replacement":bytes,"original":bytes}});
     assert_eq!(replay_input(&page, None).as_deref(), id.as_str());
     let exact = replay_input(&page, Some((&saved, text))).unwrap();
+    let mut set = json!({"schema":1,"scope":"retained-sources-v1","layers":3,"files":14,
+        "other_bytes":1024,"other_sha256":"b".repeat(64),"snapshot_input_id":id});
+    set["source_set_id"] = json!(hex(digest(set.to_string().as_bytes())));
+    page["source_set"] = set;
+    let base = replay_revision(&page, None).unwrap();
+    let updated = replay_revision(&page, Some((&saved, text))).unwrap();
+    assert_eq!(base["source_set"], updated["source_set"]);
+    assert_ne!(base["build_inputs_id"], updated["build_inputs_id"]);
+    let mut wrong = page.clone();
+    wrong["source_set"]["files"] = json!(9);
+    assert!(replay_revision(&wrong, None).is_none());
     assert_eq!(
         fixture["observations"]["artifact"]["module_input_id"],
         exact

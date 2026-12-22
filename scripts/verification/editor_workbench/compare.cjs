@@ -61,6 +61,8 @@ exports.run = async ({moduleRow,replace,problems}) => {
     if (!api?.ready) {
       report.reason = ['TRUST_REQUIRED','EDITOR_PROFILE_REQUIRED','WINDOWS_PROFILE_REQUIRED','UNKNOWN_VIEW_HANDLE',
         'WORKBENCH_OPEN_UNCONFIRMED','WORKBENCH_SHOW_UNCONFIRMED','WORKBENCH_STATE_INVALID',
+        'WORKBENCH_MODEL_CHANGED','WORKBENCH_FOCUS_ELSEWHERE','WORKBENCH_NOT_VISIBLE',
+        'WORKBENCH_FOCUS_UNCONFIRMED','WORKBENCH_FOCUS_UNAVAILABLE',
         'WORKBENCH_STATE_CONFLICT','WORKBENCH_PROFILE_MISMATCH','PROJECT_FORBIDDEN','CLI_TIMEOUT',
         'CLI_FAILED','SOURCE_REF_MISMATCH','SNAPSHOT_CORRUPT','INVALID_CORE_RESPONSE','CONTENT_HASH_MISMATCH'].includes(api?.error)
         ? api.error : !api ? 'NO_API' : api.projectId ? 'RESTORE_FAILED' : 'NOT_READY';
@@ -167,6 +169,12 @@ exports.run = async ({moduleRow,replace,problems}) => {
         assert.equal(createHash('sha256').update(document.getText()).digest('hex'),scenario.original_sha256);
         report.checkpoint='nav-source-query';
         assert.equal(api.workbenchSnapshot().query,'');
+        report.checkpoint='nav-focus-observation';
+        const focus=api.sourceRestoreStatus();
+        assert.ok(['direct','deferred','refocused'].includes(focus.path));
+        assert.ok(Number.isSafeInteger(focus.elapsed_us) && focus.elapsed_us>0);
+        report.source_activation=focus.path;
+        report.source_activation_us=focus.elapsed_us;
         report.source_verified=true;
       }
     } else if (phase === 'resume') {

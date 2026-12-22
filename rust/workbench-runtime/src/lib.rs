@@ -12,8 +12,14 @@ pub mod module_identity;
 mod scan;
 
 pub fn key(input: &str) -> Key {
+    folded(input).into()
+}
+
+// An inventory uses each folded path once. Keep its allocation in the
+// temporary set and reserve Arc conversion for keys shared by the index.
+fn folded(input: &str) -> String {
     if input.is_ascii() {
-        return input.to_ascii_lowercase().into();
+        return input.to_ascii_lowercase();
     }
     // No combining marks, special folds or decomposed sequences in this
     // alphabet. Anything else goes through the complete NFC/casefold path.
@@ -24,17 +30,17 @@ pub fn key(input: &str) -> Key {
             'Ё' => 'ё',
             'а'..='я' | 'ё' => ch,
             c if c.is_ascii() => c.to_ascii_lowercase(),
-            _ => return input.nfc().default_case_fold().collect::<String>().into(),
+            _ => return input.nfc().default_case_fold().collect(),
         });
     }
-    lower.into()
+    lower
 }
 pub fn digest(raw: &[u8]) -> Digest {
     Sha256::digest(raw).into()
 }
 fn validate_path(path: &str) -> Result<(), Error> {
     if path.len() > 4353
-        || path.contains([':', '\\', '\0'])
+        || memchr::memchr3(b':', b'\\', 0, path.as_bytes()).is_some()
         || path.split('/').any(|s| matches!(s, "" | "." | ".."))
         || !path.contains('/')
     {
@@ -43,8 +49,11 @@ fn validate_path(path: &str) -> Result<(), Error> {
     Ok(())
 }
 pub fn path_key(path: &str) -> Result<Key, Error> {
+    Ok(folded_path(path)?.into())
+}
+fn folded_path(path: &str) -> Result<String, Error> {
     validate_path(path)?;
-    Ok(key(path))
+    Ok(folded(path))
 }
 pub struct Edit<'a> {
     pub path: &'a str,

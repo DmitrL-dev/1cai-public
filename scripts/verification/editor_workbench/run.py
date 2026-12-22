@@ -21,8 +21,8 @@ PHASE_FLAGS = {
     "peer": {"rust_navigation", "peer_overlap", "stale_refused"},
     "first": {"cancelled_before_edit", "rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
               "concurrent_cli", "stale_refused", "revoked_write_refused", "forged_handle_refused",
-              "crash_stage_committed", "snapshot_pinned_before_restart", "semantic_cold", "text_index", "descriptor_identity", "module_input_bound", "revision_states", "bsl_cancel_requested"},
-    "restart": {"bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "rust_delta", "edt_navigation", "edt_identity", "descriptor_reopened", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
+              "crash_stage_committed", "snapshot_pinned_before_restart", "semantic_cold", "text_index", "descriptor_identity", "module_input_bound", "retained_inputs_checked", "revision_states", "bsl_cancel_requested"},
+    "restart": {"bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "retained_inputs_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "rust_delta", "edt_navigation", "edt_identity", "descriptor_reopened", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
                 "historical_draft_restored", "reconciled_unobserved_commit", "inspect_did_not_repeat_save",
                 "historical_bsl_bound", "bsl_unknown_reopened", "source_unchanged",
                 "fixture_read_revoked", "fixture_read_reopened", "fixture_dirty_preserved"},
@@ -159,7 +159,7 @@ def reduce_phase(value):
                "reconciled_unobserved_commit", "inspect_did_not_repeat_save", "historical_bsl_bound", "source_unchanged",
                "checkpoint", "open_us", "cancelled_before_edit", "rust_delta", "rust_navigation", "rust_reused", "peer_overlap", "edt_navigation",
                "semantic_cold", "semantic_reopen", "semantic_delta", "source_batch_compare", "metadata_index", "text_index",
-               "descriptor_identity", "descriptor_reopened", "edt_identity", "module_input_bound", "module_input_reopened",
+               "descriptor_identity", "descriptor_reopened", "edt_identity", "module_input_bound", "retained_inputs_checked", "module_input_reopened", "retained_inputs_reopened",
                "bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only",
                "revision_states", "revision_reopened", "bsl_cancel_requested", "bsl_unknown_reopened",
                "fixture_read_revoked", "fixture_read_reopened", "fixture_dirty_preserved"}
@@ -176,6 +176,11 @@ def reduce_phase(value):
     else:
         require("open_us" not in value, "Unexpected open timings")
     if value["phase"] == "restart":
+        ids = value.get("retained_inputs")
+        require(type(ids) is dict and set(ids) == {"base", "upstream", "draft", "addon", "addon_upstream"}
+                and all(type(item) is str and re.fullmatch("[0-9a-f]{64}", item) for item in ids.values())
+                and len(set(ids.values())) == 5, "Invalid retained inputs")
+        allowed.add("retained_inputs")
         proof = value.get("git_proof")
         require(type(proof) is dict and set(proof) == {"plan_id", "comparison_id", "evidence_id", "selection_id",
                 "selection_evidence_id", "resolution_id", "resolution_comparison_id"}

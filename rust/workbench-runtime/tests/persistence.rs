@@ -1,9 +1,42 @@
-use rentgen_workbench_runtime::persistence::{process, read_refused, version};
+use rentgen_workbench_runtime::persistence::{process, read_refused, restore_focus, version};
 use serde_json::{json, Value};
 
 fn snapshot() -> Value {
     json!({"project_id":"11111111-1111-4111-8111-111111111111",
         "snapshot_id":"a".repeat(64),"manifest_hash":"a".repeat(64)})
+}
+
+#[test]
+fn only_one_focus_request_on_an_uninterrupted_selected_visible_source() {
+    let sample = json!({"initial":true,"focused":true,"selected":true,"interrupted":false,
+        "requested":false,"active":"none","visible":"target"});
+    let check = |row: &Value| restore_focus(row.to_string().as_bytes());
+    assert_eq!(check(&sample), Ok("activate"));
+    for (key, value, reason) in [
+        ("initial", json!(false), "WORKBENCH_FOCUS_UNAVAILABLE"),
+        ("focused", json!(false), "WORKBENCH_FOCUS_UNAVAILABLE"),
+        ("selected", json!(false), "WORKBENCH_FOCUS_UNAVAILABLE"),
+        ("interrupted", json!(true), "WORKBENCH_FOCUS_UNAVAILABLE"),
+        ("requested", json!(true), "WORKBENCH_FOCUS_UNCONFIRMED"),
+        ("active", json!("other"), "WORKBENCH_FOCUS_ELSEWHERE"),
+        ("active", json!("replaced"), "WORKBENCH_MODEL_CHANGED"),
+        ("visible", json!("none"), "WORKBENCH_NOT_VISIBLE"),
+        ("visible", json!("replaced"), "WORKBENCH_MODEL_CHANGED"),
+    ] {
+        let mut row = sample.clone();
+        row[key] = value;
+        assert_eq!(check(&row), Ok(reason));
+    }
+    for (key, value) in [
+        ("focus", json!(true)),
+        ("selected", json!(1)),
+        ("visible", json!("maybe")),
+    ] {
+        let mut row = sample.clone();
+        row[key] = value;
+        assert!(check(&row).is_err());
+    }
+    assert!(restore_focus(&[b' '; 513]).is_err());
 }
 
 #[test]

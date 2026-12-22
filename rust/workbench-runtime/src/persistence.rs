@@ -11,6 +11,49 @@ const MAX_STATE: usize = 16 * 1024;
 const MAX_RECORD: usize = MAX_STATE + 512;
 type Result<T> = std::result::Result<T, &'static str>;
 
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Editor {
+    None,
+    Other,
+    Replaced,
+    Target,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Focus {
+    initial: bool,
+    focused: bool,
+    selected: bool,
+    interrupted: bool,
+    requested: bool,
+    active: Editor,
+    visible: Editor,
+}
+
+/// Called after waiting for the active editor event and rereading the model.
+/// The adapter must retain the original live handle and verify trust, a clean
+/// editor and unchanged context both before and after any focus request.
+/// This decision cannot confirm a restore. Only the actual active model can.
+pub fn restore_focus(bytes: &[u8]) -> Result<&'static str> {
+    if bytes.len() > 512 {
+        return Err(INVALID);
+    }
+    let f: Focus = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+    Ok(match (f.active, f.visible) {
+        (Editor::Replaced, _) | (_, Editor::Replaced) => "WORKBENCH_MODEL_CHANGED",
+        (Editor::Other, _) => "WORKBENCH_FOCUS_ELSEWHERE",
+        (Editor::Target, _) => return Err(INVALID),
+        (_, Editor::None | Editor::Other) => "WORKBENCH_NOT_VISIBLE",
+        _ if f.requested => "WORKBENCH_FOCUS_UNCONFIRMED",
+        _ if !f.initial || !f.focused || !f.selected || f.interrupted => {
+            "WORKBENCH_FOCUS_UNAVAILABLE"
+        }
+        (Editor::None, Editor::Target) => "activate",
+    })
+}
+
 /// A refusal for a stronger permission (editing, analysis or administration)
 /// alone does not establish that a reader lost access. Reopening still
 /// requires a new request to Core, including after permissions are restored.

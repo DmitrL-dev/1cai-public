@@ -280,13 +280,13 @@ test('restored source is re-read by its exact reference and keeps the saved modu
   assert.equal(second.views.workbenchSnapshot().query,'Первый');assert.equal(second.shown.length,1);
   assert.equal(second.shown[0].text,'a'.repeat(64));assert.equal(second.state.headReads,0);
 });
-async function sourceRestore() {
+async function sourceRestore(engine=null) {
   const storage=memory(),first=fixture(storage);
   await first.views.initialize();
   const selected=(await first.views.sources())[0];
   await first.commands.get('rentgen.openSelection')(selected.token);
   first.dispose();
-  const f=fixture(storage);
+  const f=fixture(storage,engine);
   f.state.head=snapshot('b');
   const opened=new f.vscode.EventEmitter(),active=new f.vscode.EventEmitter();
   Object.assign(f.vscode.workspace,{textDocuments:[],onDidOpenTextDocument:opened.event});
@@ -365,6 +365,100 @@ test('a visible source is not confirmed until the same clean model becomes activ
   assert.deepEqual(f.calls,[ref(snapshot('a'))]);
   f.dispose();
 });
+test('a host that publishes the active model without another event is rechecked at the deadline',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const f=await sourceRestore(),{window}=f.vscode;
+  const before=f.storage.value();
+  let doc,shows=0;
+  window.showTextDocument=async value=>{doc=value;shows++;return {document:value};};
+  const ready=f.views.initialize();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(doc);
+  window.activeTextEditor={document:doc};
+  t.mock.timers.tick(2500);
+  await ready;
+  assert.deepEqual(f.views.revisionBinding(doc.uri),{ref:ref(snapshot('a')),receipt:null});
+  assert.equal(shows,1);
+  assert.equal(f.views.sourceRestoreStatus().path,'deferred');
+  assert.equal(f.active.listeners.size,0);
+  assert.equal(f.storage.value(),before);
+  f.dispose();
+});
+async function focusEngine(t) {
+  const fs=require('node:fs/promises'),path=require('node:path');
+  const dir=await fs.mkdtemp(path.join(require('node:os').tmpdir(),'rentgen-focus-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const wasm=await fs.readFile(process.env.RENTGEN_TEST_WORKBENCH_WASM);
+  await fs.writeFile(path.join(dir,'workbench.wasm'),wasm);
+  return require('../lib/rust-index.cjs').loadIndex(dir,require('node:crypto').createHash('sha256').update(wasm).digest('hex'));
+}
+test('Rust allows a single focus request only for an unclaimed, already selected tab in the foreground',
+  {skip:!process.env.RENTGEN_TEST_WORKBENCH_WASM},async t=>{
+    const engine=await focusEngine(t);
+    assert.equal(typeof engine.restoreFocus,'function');
+    t.mock.timers.enable({apis:['setTimeout']});
+    for (const stage of ['active','late','focus','never','wrong','elsewhere','closed','background','hidden',
+        'blur','tab','dirtyTab','duplicate','explicit','selectedThenLeft','replaced','trust','unbound','changed']) {
+      const f=await sourceRestore(engine), {window}=f.vscode, state=new f.vscode.EventEmitter();
+      const before=f.storage.value();
+      window.state={focused:stage!=='background'};
+      window.onDidChangeWindowState=state.event;
+      let shows=0,original;
+      window.showTextDocument=async(doc,options)=>{
+        shows++;
+        assert.equal(options.preview,false);
+        assert.equal(options.viewColumn,-1);
+        assert.ok(shows<=2);
+        const target={document:doc};
+        if (shows===1) {
+          original=doc;
+          const other={document:{uri:{scheme:'file'}}};
+          window.visibleTextEditors=stage==='hidden'?[]:[target];
+          if(stage==='duplicate') window.visibleTextEditors.push({document:doc});
+          if(stage==='replaced') window.visibleTextEditors=[{document:{...doc}}];
+          window.tabGroups={activeTabGroup:{activeTab:{isActive:true,isDirty:stage==='dirtyTab',
+            input:{uri:stage==='tab'?other.document.uri:doc.uri}}}};
+          if(stage==='active') window.activeTextEditor=target;
+          if(stage==='elsewhere') window.activeTextEditor=other;
+          if(stage==='wrong') window.activeTextEditor={document:{...doc}};
+          if(stage==='closed') doc.isClosed=true;
+          if(stage==='blur') {state.fire({focused:false});state.fire({focused:true});}
+          if(stage==='selectedThenLeft') {f.active.fire(other);f.active.fire(undefined);}
+          if(stage==='unbound') f.close(doc.uri);
+          if(stage==='trust') f.trust(false);
+        } else {
+          assert.equal(doc,original);
+          if(stage==='changed') doc.isDirty=true;
+          if(stage!=='never') window.activeTextEditor=target;
+        }
+        return target;
+      };
+      const ok=['focus','active','late'].includes(stage);
+      const error=({never:'WORKBENCH_FOCUS_UNCONFIRMED',elsewhere:'WORKBENCH_FOCUS_ELSEWHERE',
+        hidden:'WORKBENCH_NOT_VISIBLE',closed:'WORKBENCH_SHOW_UNCONFIRMED',changed:'WORKBENCH_SHOW_UNCONFIRMED',
+        wrong:'WORKBENCH_MODEL_CHANGED',duplicate:'WORKBENCH_MODEL_CHANGED',replaced:'WORKBENCH_MODEL_CHANGED',
+        unbound:'UNKNOWN_VIEW_HANDLE',trust:'TRUST_REQUIRED'})[stage]??'WORKBENCH_FOCUS_UNAVAILABLE';
+      const opening=stage==='explicit'?f.commands.get('rentgen.reloadWorkbench')():f.views.initialize();
+      const checked=ok?opening:assert.rejects(opening,new RegExp(error),stage);
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(shows,1,stage);
+      if (stage==='late') window.activeTextEditor={document:original};
+      t.mock.timers.tick(2500);
+      await new Promise(resolve=>setImmediate(resolve));
+      if(stage==='never') t.mock.timers.tick(2500);
+      await checked;
+      assert.equal(shows,['focus','never','changed'].includes(stage)?2:1,stage);
+      if (ok) {
+        assert.equal(window.activeTextEditor.document,original);
+        assert.equal(f.views.sourceRestoreStatus().path,({active:'direct',late:'deferred',focus:'refocused'})[stage]);
+        assert.ok(f.views.sourceRestoreStatus().elapsed_us>0);
+      } else assert.equal(f.views.sourceRestoreStatus(),undefined);
+      assert.equal(f.active.listeners.size+state.listeners.size,0);
+      assert.deepEqual(f.calls,[ref(snapshot('a'))]);
+      assert.equal(f.storage.value(),before);
+      f.dispose();
+    }
+  });
 test('a successful show cannot confirm missing focus, a substituted model, or an invalid handle',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   for (const state of ['visible','wrong','closed','dirty','removed']) {
@@ -423,10 +517,13 @@ test('an unconfirmed model expires, unsubscribes and keeps the previous pin',asy
   f.dispose();
 });
 
-if (process.env.RENTGEN_MEASURE_RESTORE==='1') test('measure ordinary pinned source restoration',async()=>{
+if (process.env.RENTGEN_MEASURE_RESTORE==='1') test('measure ordinary pinned source restoration',async t=>{
   // Host adapter only. Keep the same fixture on both sides. No disk access,
   // CLI, workbench process or delayed notifications inside the timed loop.
-  const f=await sourceRestore(),count=4096;
+  const engine=process.env.RENTGEN_TEST_WORKBENCH_WASM?await focusEngine(t):null;
+  const f=await sourceRestore(engine),count=4096;
+  const focus=new f.vscode.EventEmitter();
+  f.vscode.window.onDidChangeWindowState=focus.event;
   let seen=0;
   f.vscode.window.showTextDocument=async doc=>{
     assert.equal(doc.text,'a'.repeat(64));
@@ -446,7 +543,7 @@ if (process.env.RENTGEN_MEASURE_RESTORE==='1') test('measure ordinary pinned sou
   const elapsed=Number(process.hrtime.bigint()-started);
   assert.equal(seen,count+256);
   assert.equal(f.state.headReads,0);
-  assert.equal(f.opened.listeners.size+f.active.listeners.size,0);
+  assert.equal(f.opened.listeners.size+f.active.listeners.size+focus.listeners.size,0);
   console.log('RENTGEN_RESTORE', JSON.stringify({count,ns:elapsed,rss_kib:process.resourceUsage().maxRSS}));
   f.dispose();
 });

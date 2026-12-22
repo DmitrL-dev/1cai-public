@@ -1,20 +1,11 @@
 //! Correlate a fresh Core Git observation with the selection that requested it.
 //! This does not run Git, authenticate an arbitrary report, or grant permission.
-use crate::revision::{hash, uuid, Snapshot};
+use crate::revision::{hash, uuid, Head, Snapshot};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 const INVALID: &str = "GIT_BASE_MISMATCH";
-
-#[derive(Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-struct Head {
-    project_id: String,
-    revision: u64,
-    source_revision: u64,
-    snapshot: Snapshot,
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -105,7 +96,6 @@ pub fn correlate_plan(
     }
     let r: Request = serde_json::from_slice(request).map_err(|_| INVALID)?;
     let o: Observation = serde_json::from_slice(observation).map_err(|_| INVALID)?;
-    let revision = 1..=9_007_199_254_740_991;
     if o.schema != 1
         || o.scope != "retained-git-base-v1"
         || !uuid(&r.project_id)
@@ -117,11 +107,8 @@ pub fn correlate_plan(
         || r.base_commit == r.tip_commit
         || r.base_commit != o.merge_base
         || r.project_id != o.project_id
-        || r.project_id != o.head.project_id
         || o.head != r.head
-        || !o.head.snapshot.matches(&r.project_id, &r.snapshot)
-        || !revision.contains(&o.head.revision)
-        || !revision.contains(&o.head.source_revision)
+        || !o.head.matches(&r.project_id, &r.snapshot)
         || !o.base.matches(&r, &r.base_snapshot, &r.base_commit)
         || !o.upstream.matches(&r, &r.snapshot, &r.tip_commit)
         || !o.git_ancestry_verified

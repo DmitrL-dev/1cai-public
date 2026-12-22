@@ -174,8 +174,8 @@ def phase(which="first"):
         "peer": ["rust_navigation", "peer_overlap", "stale_refused"],
         "first": ["cancelled_before_edit", "rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
                   "concurrent_cli", "stale_refused", "revoked_write_refused", "forged_handle_refused",
-                  "crash_stage_committed", "snapshot_pinned_before_restart", "semantic_cold", "text_index", "descriptor_identity", "module_input_bound", "revision_states", "bsl_cancel_requested"],
-        "restart": ["bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "rust_delta", "edt_navigation", "edt_identity", "descriptor_reopened", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
+                  "crash_stage_committed", "snapshot_pinned_before_restart", "semantic_cold", "text_index", "descriptor_identity", "module_input_bound", "retained_inputs_checked", "revision_states", "bsl_cancel_requested"],
+        "restart": ["bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "retained_inputs_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "rust_delta", "edt_navigation", "edt_identity", "descriptor_reopened", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
                     "historical_draft_restored", "reconciled_unobserved_commit", "inspect_did_not_repeat_save",
                     "historical_bsl_bound", "bsl_unknown_reopened", "source_unchanged",
                     "fixture_read_revoked","fixture_read_reopened","fixture_dirty_preserved"],
@@ -184,7 +184,8 @@ def phase(which="first"):
             "process_id": 123, "model_calls": 0, "live_1c_apply": False,
             "fault_model": "durable_intent_commit_unobserved", **dict.fromkeys(fields[which], True),
             **({"open_us": [100, 95, 92, 89, 97]} if which == "first" else {}),
-            **({"git_proof": dict(plan_id="1"*64, comparison_id="2"*64, evidence_id="3"*64,
+            **({"retained_inputs": dict(base="1"*64, upstream="2"*64, draft="3"*64, addon="4"*64, addon_upstream="5"*64),
+                "git_proof": dict(plan_id="1"*64, comparison_id="2"*64, evidence_id="3"*64,
                                  selection_id="4"*64, selection_evidence_id="5"*64, resolution_id="6"*64,
                                  resolution_comparison_id="7"*64)} if which == "restart" else {})}
 
@@ -200,6 +201,18 @@ def test_editor_access_requires_restart_evidence(modules,flag):
     positive.pop(flag)
     with pytest.raises(RuntimeError):
         runner.reduce_phase(positive)
+
+
+def test_editor_retained_inputs_bind_all_three_and_the_unchanged_addon(modules):
+    _, runner = modules
+    value = phase("restart")
+    ids = value["retained_inputs"]
+    assert runner.reduce_phase(value)["retained_inputs"] == ids
+    for invalid in [None, {}, ids | {"source": "private"}, ids | {"base": "?" * 64},
+                    ids | {"draft": ids["base"]}, ids | {"addon_upstream": ids["addon"]},
+                    {key: digest for key, digest in ids.items() if key != "addon"}]:
+        with pytest.raises(RuntimeError, match="Invalid retained inputs"):
+            runner.reduce_phase(value | {"retained_inputs": invalid})
 
 
 def test_git_proof_is_mandatory_exact_and_contains_no_source_or_paths(modules):
@@ -474,7 +487,7 @@ def test_complete_receipt_reduced_without_private_body(modules, which):
 
 @pytest.mark.parametrize("changed", [
     {"cancelled_before_edit": False}, {"bsl_cancel_requested": False}, {"open_us": [0] * 5}, {"open_us": [True] * 5},
-    {"rust_navigation": False}, {"rust_reused": False}, {"semantic_cold": False}, {"text_index": False}, {"revision_states": False}, {"module_input_bound": False}, {"descriptor_identity": False},
+    {"rust_navigation": False}, {"rust_reused": False}, {"semantic_cold": False}, {"text_index": False}, {"revision_states": False}, {"module_input_bound": False}, {"retained_inputs_checked": False}, {"descriptor_identity": False},
     {"accepted": False}, {"runtime": "node_service_mock"}, {"phase": "other"},
     {"process_id": True}, {"process_id": 0}, {"model_calls": 1}, {"live_1c_apply": True},
     {"fault_model": "real_tcp_loss"}, {"stale_refused": False}, {"real_bsl": "true"},
@@ -485,7 +498,7 @@ def test_incomplete_or_mislabelled_runtime_not_accepted(modules, changed):
         runner.reduce_phase(phase() | changed)
 
 
-@pytest.mark.parametrize("flag", ["bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "descriptor_reopened", "edt_identity", "bsl_unknown_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta"])
+@pytest.mark.parametrize("flag", ["bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "retained_inputs_reopened", "descriptor_reopened", "edt_identity", "bsl_unknown_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta"])
 def test_restart_requires_warm_read_and_real_delta(modules, flag):
     _, runner = modules
     with pytest.raises(RuntimeError):

@@ -81,6 +81,22 @@ impl Store {
         Ok(bytes)
     }
     pub fn parse<'a>(&self, bytes: &'a [u8]) -> Result<Records<'a>> {
+        let mut entries = BTreeMap::new();
+        let snapshot = self.visit(bytes, |path, sha, raw| {
+            if entries.insert(path, (sha, raw)).is_some() {
+                return Err(Failure::Corrupt);
+            }
+            Ok(())
+        })?;
+        Ok(Records { snapshot, entries })
+    }
+    // Callers must discard every borrowed row on failure. The identity
+    // directory has sorted paths and can merge directly with its inventory.
+    pub fn visit<'a>(
+        &self,
+        bytes: &'a [u8],
+        mut visit: impl FnMut(&'a str, Digest, &'a [u8]) -> Result<()>,
+    ) -> Result<Digest> {
         let (data, expected) = bytes
             .split_at_checked(bytes.len().checked_sub(32).ok_or(Failure::Corrupt)?)
             .ok_or(Failure::Corrupt)?;
@@ -92,19 +108,16 @@ impl Store {
             return Err(Failure::Corrupt);
         }
         let snapshot: Digest = reader.take(32)?.try_into().unwrap();
-        let mut entries = BTreeMap::new();
+        let mut count = 0;
         while !reader.0.is_empty() {
             let path = reader.text()?;
-            if entries.len() >= super::MAX_FILES
-                || path.len() > 8192
-                || entries
-                    .insert(path, (reader.take(32)?.try_into().unwrap(), reader.blob()?))
-                    .is_some()
-            {
+            if count >= super::MAX_FILES || path.len() > 8192 {
                 return Err(Failure::Corrupt);
             }
+            visit(path, reader.take(32)?.try_into().unwrap(), reader.blob()?)?;
+            count += 1;
         }
-        Ok(Records { snapshot, entries })
+        Ok(snapshot)
     }
     pub fn start(&self, snapshot: Digest) -> Vec<u8> {
         [MAGIC, &self.scope, &snapshot].concat()

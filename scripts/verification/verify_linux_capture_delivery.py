@@ -607,6 +607,22 @@ print(json.dumps({'version':importlib.metadata.version('rentgen-core'),
                     and timing["scanner_sha256"] == scanner_sha256 and len(timing["samples"]) == 12,
                     "Installed preview evidence differs")
             proof = timing["git"]
+            bindings = timing["build_inputs"]
+            comparison = timing["input_comparison"]
+            require(comparison["scope"] == "retained-input-comparison-v1"
+                    and comparison["selected_inputs_id"] == bindings["draft"]
+                    and comparison["head_inputs_id"] == bindings["upstream"]
+                    and comparison["head"]["snapshot"]["snapshot_id"] == timing["upstream"]
+                    and comparison["selected_snapshot"] == timing["base"]
+                    and comparison["other_files_match"] is comparison["descriptors_match"] is True
+                    and comparison["inputs_match"] is comparison["module_matches"] is False
+                    and comparison["live_verified"] is comparison["write_allowed"] is False,
+                    "Installed retained input comparison differs")
+            require(set(bindings) == {"base","upstream","draft"} and len(set(bindings.values())) == 3
+                    and all(re.fullmatch(r"[0-9a-f]{64}", value) for value in bindings.values())
+                    and all(timing["source_sets"][key]["files"] == 2
+                            and timing["source_sets"][key]["snapshot_input_id"] == timing["module_inputs"][key]
+                            for key in ("base", "upstream")), "Retained build inputs differ")
             require(proof["observation"]["git_sha256"] == git_hash == sha(git_program.read_bytes())
                     and proof["correlation"]["plan_id"] == timing["plan_id"]
                     and proof["correlation"]["evidence_id"] == proof["observation"]["evidence_id"]

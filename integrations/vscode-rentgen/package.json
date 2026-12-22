@@ -27,6 +27,7 @@
     "commands": [
       {"command":"rentgen.semanticSearch","title":"Рентген: найти объявление, вызовы и обработчики","icon":"$(references)","enablement":"rentgen.ready && rentgen.semanticAvailable"},
       {"command":"rentgen.inspectRevision","title":"Рентген: сверить версию, сборку и базу","icon":"$(versions)","enablement":"rentgen.ready && rentgen.revisionAvailable"},
+      {"command":"rentgen.compareRetainedInputs","title":"Рентген: сравнить сохранённые исходники с текущим снимком","icon":"$(diff)","enablement":"rentgen.ready && rentgen.retainedInputsAvailable"},
       {"command":"rentgen.previewBslUpdate","title":"Рентген: сравнить черновик BSL с исходным и текущим снимками","icon":"$(diff)","enablement":"rentgen.ready && rentgen.bslUpdateAvailable && resourceScheme == rentgen-view"},
       {"command":"rentgen.verifyGitBase","title":"Рентген: сверить выбранный и текущий снимки с Git","icon":"$(git-commit)","enablement":"rentgen.ready && rentgen.gitBaseAvailable"},
       {"command":"rentgen.previewBslWithGit","title":"Рентген: сравнить черновик BSL с проверкой истории Git","icon":"$(git-compare)","enablement":"rentgen.ready && rentgen.bslUpdateAvailable && rentgen.gitBaseAvailable && resourceScheme == rentgen-view"},
@@ -61,6 +62,7 @@
     ],
     "menus": {"commandPalette": [
       {"command":"rentgen.inspectRevision","when":"rentgen.revisionAvailable"},
+      {"command":"rentgen.compareRetainedInputs","when":"rentgen.retainedInputsAvailable"},
       {"command":"rentgen.previewBslUpdate","when":"rentgen.bslUpdateAvailable && resourceScheme == rentgen-view"},
       {"command":"rentgen.verifyGitBase","when":"rentgen.gitBaseAvailable"},
       {"command":"rentgen.previewBslWithGit","when":"rentgen.bslUpdateAvailable && rentgen.gitBaseAvailable && resourceScheme == rentgen-view"},

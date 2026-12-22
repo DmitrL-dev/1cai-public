@@ -124,6 +124,19 @@ pub extern "C" fn run_operation(offset: usize) -> usize {
 }
 
 #[no_mangle]
+pub extern "C" fn workbench_restore_focus(offset: usize) -> usize {
+    reply(|bytes| {
+        if bytes.len() != offset {
+            return json!({"error":"WORKBENCH_STATE_INVALID"});
+        }
+        match crate::persistence::restore_focus(bytes) {
+            Ok(decision) => json!({"decision":decision}),
+            Err(error) => json!({"error":error}),
+        }
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn workbench_read_refused(offset: usize) -> usize {
     reply(|bytes| {
         if bytes.len() != offset || offset > 192 {
@@ -160,7 +173,23 @@ pub extern "C" fn workbench_storage(offset: usize) -> usize {
 
 #[no_mangle]
 pub extern "C" fn revision_receipt_schema() -> usize {
+    // Older Companions use an equality check for the module-only ABI.
     2
+}
+
+#[no_mangle]
+pub extern "C" fn retained_source_set_schema() -> usize {
+    1
+}
+
+#[no_mangle]
+pub extern "C" fn compare_retained_inputs(offset: usize) -> usize {
+    reply(|b| {
+        let Some((selection, head)) = b.split_at_checked(offset) else {
+            return json!({"error":"WORKBENCH_STATE_INVALID"});
+        };
+        crate::revision::compare_inputs(selection, head).unwrap_or_else(|e| json!({"error":e}))
+    })
 }
 
 #[no_mangle]

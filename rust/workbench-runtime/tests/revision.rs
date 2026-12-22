@@ -1,4 +1,4 @@
-use rentgen_workbench_runtime::revision::compare;
+use rentgen_workbench_runtime::revision::{compare, compare_inputs};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -122,6 +122,206 @@ fn save_and_editor_never_advance_build_or_application() {
         compare(input.to_string().as_bytes(), FIXTURE),
         Err("WORKBENCH_BINDING_MISMATCH")
     );
+}
+
+fn id(value: &Value) -> Value {
+    json!(format!(
+        "{:x}",
+        Sha256::digest(value.to_string().as_bytes())
+    ))
+}
+
+fn inventory(row: &mut Value, other: &str) {
+    let key = id(&json!({"schema":1,"kind":"rentgen.snapshot-module","identity":row["identity"]}));
+    let mut set = json!({"schema":1,"scope":"retained-sources-v1","layers":2,
+        "files":4,"other_bytes":290,"other_sha256":other,"snapshot_input_id":key});
+    set["source_set_id"] = id(&set);
+    row["source_set"] = set;
+    row["snapshot_input_id"] = key;
+}
+
+fn retained(draft: bool, snapshot: &str) -> (Value, Value) {
+    let mut selected = serde_json::from_slice::<Value>(BOUND).unwrap()["selection"].clone();
+    inventory(&mut selected, &"a".repeat(64));
+    let s = selected.as_object_mut().unwrap();
+    if !draft {
+        s.remove("draft");
+        s.remove("proposal_content_id");
+    }
+    let mut latest = json!({"identity":s["identity"],"source_ref":s["source_ref"]});
+    latest["identity"]["snapshot"] = json!(snapshot);
+    let reference = &mut latest["source_ref"]["snapshot"];
+    reference["snapshot_id"] = json!(snapshot);
+    reference["manifest_hash"] = json!(snapshot);
+    latest["head"] = json!({"snapshot":reference,"revision":7,"source_revision":6,
+        "project_id":reference["project_id"]});
+    inventory(&mut latest, &"a".repeat(64));
+    (selected, latest)
+}
+
+fn inspect(selected: &Value, latest: &Value) -> Result<Value, &'static str> {
+    compare_inputs(
+        selected.to_string().as_bytes(),
+        latest.to_string().as_bytes(),
+    )
+}
+
+#[test]
+fn saved_coverage_is_independent_of_the_editor_and_snapshot_identity() {
+    for (snapshot, same) in [("a", true), ("b", false)] {
+        let (mut selected, latest) = retained(false, &snapshot.repeat(64));
+        let report = inspect(&selected, &latest).unwrap();
+        assert_eq!(report["inputs_match"], true);
+        assert_eq!(report["same_snapshot"], same);
+        assert_eq!(report["head"], latest["head"]);
+        assert_eq!(
+            report["selected_inputs_id"] == report["head_inputs_id"],
+            same
+        );
+        assert_eq!(report["live_verified"], false);
+        assert_eq!(report["write_allowed"], false);
+        selected["working"] =
+            json!({"dirty":true,"disk_sha256":"e".repeat(64),"save_unresolved":true});
+        let dirty = inspect(&selected, &latest).unwrap();
+        assert_eq!(dirty["inputs_match"], true);
+        assert_eq!(dirty["editor"], "dirty");
+        assert_eq!(dirty["save_unresolved"], true);
+        assert_eq!(dirty["selected_inputs_id"], report["selected_inputs_id"]);
+    }
+}
+
+#[test]
+fn reports_module_descriptor_and_peer_changes_separately() {
+    let (mut selected, mut latest) = retained(true, &"b".repeat(64));
+    selected["draft"]["sha256"] = json!("e".repeat(64));
+    let digest = &selected["draft"]["sha256"];
+    assert_ne!(digest, &latest["identity"]["sha256"]);
+    let report = inspect(&selected, &latest).unwrap();
+    assert_eq!(report["module_matches"], false);
+    assert_eq!(report["inputs_match"], false);
+    assert_eq!(report["other_files_match"], true);
+    assert_eq!(report["descriptors_match"], true);
+    latest["source_ref"]["raw_sha256"] = digest.clone();
+    latest["identity"]["sha256"] = digest.clone();
+    inventory(&mut latest, &"a".repeat(64));
+    let report = inspect(&selected, &latest).unwrap();
+    assert_eq!(report["inputs_match"], true);
+    assert_ne!(report["selected_inputs_id"], report["head_inputs_id"]);
+    inventory(&mut latest, &"b".repeat(64));
+    let changed = inspect(&selected, &latest).unwrap();
+    assert_eq!(changed["module_matches"], true);
+    assert_eq!(changed["descriptors_match"], true);
+    assert_eq!(changed["other_files_match"], false);
+    assert_eq!(changed["inputs_match"], false);
+    latest["identity"]["object"]["uuid"] = json!("44444444-4444-4444-8444-444444444444");
+    inventory(&mut latest, &"c".repeat(64));
+    let changed = inspect(&selected, &latest).unwrap();
+    assert_eq!(changed["object_matches"], false);
+    assert_eq!(changed["descriptors_match"], false);
+    assert_eq!(changed["inputs_match"], false);
+}
+
+#[test]
+fn refuses_inconsistent_heads_foreign_or_partial_sets_and_future_fields() {
+    let (selected, latest) = retained(true, &"b".repeat(64));
+    for (pointer, value) in [
+        ("/source_set/other_bytes", json!(1)),
+        ("/identity/sha256", json!("d".repeat(64))),
+        ("/source_ref/layer_id", json!("elsewhere")),
+        ("/source_ref/snapshot/snapshot_id", json!("a".repeat(64))),
+        ("/head/snapshot/manifest_hash", json!("e".repeat(64))),
+        (
+            "/head/project_id",
+            json!("cccccccc-cccc-4ccc-8ccc-cccccccccccc"),
+        ),
+        ("/head/revision", json!(0)),
+        ("/head/source_revision", json!(9_007_199_254_740_992u64)),
+        ("/snapshot_input_id", json!("e".repeat(64))),
+        ("/source_set", Value::Null),
+    ] {
+        let mut bad = latest.clone();
+        *bad.pointer_mut(pointer).unwrap() = value;
+        assert!(inspect(&selected, &bad).is_err(), "{pointer}");
+    }
+    let (mut selected, mut same) = retained(true, &"a".repeat(64));
+    inventory(&mut same, &"b".repeat(64));
+    assert!(inspect(&selected, &same).is_err());
+    let mut draft_head = latest.clone();
+    draft_head["draft"] = selected["draft"].clone();
+    assert!(inspect(&selected, &draft_head).is_err());
+    selected["source_set"] = Value::Null;
+    assert!(inspect(&selected, &latest).is_err());
+}
+
+#[test]
+fn build_inputs_bind_the_rest_of_the_snapshot_and_the_exact_draft() {
+    let data: Value = serde_json::from_slice(BOUND).unwrap();
+    let mut input = data["selection"].clone();
+    let mut doc = data["observations"].clone();
+    let module = doc["artifact"]["module_input_id"].clone();
+    let set = |other: &str| {
+        let mut row = json!({"schema":1,"scope":"retained-sources-v1","layers":2,
+            "files":4,"other_bytes":290,"other_sha256":other,
+            "snapshot_input_id":data["selection"]["snapshot_input_id"]});
+        row["source_set_id"] = id(&row);
+        row
+    };
+    input["source_set"] = set(&"a".repeat(64));
+    let candidate = id(&json!({"schema":1,"kind":"rentgen.build-inputs",
+        "source_set_id":input["source_set"]["source_set_id"],"module_input_id":module}));
+    let prior = check(&input, &doc);
+    assert_eq!(prior["receipts_match"], true);
+    assert_eq!(prior["build_inputs_binding"], "not_recorded");
+    assert_eq!(prior["build_inputs_id"], candidate);
+    doc["schema"] = json!(3);
+    let build = &mut doc["artifact"];
+    build["schema"] = json!(3);
+    build["build_inputs_id"] = candidate;
+    build.as_object_mut().unwrap().remove("transition_id");
+    build.as_object_mut().unwrap().remove("artifact_id");
+    let transition = build.as_object_mut().unwrap().remove("transition").unwrap();
+    let artifact = id(build);
+    build["transition"] = transition;
+    build["artifact_id"] = artifact.clone();
+    rehash(build);
+    doc["applied"]["artifact_id"] = artifact.clone();
+    doc["applied"]["readback"]["artifact_id"] = artifact;
+    rehash(&mut doc["applied"]);
+    let result = check(&input, &doc);
+    assert_eq!(result["receipts_match"], true);
+    assert_eq!(result["build_inputs_binding"], "matched");
+    assert_eq!(result["live_verified"], false);
+    let missing = check(&data["selection"], &doc);
+    assert_eq!(missing["build_inputs_binding"], "unverified");
+    assert_eq!(missing["build"], "stale");
+    let mut changed = input.clone();
+    changed["source_set"] = set(&"b".repeat(64));
+    let mismatch = check(&changed, &doc);
+    assert_eq!(mismatch["receipt_binding"], "matched");
+    assert_eq!(mismatch["build_inputs_binding"], "different");
+    assert_eq!(mismatch["database"], "stale");
+    assert_eq!(mismatch["receipts_match"], false);
+    let mut changed = input.clone();
+    changed["draft"]["revision"] = json!(12345);
+    assert_eq!(check(&changed, &doc)["build_inputs_binding"], "different");
+    let run = |i: &Value, d: &Value| compare(i.to_string().as_bytes(), d.to_string().as_bytes());
+    for (name, value) in [
+        ("other_bytes", json!(291)),
+        ("schema", json!(2)),
+        ("files", json!(0)),
+        ("snapshot_input_id", json!("a".repeat(64))),
+        ("extra", json!(true)),
+    ] {
+        let mut bad = input.clone();
+        bad["source_set"][name] = value;
+        assert!(run(&bad, &doc).is_err());
+    }
+    let mut downgraded = doc.clone();
+    downgraded["schema"] = json!(2);
+    downgraded["artifact"]["schema"] = json!(2);
+    assert!(run(&input, &downgraded).is_err());
+    doc["artifact"]["build_inputs_id"] = Value::Null;
+    assert!(run(&input, &doc).is_err());
 }
 
 #[test]

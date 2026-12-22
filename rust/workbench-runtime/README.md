@@ -120,6 +120,49 @@ It does not authenticate the producer or describe other build inputs.
 The [test fixture](tests/fixtures/revision-bound-draft.json) is synthetic.
 The earlier Python producer continues emitting schema 1.
 
+### Binding the retained source set
+
+`retained_source_set_schema() == 1` enables an additive `source_set` on a
+selection. The module ABI remains 2. The [Core reader](src/semantic/identity.rs)
+computes `other_sha256` over the following byte stream in a single traversal.
+A field is its byte length as little-endian u32 followed by the original
+UTF-8 bytes. No character folding, BOM stripping or path substitution is used.
+
+1. Literal ASCII `rentgen.retained-sources-v1`, a zero byte and the number
+   of layers as little-endian u32.
+2. Two fields per layer, ID and source format, in manifest order.
+3. Every retained entry except the selected slot in ascending byte order
+   of its full logical path. Append a field containing `layer/path`, the
+   size as little-endian u64 and 32 raw SHA-256 bytes from the inventory.
+   Sorting path components independently can produce a different order.
+
+`source_set_id` uses the same sorted JSON convention as the module ID.
+The keys are `schema` (1), `scope` (`retained-sources-v1`), `layers`, `files`
+(including the selected module), `other_bytes`, `other_sha256` and
+`snapshot_input_id`. `build_inputs_id` binds `schema` (1), `kind`
+(`rentgen.build-inputs`), `source_set_id` and the **saved** `module_input_id`.
+An exact draft replaces only the selected slot. The reported IDs do not
+include the editor buffer or the database. They cover the retained inventory
+only. The reader does not reopen every other file, attest a toolchain or
+establish that a compiler consumed these inputs.
+
+With schema 3 on the observation and artifact, include both `module_input_id`
+and `build_inputs_id` before computing the artifact and transition IDs.
+The application still references that artifact using schema 1. A missing
+or changed set prevents confirmation. Older receipts can still match in
+their original scope with `build_inputs_binding: "not_recorded"` when the
+reader supplies the additional information.
+
+`compare_retained_inputs(offset)` accepts two adjacent JSON frames of up
+to 32 KiB each. The selection uses the existing revision schema. The second
+frame contains `head`, `source_ref`, `identity`, `snapshot_input_id` and
+`source_set`. The [Rust comparator](src/revision/retained.rs) requires
+the same project, layer and path. It reports equality of saved bytes,
+UUIDs, descriptors and other files separately. Identical contents can have
+different input IDs after a save or capture. `inputs_match` refers only
+to saved inputs. Display `editor` and `save_unresolved` even for a match.
+The result never grants write or execution authority.
+
 ## Durable navigation
 
 `workbench_storage` encodes and validates a bounded selection record for

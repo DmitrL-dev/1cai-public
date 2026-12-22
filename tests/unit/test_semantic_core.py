@@ -188,6 +188,25 @@ def test_module_identity_binds_independent_descriptor_bytes_to_cli_and_mcp(insta
         {"kind": "rentgen.snapshot-module", "schema": 1, "identity": identity},
         ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     assert page["module_input_id"] == expected_input
+    # Independent consumer of the inventory format. Build this from the
+    # original test bytes, never from Rust's descriptor cache or response.
+    peers = hashlib.sha256(b"rentgen.retained-sources-v1\0" + (1).to_bytes(4, "little"))
+    def put(value):
+        raw = value.encode("utf-8")
+        peers.update(len(raw).to_bytes(4, "little") + raw)
+    put("base")
+    put(fmt)
+    other_bytes = 0
+    for name, raw in sorted(g.contents.items()):
+        if name != module:
+            put("base/" + name)
+            peers.update(len(raw).to_bytes(8, "little") + hashlib.sha256(raw).digest())
+            other_bytes += len(raw)
+    source_set = dict(schema=1, scope="retained-sources-v1", layers=1, files=len(g.contents),
+                      other_bytes=other_bytes, other_sha256=peers.hexdigest(), snapshot_input_id=expected_input)
+    source_set["source_set_id"] = hashlib.sha256(json.dumps(
+        source_set, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    assert page["source_set"] == source_set
     assert identity["source_format"] == fmt
     assert identity["snapshot"] == g.snapshot.snapshot_id and identity["project_id"] == PROJECT
     assert (identity["path"], identity["sha256"]) == (path, hashlib.sha256(FORM_BSL).hexdigest())
@@ -200,6 +219,7 @@ def test_module_identity_binds_independent_descriptor_bytes_to_cli_and_mcp(insta
     reply = write(installed, sdk(installed, query="identity", path=path))
     assert reply["result"]["semantic"]["identity"] == identity
     assert reply["result"]["semantic"]["module_input_id"] == expected_input
+    assert reply["result"]["semantic"]["source_set"] == source_set
     assert "source" not in reply["result"]["semantic"] and "source" not in page
     assert cli.main(["module-source", *args[1:-4], "--path", path]) == 0
     combined = json.loads(capsys.readouterr().out)["result"]["module_source"]
@@ -587,6 +607,8 @@ def test_saved_cli_draft_and_two_retained_module_identities_replay_in_rust(tmp_p
                        "--semantic-module", str(lib), "--semantic-sha256", digest,
                        "--semantic-cache", str(cache))["module_source"]
         assert joint.pop("source") == data and joint == page["semantic"]
+        assert joint["source_set"]["files"] == len(g.contents) == 5
+        assert joint["source_set"]["layers"] == 1
         assert identity["object"]["sha256"] == hashlib.sha256(descriptor).hexdigest()
         return data["ref"], identity, base64.b64decode(data["data"], validate=True)
 

@@ -8,23 +8,24 @@ const {ModuleIndex} = require('./module-index.cjs');
 const {semanticView} = require('./semantic-view.cjs');
 
 // The editor may acknowledge the open RPC before publishing the model or
-// the active editor to the extension host. Never issue a second open or
-// accept a different model. Wait only on this restoration's live handle.
-async function confirmRestore(subscribe, lookup, current, code) {
+// the active editor to the extension host. A state change may also arrive
+// without an event. Check the original model again before timing out.
+async function confirmRestore(subscribe, lookup, current, code, timeoutCode=code) {
   let subscription, timer;
   try {
     return await new Promise((resolve,reject)=>{
       const fail=()=>reject(new Error(code));
-      const inspect=()=>{
+      const inspect=(expired=false)=>{
         try {
           if (!current()) return fail();
           const doc=lookup();
           if (doc?.isClosed || doc?.isDirty) return fail();
           if (doc) resolve(doc);
+          else if (expired) reject(new Error(timeoutCode));
         } catch (error) { reject(error); }
       };
-      timer=setTimeout(fail,2500);
-      subscription=subscribe(inspect);
+      timer=setTimeout(()=>inspect(true),2500);
+      subscription=subscribe(()=>inspect());
       inspect();
     });
   } finally {
@@ -45,7 +46,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
   subscribe(sourceEvents); subscribe(draftEvents); subscribe(contextEvents);
   const conflictMessage = 'Сохранение рабочего контекста в другом окне. Проверьте его и выполните «Рентген: перечитать сохранённый рабочий контекст». Ваш выбор не записан.';
   let reloading = false;
-  let readBlocked = false, readGeneration = 0, contextError;
+  let readBlocked = false, readGeneration = 0, contextError, lastSourceRestore;
   function mutable() {
     check();
     if (reloading) throw new Error('WORKBENCH_RELOAD_IN_PROGRESS');
@@ -61,6 +62,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
   const sameSnapshot = (left, right) => isDeepStrictEqual(left, right);
   function changed() {contextGeneration++; contextEvents.fire();}
   function unavailable(error) {
+    lastSourceRestore=undefined;
     contextError = error.message;
     modules.clear();
     selected = null; selection = null; sourceHandles.clear(); draftHandles.clear();
@@ -285,7 +287,64 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
       for (const [key, uri] of draftDocuments) if (uri.authority === doc.uri.authority) draftDocuments.delete(key);
     }
   }));
-  async function openSelection(token, isCurrent = () => true, restoring = false) {
+  async function showRestored(document, options, sameUri, current, initial) {
+    const win=vscode.window, started=process.hrtime.bigint();
+    const invalid='WORKBENCH_SHOW_UNCONFIRMED';
+    let interrupted=!!win.activeTextEditor, requested=false, path='direct';
+    const watches=[];
+    const focused=()=>{
+      check();
+      const active=win.activeTextEditor?.document;
+      if (!current() || document.isClosed || document.isDirty) throw new Error(invalid);
+      if (sameUri(active) && active!==document)
+        throw new Error(rustIndex?.restoreFocus?'WORKBENCH_MODEL_CHANGED':invalid);
+      boundDocument(document.uri);
+      return active===document ? document : undefined;
+    };
+    const observe=()=>{
+      const visible=(win.visibleTextEditors??[]).filter(e=>sameUri(e.document));
+      const tab=win.tabGroups?.activeTabGroup?.activeTab;
+      return {initial,requested,interrupted,focused:win.state?.focused===true,
+        selected:tab?.isActive===true && tab.isDirty===false && sameUri({uri:tab.input?.uri})===true,
+        active:win.activeTextEditor?'other':'none',
+        visible:visible.length===0?'none':visible.length===1 && visible[0].document===document?'target':'replaced'};
+    };
+    try {
+      if (rustIndex?.restoreFocus && initial) {
+        watches.push(win.onDidChangeActiveTextEditor(()=>{interrupted=true;}));
+        if (win.onDidChangeWindowState) watches.push(win.onDidChangeWindowState(s=>{if (!s.focused) interrupted=true;}));
+      }
+      for (;;) {
+        try {
+          // Always pass the same open TextDocument. Never request another
+          // URI or substitute a model returned by an unrelated editor.
+          await win.showTextDocument(document, options);
+        } catch (error) {
+          if (!error?.message?.startsWith('Failed to show text document ')) throw error;
+        }
+        if (focused()) break;
+        if (!requested) path='deferred';
+        try {
+          await confirmRestore(fn=>win.onDidChangeActiveTextEditor(fn),focused,current,invalid,'FOCUS_TIMEOUT');
+          if (!focused()) throw new Error(invalid);
+          break;
+        } catch (error) {
+          if (error.message!=='FOCUS_TIMEOUT') throw error;
+          if (focused()) break;
+          if (!rustIndex?.restoreFocus) throw new Error(invalid);
+          const decision=rustIndex.restoreFocus(observe());
+          if (decision!=='activate') throw new Error(decision);
+          if (requested) throw new Error(invalid);
+          requested=true;
+          path='refocused';
+        }
+      }
+      lastSourceRestore=Object.freeze({path,elapsed_us:Math.max(1,Number((process.hrtime.bigint()-started)/1000n))});
+    } finally {
+      for (const watcher of watches) watcher.dispose();
+    }
+  }
+  async function openSelection(token, isCurrent = () => true, restoring = false, initial = false) {
     if (restoring) check(); else mutable();
     let record;
     try { record = sourceHandles.get(token); } catch { record = draftHandles.get(token); }
@@ -339,28 +398,13 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
           if (line === undefined) throw new Error('INVALID_FORM_BINDING');
           options.selection = new vscode.Range(line, 0, line, 0);
         }
-        try {
-          await vscode.window.showTextDocument(document, options);
-        } catch (error) {
-          if (!restoring || !error?.message?.startsWith('Failed to show text document ')) throw error;
-        }
         if (restoring) {
-          // A successful show may only mean the tab is visible. Wait for
-          // the original model to receive focus without taking it back.
-          const focused=()=>{
-            const active=vscode.window.activeTextEditor?.document;
-            if (!current() || document.isClosed || document.isDirty || (sameUri(active) && active!==document))
-              throw new Error('WORKBENCH_SHOW_UNCONFIRMED');
-            return active===document ? active : undefined;
-          };
-          if (!focused()) {
-            await confirmRestore(fn=>vscode.window.onDidChangeActiveTextEditor(fn),
-              focused,current,'WORKBENCH_SHOW_UNCONFIRMED');
-            if (!focused()) throw new Error('WORKBENCH_SHOW_UNCONFIRMED');
-          }
+          await showRestored(document,options,sameUri,current,initial);
           check();
           boundDocument(document.uri);
-        }
+          if (!current() || vscode.window.activeTextEditor?.document!==document || document.isClosed || document.isDirty)
+            throw new Error('WORKBENCH_SHOW_UNCONFIRMED');
+        } else await vscode.window.showTextDocument(document, options);
         displayed = true;
         check();
         if (!restoring && current([uri]) && sameSnapshot(selected, record.ref.snapshot)) {
@@ -488,6 +532,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
   });
   async function restore(explicit) {
     check();
+    lastSourceRestore=undefined;
     const generation = ++selectionGeneration;
     try {
       const saved = workbench ? await (explicit ? workbench.reload() : workbench.load()) : null; check();
@@ -513,7 +558,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
           check();
         } else {
           const token = row('source', {ref:selection.ref}, sourceHandles).token;
-          await openSelection(token, current, true);
+          await openSelection(token, current, true, !explicit);
         }
       } else if (selection?.kind === 'draft') {
         const savedDraft = await client.draft(selection.draft_id, selection.revision); check();
@@ -565,6 +610,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
   // Read-only automation API uses the same providers and minted command handles.
   const api = Object.freeze({initialize, refreshSources, selectSnapshot, refreshDrafts, search, sources: loadSources, drafts: loadDrafts, history: loadHistory,
     workbenchError:() => contextError,
+    sourceRestoreStatus:() => lastSourceRestore,
     semanticPage:semantic.semanticPage, openSemantic:semantic.openSemantic,
     selectedSnapshot() {check(); return selected ? Object.freeze({...selected}) : null;},
     contextVersion() {check(); return contextGeneration;},

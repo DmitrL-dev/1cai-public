@@ -1,6 +1,6 @@
 'use strict';
 // Bind only minted view URIs or the editor's own edit journal. The trusted
-// Rust module compares receipts. This command never launches a backend.
+// Rust module compares receipts and saved inputs. No build or apply command.
 const {isDeepStrictEqual} = require('node:util');
 const {sourceRef, draftText} = require('./core.cjs');
 
@@ -20,6 +20,8 @@ const reasons = {save_outcome_unknown:'Исход последнего сохр�
   draft_binding_missing:'Квитанция не указывает ревизию и операцию сохранения черновика.',
   module_input_unverified:'Для сверки входа сборки нужны описание модуля и точные данные сохранённой версии.',
   module_input_differs:'Сборка относится к другому входу модуля, описанию или ревизии.',
+  build_inputs_differ:'Набор исходников в квитанции сборки отличается от выбранной версии.',
+  build_inputs_unverified:'Для сверки всего набора исходников откройте версию с текущим модулем Core.',
   build_check_not_passed:'Успешная проверка сборки не подтверждена.',
   source_revision_differs:'Сохранённый текст отличается от входа в профиле.'};
 
@@ -32,9 +34,14 @@ function detail(result) {
   const saved = origin+' · SHA-256 '+result.saved_sha256;
   const artifact = result.backend ? ' · '+result.backend+' · '+result.artifact_id : '';
   const input = result.module_input_id ? 'Вход модуля · '+result.module_input_id : '';
+  const set = result.source_set;
+  const total = set ? 'Сохранённый набор исходников · слоёв '+set.layers+' · файлов '+set.files+
+    '\nВходы сборки · '+result.build_inputs_id : '';
+  const coverage = result.build_inputs_binding === 'matched' ? 'Набор исходников совпал с квитанцией.' :
+    result.build_inputs_binding === 'not_recorded' ? 'Квитанция не охватывает остальные файлы снимка.' : '';
   const scope = result.receipt_binding === 'matched' ? 'ID входа модуля совпал с квитанцией сборки.' :
     result.receipt_binding === 'legacy' ? 'Старая квитанция не содержит ID входа модуля.' : '';
-  return [saved,descriptor,owner,identity,input,editor[result.editor],scope,build[result.build]+artifact,applied[result.database],
+  return [saved,descriptor,owner,identity,input,total,editor[result.editor],scope,coverage,build[result.build]+artifact,applied[result.database],
     ...result.reasons.map(reason => reasons[reason]),'Текущее состояние базы и исполнение в 1С не проверялись.']
     .filter(Boolean).join('\n');
 }
@@ -57,19 +64,34 @@ async function readModule(config, client, ref, check, selected) {
       await client.sourceAtSnapshot(ref,selected);
     check();
     if (!config.semantic?.module_identity) return source;
-    let snapshot_input_id;
-    const identity = await client.moduleIdentity(source.ref,id=>{snapshot_input_id=id;});
+    let snapshot_input_id, source_set;
+    const identity = await client.moduleIdentity(source.ref,(id,set)=>{snapshot_input_id=id; source_set=set;});
     check();
-    row = {...source,identity,snapshot_input_id};
+    row = {...source,identity,snapshot_input_id,source_set};
   }
   if (!row?.identity) throw new Error('SOURCE_REF_MISMATCH');
   return row;
 }
 
+function inputsDetail(result) {
+  const selected=result.origin==='draft' ? 'Черновик v'+result.revision : 'Сохранённый модуль';
+  return [selected+' · '+result.selected_snapshot, 'Текущий снимок · '+result.head.snapshot.snapshot_id,
+    editor[result.editor], result.save_unresolved && reasons.save_outcome_unknown,
+    result.module_matches?'Байты модуля совпадают.':'Байты модуля отличаются.',
+    !result.object_matches && 'Изменился UUID объекта или владельца.',
+    result.descriptors_match?'Описания совпадают.':'Описания или формат отличаются.',
+    (result.other_files_match?'Остальные файлы совпадают':'Остальные файлы отличаются')+
+      ' · всего файлов '+result.selected_files+' → '+result.head_files,
+    'Выбранные входы · '+result.selected_inputs_id,'Входы текущего снимка · '+result.head_inputs_id,
+    'Сверены только сохранённые исходники Core. Буфер редактора, сборка и база в сравнение не входят.']
+    .filter(Boolean).join('\n');
+}
+
 function createRevisionUI(vscode, context, {config, views, edit, client, rustIndex}) {
-  async function inspect() {
+  async function inspect(compare) {
     if (!vscode.workspace.isTrusted) throw new Error('TRUST_REQUIRED');
     if (!rustIndex?.compareRevision) throw new Error('WORKBENCH_RUNTIME_REQUIRED');
+    if (compare && !rustIndex.compareRetainedInputs) throw new Error('WORKBENCH_RUNTIME_OUTDATED');
     const doc = vscode.window.activeTextEditor?.document;
     if (!doc || !['file','rentgen-view'].includes(doc.uri.scheme)) throw new Error('UNKNOWN_EDIT_DOCUMENT');
     const {version, isDirty} = doc, generation = views.contextVersion();
@@ -88,6 +110,7 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
     const selection = {source_ref:ref,expected_database_id:config.workbench_database_id};
     if (source.identity) selection.identity = source.identity;
     if (source.snapshot_input_id) selection.snapshot_input_id = source.snapshot_input_id;
+    if (source.source_set) selection.source_set = source.source_set;
     if (bound.receipt) {
       const {draft_id,revision,operation_id} = bound.receipt;
       const exact = await client.proposal(draft_id, revision);
@@ -98,6 +121,21 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
       selection.proposal_content_id = exact.receipt.proposal_content_id;
       selection.draft = {draft_id,revision,operation_id,sha256:exact.proposal.replacement.raw_sha256};
     }
+    let target;
+    if (compare) {
+      if (!source.source_set) throw new Error('RETAINED_INPUTS_UNAVAILABLE');
+      const head=await client.head();
+      check();
+      if (!head.snapshot) throw new Error('SNAPSHOT_REQUIRED');
+      const row=isDeepStrictEqual(head.snapshot,ref.snapshot)?source:
+        await readModule(config,client,ref,check,head.snapshot);
+      check();
+      if (!row.source_set) throw new Error('RETAINED_INPUTS_UNAVAILABLE');
+      target={head,source_ref:row.ref,identity:row.identity,snapshot_input_id:row.snapshot_input_id,source_set:row.source_set};
+      const latest=await client.head();
+      check();
+      if (!isDeepStrictEqual(head,latest)) throw new Error('WORKBENCH_HEAD_CHANGED');
+    }
     if (bound.working) {
       const latest = await edit.revision(doc.uri.fsPath);
       check();
@@ -106,26 +144,36 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
       selection.working = {...bound.working,dirty:isDirty};
     } else if (isDirty || !sameDisplay(saved,doc)) throw new Error('EDIT_BUFFER_CHANGED');
     check();
-    return rustIndex.compareRevision(selection);
+    return compare ? rustIndex.compareRetainedInputs(selection,target) : rustIndex.compareRevision(selection);
   }
-  context.subscriptions.push(vscode.commands.registerCommand('rentgen.inspectRevision', async () => {
-    try {
-      const result = await inspect();
-      void vscode.window.showInformationMessage('Версия, сборка и база', {modal:true,detail:detail(result)});
-      return result;
-    } catch (error) {
-      const message = ({UNKNOWN_EDIT_DOCUMENT:'Откройте исходник снимка, версию черновика или его рабочую копию.',
-        EDIT_BUFFER_CHANGED:'Документ изменился во время сверки. Повторите команду.',
-        SEMANTIC_INVALID_SOURCE:'Не удалось однозначно связать модуль с описанием в снимке.',
-        SEMANTIC_MODULE_UNAVAILABLE:'Для сверки описаний нужен совместимый модуль Core.',
-        SOURCE_REF_MISMATCH:'Ссылка на исходник или описание не соответствует выбранной версии.',
-        WORKBENCH_BINDING_MISMATCH:'Квитанция не соответствует своим входным данным.',
-        WORKBENCH_RUNTIME_OUTDATED:'Обновите модуль WASM для сверки сборки с конкретной ревизией черновика.',
-        WORKBENCH_STATE_INVALID:'Проверьте формат данных и квитанций рабочего места.'})[error.message];
-      void vscode.window.showErrorMessage(message || 'Не удалось проверить версии рабочего места.');
-      throw error;
-    }
-  }));
-  return inspect;
+  const revisionStatus=()=>inspect(false), compareRetainedInputs=()=>inspect(true);
+  function register(name,read,title,describe) {
+    context.subscriptions.push(vscode.commands.registerCommand(name, async () => {
+      try {
+        const result = await read();
+        void vscode.window.showInformationMessage(title, {modal:true,detail:describe(result)});
+        return result;
+      } catch (error) {
+        const message = ({UNKNOWN_EDIT_DOCUMENT:'Откройте исходник снимка, версию черновика или его рабочую копию.',
+          EDIT_BUFFER_CHANGED:'Документ изменился во время сверки. Повторите команду.',
+          SEMANTIC_INVALID_SOURCE:'Не удалось однозначно связать модуль с описанием в снимке.',
+          SOURCE_NOT_FOUND:'Модуль по этому пути отсутствует в одном из снимков.',
+          PROJECT_FORBIDDEN:'Для сверки нужен доступ к проекту. Обновите рабочее место после возврата прав.',
+          SEMANTIC_MODULE_UNAVAILABLE:'Для сверки описаний нужен совместимый модуль Core.',
+          SOURCE_REF_MISMATCH:'Ссылка на исходник или описание не соответствует выбранной версии.',
+          SNAPSHOT_REQUIRED:'В проекте нет текущего снимка.',
+          RETAINED_INPUTS_UNAVAILABLE:'Для сравнения нужны сведения о наборе исходников из текущего модуля Core.',
+          WORKBENCH_HEAD_CHANGED:'Текущая версия проекта изменилась. Повторите сверку.',
+          WORKBENCH_BINDING_MISMATCH:'Квитанция не соответствует своим входным данным.',
+          WORKBENCH_RUNTIME_OUTDATED:'Для этой сверки обновите модуль WASM рабочего места.',
+          WORKBENCH_STATE_INVALID:'Проверьте формат данных и квитанций рабочего места.'})[error.message];
+        void vscode.window.showErrorMessage(message || 'Не удалось проверить версии рабочего места.');
+        throw error;
+      }
+    }));
+  }
+  register('rentgen.inspectRevision',revisionStatus,'Версия, сборка и база',detail);
+  register('rentgen.compareRetainedInputs',compareRetainedInputs,'Сравнение с текущим снимком',inputsDetail);
+  return {revisionStatus,compareRetainedInputs};
 }
 module.exports = {createRevisionUI,sameDisplay,readModule};

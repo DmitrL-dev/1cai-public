@@ -89,11 +89,15 @@ async function loadIndex(root, expected, observationHash) {
   }
   function compareRevision(selection) {
     const bound = typeof wasm.revision_receipt_schema === 'function' && wasm.revision_receipt_schema() === 2;
+    const inventory = typeof wasm.retained_source_set_schema === 'function' && wasm.retained_source_set_schema()===1;
     let input = selection;
-    if (!bound) {
+    if (!bound || (!inventory && selection.source_set)) {
       input = {...selection};
-      delete input.proposal_content_id;
-      delete input.snapshot_input_id;
+      delete input.source_set;
+      if (!bound) {
+        delete input.proposal_content_id;
+        delete input.snapshot_input_id;
+      }
     }
     const result = exchange(wasm.compare_revision, input, observations, 40*1024);
     if (!bound && selection.draft && observations.length &&
@@ -101,10 +105,28 @@ async function loadIndex(root, expected, observationHash) {
       throw new Error('WORKBENCH_RUNTIME_OUTDATED');
     if (result?.schema !== 1 || result.live_verified !== false || typeof result.receipts_match !== 'boolean' ||
         (bound && selection.draft && result.receipts_match && result.receipt_binding !== 'matched') ||
+        (input.source_set && (!isDeepStrictEqual(result.source_set,input.source_set) ||
+          !/^[a-f0-9]{64}$/.test(result.build_inputs_id))) ||
+        (result.receipts_match && ['different','unverified'].includes(result.build_inputs_binding)) ||
         (result.module_input_id !== undefined && !/^[a-f0-9]{64}$/.test(result.module_input_id)) ||
         !Array.isArray(result.reasons) || result.saved_sha256 !== (selection.draft?.sha256 ?? selection.source_ref.raw_sha256))
       throw new Error('INVALID_WORKBENCH_REPLY');
     Object.freeze(result.reasons);
+    if (result.source_set) Object.freeze(result.source_set);
+    return Object.freeze(result);
+  }
+  function compareRetainedInputs(selection,target) {
+    const bytes=Buffer.from(JSON.stringify(target));
+    if (bytes.length>32768) throw new Error('WORKBENCH_STATE_INVALID');
+    const result=exchange(wasm.compare_retained_inputs,selection,bytes,8192);
+    if (result?.schema!==1 || result.scope!=='retained-input-comparison-v1' || result.write_allowed!==false ||
+        result.live_verified!==false || !isDeepStrictEqual(result.head,target.head) ||
+        result.selected_snapshot!==selection.source_ref.snapshot.snapshot_id ||
+        result.saved_sha256!==(selection.draft?.sha256??selection.source_ref.raw_sha256) ||
+        result.head_sha256!==target.source_ref.raw_sha256 ||
+        ![result.selected_inputs_id,result.head_inputs_id].every(id=>/^[a-f0-9]{64}$/.test(id)) ||
+        !['inputs_match','module_matches','descriptors_match','other_files_match','object_matches','same_snapshot',
+          'save_unresolved'].every(name=>typeof result[name]==='boolean')) throw new Error('INVALID_WORKBENCH_REPLY');
     return Object.freeze(result);
   }
   function send(meta, text, digest, form = false) {
@@ -135,12 +157,20 @@ async function loadIndex(root, expected, observationHash) {
       exchange(wasm.workbench_storage, {op, workspace}, payload, 40*1024),
     storageVersion: typeof wasm.workbench_version !== 'function' ? undefined : (header, payload) =>
       exchange(wasm.workbench_version, header, payload, 128).version,
+    restoreFocus: typeof wasm.workbench_restore_focus !== 'function' ? undefined : state => {
+      const {decision}=exchange(wasm.workbench_restore_focus,state,Buffer.alloc(0),128);
+      if (!['activate','WORKBENCH_MODEL_CHANGED','WORKBENCH_FOCUS_ELSEWHERE','WORKBENCH_NOT_VISIBLE',
+        'WORKBENCH_FOCUS_UNCONFIRMED','WORKBENCH_FOCUS_UNAVAILABLE'].includes(decision))
+        throw new Error('INVALID_WORKBENCH_REPLY');
+      return decision;
+    },
     readRefused: typeof wasm.workbench_read_refused !== 'function' ? undefined : (command,code) => {
       const {refused} = exchange(wasm.workbench_read_refused,[command,code],Buffer.alloc(0),128);
       if (typeof refused !== 'boolean') throw new Error('INVALID_WORKBENCH_REPLY');
       return refused;
     },
     compareRevision: typeof wasm.compare_revision === 'function' ? compareRevision : undefined,
+    compareRetainedInputs: typeof wasm.compare_retained_inputs === 'function' ? compareRetainedInputs : undefined,
     correlateGitBase: typeof wasm.correlate_git_base === 'function' ? (request,observation,plan) => {
       const bytes=Buffer.from(JSON.stringify(observation));
       const payload=plan ? Buffer.concat([bytes,Buffer.from(JSON.stringify(plan))]) : bytes;

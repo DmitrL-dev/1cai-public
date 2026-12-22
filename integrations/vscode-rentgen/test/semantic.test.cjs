@@ -47,7 +47,16 @@ test('module identity requires pinned independent observations for the exact sou
   answer={...page,module_input_id:'a'.repeat(64)};
   assert.deepEqual(await client.moduleIdentity(ref,value=>{input=value;}),identity);
   assert.equal(input,answer.module_input_id);
+  const set={schema:1,scope:'retained-sources-v1',layers:1,files:2,other_bytes:14,other_sha256:'e'.repeat(64),
+    snapshot_input_id:input,source_set_id:'d'.repeat(64)};
+  answer={...answer,source_set:set};
+  let returned;
+  await client.moduleIdentity(ref,(_,inventory)=>{returned=inventory;});
+  assert.deepEqual(returned,set);
+  assert.ok(Object.isFrozen(returned));
   for(const change of [{profile:'metadata-descriptors-v1'},{scope:'a'.repeat(64)},{snapshot:'b'.repeat(64)},
+    {source_set:set},{source_set:null,module_input_id:input},
+    {source_set:{...set,snapshot_input_id:'d'.repeat(64)},module_input_id:input},
     {module_input_id:null},{module_input_id:'not a checksum'},
     {materialization_allowed:true},{coverage:'complete'},{identity:null},{scanned:0},{reused:-1},{identities:0},
     ...[{snapshot:'b'.repeat(64)},{project_id:'wrong'},{path:'addon/'+ref.relative_path},{sha256:'e'.repeat(64)}]

@@ -57,6 +57,11 @@ fn reason_label(host: &Value) -> &str {
             | "WINDOWS_PROFILE_REQUIRED"
             | "WORKBENCH_OPEN_UNCONFIRMED"
             | "WORKBENCH_SHOW_UNCONFIRMED"
+            | "WORKBENCH_MODEL_CHANGED"
+            | "WORKBENCH_FOCUS_ELSEWHERE"
+            | "WORKBENCH_NOT_VISIBLE"
+            | "WORKBENCH_FOCUS_UNCONFIRMED"
+            | "WORKBENCH_FOCUS_UNAVAILABLE"
             | "UNKNOWN_VIEW_HANDLE"
             | "WORKBENCH_STATE_INVALID"
             | "WORKBENCH_STATE_CONFLICT"
@@ -93,7 +98,7 @@ fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
             ],
             &["stale_save_us", "stale_reset_us", "reload_us"],
         ),
-        "nav-reopen" => (&["source_verified"], &[]),
+        "nav-reopen" => (&["source_verified"], &["source_activation_us"]),
         _ => return None,
     };
     if host["phase"] != phase
@@ -124,6 +129,14 @@ fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
         "selection_restored":true,"cleanup_complete":true});
     for &key in flags.iter().chain(times) {
         output[key] = host[key].clone();
+    }
+    if phase == "nav-reopen" {
+        match host["source_activation"].as_str()? {
+            path @ ("direct" | "deferred" | "refocused") => {
+                output["source_activation"] = json!(path)
+            }
+            _ => return None,
+        }
     }
     Some(output)
 }
@@ -248,7 +261,7 @@ mod tests {
             json!({"phase":phase,"passed":true,"checkpoint":"complete","pid":1,"trusted":true,"navigation_storage":"durable-v1",
             "selection_restored":true,"ready_ms":22,"host_rss_bytes":525,"selection_published":true,"stale_save_refused":true,
             "stale_reset_refused":true,"selection_reloaded":true,"dirty_retained":true,"source_verified":true,
-            "dirty_before_reload":true,"explicit_save_verified":true,
+            "dirty_before_reload":true,"explicit_save_verified":true,"source_activation":"direct","source_activation_us":42,
             "stale_save_us":12,"stale_reset_us":23,"reload_us":22,"change_us":11,"private":"unpublished"}),
             json!({"schema":1,"mode":phase,"editor_process_id":7,"runtime":"actual_windows_process_tree",
             "credential_environment":"explicit_allowlist","cleanup_complete":true,"accepted":true,"peak_job_bytes":909}),
@@ -259,6 +272,11 @@ mod tests {
         for reason in [
             "WORKBENCH_OPEN_UNCONFIRMED",
             "WORKBENCH_SHOW_UNCONFIRMED",
+            "WORKBENCH_MODEL_CHANGED",
+            "WORKBENCH_FOCUS_ELSEWHERE",
+            "WORKBENCH_NOT_VISIBLE",
+            "WORKBENCH_FOCUS_UNCONFIRMED",
+            "WORKBENCH_FOCUS_UNAVAILABLE",
             "RESTORE_FAILED",
             "NO_API",
         ] {
@@ -271,6 +289,25 @@ mod tests {
             json!({"reason":{"message":"TRUST_REQUIRED"}}),
         ] {
             assert_eq!(reason_label(&value), "unknown");
+        }
+    }
+    #[test]
+    fn source_activation_is_a_closed_set_and_requires_a_verified_editor() {
+        let (mut host, owner) = input("nav-reopen");
+        for name in ["direct", "deferred", "refocused"] {
+            host["source_activation"] = json!(name);
+            let output = project("nav-reopen", &host, &owner).unwrap();
+            assert_eq!(output["source_activation"], name);
+            assert_eq!(output["source_activation_us"], 42);
+        }
+        for value in [
+            Value::Null,
+            json!("path"),
+            json!({"direct":true}),
+            json!("failed"),
+        ] {
+            host["source_activation"] = value;
+            assert!(project("nav-reopen", &host, &owner).is_none());
         }
     }
     #[test]

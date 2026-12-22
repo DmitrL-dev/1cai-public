@@ -49,12 +49,40 @@ async function replace(document, text, beforeSave) {
   assert.equal(document.isDirty, false);
 }
 
+async function compareInputs(api,selected,snapshot,moduleMatches,otherFilesMatch) {
+  const before=api.selectedSnapshot();
+  const comparison=await api.compareRetainedInputs();
+  assert.equal(comparison.scope,'retained-input-comparison-v1');
+  assert.equal(comparison.origin,selected.origin);
+  assert.equal(comparison.editor,selected.editor);
+  assert.equal(comparison.saved_sha256,selected.saved_sha256);
+  assert.equal(comparison.selected_inputs_id,selected.build_inputs_id);
+  assert.deepEqual(comparison.head.snapshot,snapshot);
+  assert.equal(comparison.same_snapshot,selected.identity.snapshot===snapshot.snapshot_id);
+  assert.equal(comparison.module_matches,moduleMatches);
+  assert.equal(comparison.descriptors_match,true);
+  assert.equal(comparison.object_matches,true);
+  assert.equal(comparison.other_files_match,otherFilesMatch);
+  assert.equal(comparison.inputs_match,moduleMatches && otherFilesMatch);
+  assert.equal(comparison.save_unresolved,false);
+  assert.equal(comparison.live_verified,false);
+  assert.equal(comparison.write_allowed,false);
+  assert.deepEqual(api.selectedSnapshot(),before);
+  return comparison.head_inputs_id;
+}
+
 async function revision(api, origin, editor, saved) {
   const result = await api.revisionStatus();
   assert.equal(result.origin, origin);
   assert.equal(result.editor, editor);
   assert.equal(result.saved_sha256, saved);
   assert.match(result.module_input_id,/^[a-f0-9]{64}$/);
+  assert.match(result.build_inputs_id,/^[a-f0-9]{64}$/);
+  assert.equal(result.source_set.scope,'retained-sources-v1');
+  assert.equal(result.source_set.files,14);
+  assert.equal(result.source_set.layers,3);
+  assert.match(result.source_set.source_set_id,/^[a-f0-9]{64}$/);
+  if(origin==='snapshot')assert.equal(result.source_set.snapshot_input_id,result.module_input_id);
   assert.equal(result.build, 'unobserved');
   assert.equal(result.database, 'unobserved');
   assert.equal(result.receipts_match, false);
@@ -473,9 +501,12 @@ async function phaseOne(api, config, scenario, root, report) {
     const dirty = await revision(api, 'snapshot', 'dirty', scenario.original_sha256);
     assert.deepEqual(dirty.reasons, ['editor_buffer_unsaved']);
     assert.equal(dirty.module_input_id,first.module_input_id);
+    assert.equal(dirty.build_inputs_id,first.build_inputs_id);
+    assert.equal(await compareInputs(api,dirty,scenario.snapshot,true,true),first.build_inputs_id);
   });
   const modified = await revision(api, 'snapshot', 'modified', scenario.original_sha256);
   assert.equal(modified.module_input_id,first.module_input_id);
+  assert.equal(modified.build_inputs_id,first.build_inputs_id);
   const saved = await vscode.commands.executeCommand('rentgen.saveDraftEdit');
   assert.equal(saved.status, 'saved'); assert.equal(saved.receipt.revision, 1);
   assert.equal(saved.receipt.source_ref.snapshot.snapshot_id, scenario.snapshot.snapshot_id);
@@ -503,6 +534,10 @@ async function phaseOne(api, config, scenario, root, report) {
   assert.equal(clean.revision, 1);
   assert.equal(clean.save_operation_id, manual.operation_id);
   assert.notEqual(clean.module_input_id,first.module_input_id);
+  assert.deepEqual(clean.source_set,first.source_set);
+  assert.notEqual(clean.build_inputs_id,first.build_inputs_id);
+  assert.equal(await compareInputs(api,clean,scenario.snapshot,false,true),first.build_inputs_id);
+  report.retained_inputs_checked=true;
   await replace(staleDocument, scenario.edited + '// stale local edit\r\n');
   await fs.mkdir(path.join(root, 'first-editing'));
   await barrier(root, 'peer-editing', 'peer');
@@ -520,6 +555,7 @@ async function phaseOne(api, config, scenario, root, report) {
   const unresolved = await revision(api, 'draft', 'modified', sha(Buffer.from(scenario.edited)));
   assert.ok(unresolved.reasons.includes('save_outcome_unknown'));
   assert.equal(unresolved.module_input_id,clean.module_input_id);
+  assert.equal(unresolved.build_inputs_id,clean.build_inputs_id);
   report.module_input_bound = true;
   report.revision_states = true;
   assert.equal((await vscode.commands.executeCommand('rentgen.editResult', stale.id)).status, 'unresolved');
@@ -593,6 +629,8 @@ async function phaseOne(api, config, scenario, root, report) {
   checkpoint(report, 'first.handoff');
   await write(path.join(root, 'phase1-handoff.json'), {schema: 1, pid: process.pid, snapshot: scenario.snapshot,
     first_input_id:first.module_input_id, draft_input_id:clean.module_input_id,
+    first_set_id:first.source_set.source_set_id, first_build_inputs_id:first.build_inputs_id,
+    draft_build_inputs_id:clean.build_inputs_id,
     selection: persisted.selection, manual, updates, bsl_run_id: bsl.run_id, interrupted_bsl_id:interrupted,
     newer_head: newer, crash: {id: crash.id, draft_id: crash.draft_id, operation_id: intent.operation_id,
       proposal_content_id: prepared.content_id}, current_source_sha256: sha(Buffer.from(scenario.later))});
@@ -727,6 +765,10 @@ async function phaseTwo(api, config, scenario, root, report) {
   assert.equal(previous.revision, expected.manual.revision);
   assert.equal(previous.save_operation_id, expected.manual.operation_id);
   assert.equal(previous.module_input_id,expected.draft_input_id);
+  assert.equal(previous.source_set.source_set_id,expected.first_set_id);
+  assert.equal(previous.build_inputs_id,expected.draft_build_inputs_id);
+  const upstream=await compareInputs(api,previous,expected.newer_head.snapshot,false,true);
+  report.retained_inputs={base:expected.first_build_inputs_id,draft:previous.build_inputs_id,upstream};
   assert.notEqual(previous.module_input_id,expected.first_input_id);
   report.module_input_reopened = true;
   report.revision_reopened = true;
@@ -784,16 +826,29 @@ async function phaseTwo(api, config, scenario, root, report) {
       assert.equal(sha(Buffer.from(vscode.window.activeTextEditor.document.getText())), mod.ref.raw_sha256);
       const currentModule = await revision(api,'snapshot','read_only',mod.ref.raw_sha256);
       descriptor(currentModule,mod.ref);
+      const id=await compareInputs(api,currentModule,expected.newer_head.snapshot,i===1 || layer==='addon',i===1 || layer==='base');
+      if (layer==='base') assert.equal(id,upstream);
+      if (i===1) assert.equal(id,currentModule.build_inputs_id);
+      else if (layer==='addon') {
+        assert.notEqual(id,currentModule.build_inputs_id);
+        report.retained_inputs.addon=currentModule.build_inputs_id;
+        report.retained_inputs.addon_upstream=id;
+      }
       if (layer === 'base') {
-        if (mod.ref.snapshot.snapshot_id === scenario.snapshot.snapshot_id)
+        if (mod.ref.snapshot.snapshot_id === scenario.snapshot.snapshot_id) {
           assert.equal(currentModule.module_input_id,expected.first_input_id);
-        else assert.notEqual(currentModule.module_input_id,expected.first_input_id);
+          assert.equal(currentModule.build_inputs_id,expected.first_build_inputs_id);
+        } else {
+          assert.notEqual(currentModule.module_input_id,expected.first_input_id);
+          assert.notEqual(currentModule.build_inputs_id,expected.first_build_inputs_id);
+        }
       }
     }
     assert.equal(api.workbenchIndexStats().scans, 2 + i);
   }
   assert.ok(api.workbenchIndexStats().hits >= 1);
   report.source_batch_compare = true;
+  report.retained_inputs_reopened=true;
   report.descriptor_reopened = true;
   report.text_index = true;
   report.rust_delta = true;
