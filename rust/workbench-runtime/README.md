@@ -29,6 +29,13 @@ describes the inputs, limits, conflict report and replayable diff.
 The editor command requires the descriptor profile. Existing index clients
 still have the original 2 MiB reservation limit.
 
+For [explicit decisions](../../docs/product/BSL-THREE-WAY.md#explicit-conflict-decisions),
+`reserve_resolution` reserves space for the header, decision JSON and the
+same three inputs in that order. `resolve_bsl_update(offset, decisions_len)`
+uses the header length as the offset. Both lengths are in bytes. The new
+exports are optional. Replaying a selection requires a fresh read by the
+caller and a matching conflict plan rebuilt in Rust.
+
 Run `cargo +1.92.0 test --locked --manifest-path rust/workbench-runtime/Cargo.toml --test bsl_update`
 from the repository root. For an offline [benchmark](examples/block_preview.rs)
 build `--release --example block_preview` with the same manifest. Run
@@ -36,6 +43,12 @@ build `--release --example block_preview` with the same manifest. Run
 in fresh processes. `block_preview corpus DATA` separately counts modules
 whose body layout is recognized, including those with only one method.
 Only synthetic inputs have fixtures for all three revisions.
+
+Use `block_preview conflict-fixture NEW_DIRECTORY` followed by
+`block_preview resolve NEW_DIRECTORY` to check a choice affecting one body
+while preserving a separate incoming change. The [Node driver](../../scripts/verification/benchmark_bsl_resolution.cjs)
+takes the directory containing `lib/` and `workbench.wasm`, this fixture
+directory and either `conflict` or `resolve`.
 
 The [paired CLI verifier](examples/paired_sources/preview.rs) uses the same
 inputs and validates every returned identity, digest, saved revision and

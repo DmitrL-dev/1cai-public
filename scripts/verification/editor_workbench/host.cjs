@@ -215,7 +215,7 @@ async function prepareUpdates(cli, root, scenario) {
   const id = randomUUID(), receipts = [];
   for (const [index,text] of [
     scenario.update_base.replace('Value = 10;', 'Value = 11;'),
-    scenario.update_base.replace('Return 20;', 'Return 90;'),
+    scenario.update_base.replace('Value = 10;', 'Value = 12;').replace('Return 20;', 'Return 90;'),
   ].entries()) {
     const label = 'update-'+index;
     const item = await proposal(cli,root,scenario.update_ref,text,label);
@@ -283,6 +283,35 @@ async function checkUpdates(api,cli,scenario,expected,report) {
       assert.equal(docs[0].getText(),incoming);
       assert.ok(!['candidate','candidate_sha256','expected_diff'].some(key=>Object.hasOwn(plan,key)));
       report.bsl_update_conflict=true;
+      // Exercise the command's explicit plan-bound API in an installed host.
+      // Human Quick Pick interaction remains a separate acceptance gate.
+      const request={schema:1,conflict_plan_id:plan.plan_id,choices:[{index:0,side:'upstream'}]};
+      await vscode.window.showTextDocument(left,{preview:false});
+      const opened=new Set(vscode.workspace.textDocuments.map(d=>d.uri.toString()));
+      await assert.rejects(vscode.commands.executeCommand('rentgen.resolveBslUpdate',
+        {...request,conflict_plan_id:'f'.repeat(64)}),/BSL_UPDATE_STALE_DECISION/);
+      assert.ok(!vscode.workspace.textDocuments.some(d=>d.uri.scheme==='rentgen-bsl-update' && !opened.has(d.uri.toString())));
+      assert.equal(vscode.window.activeTextEditor.document.uri.toString(),left.uri.toString());
+      const decision=await vscode.commands.executeCommand('rentgen.resolveBslUpdate',request);
+      assert.equal(decision.scope,'bsl-body-resolution-v1');
+      assert.equal(decision.status,'preview');
+      assert.deepEqual(decision.inputs,plan.inputs);
+      assert.deepEqual(decision.resolution,request);
+      assert.deepEqual(decision.expected_diff,{current:[1],upstream:[0]});
+      assert.deepEqual(decision.changes.map(c=>[c.name,c.action,c.conflict_index??null]),
+        [['Shared','keep_current',null],['Amount','take_upstream',0]]);
+      assert.equal(decision.write_allowed,false);
+      assert.equal(decision.live_verified,false);
+      assert.equal(decision.ancestry_verified,false);
+      const expectedText=incoming.replace('Value = 10;', 'Value = 12;');
+      assert.equal(decision.candidate_sha256,sha(Buffer.from(expectedText)));
+      const shown=vscode.workspace.textDocuments.filter(d=>d.uri.scheme==='rentgen-bsl-update' && !opened.has(d.uri.toString()));
+      assert.equal(shown.length,1);
+      assert.equal(shown[0].isDirty,false);
+      assert.equal(shown[0].getText(),expectedText);
+      assert.equal(left.getText(),item.text);
+      assert.equal(left.isDirty,false);
+      report.bsl_update_resolution=true;
     }
   }
   assert.deepEqual(await history(),previous);

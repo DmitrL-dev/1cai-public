@@ -15,6 +15,7 @@ fn editor_queries_checked(receipt: &Value) -> bool {
         && receipt["phases"]["restart"]["edt_identity"] == true
         && receipt["phases"]["restart"]["bsl_update_preview"] == true
         && receipt["phases"]["restart"]["bsl_update_conflict"] == true
+        && receipt["phases"]["restart"]["bsl_update_resolution"] == true
         && receipt["phases"]["restart"]["bsl_update_read_only"] == true
 }
 
@@ -176,7 +177,7 @@ fn reject_substitution_or_incomplete_acceptance() {
     let mut receipt = json!({"accepted":true,"source_commit":commit,
         "phases":{"first":{"revision_states":true,"bsl_cancel_requested":true,"descriptor_identity":true,"module_input_bound":true},
             "restart":{"revision_reopened":true,"bsl_unknown_reopened":true,"descriptor_reopened":true,"edt_identity":true,"module_input_reopened":true,
-            "bsl_update_preview":true,"bsl_update_conflict":true,"bsl_update_read_only":true}},
+            "bsl_update_preview":true,"bsl_update_conflict":true,"bsl_update_resolution":true,"bsl_update_read_only":true}},
         "exact_source_and_installed_bytes_verified":true, "all_editor_process_trees_closed":true,
         "artifact_bindings":{"workbench_wasm_sha256":format!("{:x}",Sha256::digest(bytes))}});
     assert!(accepted(&receipt, &commit, bytes));
@@ -191,6 +192,7 @@ fn reject_substitution_or_incomplete_acceptance() {
         ("restart", "edt_identity"),
         ("restart", "bsl_update_preview"),
         ("restart", "bsl_update_conflict"),
+        ("restart", "bsl_update_resolution"),
         ("restart", "bsl_update_read_only"),
         ("first", "bsl_cancel_requested"),
         ("restart", "bsl_unknown_reopened"),
@@ -225,7 +227,7 @@ fn native_bundle_needs_both_receipts_and_same_wheel() {
         "all_editor_process_trees_closed":true,"phases":{"first":{"semantic_cold":true,"text_index":true,"descriptor_identity":true,"module_input_bound":true},
         "restart":{"semantic_reopen":true,"semantic_delta":true,"source_batch_compare":true,"metadata_index":true,"text_index":true,"module_input_reopened":true,
             "descriptor_reopened":true,"edt_identity":true,
-            "bsl_update_preview":true,"bsl_update_conflict":true,"bsl_update_read_only":true}},
+            "bsl_update_preview":true,"bsl_update_conflict":true,"bsl_update_resolution":true,"bsl_update_read_only":true}},
         "artifact_bindings":{"semantic_module_sha256":sha,"wheel_sha256":wheel}});
     let mut probe = measurements::fixture();
     let attestations = json!({"schema":3,"source_commit":commit,"semantic_module_sha256":sha,"wheel_sha256":wheel,

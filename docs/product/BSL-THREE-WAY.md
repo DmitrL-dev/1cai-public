@@ -144,3 +144,35 @@ exercise the WASM transport, permissions and selection changes.
 See the [measurements](INDEX-MEASUREMENTS.md#сравнение-тел-процедур-и-функций).
 Compilation, semantic equivalence, whole-project conflicts, vendor rules,
 native diff, application and rollback remain separate checks.
+
+### Explicit conflict decisions
+
+`rentgen.resolveBslUpdate` is available with the optional Rust resolution
+exports. From the saved draft, the editor first reads the three inputs
+and asks for each conflicting body in source order. A separate array
+`common_prefix_lines` contains the length of the shared line prefix of
+each pair of conflicting bodies. The picker can show the first distinct
+line of each version or the end of its body. The excerpt is bounded to
+88 Unicode characters and stays outside the plan and command result.
+Read the entire diff before choosing. The choice covers the entire body.
+Cancellation returns no candidate, even after several choices.
+
+The editor then obtains all inputs again through Core. It verifies the
+active editor, permissions, saved receipt, both bindings and current head.
+A caller already holding a plan may provide the complete request directly.
+That path still requires a fresh authorized read of all three versions.
+
+```json
+{"schema":1,"conflict_plan_id":"2357a8a0228995b7253fd1882072c430ad0443d0949c633576c471dabc37dcc2","choices":[{"index":0,"side":"current"}]}
+```
+
+Rust reconstructs the original conflict plan. It requires the exact digest
+and one choice per conflict, in order from zero. Valid sides are `current`
+(saved draft) and `upstream` (retained head). The 16 KiB request ceiling
+fits all 256 choices. A changed plan yields `BSL_UPDATE_STALE_DECISION`.
+No choice can override an unrelated edit. The resulting
+`bsl-body-resolution-v1` plan includes the complete `resolution` and a
+`conflict_index` on each manually selected change. Both expected diffs
+and the candidate are checked as for an automatic preview. All write,
+ancestry and live verification flags stay false. These choices authorize
+no later operation. See the [paired measurements](INDEX-MEASUREMENTS.md#разбор-конфликтов-bsl).

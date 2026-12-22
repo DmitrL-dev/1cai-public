@@ -101,9 +101,15 @@ The test verifies the actual text document on the right, the candidate digest,
 the expected diff on both sides and both named actions. The second revision
 conflicts with the same incoming body. Its right document must contain the
 unmodified incoming version and the receipt must contain no candidate.
+The test reopens that draft and passes a stale conflict ID to
+`rentgen.resolveBslUpdate`. No document may open. With the original ID it
+chooses the incoming `Amount` body and checks that `Shared` still has the
+independent draft value. It checks the actual document, both expected diffs,
+the choice and all read-only flags. This exercises the installed command API.
+Human interaction with the picker still requires an independent check.
 The test compares both source files, draft history, pinned selection and
-project head across the two commands. Packaging requires `bsl_update_preview`,
-`bsl_update_conflict` and `bsl_update_read_only`. The setup writes only
+project head across all commands. Packaging requires `bsl_update_preview`,
+`bsl_update_conflict`, `bsl_update_resolution` and `bsl_update_read_only`. The setup writes only
 owned synthetic inputs. No native 1C or vendor update is executed.
 
 ## Fixed public inputs and licenses

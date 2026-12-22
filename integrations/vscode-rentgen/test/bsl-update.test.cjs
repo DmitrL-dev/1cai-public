@@ -43,7 +43,11 @@ function ui(rustIndex, upstream=incoming, beforeReturn=()=>{}, joint=false) {
   const host={doc:document,views:{revisionBinding:()=>({ref:before,receipt}),contextVersion:()=>17}};
   const vscode={Uri:{from:v=>v},window:{activeTextEditor:{document},
     showErrorMessage:msg=>errors.push(msg),showInformationMessage:msg=>notes.push(msg),showWarningMessage:msg=>warnings.push(msg)},
-    commands:{registerCommand(name,fn){assert.equal(name,'rentgen.previewBslUpdate');host.compare=fn;return {dispose(){}};},
+    commands:{registerCommand(name,fn){
+        if(name==='rentgen.previewBslUpdate') host.compare=fn;
+        else {assert.equal(name,'rentgen.resolveBslUpdate');host.resolve=fn;}
+        return {dispose(){}};
+      },
       executeCommand(name,...args){assert.equal(name,'vscode.diff');diffs.push(args);}},
     workspace:{isTrusted:true,registerTextDocumentContentProvider(scheme,p){assert.equal(scheme,'rentgen-bsl-update');host.provider=p;return {dispose(){}};},
       async openTextDocument(uri){
@@ -137,6 +141,7 @@ test('legacy preview works with legacy pages and refuses unchecked new input IDs
   const engine=await runtime(t,oldWasm);
   for (const joint of [true,false]) {
     const old=ui(engine,incoming,undefined,joint);
+    assert.equal(old.resolve,undefined);
     assert.equal((await old.compare()).status,'preview');
     const upgraded=ui(engine,incoming,({cmd,result})=>{
       if (cmd===(joint?'module-source':'semantic-query'))
@@ -213,6 +218,130 @@ test('overlap shows the real head and conflict location without any guessed cand
   assert.equal(f.diffs.length,1);
   assert.match(f.warnings[0],/Начало \(стр. 2\)/);
   assert.equal(f.notes.length,0);
+});
+
+test('manual conflict choice rereads exact sources and displays a checked immutable result',{skip:!wasm},async t=>{
+  const engine=await runtime(t);
+  const target=incoming.replace('X = 1','X = 3');
+  for (const [mode,side] of [[true,'current'],[false,'upstream']]) {
+    const f=ui(engine,target,undefined,mode);
+    let shown=0;
+    f.vscode.window.showQuickPick=async(items,options)=>{
+      shown++;
+      assert.equal(items[0].side,undefined);
+      assert.match(options.title,/Начало .*1 из 1/);
+      assert.match(items[1].label,/черновика v3/);
+      assert.match(items[2].label,/снимка bbbbbbbbbbbb/);
+      assert.equal(items[1].description,'Стр. 2 · X = 100;');
+      assert.equal(items[2].description,'Стр. 2 · X = 3;');
+      assert.match(items[1].detail,/Строк в теле — 2 /);
+      assert.match(items[2].detail,/Строк в теле — 1 /);
+      assert.match(items[1].detail,/[0-9a-f]{64}/);
+      await assert.rejects(f.compare(),/BSL_UPDATE_BUSY/);
+      return items.find(i=>i.side===side);
+    };
+    const plan=await f.resolve();
+    assert.equal(shown,1);
+    assert.equal(plan.scope,'bsl-body-resolution-v1');
+    assert.doesNotMatch(JSON.stringify(plan),/X = |Стр\.|комментарий/);
+    assert.equal(plan.status,'preview');
+    assert.equal(plan.write_allowed,false);
+    assert.equal(plan.live_verified,false);
+    assert.equal(plan.ancestry_verified,false);
+    assert.deepEqual(plan.resolution.choices,[{index:0,side}]);
+    assert.equal(plan.changes[0].conflict_index,0);
+    assert.equal(plan.changes[1].conflict_index,undefined);
+    assert.equal(plan.changes[1].action,'take_upstream');
+    assert.equal(f.right,side==='current'?current.replace('Return 2','Return 22'):target);
+    assert.equal(plan.candidate_sha256,sha(f.right));
+    assert.equal(f.diffs.length,1);
+    assert.throws(()=>f.provider.provideTextDocumentContent(f.diffs[0][1]),/UNKNOWN_VIEW_HANDLE/);
+    const cycle=mode?['project-head','module-source','module-source','draft-get','project-head']:
+      ['project-head','source-read','semantic-query','source-read','semantic-query','draft-get','project-head'];
+    assert.deepEqual(f.calls,[...cycle,...cycle]);
+  }
+});
+
+test('picker never reads beyond a shorter body or renders control characters as labels',{skip:!wasm},async t=>{
+  const engine=await runtime(t);
+  const target=base.replace('X = 1;','X = 100;');
+  const long=target.replace('X = 100;', 'X = 100;\r\n    // $(warning) \u202e'+ 'я'.repeat(200));
+  for(const [text,expected] of [[target,'Конец тела'],[long,'Стр. 3 · // ＄(warning) �']]) {
+    const f=ui(engine,text,undefined,true);
+    f.vscode.window.showQuickPick=async items=>{
+      assert.equal(items[1].description,'Стр. 3 · // комментарий');
+      const shown=items[2].description;
+      assert.ok(shown.startsWith(expected));
+      assert.doesNotMatch(shown,/КонецПроцедуры|\$\(|\u202e|\r|\n/);
+      assert.ok(shown.length<102);
+      if (text===long) assert.ok(shown.endsWith('…'));
+      else assert.equal(shown,expected);
+      return items[0];
+    };
+    assert.equal(await f.resolve(),undefined);
+    assert.deepEqual(f.diffs,[]);
+  }
+});
+
+test('cancel and scope changes at the decision prompt produce no partial preview',{skip:!wasm},async t=>{
+  const engine=await runtime(t),target=incoming.replace('X = 1','X = 77');
+  for (const why of ['cancel','escape','stale','trust','dirty','head','revision','revoke','owner','forged']) {
+    let answered=false;
+    const f=ui(engine,target,({cmd,first,result})=>{
+      if (!answered) return;
+      if(why==='head' && cmd==='project-head') result.revision++;
+      if(why==='revision' && cmd==='draft-get') result.receipt.revision++;
+      if(why==='revoke' && cmd==='module-source') throw new Error('PROJECT_FORBIDDEN');
+      if(why==='owner' && cmd==='module-source' && !first) result.module_source.identity.object.sha256=sha('changed');
+    },true);
+    f.vscode.window.showQuickPick=async items=>{
+      answered=true;
+      if(why==='cancel') return items[0];
+      if(why==='escape') return undefined;
+      if(why==='stale') f.views.contextVersion=()=>99;
+      if(why==='trust') f.vscode.workspace.isTrusted=false;
+      if(why==='dirty') f.doc.isDirty=true;
+      if(why==='forged') return {side:'other'};
+      return items[1];
+    };
+    if(why==='escape'||why==='cancel') {
+      assert.equal(await f.resolve(),undefined);
+      assert.deepEqual(f.errors,[]);
+      assert.equal(f.calls.length,5);
+    } else {
+      const expected={stale:'EDIT_BUFFER_CHANGED',trust:'TRUST_REQUIRED',dirty:'EDIT_BUFFER_CHANGED',
+        head:'BSL_UPDATE_STALE_DECISION',revision:'DRAFT_REVISION_MISMATCH',revoke:'PROJECT_FORBIDDEN',
+        owner:'BSL_UPDATE_IDENTITY_CHANGED',forged:'BSL_UPDATE_DECISION'};
+      await assert.rejects(f.resolve(),{message:expected[why]});
+    }
+    assert.ok(answered);
+    assert.deepEqual(f.diffs,[]);
+    assert.equal(f.right,undefined);
+  }
+});
+
+test('supplied read-only choices require the exact prior plan and are owned before any I/O',{skip:!wasm},async t=>{
+  const engine=await runtime(t),target=base.replace('X = 1','X = 3');
+  const conflict=await ui(engine,target).compare();
+  const request={schema:1,conflict_plan_id:conflict.plan_id,choices:[{index:0,side:'current'}]};
+  const f=ui(engine,target,undefined,true);
+  const running=f.resolve(request);
+  request.choices[0].side='upstream';
+  const plan=await running;
+  assert.equal(f.right,current);
+  assert.equal(plan.resolution.choices[0].side,'current');
+  assert.equal(f.calls.length,5);
+  assert.doesNotMatch(JSON.stringify(plan),/комментарий/);
+  for(const [change,code] of [[{schema:2},'DECISION'],[{conflict_plan_id:sha('other')},'STALE_DECISION'],
+    [{choices:[]},'DECISION'],[{choices:[{index:0,side:'both'}]},'DECISION'],[{write_allowed:true},'DECISION'],
+    [{extra:'a'.repeat(16384)},'LIMIT']]) {
+    const other=ui(engine,target);
+    await assert.rejects(other.resolve({...request,...change}),{message:'BSL_UPDATE_'+code});
+    assert.deepEqual(other.diffs,[]);
+  }
+  const clean=ui(engine);
+  await assert.rejects(clean.resolve(),/BSL_UPDATE_NO_CONFLICT/);
+  assert.deepEqual(clean.diffs,[]);
 });
 
 test('authority, stale context, changed head or owner and incorrect payloads stop before rendering',{skip:!wasm},async t=>{

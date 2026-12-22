@@ -678,6 +678,17 @@ jobs:
           jq -e -s 'length == 12 and all(.[]; .operation_ms > 0 and
             .sha256 == "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6") and
             ([.[] | select(.plan_id)] | length == 6 and (map(.plan_id) | unique | length) == 1)' measurements/bsl-[0-5]-*.json
+          # Same candidate with a conflict in one of the 1024 functions.
+          # A separate series measures the new explicit resolution path.
+          "$preview" conflict-fixture inputs-conflict > measurements/conflict-fixture.json
+          for trial in 0 1 2 3 4 5; do
+            dest="measurements/resolution-$trial"
+            /usr/bin/time -f '%M' -o "$dest.kib" "$preview" resolve inputs-conflict > "$dest.json"
+            test "$(cat "$dest.kib")" -gt 0
+          done
+          jq -e -s 'length == 6 and all(.[]; .operation_ms > 0 and
+            .plan_id == "33ebc42b9ee3bdbdf04c6802eff71469651a67c60de481fd04351859b8fe7b28" and
+            .sha256 == "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6")' measurements/resolution-[0-5].json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: semantic-corpus-measurements

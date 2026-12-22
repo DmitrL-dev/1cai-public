@@ -13,7 +13,9 @@ use sha2::{Digest, Sha256};
 const INVALID: &str = "BSL_UPDATE_INVALID";
 const MISMATCH: &str = "BSL_UPDATE_MISMATCH";
 const CHANGED: &str = "BSL_UPDATE_IDENTITY_CHANGED";
+const DECISION: &str = "BSL_UPDATE_DECISION";
 pub const MAX_META: usize = 32 * 1024;
+pub const MAX_RESOLUTION: usize = 16 * 1024;
 pub const MAX_SOURCE: usize = 1 << 20;
 const MAX_EDITS: usize = 256;
 type Result<T> = std::result::Result<T, &'static str>;
@@ -99,6 +101,54 @@ enum Action {
     TakeUpstream,
     Conflict,
 }
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Side {
+    Current,
+    Upstream,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Choice {
+    index: usize,
+    side: Side,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Resolution {
+    schema: u8,
+    conflict_plan_id: String,
+    choices: Vec<Choice>,
+}
+
+impl Resolution {
+    fn validate(&self, parent: &Value, conflicts: &[usize]) -> Result<()> {
+        if self.schema != 1 || !hash(&self.conflict_plan_id) {
+            return Err(DECISION);
+        }
+        if conflicts.is_empty() || self.conflict_plan_id != plan_id(parent)? {
+            return Err("BSL_UPDATE_STALE_DECISION");
+        }
+        if self.choices.len() != conflicts.len()
+            || !self
+                .choices
+                .iter()
+                .enumerate()
+                .all(|(i, choice)| choice.index == i)
+        {
+            return Err(DECISION);
+        }
+        Ok(())
+    }
+}
+
+fn plan_id(body: &Value) -> Result<String> {
+    Ok(sha(serde_json::to_vec(body).map_err(|_| INVALID)?))
+}
+
 fn decide(base: &str, current: &str, upstream: &str) -> Action {
     if current == upstream {
         if current == base {
@@ -144,33 +194,65 @@ fn assemble(docs: &[Layout<'_>; 3], actions: &[Action]) -> Result<String> {
     Ok(candidate)
 }
 
-fn plan(inputs: &Inputs, docs: &[Layout<'_>; 3]) -> Result<Value> {
+fn plan(inputs: &Inputs, docs: &[Layout<'_>; 3], resolution: Option<&Resolution>) -> Result<Value> {
     let [base, current, upstream] = docs;
     if !base.same_envelope(current) || !base.same_envelope(upstream) {
         return Err(LAYOUT);
     }
-    let actions: Vec<_> = (0..base.bodies.len())
+    let mut actions: Vec<_> = (0..base.bodies.len())
         .map(|i| decide(base.body(i), current.body(i), upstream.body(i)))
         .collect();
     let changed = actions.iter().filter(|a| **a != Action::Unchanged).count();
     if changed > MAX_EDITS {
         return Err(LIMIT);
     }
-    let evidence = |i: usize| {
-        json!({"action":actions[i],"name":base.bodies[i].name,
+    let evidence = |i: usize, action: Action| {
+        json!({"action":action,"name":base.bodies[i].name,
         "base":span(base,i),"current":span(current,i),"upstream":span(upstream,i)})
     };
     let mut report = json!({"schema":1,"scope":"bsl-body-preview-v1","inputs":inputs,
         "blocks":actions.len(),"write_allowed":false,"live_verified":false,"ancestry_verified":false});
     let mut out = json!({});
-    if actions.contains(&Action::Conflict) {
-        let conflicts: Vec<_> = (0..actions.len())
-            .filter(|&i| actions[i] == Action::Conflict)
-            .map(evidence)
-            .collect();
+    let conflicts: Vec<_> = (0..actions.len())
+        .filter(|&i| actions[i] == Action::Conflict)
+        .collect();
+    if !conflicts.is_empty() {
         report["status"] = json!("conflict");
-        report["conflicts"] = Value::Array(conflicts);
-    } else {
+        report["conflicts"] = Value::Array(
+            conflicts
+                .iter()
+                .map(|&i| evidence(i, Action::Conflict))
+                .collect(),
+        );
+        if resolution.is_none() {
+            // For the local picker only. Preserve the v1 plan byte for byte,
+            // and never put a source excerpt in the conflict response.
+            out["common_prefix_lines"] = json!(conflicts
+                .iter()
+                .map(|&i| current
+                    .body(i)
+                    .lines()
+                    .zip(upstream.body(i).lines())
+                    .take_while(|(a, b)| a == b)
+                    .count())
+                .collect::<Vec<_>>());
+        }
+    }
+    if let Some(request) = resolution {
+        // Rebuild the exact prior conflict report from authorized bytes.
+        // No entry can address a non-conflicting body or leave one undecided.
+        request.validate(&report, &conflicts)?;
+        for (&body, choice) in conflicts.iter().zip(&request.choices) {
+            actions[body] = match choice.side {
+                Side::Current => Action::KeepCurrent,
+                Side::Upstream => Action::TakeUpstream,
+            };
+        }
+        report.as_object_mut().ok_or(INVALID)?.remove("conflicts");
+        report["scope"] = json!("bsl-body-resolution-v1");
+        report["resolution"] = json!(request);
+    }
+    if conflicts.is_empty() || resolution.is_some() {
         let candidate = assemble(docs, &actions)?;
         // Re-open the assembled bytes. Even the unchanged regions must still
         // align with the same named blocks before an expected diff is shown.
@@ -198,7 +280,10 @@ fn plan(inputs: &Inputs, docs: &[Layout<'_>; 3]) -> Result<Value> {
             if incoming {
                 from_upstream.push(changes.len())
             }
-            let mut row = evidence(i);
+            let mut row = evidence(i, *action);
+            if let Ok(index) = conflicts.binary_search(&i) {
+                row["conflict_index"] = json!(index);
+            }
             row["candidate"] = span(&result, i);
             changes.push(row);
         }
@@ -208,7 +293,7 @@ fn plan(inputs: &Inputs, docs: &[Layout<'_>; 3]) -> Result<Value> {
         report["candidate_sha256"] = json!(sha(&candidate));
         out["candidate"] = Value::String(candidate);
     }
-    report["plan_id"] = json!(sha(serde_json::to_vec(&report).map_err(|_| INVALID)?));
+    report["plan_id"] = json!(plan_id(&report)?);
     out["plan"] = report;
     Ok(out)
 }
@@ -226,6 +311,24 @@ pub fn inspect_layout(bytes: &[u8]) -> Result<usize> {
 /// Payload concatenates the exact UTF-8 base, saved replacement and retained head.
 /// On conflict only bounded evidence is returned. This is never an apply receipt.
 pub fn preview(header: &[u8], payload: &[u8]) -> Result<Value> {
+    evaluate(header, payload, None)
+}
+
+/// A dry run for one explicit set of decisions on an exact conflict plan.
+/// The caller must reread the saved inputs after collecting the choices.
+/// No partial candidate is returned, even if only one choice is missing.
+pub fn resolve(header: &[u8], payload: &[u8], decisions: &[u8]) -> Result<Value> {
+    if decisions.len() > MAX_RESOLUTION {
+        return Err(LIMIT);
+    }
+    let resolution: Resolution = serde_json::from_slice(decisions).map_err(|_| DECISION)?;
+    if resolution.choices.len() > MAX_EDITS {
+        return Err(LIMIT);
+    }
+    evaluate(header, payload, Some(&resolution))
+}
+
+fn evaluate(header: &[u8], payload: &[u8], resolution: Option<&Resolution>) -> Result<Value> {
     if header.len() > MAX_META || payload.len() > 3 * MAX_SOURCE {
         return Err(LIMIT);
     }
@@ -234,6 +337,7 @@ pub fn preview(header: &[u8], payload: &[u8]) -> Result<Value> {
     let mut result = plan(
         &inputs,
         &[layout(base)?, layout(current)?, layout(upstream)?],
+        resolution,
     )?;
     // These IDs are deterministic projections of the checked inputs already
     // covered by plan_id. Keep existing plans stable across the upgrade.

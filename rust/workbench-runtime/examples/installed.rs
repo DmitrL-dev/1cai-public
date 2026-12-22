@@ -471,6 +471,7 @@ fn main() {
             && receipt["phases"]["restart"]["edt_identity"] == true
             && receipt["phases"]["restart"]["bsl_update_preview"] == true
             && receipt["phases"]["restart"]["bsl_update_conflict"] == true
+            && receipt["phases"]["restart"]["bsl_update_resolution"] == true
             && receipt["phases"]["restart"]["bsl_update_read_only"] == true
             && receipt["phases"]["restart"]["semantic_reopen"] == true
             && receipt["phases"]["restart"]["semantic_delta"] == true

@@ -276,9 +276,10 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
           document=await confirmRestore(fn=>vscode.workspace.onDidOpenTextDocument(fn),
             ()=>vscode.workspace.textDocuments.find(sameUri),current,'WORKBENCH_OPEN_UNCONFIRMED');
           check();
-          boundDocument(document.uri);
         }
         if (!current()) {documents.delete(uri.authority); return null;}
+        if (restoring && (!sameUri(document) || document.isClosed || document.isDirty))
+          throw new Error('WORKBENCH_OPEN_UNCONFIRMED');
         const options = {preview:false};
         if (restoring && vscode.ViewColumn) options.viewColumn=vscode.ViewColumn.Active;
         if (record.position) {
@@ -304,15 +305,22 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
         try {
           await vscode.window.showTextDocument(document, options);
         } catch (error) {
-          // Theia can report a missing visible editor after opening the
-          // resource. A later event for the same active model is required.
           if (!restoring || !error?.message?.startsWith('Failed to show text document ')) throw error;
-          await confirmRestore(fn=>vscode.window.onDidChangeActiveTextEditor(fn),()=>{
+        }
+        if (restoring) {
+          // A successful show may only mean the tab is visible. Wait for
+          // the original model to receive focus without taking it back.
+          const focused=()=>{
             const active=vscode.window.activeTextEditor?.document;
-            if (document.isClosed || document.isDirty || (sameUri(active) && active!==document))
+            if (!current() || document.isClosed || document.isDirty || (sameUri(active) && active!==document))
               throw new Error('WORKBENCH_SHOW_UNCONFIRMED');
             return active===document ? active : undefined;
-          },current,'WORKBENCH_SHOW_UNCONFIRMED');
+          };
+          if (!focused()) {
+            await confirmRestore(fn=>vscode.window.onDidChangeActiveTextEditor(fn),
+              focused,current,'WORKBENCH_SHOW_UNCONFIRMED');
+            if (!focused()) throw new Error('WORKBENCH_SHOW_UNCONFIRMED');
+          }
           check();
           boundDocument(document.uri);
         }

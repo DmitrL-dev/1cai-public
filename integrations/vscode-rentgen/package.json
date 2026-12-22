@@ -28,6 +28,7 @@
       {"command":"rentgen.semanticSearch","title":"Рентген: найти объявление, вызовы и обработчики","icon":"$(references)","enablement":"rentgen.ready && rentgen.semanticAvailable"},
       {"command":"rentgen.inspectRevision","title":"Рентген: сверить версию, сборку и базу","icon":"$(versions)","enablement":"rentgen.ready && rentgen.revisionAvailable"},
       {"command":"rentgen.previewBslUpdate","title":"Рентген: сравнить черновик BSL с исходным и текущим снимками","icon":"$(diff)","enablement":"rentgen.ready && rentgen.bslUpdateAvailable && resourceScheme == rentgen-view"},
+      {"command":"rentgen.resolveBslUpdate","title":"Рентген: разобрать конфликты BSL","icon":"$(git-merge)","enablement":"rentgen.ready && rentgen.bslResolutionAvailable && resourceScheme == rentgen-view"},
       {"command":"rentgen.compareModules","title":"Рентген: сравнить с последним открытым модулем снимка","icon":"$(git-compare)","enablement":"rentgen.ready && rentgen.sourceBatchAvailable"},
       {"command":"rentgen.refreshMetadata","title":"Рентген: обновить метаданные выбранного снимка","icon":"$(refresh)","enablement":"rentgen.ready && rentgen.metadataAvailable"},
       {"command":"rentgen.searchMetadata","title":"Рентген: найти объект метаданных","icon":"$(search)","enablement":"rentgen.ready && rentgen.metadataAvailable"},
@@ -58,6 +59,7 @@
     "menus": {"commandPalette": [
       {"command":"rentgen.inspectRevision","when":"rentgen.revisionAvailable"},
       {"command":"rentgen.previewBslUpdate","when":"rentgen.bslUpdateAvailable && resourceScheme == rentgen-view"},
+      {"command":"rentgen.resolveBslUpdate","when":"rentgen.bslResolutionAvailable && resourceScheme == rentgen-view"},
       {"command":"rentgen.testDraft","when":"false"},
       {"command":"rentgen.bslCheck","when":"false"},
       {"command":"rentgen.cancelBslCheck","when":"rentgen.bslAvailable && rentgen.bslRunning"},

@@ -30,7 +30,11 @@ function fixture(storage=memory()) {
       openTextDocument:async uri=>({uri,text:await provider.provideTextDocumentContent(uri)})},
     commands:{registerCommand:(id,fn)=>{commands.set(id,fn);return {dispose(){}};},executeCommand:async(...args)=>comparisons.push(args)},
     window:{activeTextEditor:null,createTreeView:(id,opts)=>{const panel={...opts,dispose(){}};panels.set(id,panel);return panel;},
-      showTextDocument:async doc=>shown.push(doc),showErrorMessage(){},showInputBox:async()=>undefined,showQuickPick:async()=>undefined}};
+      showTextDocument:async doc=>{
+        shown.push(doc);
+        vscode.window.activeTextEditor={document:doc};
+        return vscode.window.activeTextEditor;
+      },showErrorMessage(){},showInputBox:async()=>undefined,showQuickPick:async()=>undefined}};
   let trusted=true;
   const workbench=createWorkbenchState(storage,config);
   const views=createViews(vscode,client,context,{workbench,projectId:project,trusted:()=>trusted});
@@ -265,6 +269,52 @@ test('a late document or editor notification can confirm one restored source wit
   }
 });
 
+test('a visible source is not confirmed until the same clean model becomes active',async()=>{
+  const f=await sourceRestore(),{window}=f.vscode;
+  const saved=f.storage.value();
+  window.activeTextEditor={document:{uri:{scheme:'file'}}};
+  let done=false,visible;
+  window.showTextDocument=async doc=>{
+    visible={document:doc};
+    return visible;
+  };
+  const opening=f.views.initialize().then(()=>{done=true;});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(visible);
+  assert.equal(done,false);
+  f.active.fire(window.activeTextEditor);
+  assert.equal(f.active.listeners.size,1);
+  window.activeTextEditor=visible;
+  f.active.fire(visible);
+  await opening;
+  assert.equal(done,true);
+  assert.equal(f.active.listeners.size,0);
+  assert.equal(f.storage.value(),saved);
+  assert.deepEqual(f.calls,[ref(snapshot('a'))]);
+  f.dispose();
+});
+test('a successful show cannot confirm missing focus, a substituted model, or an invalid handle',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for (const state of ['visible','wrong','closed','dirty','removed']) {
+    const f=await sourceRestore(),{window}=f.vscode;
+    const saved=f.storage.value();
+    window.showTextDocument=async doc=>{
+      if(state!=='visible') window.activeTextEditor={document:state==='wrong'?{...doc}:doc};
+      if(state==='closed') doc.isClosed=true;
+      if(state==='dirty') doc.isDirty=true;
+      if(state==='removed') f.close(doc.uri);
+      return {document:doc};
+    };
+    const refused=assert.rejects(f.views.initialize(),/WORKBENCH_SHOW_UNCONFIRMED|UNKNOWN_VIEW_HANDLE/);
+    await new Promise(resolve=>setImmediate(resolve));
+    t.mock.timers.tick(2500);
+    await refused;
+    assert.equal(f.active.listeners.size,0);
+    assert.equal(f.storage.value(),saved);
+    assert.deepEqual(f.calls,[ref(snapshot('a'))]);
+    f.dispose();
+  }
+});
 test('late display never hides a different error, wrong document, dirty editor or lost trust',async()=>{
   for (const cause of ['denied','other','dirty','trust','closed']) {
     const f=await sourceRestore(), {window}=f.vscode;

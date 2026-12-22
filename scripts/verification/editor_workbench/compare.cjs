@@ -154,8 +154,18 @@ exports.run = async ({moduleRow,replace,problems}) => {
         report.explicit_save_verified=true;
       } else {
         assert.equal(phase,'nav-reopen');
-        report.checkpoint='nav-verify-source';
-        assert.equal(createHash('sha256').update(vscode.window.activeTextEditor.document.getText()).digest('hex'),scenario.original_sha256);
+        report.checkpoint='nav-source-active';
+        const document=vscode.window.activeTextEditor?.document;
+        assert.ok(document);
+        report.checkpoint='nav-source-clean';
+        assert.ok(!document.isClosed && !document.isDirty);
+        report.checkpoint='nav-source-scheme';
+        assert.equal(document.uri.scheme,'rentgen-view');
+        report.checkpoint='nav-source-binding';
+        assert.deepEqual(api.revisionBinding(document.uri),{ref:scenario.ref,receipt:null});
+        report.checkpoint='nav-source-content';
+        assert.equal(createHash('sha256').update(document.getText()).digest('hex'),scenario.original_sha256);
+        report.checkpoint='nav-source-query';
         assert.equal(api.workbenchSnapshot().query,'');
         report.source_verified=true;
       }

@@ -19,7 +19,35 @@ const messages = {
   SEMANTIC_INVALID_SOURCE:'Не удалось однозначно подтвердить владельца модуля.',
   EDIT_BUFFER_CHANGED:'Документ или контекст изменился во время сравнения.',
   BSL_UPDATE_BUSY:'Сравнение уже выполняется.',
+  BSL_UPDATE_DECISION:'Укажите по одному решению для каждого конфликта в порядке исходного плана.',
+  BSL_UPDATE_STALE_DECISION:'Сравнение изменилось. Откройте конфликт заново, прежний выбор не применён.',
+  BSL_UPDATE_NO_CONFLICT:'Конфликтов нет. Используйте команду сравнения черновика BSL.',
 };
+
+// The engine reports ordered, one-based, half-open body ranges. Walk each
+// document once for display. No whole-file line array, no snippets in plans.
+function pickerText(text) {
+  let start=0, line=1;
+  return ([from,to],prefix) => {
+    const wanted=from+prefix;
+    if (!Number.isSafeInteger(prefix) || prefix<0 || wanted>to || wanted<line)
+      throw new Error('INVALID_WORKBENCH_REPLY');
+    if (wanted===to) return 'Конец тела';
+    while (line<wanted) {
+      const end=text.indexOf('\n',start);
+      if (end<0) throw new Error('INVALID_WORKBENCH_REPLY');
+      start=end+1;
+      line++;
+    }
+    const end=text.indexOf('\n',start);
+    if (end<0) throw new Error('INVALID_WORKBENCH_REPLY');
+    const raw=text.slice(start,end).replace(/\r$/,'').trimStart();
+    // QuickPick detail can render codicons. Keep source a single plain line.
+    const chars=Array.from(raw.slice(0,192));
+    const short=chars.slice(0,88).join('').replace(/\$\(/g,'＄(').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,'�');
+    return 'Стр. '+line+' · '+(short || 'Пустая строка')+(chars.length>88?'…':'');
+  };
+}
 
 function createBslUpdate(vscode, context, {config,views,client,rustIndex}) {
   if (!config.semantic?.module_identity || !rustIndex?.previewBslUpdate) return false;
@@ -40,17 +68,7 @@ function createBslUpdate(vscode, context, {config,views,client,rustIndex}) {
       },
     }));
 
-  async function compare() {
-    checkTrust();
-    const doc=vscode.window.activeTextEditor?.document;
-    if (doc?.uri.scheme!=='rentgen-view' || doc.isDirty) throw new Error('BSL_UPDATE_DRAFT');
-    const version=doc.version, generation=views.contextVersion();
-    const check=() => {
-      checkTrust();
-      if (doc.isClosed || doc.version!==version || doc.isDirty ||
-          vscode.window.activeTextEditor?.document!==doc || views.contextVersion()!==generation)
-        throw new Error('EDIT_BUFFER_CHANGED');
-    };
+  async function read(doc,check,resolution,forPicker=false) {
     const {receipt,ref:original}=views.revisionBinding(doc.uri);
     if (!receipt) throw new Error('BSL_UPDATE_DRAFT');
     const ref=sourceRef(original,config.project_id);
@@ -66,8 +84,9 @@ function createBslUpdate(vscode, context, {config,views,client,rustIndex}) {
     const current=draftText(saved,config.project_id,draft_id,revision);
     if (!sameDisplay(current,doc)) throw new Error('EDIT_BUFFER_CHANGED');
     const draft={draft_id,revision,operation_id,sha256:saved.proposal.replacement.raw_sha256};
-    const {plan,candidate,module_inputs}=rustIndex.previewBslUpdate({base:first.identity,upstream:next.identity,head,draft,
-      source_ref:ref,upstream_ref:next.ref,proposal_content_id},first.text,current,next.text);
+    const operation=resolution===undefined?rustIndex.previewBslUpdate:rustIndex.resolveBslUpdate;
+    const {plan,candidate,module_inputs,common_prefix_lines}=operation({base:first.identity,upstream:next.identity,head,draft,
+      source_ref:ref,upstream_ref:next.ref,proposal_content_id},first.text,current,next.text,resolution);
     for (const [row,side] of [[first,'base'],[next,'upstream']]) {
       if (row.snapshot_input_id===undefined) continue;
       if (!module_inputs) throw new Error('WORKBENCH_RUNTIME_OUTDATED');
@@ -75,10 +94,67 @@ function createBslUpdate(vscode, context, {config,views,client,rustIndex}) {
     }
     const latest=await client.head(); check();
     if (!isDeepStrictEqual(head,latest)) throw new Error('BSL_UPDATE_HEAD');
+    if (forPicker && plan.status==='conflict') {
+      if (!Array.isArray(common_prefix_lines) || common_prefix_lines.length!==plan.conflicts.length)
+        throw new Error('INVALID_WORKBENCH_REPLY');
+      const a=pickerText(current), b=pickerText(next.text);
+      const hints=plan.conflicts.map((row,i)=>({
+        current:a(row.current.lines,common_prefix_lines[i]),upstream:b(row.upstream.lines,common_prefix_lines[i])}));
+      return {plan,hints};
+    }
+    return {plan,text:plan.status==='conflict'?next.text:candidate,ref,revision,head};
+  }
+
+  async function choose({plan,hints},check) {
+    if (plan.status!=='conflict') throw new Error('BSL_UPDATE_NO_CONFLICT');
+    const choices=[];
+    for (const [index,row] of plan.conflicts.entries()) {
+      const option=(side,label)=>({side,label,description:hints[index][side],
+        detail:'Строк в теле — '+(row[side].lines[1]-row[side].lines[0])+' · SHA-256 '+row[side].sha256});
+      const items=[{label:'Отменить разбор без результата'},
+        option('current','Оставить тело из черновика v'+plan.inputs.draft.revision),
+        option('upstream','Взять тело из снимка '+plan.inputs.upstream.snapshot.slice(0,12))];
+      const selected=await vscode.window.showQuickPick(items,{
+        title:row.name+' · конфликт '+(index+1)+' из '+plan.conflicts.length,
+        placeHolder:'Показано первое отличие. Выберите тело целиком для просмотра без записи.',
+        ignoreFocusOut:true});
+      check();
+      if (!selected || selected===items[0]) return null;
+      if (selected!==items[1] && selected!==items[2]) throw new Error('BSL_UPDATE_DECISION');
+      choices.push({index,side:selected.side});
+    }
+    return {schema:1,conflict_plan_id:plan.plan_id,choices};
+  }
+
+  async function compare(resolving,supplied) {
+    checkTrust();
+    const doc=vscode.window.activeTextEditor?.document;
+    if (doc?.uri.scheme!=='rentgen-view' || doc.isDirty) throw new Error('BSL_UPDATE_DRAFT');
+    const version=doc.version, generation=views.contextVersion();
+    const check=() => {
+      checkTrust();
+      if (doc.isClosed || doc.version!==version || doc.isDirty ||
+          vscode.window.activeTextEditor?.document!==doc || views.contextVersion()!==generation)
+        throw new Error('EDIT_BUFFER_CHANGED');
+    };
+    let resolution;
+    if (resolving) {
+      if (supplied===undefined) {
+        const prompt=await read(doc,check,undefined,true);
+        check();
+        resolution=await choose(prompt,check);
+        if (!resolution) return undefined;
+      } else {
+        resolution=structuredClone(supplied);
+      }
+    }
+    // After a manual choice read all three versions again. The plan ID
+    // binds the choices to the first complete conflict observation.
+    const {plan,text,ref,revision,head}=await read(doc,check,resolution);
+    check();
     const conflict=plan.status==='conflict';
     const label=conflict?'Текущий снимок':'Предпросмотр';
     const uri=vscode.Uri.from({scheme,authority:randomUUID(),path:'/'+label+'.bsl'});
-    const text=conflict?next.text:candidate;
     // One synchronous delivery. The command never returns a source payload,
     // and the host cannot reload these bytes under the old URI.
     pending={uri,text,check};
@@ -91,22 +167,26 @@ function createBslUpdate(vscode, context, {config,views,client,rustIndex}) {
     if (conflict) {
       const names=plan.conflicts.slice(0,4).map(row=>row.name+' (стр. '+row.current.lines[0]+')').join(', ');
       void vscode.window.showWarningMessage('Конфликтов в блоках BSL — '+plan.conflicts.length+'. '+names+
-        '. Открыты версии черновика и снимка. Результат не собран.');
+        '. Открыты версии черновика и снимка. Результат не собран.'+
+        (rustIndex.resolveBslUpdate?' На вкладке черновика выберите «Рентген: разобрать конфликты BSL».':''));
     } else {
       void vscode.window.showInformationMessage('Предпросмотр BSL. Изменений к черновику — '+plan.expected_diff.current.length+
         ', к снимку — '+plan.expected_diff.upstream.length+'. Проверка в 1С и запись не выполнялись.');
     }
     return plan;
   }
-  context.subscriptions.push(vscode.commands.registerCommand('rentgen.previewBslUpdate',async()=>{
+  async function run(resolving,supplied) {
     if (active) throw new Error('BSL_UPDATE_BUSY');
     active=true;
-    try { return await compare(); }
+    try { return await compare(resolving,supplied); }
     catch (error) {
       if (!disposed) void vscode.window.showErrorMessage(messages[error.message] || 'Не удалось сравнить версии модуля BSL.');
       throw error;
     } finally { pending=undefined; active=false; }
-  }));
+  }
+  context.subscriptions.push(vscode.commands.registerCommand('rentgen.previewBslUpdate',()=>run(false)));
+  if (rustIndex.resolveBslUpdate) context.subscriptions.push(
+    vscode.commands.registerCommand('rentgen.resolveBslUpdate',decisions=>run(true,decisions)));
   return true;
 }
 module.exports={createBslUpdate};

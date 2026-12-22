@@ -56,20 +56,30 @@ async function loadIndex(root, expected, observationHash) {
       'RUN_RECOVERY_INVALID','RUN_RECOVERY_MISMATCH'].includes(result?.error)) throw new Error(result.error);
     return result;
   }
-  function previewBslUpdate(binding, base, current, upstream) {
+  function update(binding, base, current, upstream, resolution) {
     const texts = [base,current,upstream];
     if (texts.some(t=>typeof t!=='string' || Buffer.byteLength(t)>1048576)) throw new Error('BSL_UPDATE_LIMIT');
     const header = {...binding,sizes:texts.map(t=>Buffer.byteLength(t))};
-    const bytes = Buffer.from(texts.join(''));
+    const resolving = resolution !== undefined;
+    const decisions = resolving ? JSON.stringify(resolution) : '';
+    if (typeof decisions !== 'string' || Buffer.byteLength(decisions)>16384) throw new Error('BSL_UPDATE_LIMIT');
+    const bytes = Buffer.from(decisions+texts.join(''));
+    const length = Buffer.byteLength(decisions);
     let result;
-    try { result = exchange(wasm.preview_bsl_update,header,bytes,7*1048576,wasm.reserve_update); }
+    try {
+      result = resolving
+        ? exchange(offset=>wasm.resolve_bsl_update(offset,length),header,bytes,7*1048576,wasm.reserve_resolution)
+        : exchange(wasm.preview_bsl_update,header,bytes,7*1048576,wasm.reserve_update);
+    }
     finally { bytes.fill(0); }
-    if (/^BSL_UPDATE_(INVALID|MISMATCH|IDENTITY_CHANGED|LIMIT|FORMAT|LAYOUT)$/.test(result?.error))
+    if (/^BSL_UPDATE_(INVALID|MISMATCH|IDENTITY_CHANGED|LIMIT|FORMAT|LAYOUT|DECISION|STALE_DECISION)$/.test(result?.error))
       throw new Error(result.error);
     const {plan,candidate} = result ?? {};
     const sha = text=>createHash('sha256').update(text).digest('hex');
     const {plan_id,...body} = plan ?? {};
-    if (plan?.schema!==1 || plan.scope!=='bsl-body-preview-v1' || plan.write_allowed!==false ||
+    const scope = resolving?'bsl-body-resolution-v1':'bsl-body-preview-v1';
+    if (plan?.schema!==1 || plan.scope!==scope || plan.write_allowed!==false ||
+        (resolving && (plan.status!=='preview' || !isDeepStrictEqual(plan.resolution,resolution))) ||
         plan.live_verified!==false || plan.ancestry_verified!==false ||
         !isDeepStrictEqual(plan.inputs,header) || sha(JSON.stringify(body))!==plan_id ||
         !(plan.status==='conflict' ? candidate===undefined && plan.conflicts?.length>0 :
@@ -127,7 +137,9 @@ async function loadIndex(root, expected, observationHash) {
       exchange(wasm.workbench_version, header, payload, 128).version,
     compareRevision: typeof wasm.compare_revision === 'function' ? compareRevision : undefined,
     previewBslUpdate: typeof wasm.preview_bsl_update === 'function' && typeof wasm.reserve_update === 'function'
-      ? previewBslUpdate : undefined,
+      ? (binding,base,current,upstream)=>update(binding,base,current,upstream) : undefined,
+    resolveBslUpdate: typeof wasm.resolve_bsl_update === 'function' && typeof wasm.reserve_resolution === 'function'
+      ? (binding,base,current,upstream,decisions)=>update(binding,base,current,upstream,decisions ?? null) : undefined,
     edtHandlers: typeof wasm.run_edt !== 'function' ? undefined : (owner, form, module, input) => {
       const {bytes} = takeSource(input, form);
       const result = send(Buffer.from(JSON.stringify({owner, form, module})), bytes, undefined, true);

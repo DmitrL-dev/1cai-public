@@ -37,6 +37,7 @@ exports.activate = async context => {
   await vscode.commands.executeCommand('setContext', 'rentgen.sourceBatchAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.revisionAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.bslUpdateAvailable', false);
+  await vscode.commands.executeCommand('setContext', 'rentgen.bslResolutionAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.repairAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.repairRunning', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.platformAvailable', false);
@@ -140,6 +141,8 @@ exports.activate = async context => {
     await vscode.commands.executeCommand('setContext','rentgen.sourceBatchAvailable',client.sourceBatchAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.revisionAvailable',!!rustIndex?.compareRevision);
     await vscode.commands.executeCommand('setContext','rentgen.bslUpdateAvailable',bslUpdateAvailable);
+    await vscode.commands.executeCommand('setContext','rentgen.bslResolutionAvailable',
+      bslUpdateAvailable && !!rustIndex?.resolveBslUpdate);
     await vscode.commands.executeCommand('setContext','rentgen.repairAvailable',repairAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.platformAvailable',nativeAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.editAvailable',repairAvailable);

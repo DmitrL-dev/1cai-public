@@ -1,6 +1,6 @@
 //! Offline benchmark. Only the generated inputs use synthetic source bindings.
 //! The corpus pass measures lexical eligibility alone, without inventing identities.
-use rentgen_workbench_runtime::bsl_update::{inspect_layout, preview};
+use rentgen_workbench_runtime::bsl_update::{inspect_layout, preview, resolve};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, env, fs, path::Path, time::Instant};
@@ -11,13 +11,16 @@ use preview_module::module;
 fn sha(raw: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(raw.as_ref()))
 }
-fn fixture(dir: &Path) {
+fn fixture(dir: &Path, conflict: bool) {
     fs::create_dir(dir).unwrap();
-    let sources = [
+    let mut sources = [
         module(false, false),
         module(true, false),
         module(false, true),
     ];
+    if conflict {
+        sources[2] = sources[2].replace("+ 17;", "+ 27003;");
+    }
     let project = "d640f7c7-e3a9-4abf-8f69-e835b3ee1bfc";
     let path = "CommonModules/Склад/Ext/Module.bsl";
     let pin = |s: &str| json!({"project_id":project,"snapshot_id":s.repeat(64),"manifest_hash":s.repeat(64)});
@@ -35,6 +38,19 @@ fn fixture(dir: &Path) {
             "revision":1,"sha256":sha(&sources[1])},
         "proposal_content_id":sha("fixture"),"sizes":sources.each_ref().map(String::len)});
     fs::write(dir.join("header.json"), header.to_string()).unwrap();
+    if conflict {
+        let result = preview(
+            &serde_json::to_vec(&header).unwrap(),
+            sources.concat().as_bytes(),
+        )
+        .unwrap();
+        let parent = &result["plan"];
+        assert_eq!(parent["conflicts"].as_array().unwrap().len(), 1);
+        assert_eq!(parent["conflicts"][0]["name"], "Остаток17");
+        assert!(result.get("candidate").is_none());
+        let request = json!({"schema":1,"conflict_plan_id":parent["plan_id"],"choices":[{"index":0,"side":"current"}]});
+        fs::write(dir.join("decisions.json"), request.to_string()).unwrap();
+    }
     for (name, src) in ["base", "current", "upstream"].into_iter().zip(sources) {
         fs::write(dir.join(name), src).unwrap();
     }
@@ -46,16 +62,26 @@ fn fixture(dir: &Path) {
     );
 }
 
-fn measure(dir: &Path) {
+fn measure(dir: &Path, resolving: bool) {
     let header = fs::read(dir.join("header.json")).unwrap();
     let input = ["base", "current", "upstream"]
         .map(|f| fs::read(dir.join(f)).unwrap())
         .concat();
     let expected = fs::read_to_string(dir.join("expected")).unwrap();
+    let decisions = resolving.then(|| fs::read(dir.join("decisions.json")).unwrap());
     let now = Instant::now();
-    let result = preview(&header, &input).unwrap();
+    let result = match &decisions {
+        Some(d) => resolve(&header, &input, d),
+        None => preview(&header, &input),
+    }
+    .unwrap();
     let elapsed = now.elapsed().as_secs_f64() * 1000.;
     let plan = &result["plan"];
+    if resolving {
+        assert_eq!(plan["scope"], "bsl-body-resolution-v1");
+        assert_eq!(plan["changes"][0]["conflict_index"], 0);
+        assert_eq!(plan["write_allowed"], false);
+    }
     assert_eq!(plan["blocks"], 1024);
     assert_eq!(plan["changes"][0]["name"], "Остаток17");
     assert_eq!(plan["changes"][1]["name"], "Остаток981");
@@ -109,11 +135,17 @@ fn corpus(dir: &Path) {
 
 fn main() {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    assert_eq!(args.len(), 2, "fixture|measure|corpus DIRECTORY");
+    assert_eq!(
+        args.len(),
+        2,
+        "fixture|conflict-fixture|measure|resolve|corpus DIRECTORY"
+    );
     let dir = Path::new(&args[1]);
     match args[0].to_str().unwrap() {
-        "fixture" => fixture(dir),
-        "measure" => measure(dir),
+        "fixture" => fixture(dir, false),
+        "conflict-fixture" => fixture(dir, true),
+        "measure" => measure(dir, false),
+        "resolve" => measure(dir, true),
         "corpus" => corpus(dir),
         _ => panic!("unknown mode"),
     }

@@ -1,4 +1,4 @@
-use rentgen_workbench_runtime::bsl_update::preview;
+use rentgen_workbench_runtime::bsl_update::{preview, resolve};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -36,6 +36,212 @@ fn inputs(texts: [&str; 3]) -> (Value, Vec<u8>) {
 fn run(texts: [&str; 3]) -> Value {
     let (input, data) = inputs(texts);
     preview(&serde_json::to_vec(&input).unwrap(), &data).unwrap()
+}
+
+fn wire(v: &Value) -> Vec<u8> {
+    serde_json::to_vec(v).unwrap()
+}
+
+fn decisions(parent: &Value, sides: &[&str]) -> Value {
+    let entries: Vec<_> = sides
+        .iter()
+        .enumerate()
+        .map(|(i, side)| json!({"index":i,"side":side}))
+        .collect();
+    json!({"schema":1,"conflict_plan_id":parent["plan"]["plan_id"],"choices":entries})
+}
+
+#[test]
+fn picker_offsets_stop_at_the_end_of_the_shorter_body_without_exposing_the_source() {
+    let local = MODULE.replace("X = 1;", "X = 10;\r\n    // только в черновике");
+    let incoming = MODULE.replace("X = 1;", "X = 10;");
+    let empty = MODULE.replace("    X = 1;\r\n", "");
+    for (a, b, prefix) in [
+        (&local, &incoming, 1),
+        (&incoming, &local, 1),
+        (&local, &empty, 0),
+        (&empty, &local, 0),
+    ] {
+        let parent = run([MODULE, a, b]);
+        assert_eq!(parent["common_prefix_lines"], json!([prefix]));
+        assert!(parent["plan"].get("common_prefix_lines").is_none());
+        assert!(!parent.to_string().contains("только в черновике"));
+        assert!(!parent.to_string().contains("X = 10"));
+        let (header, data) = inputs([MODULE, a, b]);
+        let choice = decisions(&parent, &["upstream"]);
+        let resolved = resolve(&wire(&header), &data, &wire(&choice)).unwrap();
+        assert!(resolved.get("common_prefix_lines").is_none());
+        assert_eq!(resolved["candidate"], **b);
+    }
+}
+
+#[test]
+fn explicit_mixed_decisions_preserve_uncontested_work_and_replay_both_diffs() {
+    let base = MODULE.to_owned()+"\r\nProcedure KeepMe()\r\n    A = 0;\r\nEndProcedure\r\n\r\nProcedure FromTip()\r\n    B = 0;\r\nEndProcedure\r\n";
+    let local = base
+        .replace("X = 1;", "X = 10;\r\n    // своё")
+        .replace("Return 2;", "Return 20;")
+        .replace("A = 0;", "A = 42;");
+    let next = base
+        .replace("X = 1;", "X = 99;")
+        .replace("Return 2;", "Return 77;\r\n    // входящее")
+        .replace("B = 0;", "B = 11;");
+    let sources = [base.as_str(), local.as_str(), next.as_str()];
+    let parent = run(sources);
+    let (header, data) = inputs(sources);
+    assert_eq!(parent["plan"]["conflicts"].as_array().unwrap().len(), 2);
+    assert_eq!(parent["common_prefix_lines"], json!([0, 0]));
+    assert!(parent.get("candidate").is_none());
+    let request = decisions(&parent, &["current", "upstream"]);
+    let replay = || resolve(&wire(&header), &data, &wire(&request)).unwrap();
+    let result = replay();
+    assert_eq!(result, replay());
+    let expected = local
+        .replace("Return 20;", "Return 77;\r\n    // входящее")
+        .replace("B = 0;", "B = 11;");
+    assert_eq!(result["candidate"], expected);
+    assert_eq!(result["module_inputs"], parent["module_inputs"]);
+    let plan = &result["plan"];
+    assert_eq!(plan["scope"], "bsl-body-resolution-v1");
+    assert_eq!(plan["status"], "preview");
+    assert_eq!(plan["resolution"], request);
+    assert_eq!(plan["candidate_sha256"], sha(&expected));
+    assert_eq!(
+        plan["expected_diff"],
+        json!({"current":[1,3],"upstream":[0,2]})
+    );
+    for flag in ["write_allowed", "ancestry_verified", "live_verified"] {
+        assert_eq!(plan[flag], false);
+    }
+    let mut body = plan.clone();
+    let id = body.as_object_mut().unwrap().remove("plan_id").unwrap();
+    assert_ne!(id, parent["plan"]["plan_id"]);
+    assert_eq!(id, sha(wire(&body)));
+    for (i, row) in plan["changes"].as_array().unwrap().iter().enumerate() {
+        if i < 2 {
+            assert_eq!(row["conflict_index"], i);
+            for key in ["name", "base", "current", "upstream"] {
+                assert_eq!(row[key], parent["plan"]["conflicts"][i][key]);
+            }
+        } else {
+            assert!(row.get("conflict_index").is_none());
+        }
+    }
+    for (side, mut bytes) in [("current", local), ("upstream", next)] {
+        for n in plan["expected_diff"][side].as_array().unwrap().iter().rev() {
+            let row = &plan["changes"][n.as_u64().unwrap() as usize];
+            let [start, end]: [usize; 2] =
+                serde_json::from_value(row[side]["bytes"].clone()).unwrap();
+            bytes.replace_range(start..end, span(&expected, &row["candidate"]));
+        }
+        assert_eq!(bytes, expected);
+    }
+}
+
+#[test]
+fn decisions_must_be_complete_ordered_and_bound_to_the_same_conflict() {
+    let local = MODULE
+        .replace("X = 1", "X = 11")
+        .replace("Return 2", "Return 22");
+    let tip = MODULE
+        .replace("X = 1", "X = 33")
+        .replace("Return 2", "Return 44");
+    let sources = [MODULE, &local, &tip];
+    let (header, data) = inputs(sources);
+    let parent = run(sources);
+    let request = decisions(&parent, &["current", "upstream"]);
+    let call = |v: &Value| resolve(&wire(&header), &data, &wire(v));
+    let both = call(&decisions(&parent, &["current", "current"])).unwrap();
+    assert_eq!(both["candidate"], local);
+    assert_eq!(both["plan"]["expected_diff"]["current"], json!([]));
+    assert_ne!(
+        both["plan"]["plan_id"],
+        call(&request).unwrap()["plan"]["plan_id"]
+    );
+    for choices in [
+        json!([]),
+        json!([{"index":0,"side":"upstream"}]),
+        json!([{"index":0,"side":"upstream"},{"index":0,"side":"current"}]),
+        json!([{"index":1,"side":"current"},{"index":0,"side":"upstream"}]),
+        json!([{"index":0,"side":"current"},{"index":2,"side":"current"}]),
+        json!([{"index":0,"side":"guess"},{"index":1,"side":"upstream"}]),
+        json!([{"index":0,"side":"current","text":"injected"},{"index":1,"side":"current"}]),
+    ] {
+        let mut wrong = request.clone();
+        wrong["choices"] = choices;
+        assert_eq!(call(&wrong), Err("BSL_UPDATE_DECISION"));
+    }
+    let mut wrong = request.clone();
+    wrong["schema"] = json!(2);
+    assert_eq!(call(&wrong), Err("BSL_UPDATE_DECISION"));
+    wrong = request.clone();
+    wrong["conflict_plan_id"] = json!("f".repeat(64));
+    assert_eq!(call(&wrong), Err("BSL_UPDATE_STALE_DECISION"));
+    for pointer in ["/head/revision", "/head/source_revision", "/draft/revision"] {
+        let mut stale = header.clone();
+        *stale.pointer_mut(pointer).unwrap() = json!(100);
+        assert_eq!(
+            resolve(&wire(&stale), &data, &wire(&request)),
+            Err("BSL_UPDATE_STALE_DECISION")
+        );
+    }
+    let (other, bytes) = inputs([MODULE, &local, MODULE]);
+    assert_eq!(
+        resolve(&wire(&other), &bytes, &wire(&request)),
+        Err("BSL_UPDATE_STALE_DECISION")
+    );
+    let dup = request
+        .to_string()
+        .replace("\"schema\":1", "\"schema\":1,\"schema\":1");
+    assert_eq!(
+        resolve(&wire(&header), &data, dup.as_bytes()),
+        Err("BSL_UPDATE_DECISION")
+    );
+    assert_eq!(
+        resolve(&wire(&header), &data, &vec![0; 16385]),
+        Err("BSL_UPDATE_LIMIT")
+    );
+    let mut damaged = data;
+    damaged[0] ^= 1;
+    assert_eq!(
+        resolve(&wire(&header), &damaged, &wire(&request)),
+        Err("BSL_UPDATE_MISMATCH")
+    );
+}
+
+#[test]
+fn complete_limit_and_combined_size_are_checked_before_returning_a_candidate() {
+    let base = (0..256)
+        .map(|i| format!("Procedure P{i}()\nX = 0;\nEndProcedure\n"))
+        .collect::<String>();
+    let a = base.replace("X = 0", "X = 1");
+    let b = base.replace("X = 0", "X = 2");
+    let (h, d) = inputs([&base, &a, &b]);
+    let p = run([&base, &a, &b]);
+    let result = resolve(&wire(&h), &d, &wire(&decisions(&p, &["upstream"; 256]))).unwrap();
+    assert_eq!(result["candidate"], b);
+    assert_eq!(result["plan"]["changes"][255]["conflict_index"], 255);
+    assert_eq!(
+        resolve(&wire(&h), &d, &wire(&decisions(&p, &["current"; 257]))),
+        Err("BSL_UPDATE_LIMIT")
+    );
+    let big = format!("//{}", "x".repeat(530_000));
+    let a = MODULE
+        .replace("X = 1;", &big)
+        .replace("Return 2;", "Return 33;");
+    let b = MODULE
+        .replace("X = 1;", "X = 2;")
+        .replace("Return 2;", &big);
+    let (h, d) = inputs([MODULE, &a, &b]);
+    let p = run([MODULE, &a, &b]);
+    assert_eq!(
+        resolve(
+            &wire(&h),
+            &d,
+            &wire(&decisions(&p, &["current", "upstream"]))
+        ),
+        Err("BSL_UPDATE_LIMIT")
+    );
 }
 fn span<'a>(text: &'a str, row: &Value) -> &'a str {
     let bounds = &row["bytes"];

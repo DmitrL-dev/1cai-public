@@ -19,6 +19,12 @@ pub extern "C" fn reserve_update(len: usize) -> *mut u8 {
     )
 }
 
+#[no_mangle]
+pub extern "C" fn reserve_resolution(len: usize) -> *mut u8 {
+    use crate::bsl_update::{MAX_META, MAX_RESOLUTION, MAX_SOURCE};
+    reserve_bounded(len, MAX_META + MAX_RESOLUTION + 3 * MAX_SOURCE)
+}
+
 fn reserve_bounded(len: usize, limit: usize) -> *mut u8 {
     if len == 0 || len > limit {
         return std::ptr::null_mut();
@@ -76,6 +82,20 @@ pub extern "C" fn preview_bsl_update(offset: usize) -> usize {
             return json!({"error":"BSL_UPDATE_INVALID"});
         };
         crate::bsl_update::preview(header, payload).unwrap_or_else(|e| json!({"error":e}))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn resolve_bsl_update(offset: usize, decisions_len: usize) -> usize {
+    reply(|bytes| {
+        let Some((header, tail)) = bytes.split_at_checked(offset) else {
+            return json!({"error":"BSL_UPDATE_INVALID"});
+        };
+        let Some((decisions, payload)) = tail.split_at_checked(decisions_len) else {
+            return json!({"error":"BSL_UPDATE_DECISION"});
+        };
+        crate::bsl_update::resolve(header, payload, decisions)
+            .unwrap_or_else(|e| json!({"error":e}))
     })
 }
 
