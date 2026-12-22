@@ -110,6 +110,11 @@ pub extern "C" fn workbench_storage(offset: usize) -> usize {
 }
 
 #[no_mangle]
+pub extern "C" fn revision_receipt_schema() -> usize {
+    2
+}
+
+#[no_mangle]
 pub extern "C" fn compare_revision(offset: usize) -> usize {
     reply(|b| {
         let Some((selection, observations)) = b.split_at_checked(offset) else {

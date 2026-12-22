@@ -17,6 +17,10 @@ const reasons = {save_outcome_unknown:'Исход последнего сохр�
   build_identity_differs:'Идентификатор объекта сборки отличается.',build_revision_differs:'Сборка использовала другие байты.',
   source_identity_differs:'Квитанции профиля относятся к другому объекту или снимку.',
   descriptor_identity_differs:'UUID или формат объекта в описании снимка отличается от профиля.',
+  draft_binding_missing:'Квитанция не указывает ревизию и операцию сохранения черновика.',
+  module_input_unverified:'Для сверки входа сборки нужны описание модуля и точные данные сохранённой версии.',
+  module_input_differs:'Сборка относится к другому входу модуля, описанию или ревизии.',
+  build_check_not_passed:'Успешная проверка сборки не подтверждена.',
   source_revision_differs:'Сохранённый текст отличается от входа в профиле.'};
 
 function detail(result) {
@@ -27,7 +31,10 @@ function detail(result) {
   const owner = observed?.owner ? 'Владелец · '+observed.owner.path+' · UUID '+observed.owner.uuid : '';
   const saved = origin+' · SHA-256 '+result.saved_sha256;
   const artifact = result.backend ? ' · '+result.backend+' · '+result.artifact_id : '';
-  return [saved,descriptor,owner,identity,editor[result.editor],build[result.build]+artifact,applied[result.database],
+  const input = result.module_input_id ? 'Вход модуля · '+result.module_input_id : '';
+  const scope = result.receipt_binding === 'matched' ? 'ID входа модуля совпал с квитанцией сборки.' :
+    result.receipt_binding === 'legacy' ? 'Старая квитанция не содержит ID входа модуля.' : '';
+  return [saved,descriptor,owner,identity,input,editor[result.editor],scope,build[result.build]+artifact,applied[result.database],
     ...result.reasons.map(reason => reasons[reason]),'Текущее состояние базы и исполнение в 1С не проверялись.']
     .filter(Boolean).join('\n');
 }
@@ -50,9 +57,10 @@ async function readModule(config, client, ref, check, selected) {
       await client.sourceAtSnapshot(ref,selected);
     check();
     if (!config.semantic?.module_identity) return source;
-    const identity = await client.moduleIdentity(source.ref);
+    let snapshot_input_id;
+    const identity = await client.moduleIdentity(source.ref,id=>{snapshot_input_id=id;});
     check();
-    row = {...source,identity};
+    row = {...source,identity,snapshot_input_id};
   }
   if (!row?.identity) throw new Error('SOURCE_REF_MISMATCH');
   return row;
@@ -79,6 +87,7 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
     let saved = source.text;
     const selection = {source_ref:ref,expected_database_id:config.workbench_database_id};
     if (source.identity) selection.identity = source.identity;
+    if (source.snapshot_input_id) selection.snapshot_input_id = source.snapshot_input_id;
     if (bound.receipt) {
       const {draft_id,revision,operation_id} = bound.receipt;
       const exact = await client.proposal(draft_id, revision);
@@ -86,6 +95,7 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
       if (!isDeepStrictEqual(exact.receipt,bound.receipt) ||
           !isDeepStrictEqual(sourceRef(exact.receipt.source_ref,config.project_id),ref)) throw new Error('DRAFT_REVISION_MISMATCH');
       saved = draftText(exact,config.project_id,draft_id,revision);
+      selection.proposal_content_id = exact.receipt.proposal_content_id;
       selection.draft = {draft_id,revision,operation_id,sha256:exact.proposal.replacement.raw_sha256};
     }
     if (bound.working) {
@@ -110,6 +120,7 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
         SEMANTIC_MODULE_UNAVAILABLE:'Для сверки описаний нужен совместимый модуль Core.',
         SOURCE_REF_MISMATCH:'Ссылка на исходник или описание не соответствует выбранной версии.',
         WORKBENCH_BINDING_MISMATCH:'Квитанция не соответствует своим входным данным.',
+        WORKBENCH_RUNTIME_OUTDATED:'Обновите модуль WASM для сверки сборки с конкретной ревизией черновика.',
         WORKBENCH_STATE_INVALID:'Проверьте формат данных и квитанций рабочего места.'})[error.message];
       void vscode.window.showErrorMessage(message || 'Не удалось проверить версии рабочего места.');
       throw error;

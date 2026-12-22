@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/revision-observations.json");
+const BOUND: &[u8] = include_bytes!("fixtures/revision-bound-draft.json");
 fn sample() -> (Value, Value) {
     let obs: Value = serde_json::from_slice(FIXTURE).unwrap();
     let s = &obs["source"];
@@ -121,6 +122,114 @@ fn save_and_editor_never_advance_build_or_application() {
         compare(input.to_string().as_bytes(), FIXTURE),
         Err("WORKBENCH_BINDING_MISMATCH")
     );
+}
+
+#[test]
+fn a_build_belongs_to_one_saved_module_and_one_exact_draft_receipt() {
+    let data: Value = serde_json::from_slice(BOUND).unwrap();
+    let (input, obs) = (&data["selection"], &data["observations"]);
+    let matched = check(input, obs);
+    assert_eq!(matched["receipts_match"], true);
+    assert_eq!(matched["live_verified"], false);
+    assert_eq!(matched["receipt_binding"], "matched");
+    assert_eq!(
+        matched["module_input_id"],
+        obs["artifact"]["module_input_id"]
+    );
+    assert_eq!(matched["artifact_id"], obs["applied"]["artifact_id"]);
+    let mut snapshot = input.clone();
+    snapshot["draft"] = Value::Null;
+    snapshot["proposal_content_id"] = Value::Null;
+    let bare = check(&snapshot, obs);
+    assert_eq!(bare["module_input_id"], input["snapshot_input_id"]);
+    assert_eq!(bare["receipts_match"], false);
+    assert_eq!(bare["reasons"], json!(["module_input_differs"]));
+    for (field, value) in [
+        ("revision", json!(2)),
+        ("draft_id", json!("22222222-1234-4444-aaaa-aaaaaaaaaaaa")),
+        (
+            "operation_id",
+            json!("66666666-6666-4666-8666-666666666666"),
+        ),
+    ] {
+        let mut copy = input.clone();
+        copy["draft"][field] = value;
+        let changed = check(&copy, obs);
+        assert_eq!(changed["receipts_match"], false);
+        assert_eq!(changed["receipt_binding"], "different");
+        assert_eq!(changed["build"], "stale");
+        assert_eq!(changed["database"], "stale");
+        assert_ne!(changed["module_input_id"], matched["module_input_id"]);
+    }
+    let mut copy = input.clone();
+    copy["proposal_content_id"] = json!("8".repeat(64));
+    assert_eq!(
+        check(&copy, obs)["reasons"],
+        json!(["module_input_differs"])
+    );
+    copy["proposal_content_id"] = Value::Null;
+    assert_eq!(
+        check(&copy, obs)["reasons"],
+        json!(["module_input_unverified"])
+    );
+    let mut copy = input.clone();
+    copy["working"] =
+        json!({"dirty":true,"save_unresolved":false,"disk_sha256":input["draft"]["sha256"]});
+    let dirty = check(&copy, obs);
+    assert_eq!(dirty["module_input_id"], matched["module_input_id"]);
+    assert_eq!(dirty["receipt_binding"], "matched");
+    assert_eq!(dirty["receipts_match"], false);
+    assert_eq!(dirty["reasons"], json!(["editor_buffer_unsaved"]));
+}
+
+#[test]
+fn descriptor_and_outer_receipt_cannot_be_substituted_or_downgraded() {
+    let data: Value = serde_json::from_slice(BOUND).unwrap();
+    let (input, obs) = (&data["selection"], &data["observations"]);
+    let mut other = input.clone();
+    other["identity"]["object"]["sha256"] = json!("1".repeat(64));
+    let run = |a: &Value, b: &Value| compare(a.to_string().as_bytes(), b.to_string().as_bytes());
+    assert_eq!(run(&other, obs), Err("WORKBENCH_BINDING_MISMATCH"));
+    other["snapshot_input_id"] = Value::Null;
+    assert_eq!(check(&other, obs)["receipt_binding"], "different");
+    other["identity"] = Value::Null;
+    assert_eq!(check(&other, obs)["receipt_binding"], "unverified");
+    let mut wrong = obs.clone();
+    wrong["schema"] = json!(1);
+    assert!(run(input, &wrong).is_err());
+    let mut wrong = obs.clone();
+    wrong["artifact"]["module_input_id"] = Value::Null;
+    assert!(run(input, &wrong).is_err());
+    wrong["artifact"]
+        .as_object_mut()
+        .unwrap()
+        .remove("module_input_id");
+    assert!(run(input, &wrong).is_err());
+    let mut wrong = obs.clone();
+    wrong["artifact"]["module_input_id"] = input["snapshot_input_id"].clone();
+    rehash(&mut wrong["artifact"]);
+    assert_eq!(run(input, &wrong), Err("WORKBENCH_BINDING_MISMATCH"));
+    let (_, mut legacy) = sample();
+    legacy["artifact"]["module_input_id"] = Value::Null;
+    assert!(run(input, &legacy).is_err());
+}
+
+#[test]
+fn a_legacy_snapshot_build_never_confirms_a_draft_with_the_same_text() {
+    let (mut input, obs) = sample();
+    for (revision, operation) in [
+        (1, "33333333-3333-4333-8333-333333333333"),
+        (3, "66666666-6666-4666-8666-666666666666"),
+    ] {
+        input["draft"] = json!({"draft_id":"12345678-1234-4444-aaaa-aaaaaaaaaaaa","revision":revision,
+            "operation_id":operation,"sha256":input["source_ref"]["raw_sha256"]});
+        let result = check(&input, &obs);
+        assert_eq!(result["receipts_match"], false);
+        assert_eq!(result["reasons"], json!(["draft_binding_missing"]));
+        assert_eq!(result["build"], "stale");
+        assert_eq!(result["database"], "stale");
+        assert!(result.get("artifact_id").is_none());
+    }
 }
 
 #[test]

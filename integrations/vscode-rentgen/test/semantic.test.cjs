@@ -43,7 +43,12 @@ test('module identity requires pinned independent observations for the exact sou
   await assert.rejects(client.moduleSource(ref),/SEMANTIC_MODULE_UNAVAILABLE/);
   assert.deepEqual(result,identity);
   assert.ok(Object.isFrozen(result.object));
+  let input;
+  answer={...page,module_input_id:'a'.repeat(64)};
+  assert.deepEqual(await client.moduleIdentity(ref,value=>{input=value;}),identity);
+  assert.equal(input,answer.module_input_id);
   for(const change of [{profile:'metadata-descriptors-v1'},{scope:'a'.repeat(64)},{snapshot:'b'.repeat(64)},
+    {module_input_id:null},{module_input_id:'not a checksum'},
     {materialization_allowed:true},{coverage:'complete'},{identity:null},{scanned:0},{reused:-1},{identities:0},
     ...[{snapshot:'b'.repeat(64)},{project_id:'wrong'},{path:'addon/'+ref.relative_path},{sha256:'e'.repeat(64)}]
       .map(binding=>({identity:{...identity,...binding}}))]){

@@ -49,6 +49,36 @@ fn span<'a>(text: &'a str, row: &Value) -> &'a str {
 }
 
 #[test]
+fn preview_and_conflict_share_the_revision_comparators_input_ids() {
+    for (incoming, status) in [("Return 3", "preview"), ("X = 3", "conflict")] {
+        let current = MODULE.replace("X = 1", "X = 22");
+        let upstream = if status == "preview" {
+            MODULE.replace("Return 2", incoming)
+        } else {
+            MODULE.replace("X = 1", incoming)
+        };
+        let result = run([MODULE, &current, &upstream]);
+        let source = &result["plan"]["inputs"];
+        assert_eq!(result["plan"]["status"], status);
+        for (key, reference, id) in [
+            ("base", "source_ref", "base"),
+            ("base", "source_ref", "draft"),
+            ("upstream", "upstream_ref", "upstream"),
+        ] {
+            let mut selection = json!({"source_ref":source[reference],"identity":source[key]});
+            if id == "draft" {
+                selection["draft"] = source["draft"].clone();
+                selection["proposal_content_id"] = source["proposal_content_id"].clone();
+            }
+            let bytes = serde_json::to_vec(&selection).unwrap();
+            let check = rentgen_workbench_runtime::revision::compare(&bytes, b"").unwrap();
+            assert!(check["module_input_id"].is_string());
+            assert_eq!(result["module_inputs"][id], check["module_input_id"]);
+        }
+    }
+}
+
+#[test]
 fn independent_blocks_replay_exact_expected_diff_against_both_branches() {
     let current = MODULE.replace("X = 1;", "X = 111;\r\n    // Локально");
     let upstream = MODULE.replace("Return 2;", "Return 3;");

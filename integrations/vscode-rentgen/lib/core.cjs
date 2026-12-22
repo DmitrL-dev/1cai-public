@@ -274,7 +274,7 @@ function metadataEnvelope(value, selected, {objectRef = null, limit = 100, layer
   }
   return value;
 }
-function moduleBinding(config,page,ref) {
+function moduleBinding(config,page,ref,onInput) {
   const snapshot=ref.snapshot.snapshot_id, path=ref.layer_id+'/'+ref.relative_path;
   const scope = createHash('sha256').update('semantic-v1\0'+config.registry+'\0'+config.project_id).digest('hex');
   const identity = page?.identity;
@@ -285,6 +285,9 @@ function moduleBinding(config,page,ref) {
     Number.isSafeInteger(page.identities) && page.identities >= page.scanned+page.reused &&
     page.identities <= 20000 && identity?.project_id === config.project_id && identity.snapshot === snapshot &&
     identity.path === path && identity.sha256 === ref.raw_sha256,'SOURCE_REF_MISMATCH');
+  const input=page.module_input_id;
+  requireValue(input===undefined || (typeof input==='string' && hash.test(input)),'SOURCE_REF_MISMATCH');
+  if (input!==undefined) onInput?.(input);
   // The revision WASM validates the typed owner, declaration and module route.
   return freeze(identity);
 }
@@ -344,7 +347,7 @@ function createClient(config, { execute, trusted = () => true }) {
       requireValue(page.sources.reduce((n,row) => n+row.size_bytes,0) === page.total_bytes);
       return Object.freeze(texts);
     },
-    async moduleIdentity(ref) {
+    async moduleIdentity(ref,onInput) {
       const pin = config.semantic;
       requireValue(pin?.module_identity === true, 'SEMANTIC_MODULE_UNAVAILABLE');
       ref = sourceRef(ref,config.project_id);
@@ -353,7 +356,7 @@ function createClient(config, { execute, trusted = () => true }) {
       const {semantic:page} = await call('semantic-query', ['--snapshot',snapshot,
         '--semantic-module',pin.module,'--semantic-sha256',pin.sha256,'--semantic-cache',pin.cache,
         '--query','identity','--path',path]);
-      return moduleBinding(config,page,ref);
+      return moduleBinding(config,page,ref,onInput);
     },
     async moduleSource(original, selected) {
       const pin = config.semantic;
@@ -370,7 +373,9 @@ function createClient(config, { execute, trusted = () => true }) {
       const ref = target.snapshot_id === original.snapshot.snapshot_id ? original :
         sourceRef({snapshot:target,layer_id,relative_path,raw_sha256:page?.source?.raw_sha256},config.project_id);
       const identity = moduleBinding(config,page,ref);
-      return Object.freeze({ref,identity,text:sourceText(page.source,ref)});
+      const input=page.module_input_id;
+      return Object.freeze({ref,identity,text:sourceText(page.source,ref),
+        ...(input===undefined?{}:{snapshot_input_id:input})});
     },
     async semantic(selected, query, {name, path, offset = 0} = {}) {
       const pin = config.semantic;

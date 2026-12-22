@@ -4,10 +4,29 @@ use super::{
     digest, fs, hex, json, measure, scope, summarize, Engine, Path, Value, STANDARD, TRIALS,
 };
 
+fn input_id(header: &Value, key: &str, is_draft: bool) -> Value {
+    let reference = if key == "base" {
+        "source_ref"
+    } else {
+        "upstream_ref"
+    };
+    let mut selection = json!({"source_ref":header[reference],"identity":header[key]});
+    if is_draft {
+        selection["draft"] = header["draft"].clone();
+        selection["proposal_content_id"] = header["proposal_content_id"].clone();
+    }
+    let report =
+        rentgen_workbench_runtime::revision::compare(&serde_json::to_vec(&selection).unwrap(), b"")
+            .unwrap();
+    assert_eq!(report["module_input_id"].as_str().unwrap().len(), 64);
+    report["module_input_id"].clone()
+}
+
 pub(super) fn run(
     args: Vec<String>,
     previous: Option<(String, String, String)>,
     scanner: Option<String>,
+    bindings: bool,
 ) {
     let [python, launcher, library, hash, root]: [String; 5] = args.try_into().unwrap();
     let installed = scanner.is_some();
@@ -28,6 +47,13 @@ pub(super) fn run(
     let header: Value =
         serde_json::from_slice(&fs::read(folder.join("header.json")).unwrap()).unwrap();
     let project = header["base"]["project_id"].as_str().unwrap();
+    let inputs = json!({"base":input_id(&header,"base",false),"upstream":input_id(&header,"upstream",false),
+        "draft":input_id(&header,"base",true)});
+    assert!(
+        inputs["base"] != inputs["upstream"]
+            && inputs["draft"] != inputs["base"]
+            && inputs["draft"] != inputs["upstream"]
+    );
     let profile = root.join("profile/identity.json");
     let mut common = vec!["--registry", registry, "--project", project];
     if installed {
@@ -90,7 +116,7 @@ pub(super) fn run(
                     "--semantic-cache",
                     caches[kind].to_str().unwrap(),
                 ];
-                let (row, page) = if kind == 0 {
+                let (row, page) = if kind == 0 && !bindings {
                     let source = invoke(
                         "source-read",
                         &[
@@ -116,6 +142,9 @@ pub(super) fn run(
                         && page["coverage"] == "partial"
                         && page["materialization_allowed"] == false
                 );
+                if installed || kind == 1 || page.get("module_input_id").is_some() {
+                    assert_eq!(page["module_input_id"], inputs[name]);
+                }
                 let raw = STANDARD.decode(row["data"].as_str().unwrap()).unwrap();
                 assert!(
                     raw == expected[file]
@@ -150,7 +179,7 @@ pub(super) fn run(
                     && draft["sha256"] == hex(digest(&raw))
             );
             assert!(invoke("project-head", &[]) == head);
-            assert_eq!(calls, [7, 5][kind]);
+            assert_eq!(calls, if bindings { 5 } else { [7, 5][kind] });
             samples.push(
                 json!({"trial":trial,"path":paths[kind],"elapsed_us":elapsed,
                 "peak_rss_bytes":rss,"processes":calls}),
@@ -166,6 +195,7 @@ pub(super) fn run(
     let plan = &verified["plan"];
     assert!(
         verified["candidate"] == super::preview_module::module(true, true)
+            && verified["module_inputs"] == inputs
             && plan["blocks"] == 1024
             && plan["expected_diff"] == json!({"current":[1],"upstream":[0]})
             && plan["write_allowed"] == false
@@ -174,7 +204,8 @@ pub(super) fn run(
         "{}",
         json!({"schema":1,"installed":installed,"sizes":expected.map(|v|v.len()),
         "scanner_sha256":scanner,"base":header["base"]["snapshot"],"upstream":header["upstream"]["snapshot"],
-        "plan_id":plan["plan_id"],"candidate_sha256":plan["candidate_sha256"],
+        "plan_id":plan["plan_id"],"candidate_sha256":plan["candidate_sha256"],"module_inputs":inputs,
+        "same_commands":bindings,
         "prior_module_sha256":old_hash,"module_sha256":hash,"identical_inputs":true,
         "samples":samples,"medians":medians,
         "method":"alternating order, fresh CLI, sum wall times including /usr/bin/time, max process RSS across sequential calls"})

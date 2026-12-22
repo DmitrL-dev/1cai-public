@@ -59,13 +59,19 @@ exports.run = async ({moduleRow,replace,problems}) => {
     const api = await mark('activate',()=>ext.activate());
     report.checkpoint = 'profile';
     if (!api?.ready) {
-      report.reason = ['TRUST_REQUIRED','EDITOR_PROFILE_REQUIRED','WINDOWS_PROFILE_REQUIRED'].includes(api?.error)
-        ? api.error : 'NOT_READY';
+      report.reason = ['TRUST_REQUIRED','EDITOR_PROFILE_REQUIRED','WINDOWS_PROFILE_REQUIRED','UNKNOWN_VIEW_HANDLE',
+        'WORKBENCH_OPEN_UNCONFIRMED','WORKBENCH_SHOW_UNCONFIRMED','WORKBENCH_STATE_INVALID',
+        'WORKBENCH_STATE_CONFLICT','WORKBENCH_PROFILE_MISMATCH','PROJECT_FORBIDDEN','CLI_TIMEOUT',
+        'CLI_FAILED','SOURCE_REF_MISMATCH','SNAPSHOT_CORRUPT','INVALID_CORE_RESPONSE','CONTENT_HASH_MISMATCH'].includes(api?.error)
+        ? api.error : !api ? 'NO_API' : api.projectId ? 'RESTORE_FAILED' : 'NOT_READY';
       throw new Error('NOT_READY');
     }
+    report.checkpoint = 'profile-project';
     assert.equal(api.projectId, scenario.snapshot.project_id);
+    report.checkpoint = 'profile-storage';
     assert.equal(api.navigationStorage,trial.durable?'durable-v1':'workspaceState');
     report.navigation_storage=api.navigationStorage;
+    report.checkpoint = 'profile-snapshot';
     assert.deepEqual(api.selectedSnapshot(),scenario.snapshot);
     report.ready_ms = Date.now()-Number(process.env.RENTGEN_START_MS);
     if (phase.startsWith('nav-')) {

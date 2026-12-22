@@ -49,6 +49,33 @@ fn inventory(root: &Path) -> BTreeMap<String, String> {
     files
 }
 
+fn reason_label(host: &Value) -> &str {
+    match host["reason"].as_str() {
+        Some(
+            reason @ ("TRUST_REQUIRED"
+            | "EDITOR_PROFILE_REQUIRED"
+            | "WINDOWS_PROFILE_REQUIRED"
+            | "WORKBENCH_OPEN_UNCONFIRMED"
+            | "WORKBENCH_SHOW_UNCONFIRMED"
+            | "UNKNOWN_VIEW_HANDLE"
+            | "WORKBENCH_STATE_INVALID"
+            | "WORKBENCH_STATE_CONFLICT"
+            | "WORKBENCH_PROFILE_MISMATCH"
+            | "PROJECT_FORBIDDEN"
+            | "CLI_TIMEOUT"
+            | "CLI_FAILED"
+            | "SOURCE_REF_MISMATCH"
+            | "SNAPSHOT_CORRUPT"
+            | "INVALID_CORE_RESPONSE"
+            | "CONTENT_HASH_MISMATCH"
+            | "NO_API"
+            | "RESTORE_FAILED"
+            | "NOT_READY"),
+        ) => reason,
+        _ => "unknown",
+    }
+}
+
 fn positive(value: &Value) -> bool {
     value.as_u64().is_some_and(|v| v > 0)
 }
@@ -186,11 +213,14 @@ fn main() {
                 .unwrap_or("unknown");
             let saved = host["autosave_off"].as_bool();
             let assertion = host["error"]["category"] == "assertion";
+            let reason = reason_label(&host);
             panic!(
-                "Navigation probe failed in {shell} {phase} at {checkpoint}, autosave_off={saved:?}, assertion={assertion}"
+                "Navigation probe failed in {shell} {phase} at {checkpoint}, autosave_off={saved:?}, assertion={assertion}, reason={reason}"
             );
         }
-        result.unwrap()
+        let reduced = result.unwrap();
+        println!("Verified navigation {shell} {phase} {reduced}");
+        reduced
     };
     let (owner, peer) = thread::scope(|scope| {
         let peer = scope.spawn(|| run(MODES[1]));
@@ -223,6 +253,25 @@ mod tests {
             json!({"schema":1,"mode":phase,"editor_process_id":7,"runtime":"actual_windows_process_tree",
             "credential_environment":"explicit_allowlist","cleanup_complete":true,"accepted":true,"peak_job_bytes":909}),
         )
+    }
+    #[test]
+    fn only_fixed_diagnostic_codes_can_leave_the_host() {
+        for reason in [
+            "WORKBENCH_OPEN_UNCONFIRMED",
+            "WORKBENCH_SHOW_UNCONFIRMED",
+            "RESTORE_FAILED",
+            "NO_API",
+        ] {
+            assert_eq!(reason_label(&json!({"reason":reason})), reason);
+        }
+        for value in [
+            json!({}),
+            json!({"reason":"USER_TEXT"}),
+            json!({"reason":"CLI_FAILED /local"}),
+            json!({"reason":{"message":"TRUST_REQUIRED"}}),
+        ] {
+            assert_eq!(reason_label(&value), "unknown");
+        }
     }
     #[test]
     fn projection_requires_editor_and_supervisor_and_excludes_untrusted_fields() {

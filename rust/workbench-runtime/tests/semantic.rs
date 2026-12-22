@@ -637,6 +637,13 @@ fn module_source_reuses_the_verified_read_and_keeps_source_out_of_index_and_quer
     assert_eq!(page["identity"]["sha256"], sha);
     assert_eq!(page["identity"]["object"]["uuid"], ITEM_ID);
     assert_eq!(page["identity"]["owner"]["uuid"], DOCUMENT_ID);
+    let selection = json!({"source_ref": page["source"]["ref"], "identity":page["identity"],
+        "snapshot_input_id":page["module_input_id"]});
+    let report =
+        rentgen_workbench_runtime::revision::compare(selection.to_string().as_bytes(), b"")
+            .unwrap();
+    assert_eq!(page["module_input_id"].as_str().unwrap().len(), 64);
+    assert_eq!(report["module_input_id"], page["module_input_id"]);
     assert_eq!(
         page["source"],
         json!({

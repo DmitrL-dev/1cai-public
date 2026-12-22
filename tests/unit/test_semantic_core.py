@@ -184,6 +184,10 @@ def test_module_identity_binds_independent_descriptor_bytes_to_cli_and_mcp(insta
     assert page["profile"] == "module-identity-v1"
     assert page["coverage"] == "partial" and page["materialization_allowed"] is False
     identity = page["identity"]
+    expected_input = hashlib.sha256(json.dumps(
+        {"kind": "rentgen.snapshot-module", "schema": 1, "identity": identity},
+        ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    assert page["module_input_id"] == expected_input
     assert identity["source_format"] == fmt
     assert identity["snapshot"] == g.snapshot.snapshot_id and identity["project_id"] == PROJECT
     assert (identity["path"], identity["sha256"]) == (path, hashlib.sha256(FORM_BSL).hexdigest())
@@ -195,6 +199,7 @@ def test_module_identity_binds_independent_descriptor_bytes_to_cli_and_mcp(insta
                            scope=mcp.McpScope(PROJECT, [TOOL], (lib, digest, cache)))
     reply = write(installed, sdk(installed, query="identity", path=path))
     assert reply["result"]["semantic"]["identity"] == identity
+    assert reply["result"]["semantic"]["module_input_id"] == expected_input
     assert "source" not in reply["result"]["semantic"] and "source" not in page
     assert cli.main(["module-source", *args[1:-4], "--path", path]) == 0
     combined = json.loads(capsys.readouterr().out)["result"]["module_source"]
@@ -346,6 +351,59 @@ entry.current_local_principal = lambda **kwargs: Principal("reader","local_os")
 raise SystemExit(entry.main(sys.argv[1:]))
 """, encoding="utf-8")
     return launcher
+
+
+@native
+@pytest.mark.parametrize("installed", [BOUND_FORM], indirect=True)
+def test_retained_selection_rechecks_reader_after_listing_and_regrant(installed, tmp_path):
+    """Real membership changes between standalone CLI reads, with a warm index."""
+    from project_access_test_support import grant_membership
+
+    g, runtime, (lib, digest, cache) = installed
+    launcher = private_launcher(tmp_path)
+    assert g.owner != g.principal
+    path = "base/" + FORM_MODULE
+    commands = [
+        ["source-list", "--kind", "module", "--limit", "100"],
+        ["source-read", "--layer", "base", "--path", FORM_MODULE, "--base64"],
+        ["module-source", "--path", path, "--semantic-module", str(lib),
+         "--semantic-sha256", digest, "--semantic-cache", str(cache)],
+    ]
+
+    def invoke(command, *, denied=False):
+        proc = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", launcher, *command,
+                               "--registry", str(runtime.registry_path), "--project", PROJECT,
+                               "--snapshot", g.snapshot.snapshot_id],
+                              cwd=tmp_path, capture_output=True, timeout=30)
+        reply = json.loads(proc.stdout)
+        assert not proc.stderr and proc.returncode == (2 if denied else 0), reply.get("error", {}).get("code")
+        if denied:
+            assert reply["error"]["code"] == "PROJECT_FORBIDDEN"
+            assert "result" not in reply and base64.b64encode(FORM_BSL) not in proc.stdout
+            return None
+        return reply["result"]
+
+    listing, row, page = map(invoke, commands)
+    assert row["ref"] in [entry["ref"] for entry in listing["entries"]]
+    assert row == page["module_source"]["source"]
+    pin = page["module_source"]["module_input_id"]
+    assert pin and base64.b64decode(row["data"], validate=True) == FORM_BSL
+    assert invoke(commands[0]) == listing
+    pending = sdk(installed, tool=MODULE_SOURCE, path=path)
+    with g.state.transaction(g.owner, write=True) as tx:
+        revoke_membership(tx, g.principal)
+    for command in reversed(commands):
+        invoke(command, denied=True)
+    for frame in [pending, sdk(installed, tool=MODULE_SOURCE, path=path)]:
+        refused = write(installed, frame)
+        assert "error" in refused and "result" not in refused
+    with g.state.transaction(g.owner, write=True) as tx:
+        grant_membership(tx, g.principal, {"project:read"})
+    assert invoke(commands[0]) == listing
+    assert invoke(commands[1]) == row
+    reopened = invoke(commands[2])["module_source"]
+    assert reopened["source"] == row and reopened["module_input_id"] == pin
+    assert write(installed, sdk(installed, tool=MODULE_SOURCE, path=path))["result"]["module_source"] == reopened
 
 
 @native

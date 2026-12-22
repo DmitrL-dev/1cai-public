@@ -3,7 +3,7 @@
 //! No native validation, write capability, filesystem, execution or inference of ancestry.
 use crate::{
     module_identity::Binding,
-    revision::{hash, Draft, Snapshot, Source},
+    revision::{draft_input_id, hash, snapshot_input_id, Draft, Snapshot, Source},
     scan::blocks::{layout, Layout, LAYOUT, LIMIT},
 };
 use serde::{Deserialize, Serialize};
@@ -231,8 +231,16 @@ pub fn preview(header: &[u8], payload: &[u8]) -> Result<Value> {
     }
     let inputs: Inputs = serde_json::from_slice(header).map_err(|_| INVALID)?;
     let [base, current, upstream] = inputs.documents(payload)?;
-    plan(
+    let mut result = plan(
         &inputs,
         &[layout(base)?, layout(current)?, layout(upstream)?],
-    )
+    )?;
+    // These IDs are deterministic projections of the checked inputs already
+    // covered by plan_id. Keep existing plans stable across the upgrade.
+    let base_id = snapshot_input_id(&inputs.base).map_err(|_| INVALID)?;
+    let next_id = snapshot_input_id(&inputs.upstream).map_err(|_| INVALID)?;
+    let draft_id = draft_input_id(&base_id, &inputs.draft, &inputs.proposal_content_id)
+        .map_err(|_| INVALID)?;
+    result["module_inputs"] = json!({"base":base_id,"draft":draft_id,"upstream":next_id});
+    Ok(result)
 }

@@ -89,6 +89,14 @@ and path. Both versions use the same Rust verifier and the same five
 logical inputs from Core. The two head checks bracket the operation.
 There is no fallback after an authorization or identity failure.
 
+The Rust result includes `module_inputs` next to the existing `plan`.
+Its `base`, `draft` and `upstream` fields use the [revision comparison
+contract](../../rust/workbench-runtime/README.md#binding-one-saved-module).
+Both success and conflict carry the same three types of ID. The projections
+are computed from the inputs already covered by `plan_id`. The comparison
+checks any supplied Core input IDs before presenting the diff. An older
+runtime must be upgraded when it cannot check IDs provided by a newer Core.
+
 ### Atomic decisions
 
 The [lexical reader](../../rust/workbench-runtime/src/scan/blocks.rs)

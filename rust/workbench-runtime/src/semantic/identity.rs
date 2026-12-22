@@ -39,6 +39,7 @@ pub struct Reply {
     pub scanned: usize,
     pub reused: usize,
     pub identities: usize,
+    pub module_input_id: String,
     pub identity: Binding,
 }
 
@@ -427,6 +428,8 @@ impl<'a> Request<'a> {
             scanned: inv.files.len() - reused,
             reused,
             identities: ids.len(),
+            module_input_id: crate::revision::snapshot_input_id(&identity)
+                .map_err(|_| Failure::InvalidSource)?,
             identity,
         };
         Ok((reply, module))

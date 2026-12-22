@@ -193,6 +193,39 @@ fn source_pairs(
 }
 
 /// Compare two serial reads and a single bound read on the same wheel.
+/// Replay the installed MCP page and the historical CLI receipt through the
+/// same typed Rust comparison used in WASM. Export only the input IDs.
+fn replay_input(page: &Value, saved: Option<(&Value, &str)>) -> Option<String> {
+    let row = &page["source"];
+    let reference = &row["ref"];
+    check_rows(&json!([row]), std::slice::from_ref(reference))?;
+    let pin = page["module_input_id"].as_str()?;
+    let mut selection =
+        json!({"source_ref":reference,"identity":page["identity"],"snapshot_input_id":pin});
+    if let Some((saved, text)) = saved {
+        let receipt = &saved["receipt"];
+        let proposal = &saved["proposal"];
+        let replacement = &proposal["replacement"];
+        let raw = STANDARD.decode(replacement["base64"].as_str()?).ok()?;
+        if receipt["source_ref"] != *reference
+            || proposal["source_ref"] != *reference
+            || proposal["original"]["raw_sha256"] != reference["raw_sha256"]
+            || receipt["proposal_content_id"].as_str()? != proposal["content_id"]
+            || raw != text.as_bytes()
+            || replacement["size_bytes"] != raw.len()
+            || replacement["raw_sha256"] != hex(digest(&raw))
+        {
+            return None;
+        }
+        selection["draft"] = json!({"draft_id":receipt["draft_id"],"revision":receipt["revision"],
+            "operation_id":receipt["operation_id"],"sha256":replacement["raw_sha256"]});
+        selection["proposal_content_id"] = receipt["proposal_content_id"].clone();
+    }
+    let bytes = serde_json::to_vec(&selection).ok()?;
+    let report = rentgen_workbench_runtime::revision::compare(&bytes, b"").ok()?;
+    Some(report["module_input_id"].as_str()?.to_owned())
+}
+
 /// Both paths reuse the already verified directory from identity-sdk.
 fn module_pairs(
     profile: &Value,
@@ -211,6 +244,10 @@ fn module_pairs(
     );
     let pin = field(evidence, "snapshot");
     let (layer, path) = TARGET.split_once('/').unwrap();
+    assert!(
+        replay_input(&combined, None).is_some(),
+        "Invalid latest SDK binding"
+    );
     let row = combined.as_object_mut().unwrap().remove("source").unwrap();
     assert!(&combined == evidence, "SDK descriptor evidence differs");
     let reference = json!({"snapshot":{"project_id":project,"snapshot_id":pin,"manifest_hash":pin},
@@ -428,6 +465,8 @@ fn main() {
             && receipt["exact_source_and_installed_bytes_verified"] == true
             && receipt["phases"]["first"]["semantic_cold"] == true
             && receipt["phases"]["first"]["descriptor_identity"] == true
+            && receipt["phases"]["first"]["module_input_bound"] == true
+            && receipt["phases"]["restart"]["module_input_reopened"] == true
             && receipt["phases"]["restart"]["descriptor_reopened"] == true
             && receipt["phases"]["restart"]["edt_identity"] == true
             && receipt["phases"]["restart"]["bsl_update_preview"] == true
@@ -671,6 +710,50 @@ fn main() {
         "Unexpected retained read counts"
     );
     let medians = medians(&samples).expect("Incomplete or regressed Windows Job pairs");
+    // Reopen the old snapshot only after all cache-sensitive measurements.
+    sdk[1] = first;
+    sdk[2] = TARGET;
+    let historical = launcher("module-sdk", &sdk);
+    let manual = &pair["manual"];
+    let saved = launcher(
+        "measure",
+        &[
+            python,
+            "-I",
+            "-B",
+            "-X",
+            "utf8",
+            "-m",
+            "rentgen_core",
+            "draft-get",
+            "--registry",
+            registry,
+            "--project",
+            project,
+            "--draft-id",
+            field(manual, "draft_id"),
+            "--revision",
+            "1",
+        ],
+    );
+    let draft = &saved["payload"]["result"];
+    assert!(
+        historical["source"]["ref"] == scenario["ref"]
+            && draft["receipt"] == *manual
+            && manual["revision"] == 1,
+        "Historical SDK page or draft-get receipt differs"
+    );
+    let inputs = json!({
+        "base": replay_input(&historical, None),
+        "upstream": identity["module_input_id"],
+        "draft": replay_input(&historical, Some((draft, field(&scenario, "edited"))))
+    });
+    assert!(
+        measurements::module_inputs_valid(&inputs)
+            && inputs["base"] == pair["first_input_id"]
+            && inputs["draft"] == pair["draft_input_id"],
+        "Installed SDK, historical CLI and editor bindings differ"
+    );
     println!("{medians}");
     let report = json!({"schema":3,"source_commit":commit,"baseline_commit":BASE,
         "baseline_exe_sha256":sha(Path::new(&old)),"semantic_module_sha256":hash,
@@ -679,7 +762,7 @@ fn main() {
         "measurement":"process creation to drained Job, peak Windows Job committed bytes over full tree, alternating order",
         "two_sources":"base and extension, same relative path, identical bytes by SourceRef, sum time and max peak of sequential Jobs",
         "installed_mcp_batch_matched":true,"installed_mcp_text_matched":true,"installed_mcp_identity_matched":true,
-        "installed_mcp_module_source_matched":true,
+        "installed_mcp_module_source_matched":true,"module_inputs":inputs,
         "module_source":"Same wheel, source-read plus identity vs module-source, sum time and max peak of sequential Jobs",
         "metadata":"Legacy metadata-search versus the persistent descriptor index, five descriptors across three layers",
         "session_counts":counts,"installed_mcp_metadata_matched":true,
@@ -689,6 +772,37 @@ fn main() {
     output
         .write_all(&serde_json::to_vec_pretty(&report).unwrap())
         .unwrap();
+}
+
+#[test]
+fn sdk_and_historical_draft_must_replay_the_exact_module() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../tests/fixtures/revision-bound-draft.json")).unwrap();
+    let selected = &fixture["selection"];
+    let reference = &selected["source_ref"];
+    let id = &selected["snapshot_input_id"];
+    let text = "\u{feff}Процедура Тест()\r\nКонецПроцедуры\r\n";
+    let bytes = json!({"base64":STANDARD.encode(text),"size_bytes":text.len(),"raw_sha256":reference["raw_sha256"]});
+    let mut page = json!({"source":{"ref":reference,"data":bytes["base64"],"encoding":"base64",
+        "size_bytes":text.len(),"raw_sha256":bytes["raw_sha256"]},"identity":selected["identity"],"module_input_id":id});
+    let mut receipt = selected["draft"].clone();
+    receipt["source_ref"] = reference.clone();
+    receipt["proposal_content_id"] = selected["proposal_content_id"].clone();
+    let mut saved = json!({"receipt":receipt,"proposal":{"content_id":receipt["proposal_content_id"],
+        "source_ref":reference,"replacement":bytes,"original":bytes}});
+    assert_eq!(replay_input(&page, None).as_deref(), id.as_str());
+    let exact = replay_input(&page, Some((&saved, text))).unwrap();
+    assert_eq!(
+        fixture["observations"]["artifact"]["module_input_id"],
+        exact
+    );
+    assert!(replay_input(&page, Some((&saved, "other"))).is_none());
+    saved["receipt"]["revision"] = json!(3);
+    assert_ne!(replay_input(&page, Some((&saved, text))).unwrap(), exact);
+    saved["proposal"]["content_id"] = json!("0".repeat(64));
+    assert!(replay_input(&page, Some((&saved, text))).is_none());
+    page["module_input_id"] = json!(exact);
+    assert!(replay_input(&page, None).is_none());
 }
 
 #[test]

@@ -124,6 +124,59 @@ test('durable navigation is an explicit option with a pinned runtime',()=>{
   assert.throws(()=>navigationStorage({},'/',{},{}),/INVALID_WORKBENCH_RUNTIME/);
 });
 
+test('a v2 build input pins the exact draft even if several revisions have the original bytes',
+  {skip:!wasm},async t=>{
+    const {engine,open,file,config,root}=await runtime(t);
+    const vector=JSON.parse(await fs.readFile(path.join(path.dirname(observations),'revision-bound-draft.json')));
+    const {identity,draft,snapshot_input_id,proposal_content_id}=vector.selection;
+    const raw=Buffer.from(JSON.stringify(vector.observations));
+    await fs.writeFile(file,raw);
+    const pinned=await open(sha(raw));
+    function prepare(index) {
+      const f=ui(index,null,{...config,semantic:{module_identity:true,module_source:true}});
+      const receipt={project_id:profile.project_id,draft_id:draft.draft_id,operation_id:draft.operation_id,
+        revision:draft.revision,proposal_content_id,source_ref:ref};
+      f.views.revisionBinding=()=>({ref,receipt});
+      const source={ref,text:original,identity,snapshot_input_id};
+      f.client.moduleSource=async()=>source;
+      f.client.proposal=async()=>({receipt,proposal:{source_ref:ref,original:{raw_sha256:ref.raw_sha256},
+        content_id:receipt.proposal_content_id,replacement:{raw_sha256:sha(original),
+          size_bytes:Buffer.byteLength(original),base64:Buffer.from(original).toString('base64')}}});
+      return {f,receipt,source};
+    }
+    const {f,receipt,source}=prepare(pinned);
+    const exact=await f.command();
+    assert.equal(exact.receipts_match,true);
+    assert.equal(exact.receipt_binding,'matched');
+    assert.equal(exact.live_verified,false);
+    assert.equal(exact.module_input_id,vector.observations.artifact.module_input_id);
+    assert.ok(f.notes[0].includes(exact.module_input_id));
+    assert.match(f.notes[0],/исполнение в 1С не проверялись/);
+    receipt.revision=3;
+    const stale=await f.command();
+    assert.equal(stale.receipts_match,false);
+    assert.equal(stale.receipt_binding,'different');
+    assert.match(f.notes[1],/другому входу модуля/);
+    source.snapshot_input_id='d'.repeat(64);
+    await assert.rejects(f.inspect(),/WORKBENCH_BINDING_MISMATCH/);
+    const old=prepare(engine);
+    const unbound=await old.f.command();
+    assert.equal(unbound.build,'stale');
+    assert.equal(unbound.database,'stale');
+    assert.equal(unbound.receipts_match,false);
+    assert.match(old.f.notes[0],/не указывает ревизию/);
+    if(process.env.RENTGEN_TEST_OLD_REVISION_WASM) {
+      const bytes=await fs.readFile(process.env.RENTGEN_TEST_OLD_REVISION_WASM);
+      const legacy=await fs.readFile(observations);
+      await fs.writeFile(path.join(root,'workbench.wasm'),bytes);
+      await fs.writeFile(file,legacy);
+      const previous=prepare(await loadIndex(root,sha(bytes),sha(legacy)));
+      await assert.rejects(previous.f.inspect(),/WORKBENCH_RUNTIME_OUTDATED/);
+      previous.f.views.revisionBinding=()=>({ref});
+      assert.equal((await previous.f.inspect()).build,'passed');
+    }
+  });
+
 function desktop(root) {
   return {env:{appName:'Workbench'},workspace:{isTrusted:true,
     workspaceFolders:[{uri:{scheme:'file',fsPath:path.join(root,'workspace')}}]}};

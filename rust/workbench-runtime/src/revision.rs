@@ -47,7 +47,9 @@ struct Working {
 struct Selection {
     source_ref: Source,
     identity: Option<crate::module_identity::Binding>,
+    snapshot_input_id: Option<String>,
     draft: Option<Draft>,
+    proposal_content_id: Option<String>,
     working: Option<Working>,
     expected_database_id: Option<String>,
 }
@@ -82,12 +84,26 @@ struct Artifact {
     relative_path: String,
     object_uuid: String,
     source_sha256: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "required_id"
+    )]
+    module_input_id: Option<String>,
     artifact_sha256: String,
     backend: String,
     check: Check,
     artifact_id: String,
     transition: String,
     transition_id: String,
+}
+
+// An absent field means a legacy receipt. Explicit null must not become
+// equivalent to absence when rebuilding the bytes used for transition_id.
+fn required_id<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -175,6 +191,19 @@ fn id(fields: &Value) -> Result<String> {
     Ok(format!("{:x}", Sha256::digest(raw)))
 }
 
+// Only immutable, checked fields. Never include the registry path, cache
+// counters or the editor's working copy in the portable input identity.
+pub(crate) fn snapshot_input_id(identity: &crate::module_identity::Binding) -> Result<String> {
+    id(&json!({"kind":"rentgen.snapshot-module","schema":1,"identity":identity}))
+}
+
+pub(crate) fn draft_input_id(snapshot: &str, draft: &Draft, proposal: &str) -> Result<String> {
+    id(&json!({
+        "schema":1, "kind":"rentgen.draft-module", "snapshot_input_id":snapshot,
+        "draft":draft, "proposal_content_id":proposal,
+    }))
+}
+
 fn transition<T: Serialize>(receipt: &T) -> Result<Value> {
     let mut body = serde_json::to_value(receipt).map_err(|_| INVALID)?;
     let expected = body
@@ -189,7 +218,10 @@ fn transition<T: Serialize>(receipt: &T) -> Result<Value> {
 
 impl Artifact {
     fn validate(&self) -> Result<()> {
-        if self.schema != 1
+        if !matches!(
+            (self.schema, &self.module_input_id),
+            (1, None) | (2, Some(_))
+        ) || self.module_input_id.as_deref().is_some_and(|v| !hash(v))
             || self.transition != "build"
             || !uuid(&self.operation_id)
             || !uuid(&self.project_id)
@@ -279,6 +311,10 @@ impl Selection {
         let s = &self.source_ref;
         if !s.belongs_to(&s.snapshot)
             || self
+                .proposal_content_id
+                .as_deref()
+                .is_some_and(|id| self.draft.is_none() || !hash(id))
+            || self
                 .expected_database_id
                 .as_ref()
                 .is_some_and(|s| !bounded(s))
@@ -292,11 +328,40 @@ impl Selection {
             Ok(&s.raw_sha256)
         }
     }
+
+    // A saved module is independent of the current database, editor buffer
+    // and operation being attempted. Include the original bytes and the
+    // separate form/owner descriptors, even for a replacement in a draft.
+    fn module_input_id(&self) -> Result<Option<String>> {
+        let Some(identity) = &self.identity else {
+            if self.snapshot_input_id.is_some() {
+                return Err(INVALID);
+            }
+            return Ok(None);
+        };
+        if !self.source_ref.matches(identity) {
+            return Err(MISMATCH);
+        }
+        let snapshot = snapshot_input_id(identity)?;
+        if self
+            .snapshot_input_id
+            .as_ref()
+            .is_some_and(|v| *v != snapshot)
+        {
+            return Err(MISMATCH);
+        }
+        match (&self.draft, &self.proposal_content_id) {
+            (None, _) => Ok(Some(snapshot)),
+            (Some(draft), Some(proposal)) => draft_input_id(&snapshot, draft, proposal).map(Some),
+            (Some(_), None) => Ok(None),
+        }
+    }
 }
 
 fn assessment(input: &Selection, evidence: Option<&Observations>) -> Result<Value> {
     let s = &input.source_ref;
     let saved = input.saved()?;
+    let module_input_id = input.module_input_id()?;
     let mut reasons = vec![];
     let editor = match &input.working {
         None => "read_only",
@@ -325,14 +390,19 @@ fn assessment(input: &Selection, evidence: Option<&Observations>) -> Result<Valu
     // Unsaved work does not rewrite the receipt for a saved revision.
     let editor_reasons = reasons.len();
     if let Some(binding) = &input.identity {
-        if !s.matches(binding) {
-            return Err(MISMATCH);
-        }
         report["identity"] = json!(binding);
+    }
+    if let Some(id) = &module_input_id {
+        report["module_input_id"] = json!(id);
     }
     if let Some(obs) = evidence {
         let source = &obs.source;
-        if obs.schema != 1
+        if !matches!(obs.schema, 1 | 2)
+            || obs
+                .artifact
+                .as_ref()
+                .is_some_and(|a| a.schema != obs.schema)
+            || (obs.schema == 2 && obs.artifact.is_none())
             || !matches!(obs.source_format.as_str(), "designer_xml" | "edt")
             || !uuid(&source.project_id)
             || !uuid(&source.object_uuid)
@@ -382,6 +452,23 @@ fn assessment(input: &Selection, evidence: Option<&Observations>) -> Result<Valu
             if a.source_sha256 != source.saved_sha256 {
                 reasons.push("build_revision_differs");
             }
+            report["receipt_binding"] = json!(match (&a.module_input_id, &module_input_id) {
+                (None, _) => {
+                    if input.draft.is_some() && reasons.len() == editor_reasons {
+                        reasons.push("draft_binding_missing");
+                    }
+                    "legacy"
+                }
+                (Some(_), None) => {
+                    reasons.push("module_input_unverified");
+                    "unverified"
+                }
+                (Some(expected), Some(actual)) if expected != actual => {
+                    reasons.push("module_input_differs");
+                    "different"
+                }
+                (Some(_), Some(_)) => "matched",
+            });
             let aligned = reasons.len() == editor_reasons;
             if a.check.status != "passed" {
                 reasons.push("build_check_not_passed");

@@ -102,9 +102,11 @@ fn main() {
     } else {
         None
     };
-    if args.first().is_some_and(|s| s == "--preview") {
+    let bindings = args.first().is_some_and(|s| s == "--preview-bindings");
+    if bindings || args.first().is_some_and(|s| s == "--preview") {
+        assert!(!bindings || previous.is_some());
         args.remove(0);
-        return preview::run(args, previous, None);
+        return preview::run(args, previous, None, bindings);
     }
     if args.first().is_some_and(|s| s == "--preview-installed") {
         assert!(previous.is_none());
@@ -117,6 +119,7 @@ fn main() {
             vec![python, "installed".into(), library, hash, root],
             None,
             Some(scanner_sha),
+            false,
         );
     }
     let metadata = args.first().is_some_and(|s| s == "--metadata");

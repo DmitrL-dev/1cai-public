@@ -214,6 +214,16 @@ second line. The subsequent manual edit, diagnostics, conflict and restart
 operate on that exact module. These are synthetic Designer sources. No database
 or running form is needed or qualified.
 
+The first host checks that editing a buffer does not change the ID of the
+saved module. Saving the draft must produce a new ID that survives a
+conflicting edit and reopening the historical revision. After all timed
+samples, `installed` reads that snapshot through the official MCP SDK and
+revision 1 via the installed `draft-get` command. It checks the replacement
+bytes, replays both IDs in Rust and compares them to the private editor
+handoff. The reduced report exports the three distinct input IDs for the
+original snapshot, draft and next snapshot. The packaging checks require
+these IDs and both editor phases. This fixture does not perform a 1C build.
+
 ## Comparing editor shells without a 1C runtime
 
 On pushes to the stage-one development branch, after installed acceptance,

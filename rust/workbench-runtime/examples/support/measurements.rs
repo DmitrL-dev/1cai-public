@@ -16,6 +16,21 @@ pub const CASES: [&str; 8] = [
 ];
 const READS: [u64; CASES.len()] = [7, 0, 1, 0, 2, 5, 0, 3];
 
+pub fn module_inputs_valid(inputs: &Value) -> bool {
+    inputs.as_object().is_some_and(|v| v.len() == 3)
+        && ["base", "upstream", "draft"].iter().all(|key| {
+            inputs[key].as_str().is_some_and(|id| {
+                id.len() == 64
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            })
+        })
+        && inputs["base"] != inputs["upstream"]
+        && inputs["base"] != inputs["draft"]
+        && inputs["upstream"] != inputs["draft"]
+}
+
 pub fn session_counts_valid(counts: &Value) -> bool {
     counts.as_object().is_some_and(|v| v.len() == CASES.len())
         && CASES.iter().zip(READS).all(|(&key, reads)| {

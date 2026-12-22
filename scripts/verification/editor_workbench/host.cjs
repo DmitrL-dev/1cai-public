@@ -54,6 +54,7 @@ async function revision(api, origin, editor, saved) {
   assert.equal(result.origin, origin);
   assert.equal(result.editor, editor);
   assert.equal(result.saved_sha256, saved);
+  assert.match(result.module_input_id,/^[a-f0-9]{64}$/);
   assert.equal(result.build, 'unobserved');
   assert.equal(result.database, 'unobserved');
   assert.equal(result.receipts_match, false);
@@ -357,7 +358,8 @@ async function phaseOne(api, config, scenario, root, report) {
   assert.equal(api.workbenchIndexStats().scans, 1);
   assert.ok(api.workbenchIndexStats().hits >= 4);
   report.rust_navigation = true;
-  descriptor(await revision(api, 'snapshot', 'read_only', scenario.original_sha256),scenario.ref);
+  const first = await revision(api, 'snapshot', 'read_only', scenario.original_sha256);
+  descriptor(first,scenario.ref);
   checkpoint(report, 'first.cancel');
   const sessionsBefore = await api.editSessions();
   const cancelled = vscode.commands.executeCommand('rentgen.editSource', module.token);
@@ -379,8 +381,10 @@ async function phaseOne(api, config, scenario, root, report) {
   await replace(vscode.window.activeTextEditor.document, scenario.edited, async () => {
     const dirty = await revision(api, 'snapshot', 'dirty', scenario.original_sha256);
     assert.deepEqual(dirty.reasons, ['editor_buffer_unsaved']);
+    assert.equal(dirty.module_input_id,first.module_input_id);
   });
-  await revision(api, 'snapshot', 'modified', scenario.original_sha256);
+  const modified = await revision(api, 'snapshot', 'modified', scenario.original_sha256);
+  assert.equal(modified.module_input_id,first.module_input_id);
   const saved = await vscode.commands.executeCommand('rentgen.saveDraftEdit');
   assert.equal(saved.status, 'saved'); assert.equal(saved.receipt.revision, 1);
   assert.equal(saved.receipt.source_ref.snapshot.snapshot_id, scenario.snapshot.snapshot_id);
@@ -407,6 +411,7 @@ async function phaseOne(api, config, scenario, root, report) {
   report.descriptor_identity = true;
   assert.equal(clean.revision, 1);
   assert.equal(clean.save_operation_id, manual.operation_id);
+  assert.notEqual(clean.module_input_id,first.module_input_id);
   await replace(staleDocument, scenario.edited + '// stale local edit\r\n');
   await fs.mkdir(path.join(root, 'first-editing'));
   await barrier(root, 'peer-editing', 'peer');
@@ -423,6 +428,8 @@ async function phaseOne(api, config, scenario, root, report) {
   assert.equal(staleDocument.getText(), scenario.edited + '// stale local edit\r\n');
   const unresolved = await revision(api, 'draft', 'modified', sha(Buffer.from(scenario.edited)));
   assert.ok(unresolved.reasons.includes('save_outcome_unknown'));
+  assert.equal(unresolved.module_input_id,clean.module_input_id);
+  report.module_input_bound = true;
   report.revision_states = true;
   assert.equal((await vscode.commands.executeCommand('rentgen.editResult', stale.id)).status, 'unresolved');
   report.concurrent_cli = true; report.stale_refused = true;
@@ -494,6 +501,7 @@ async function phaseOne(api, config, scenario, root, report) {
   report.snapshot_pinned_before_restart = true;
   checkpoint(report, 'first.handoff');
   await write(path.join(root, 'phase1-handoff.json'), {schema: 1, pid: process.pid, snapshot: scenario.snapshot,
+    first_input_id:first.module_input_id, draft_input_id:clean.module_input_id,
     selection: persisted.selection, manual, updates, bsl_run_id: bsl.run_id, interrupted_bsl_id:interrupted,
     newer_head: newer, crash: {id: crash.id, draft_id: crash.draft_id, operation_id: intent.operation_id,
       proposal_content_id: prepared.content_id}, current_source_sha256: sha(Buffer.from(scenario.later))});
@@ -525,6 +533,9 @@ async function phaseTwo(api, config, scenario, root, report) {
   descriptor(previous,scenario.ref);
   assert.equal(previous.revision, expected.manual.revision);
   assert.equal(previous.save_operation_id, expected.manual.operation_id);
+  assert.equal(previous.module_input_id,expected.draft_input_id);
+  assert.notEqual(previous.module_input_id,expected.first_input_id);
+  report.module_input_reopened = true;
   report.revision_reopened = true;
   report.historical_draft_restored = true;
   checkpoint(report, 'restart.intent-recovery');
@@ -578,7 +589,13 @@ async function phaseTwo(api, config, scenario, root, report) {
       await vscode.commands.executeCommand('rentgen.openSelection', mod.token);
       assert.equal(vscode.window.activeTextEditor.selection.active.line, i && layer === 'base' ? 0 : 1);
       assert.equal(sha(Buffer.from(vscode.window.activeTextEditor.document.getText())), mod.ref.raw_sha256);
-      descriptor(await revision(api,'snapshot','read_only',mod.ref.raw_sha256),mod.ref);
+      const currentModule = await revision(api,'snapshot','read_only',mod.ref.raw_sha256);
+      descriptor(currentModule,mod.ref);
+      if (layer === 'base') {
+        if (mod.ref.snapshot.snapshot_id === scenario.snapshot.snapshot_id)
+          assert.equal(currentModule.module_input_id,expected.first_input_id);
+        else assert.notEqual(currentModule.module_input_id,expected.first_input_id);
+      }
     }
     assert.equal(api.workbenchIndexStats().scans, 2 + i);
   }

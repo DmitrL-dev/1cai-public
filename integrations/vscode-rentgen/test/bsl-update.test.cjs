@@ -29,10 +29,10 @@ const identity=ref=>({project_id,snapshot:ref.snapshot.snapshot_id,sha256:ref.ra
   encoding:'xml',source_format:'designer_xml',owner:null,object:{name:'Продажи',kind:'CommonModule',uuid:'f75c7c0b-32da-4529-84e7-139dc0fbdb37',
     path:'base/CommonModules/Продажи.xml',sha256:sha('module')}});
 const display=text=>text.replace(/^\ufeff/,'').replaceAll('\r\n','\n');
-async function runtime(t) {
+async function runtime(t,file=wasm) {
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'rentgen-bsl-preview-'));
   t.after(()=>fs.rm(dir,{recursive:true,force:true}));
-  const bytes=await fs.readFile(wasm);
+  const bytes=await fs.readFile(file);
   await fs.writeFile(path.join(dir,'workbench.wasm'),bytes);
   return loadIndex(dir,sha(bytes));
 }
@@ -132,11 +132,47 @@ test('joint reads preserve the full plan, conflict and both head checks in five 
   }
 });
 
+const oldWasm=process.env.RENTGEN_TEST_OLD_REVISION_WASM;
+test('legacy preview works with legacy pages and refuses unchecked new input IDs',{skip:!oldWasm},async t=>{
+  const engine=await runtime(t,oldWasm);
+  for (const joint of [true,false]) {
+    const old=ui(engine,incoming,undefined,joint);
+    assert.equal((await old.compare()).status,'preview');
+    const upgraded=ui(engine,incoming,({cmd,result})=>{
+      if (cmd===(joint?'module-source':'semantic-query'))
+        (joint?result.module_source:result.semantic).module_input_id=sha('new input');
+    },joint);
+    await assert.rejects(upgraded.compare(),/WORKBENCH_RUNTIME_OUTDATED/);
+    assert.deepEqual(upgraded.diffs,[]);
+  }
+});
+
+test('preview verifies both snapshot input IDs before displaying a diff',{skip:!wasm},async t=>{
+  const engine=await runtime(t);
+  for (const joint of [true,false]) for (const changed of ['base','upstream',null]) {
+    const f=ui(engine,incoming,({cmd,first,result})=>{
+      if (cmd!==(joint?'module-source':'semantic-query')) return;
+      const page=joint?result.module_source:result.semantic;
+      const input=engine.compareRevision({source_ref:first?before:ref('b',incoming),identity:page.identity});
+      const side=first?'base':'upstream';
+      page.module_input_id=changed===side?sha('different but well-formed'):input.module_input_id;
+    },joint);
+    if (changed) {
+      await assert.rejects(f.compare(),/BSL_UPDATE_MISMATCH/);
+      assert.equal(f.diffs.length,0);
+    } else {
+      assert.equal((await f.compare()).status,'preview');
+      assert.equal(f.diffs.length,1);
+    }
+  }
+});
+
 test('joint mode never falls back to unbound reads on stale, missing or corrupt pages',{skip:!wasm},async t=>{
   const engine=await runtime(t);
   const expected={pin:'SOURCE_REF_MISMATCH',layer:'SOURCE_REF_MISMATCH',path:'SOURCE_REF_MISMATCH',
     project:'SOURCE_REF_MISMATCH',digest:'SOURCE_REF_MISMATCH',scope:'SOURCE_REF_MISMATCH',
     owner:'BSL_UPDATE_IDENTITY_CHANGED',bytes:'CONTENT_HASH_MISMATCH',absent:'INVALID_CORE_RESPONSE',
+    malformed_input:'SOURCE_REF_MISMATCH',
     revoked:'PROJECT_FORBIDDEN',head:'BSL_UPDATE_HEAD',document:'EDIT_BUFFER_CHANGED'};
   for (const [change,message] of Object.entries(expected)) {
     const f=ui(engine,incoming,({cmd,first,result,calls,host})=>{
@@ -154,6 +190,7 @@ test('joint mode never falls back to unbound reads on stale, missing or corrupt 
       if(change==='path')page.identity.path='base/Other.bsl';
       if(change==='project')page.identity.project_id='wrong';
       if(change==='scope')page.scope=sha('elsewhere');
+      if(change==='malformed_input')page.module_input_id='not a checksum';
       if(change==='owner')page.identity.object.sha256=sha('changed');
       if(change==='bytes')page.source.data=Buffer.from('z'.repeat(page.source.size_bytes)).toString('base64');
       if(change==='absent')delete page.source;

@@ -76,6 +76,37 @@ Run `cargo test --locked --test revision`, then run
 Set `RENTGEN_TEST_WORKBENCH_WASM` to the built binary when running
 `node --test integrations/vscode-rentgen/test/revision.test.cjs`.
 
+### Binding one saved module
+
+An extension can check `revision_receipt_schema() == 2`. A schema 1
+observation still supports snapshots. It cannot distinguish an unchanged
+snapshot from a draft or two saves of identical text. For a draft a previously
+matching legacy receipt now yields `stale` with `draft_binding_missing`.
+With an old runtime the adapter refuses to report such a match.
+
+For a [schema 2 observation](tests/fixtures/revision-bound-draft.json),
+the build artifact also has schema 2. It contains `module_input_id` before
+computing `artifact_id` and `transition_id`. The apply record retains schema
+1 and cites that exact artifact. All IDs below are lowercase SHA-256 of
+compact UTF-8 JSON with recursively sorted keys. Preserve original hashes,
+letter case and Unicode. The type of each value is part of the input.
+
+* Snapshot input keys are `schema` (integer 1), `kind` (`rentgen.snapshot-module`)
+  and `identity` (the complete typed binding, including `owner` or explicit null).
+  A supplied `snapshot_input_id` must agree with the recomputed ID.
+* Draft input keys are `schema` (integer 1), `kind` (`rentgen.draft-module`),
+  `snapshot_input_id`, `proposal_content_id` and `draft`. The last object holds
+  `draft_id`, integer `revision`, `operation_id` and `sha256` of the replacement.
+  The CLI verifies the saved proposal. The adapter checks the exact receipt
+  and replacement before invoking WASM.
+
+An absent binding or missing proposal proof cannot confirm a schema 2 draft.
+The comparison reports `receipt_binding` independently of editor state,
+check status, the expected database and readback. An ID covers one module.
+It does not authenticate the producer or describe other build inputs.
+The [test fixture](tests/fixtures/revision-bound-draft.json) is synthetic.
+The earlier Python producer continues emitting schema 1.
+
 ## Durable navigation
 
 `workbench_storage` encodes and validates a bounded selection record for

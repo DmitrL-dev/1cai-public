@@ -7,6 +7,32 @@ const {sourceRef} = require('./core.cjs');
 const {ModuleIndex} = require('./module-index.cjs');
 const {semanticView} = require('./semantic-view.cjs');
 
+// The editor may acknowledge the open RPC before publishing the model or
+// the active editor to the extension host. Never issue a second open or
+// accept a different model. Wait only on this restoration's live handle.
+async function confirmRestore(subscribe, lookup, current, code) {
+  let subscription, timer;
+  try {
+    return await new Promise((resolve,reject)=>{
+      const fail=()=>reject(new Error(code));
+      const inspect=()=>{
+        try {
+          if (!current()) return fail();
+          const doc=lookup();
+          if (doc?.isClosed || doc?.isDirty) return fail();
+          if (doc) resolve(doc);
+        } catch (error) { reject(error); }
+      };
+      timer=setTimeout(fail,2500);
+      subscription=subscribe(inspect);
+      inspect();
+    });
+  } finally {
+    clearTimeout(timer);
+    subscription?.dispose();
+  }
+}
+
 function createViews(vscode, client, context, {workbench = null, rustIndex = null, trusted = () => true, projectId = null} = {}) {
   const modules = rustIndex || new ModuleIndex();
   const sources = new Page(), drafts = new Page(1000);
@@ -243,9 +269,18 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
       const uri = document({...record, basename, onSource}, basename);
       let displayed = false;
       try {
-        const document = await vscode.workspace.openTextDocument(uri); check();
+        let document = await vscode.workspace.openTextDocument(uri); check();
+        const sameUri=doc=>doc?.uri?.scheme===uri.scheme && doc.uri.authority===uri.authority &&
+          doc.uri.path===uri.path && !doc.uri.query && !doc.uri.fragment;
+        if (restoring && !document) {
+          document=await confirmRestore(fn=>vscode.workspace.onDidOpenTextDocument(fn),
+            ()=>vscode.workspace.textDocuments.find(sameUri),current,'WORKBENCH_OPEN_UNCONFIRMED');
+          check();
+          boundDocument(document.uri);
+        }
         if (!current()) {documents.delete(uri.authority); return null;}
         const options = {preview:false};
+        if (restoring && vscode.ViewColumn) options.viewColumn=vscode.ViewColumn.Active;
         if (record.position) {
           const line = record.position.line - 1;
           if (line < 0 || line >= document.lineCount) throw new Error('STALE_SEMANTIC_PAGE');
@@ -266,7 +301,21 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
           if (line === undefined) throw new Error('INVALID_FORM_BINDING');
           options.selection = new vscode.Range(line, 0, line, 0);
         }
-        await vscode.window.showTextDocument(document, options);
+        try {
+          await vscode.window.showTextDocument(document, options);
+        } catch (error) {
+          // Theia can report a missing visible editor after opening the
+          // resource. A later event for the same active model is required.
+          if (!restoring || !error?.message?.startsWith('Failed to show text document ')) throw error;
+          await confirmRestore(fn=>vscode.window.onDidChangeActiveTextEditor(fn),()=>{
+            const active=vscode.window.activeTextEditor?.document;
+            if (document.isClosed || document.isDirty || (sameUri(active) && active!==document))
+              throw new Error('WORKBENCH_SHOW_UNCONFIRMED');
+            return active===document ? active : undefined;
+          },current,'WORKBENCH_SHOW_UNCONFIRMED');
+          check();
+          boundDocument(document.uri);
+        }
         displayed = true;
         check();
         if (!restoring && current([uri]) && sameSnapshot(selected, record.ref.snapshot)) {

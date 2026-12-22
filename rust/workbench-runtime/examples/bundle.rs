@@ -9,6 +9,8 @@ mod portable;
 
 fn editor_queries_checked(receipt: &Value) -> bool {
     receipt["phases"]["first"]["descriptor_identity"] == true
+        && receipt["phases"]["first"]["module_input_bound"] == true
+        && receipt["phases"]["restart"]["module_input_reopened"] == true
         && receipt["phases"]["restart"]["descriptor_reopened"] == true
         && receipt["phases"]["restart"]["edt_identity"] == true
         && receipt["phases"]["restart"]["bsl_update_preview"] == true
@@ -44,6 +46,7 @@ fn native_verified(editor: &Value, bench: &Value, commit: &str, bytes: &[u8]) ->
         && editor_queries_checked(editor)
         && bench["installed_mcp_identity_matched"] == true
         && bench["installed_mcp_module_source_matched"] == true
+        && measurements::module_inputs_valid(&bench["module_inputs"])
         && editor["phases"]["first"]["semantic_cold"] == true
         && editor["phases"]["restart"]["semantic_reopen"] == true
         && editor["phases"]["restart"]["semantic_delta"] == true
@@ -171,8 +174,8 @@ fn reject_substitution_or_incomplete_acceptance() {
     let commit = "a".repeat(40);
     let bytes = b"module";
     let mut receipt = json!({"accepted":true,"source_commit":commit,
-        "phases":{"first":{"revision_states":true,"bsl_cancel_requested":true,"descriptor_identity":true},
-            "restart":{"revision_reopened":true,"bsl_unknown_reopened":true,"descriptor_reopened":true,"edt_identity":true,
+        "phases":{"first":{"revision_states":true,"bsl_cancel_requested":true,"descriptor_identity":true,"module_input_bound":true},
+            "restart":{"revision_reopened":true,"bsl_unknown_reopened":true,"descriptor_reopened":true,"edt_identity":true,"module_input_reopened":true,
             "bsl_update_preview":true,"bsl_update_conflict":true,"bsl_update_read_only":true}},
         "exact_source_and_installed_bytes_verified":true, "all_editor_process_trees_closed":true,
         "artifact_bindings":{"workbench_wasm_sha256":format!("{:x}",Sha256::digest(bytes))}});
@@ -182,6 +185,8 @@ fn reject_substitution_or_incomplete_acceptance() {
     for (phase, flag) in [
         ("first", "revision_states"),
         ("first", "descriptor_identity"),
+        ("first", "module_input_bound"),
+        ("restart", "module_input_reopened"),
         ("restart", "descriptor_reopened"),
         ("restart", "edt_identity"),
         ("restart", "bsl_update_preview"),
@@ -217,14 +222,15 @@ fn native_bundle_needs_both_receipts_and_same_wheel() {
     let (commit, wheel) = ("a".repeat(40), "1".repeat(64));
     let sha = format!("{:x}", Sha256::digest(b"module"));
     let editor = json!({"accepted":true,"source_commit":commit,"exact_source_and_installed_bytes_verified":true,
-        "all_editor_process_trees_closed":true,"phases":{"first":{"semantic_cold":true,"text_index":true,"descriptor_identity":true},
-        "restart":{"semantic_reopen":true,"semantic_delta":true,"source_batch_compare":true,"metadata_index":true,"text_index":true,
+        "all_editor_process_trees_closed":true,"phases":{"first":{"semantic_cold":true,"text_index":true,"descriptor_identity":true,"module_input_bound":true},
+        "restart":{"semantic_reopen":true,"semantic_delta":true,"source_batch_compare":true,"metadata_index":true,"text_index":true,"module_input_reopened":true,
             "descriptor_reopened":true,"edt_identity":true,
             "bsl_update_preview":true,"bsl_update_conflict":true,"bsl_update_read_only":true}},
         "artifact_bindings":{"semantic_module_sha256":sha,"wheel_sha256":wheel}});
     let mut probe = measurements::fixture();
     let attestations = json!({"schema":3,"source_commit":commit,"semantic_module_sha256":sha,"wheel_sha256":wheel,
         "installed_mcp_module_source_matched":true,
+        "module_inputs":{"base":"a".repeat(64),"draft":"b".repeat(64),"upstream":"c".repeat(64)},
         "installed_mcp_metadata_matched":true,"installed_mcp_text_matched":true,"installed_mcp_identity_matched":true,
         "identical_results_and_images":true,"installed_mcp_reopened_editor_index":true,"installed_mcp_batch_matched":true});
     probe
@@ -235,6 +241,7 @@ fn native_bundle_needs_both_receipts_and_same_wheel() {
     for field in [
         "installed_mcp_identity_matched",
         "installed_mcp_module_source_matched",
+        "module_inputs",
         "installed_mcp_text_matched",
         "installed_mcp_metadata_matched",
         "medians",
@@ -246,6 +253,9 @@ fn native_bundle_needs_both_receipts_and_same_wheel() {
         missing.as_object_mut().unwrap().remove(field);
         assert!(!native_verified(&editor, &missing, &commit, b"module"));
     }
+    let mut wrong = probe.clone();
+    wrong["module_inputs"]["draft"] = wrong["module_inputs"]["base"].clone();
+    assert!(!native_verified(&editor, &wrong, &commit, b"module"));
     let mut wrong = probe.clone();
     wrong["medians"]["cold"]["after"]["processes"] = json!(1);
     assert!(!native_verified(&editor, &wrong, &commit, b"module"));

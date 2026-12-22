@@ -204,6 +204,130 @@ test('restored source is re-read by its exact reference and keeps the saved modu
   assert.equal(second.views.workbenchSnapshot().query,'Первый');assert.equal(second.shown.length,1);
   assert.equal(second.shown[0].text,'a'.repeat(64));assert.equal(second.state.headReads,0);
 });
+async function sourceRestore() {
+  const storage=memory(),first=fixture(storage);
+  await first.views.initialize();
+  const selected=(await first.views.sources())[0];
+  await first.commands.get('rentgen.openSelection')(selected.token);
+  first.dispose();
+  const f=fixture(storage);
+  f.state.head=snapshot('b');
+  const opened=new f.vscode.EventEmitter(),active=new f.vscode.EventEmitter();
+  Object.assign(f.vscode.workspace,{textDocuments:[],onDidOpenTextDocument:opened.event});
+  Object.assign(f.vscode.window,{onDidChangeActiveTextEditor:active.event});
+  f.vscode.ViewColumn={Active:-1};
+  const calls=[];
+  const source=f.client.source;
+  f.client.source=async value=>{calls.push(value);return source(value);};
+  return {...f,opened,active,calls};
+}
+
+test('a late document or editor notification can confirm one restored source without a second open',async()=>{
+  for (const immediate of [false,true]) {
+    const f=await sourceRestore(), {workspace,window}=f.vscode;
+    const open=workspace.openTextDocument;
+    let requested=0,shows=0;
+    workspace.openTextDocument=async uri=>{
+      requested++;
+      const doc=await open(uri);
+      const publish=()=>{
+        f.opened.fire({...doc,uri:{...uri,authority:'stale'}});
+        workspace.textDocuments.push(doc);
+        f.opened.fire(doc);
+      };
+      if (immediate) publish(); else setImmediate(publish);
+      return undefined;
+    };
+    window.showTextDocument=async(doc,options)=>{
+      shows++;
+      assert.ok(doc?.uri,'source document is not available at showTextDocument');
+      assert.equal(doc,workspace.textDocuments[0]);
+      assert.equal(options.viewColumn,-1);
+      assert.equal(options.preview,false);
+      const publish=()=>{
+        window.activeTextEditor={document:doc};
+        f.active.fire(window.activeTextEditor);
+      };
+      if (immediate) publish(); else setImmediate(publish);
+      throw new Error('Failed to show text document [object Object]');
+    };
+    const saved=f.storage.value();
+    await f.views.initialize();
+    assert.equal(f.storage.value(),saved);
+    assert.equal(f.state.headReads,0);
+    assert.deepEqual(f.calls,[ref(snapshot('a'))]);
+    assert.equal(requested,1);
+    assert.equal(shows,1);
+    assert.equal(f.opened.listeners.size+f.active.listeners.size,0);
+    assert.equal(window.activeTextEditor.document.text,'a'.repeat(64));
+    assert.deepEqual(f.views.workbenchSnapshot().selection,{kind:'source',ref:ref(snapshot('a'))});
+    f.dispose();
+  }
+});
+
+test('late display never hides a different error, wrong document, dirty editor or lost trust',async()=>{
+  for (const cause of ['denied','other','dirty','trust','closed']) {
+    const f=await sourceRestore(), {window}=f.vscode;
+    const saved=f.storage.value();
+    window.showTextDocument=async doc=>{
+      const editor={document:cause==='other'?{...doc}:doc};
+      window.activeTextEditor=editor;
+      if (cause==='denied') throw new Error('PROJECT_FORBIDDEN');
+      if (cause==='dirty') doc.isDirty=true;
+      if (cause==='trust') f.trust(false);
+      if (cause==='closed') doc.isClosed=true;
+      throw new Error('Failed to show text document [object Object]');
+    };
+    await assert.rejects(f.views.initialize(),cause==='denied'?/PROJECT_FORBIDDEN/:/WORKBENCH_SHOW_UNCONFIRMED|TRUST_REQUIRED|Failed to show text document/);
+    assert.equal(f.storage.value(),saved);
+    assert.equal(f.state.headReads,0);
+    assert.equal(f.opened.listeners.size+f.active.listeners.size,0);
+    f.dispose();
+  }
+});
+test('an unconfirmed model expires, unsubscribes and keeps the previous pin',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const f=await sourceRestore(), saved=f.storage.value();
+  f.vscode.workspace.openTextDocument=async()=>undefined;
+  const refused=assert.rejects(f.views.initialize(),/WORKBENCH_OPEN_UNCONFIRMED/);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(f.opened.listeners.size,1);
+  t.mock.timers.tick(2500);
+  await refused;
+  assert.equal(f.opened.listeners.size,0);
+  assert.equal(f.state.headReads,0);
+  assert.equal(f.storage.value(),saved);
+  assert.deepEqual(f.shown,[]);
+  f.dispose();
+});
+
+if (process.env.RENTGEN_MEASURE_RESTORE==='1') test('measure ordinary pinned source restoration',async()=>{
+  // Host adapter only. Keep the same fixture on both sides. No disk access,
+  // CLI, workbench process or delayed notifications inside the timed loop.
+  const f=await sourceRestore(),count=4096;
+  let seen=0;
+  f.vscode.window.showTextDocument=async doc=>{
+    assert.equal(doc.text,'a'.repeat(64));
+    f.vscode.window.activeTextEditor={document:doc};
+    seen++;
+  };
+  async function iteration() {
+    await f.views.initialize();
+    f.close(f.vscode.window.activeTextEditor.document.uri);
+    f.vscode.window.activeTextEditor=null;
+    f.state.sourceReads.length=0;
+    f.calls.length=0;
+  }
+  for (let i=0;i<256;i++) await iteration();
+  const started=process.hrtime.bigint();
+  for (let i=0;i<count;i++) await iteration();
+  const elapsed=Number(process.hrtime.bigint()-started);
+  assert.equal(seen,count+256);
+  assert.equal(f.state.headReads,0);
+  assert.equal(f.opened.listeners.size+f.active.listeners.size,0);
+  console.log('RENTGEN_RESTORE', JSON.stringify({count,ns:elapsed,rss_kib:process.resourceUsage().maxRSS}));
+  f.dispose();
+});
 test('a failed restore cannot replace a saved selection with an unverified empty context',async()=>{
   const storage=memory(),first=fixture(storage);
   await first.views.initialize();

@@ -78,8 +78,20 @@ async function loadIndex(root, expected, observationHash) {
     return result;
   }
   function compareRevision(selection) {
-    const result = exchange(wasm.compare_revision, selection, observations, 4096);
+    const bound = typeof wasm.revision_receipt_schema === 'function' && wasm.revision_receipt_schema() === 2;
+    let input = selection;
+    if (!bound) {
+      input = {...selection};
+      delete input.proposal_content_id;
+      delete input.snapshot_input_id;
+    }
+    const result = exchange(wasm.compare_revision, input, observations, 40*1024);
+    if (!bound && selection.draft && observations.length &&
+        !['stale','unobserved'].includes(result?.build))
+      throw new Error('WORKBENCH_RUNTIME_OUTDATED');
     if (result?.schema !== 1 || result.live_verified !== false || typeof result.receipts_match !== 'boolean' ||
+        (bound && selection.draft && result.receipts_match && result.receipt_binding !== 'matched') ||
+        (result.module_input_id !== undefined && !/^[a-f0-9]{64}$/.test(result.module_input_id)) ||
         !Array.isArray(result.reasons) || result.saved_sha256 !== (selection.draft?.sha256 ?? selection.source_ref.raw_sha256))
       throw new Error('INVALID_WORKBENCH_REPLY');
     Object.freeze(result.reasons);

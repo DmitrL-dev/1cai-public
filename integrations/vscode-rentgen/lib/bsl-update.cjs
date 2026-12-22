@@ -15,6 +15,7 @@ const messages = {
   BSL_UPDATE_LIMIT:'Превышен предел размера модуля, числа блоков или изменений.',
   BSL_UPDATE_IDENTITY_CHANGED:'Описание объекта, владелец, путь или формат модуля изменились.',
   BSL_UPDATE_MISMATCH:'Версии исходника, снимка или черновика не согласованы.',
+  WORKBENCH_RUNTIME_OUTDATED:'Обновите WASM для сверки идентификаторов входных модулей.',
   SEMANTIC_INVALID_SOURCE:'Не удалось однозначно подтвердить владельца модуля.',
   EDIT_BUFFER_CHANGED:'Документ или контекст изменился во время сравнения.',
   BSL_UPDATE_BUSY:'Сравнение уже выполняется.',
@@ -65,8 +66,13 @@ function createBslUpdate(vscode, context, {config,views,client,rustIndex}) {
     const current=draftText(saved,config.project_id,draft_id,revision);
     if (!sameDisplay(current,doc)) throw new Error('EDIT_BUFFER_CHANGED');
     const draft={draft_id,revision,operation_id,sha256:saved.proposal.replacement.raw_sha256};
-    const {plan,candidate}=rustIndex.previewBslUpdate({base:first.identity,upstream:next.identity,head,draft,
+    const {plan,candidate,module_inputs}=rustIndex.previewBslUpdate({base:first.identity,upstream:next.identity,head,draft,
       source_ref:ref,upstream_ref:next.ref,proposal_content_id},first.text,current,next.text);
+    for (const [row,side] of [[first,'base'],[next,'upstream']]) {
+      if (row.snapshot_input_id===undefined) continue;
+      if (!module_inputs) throw new Error('WORKBENCH_RUNTIME_OUTDATED');
+      if (module_inputs[side]!==row.snapshot_input_id) throw new Error('BSL_UPDATE_MISMATCH');
+    }
     const latest=await client.head(); check();
     if (!isDeepStrictEqual(head,latest)) throw new Error('BSL_UPDATE_HEAD');
     const conflict=plan.status==='conflict';

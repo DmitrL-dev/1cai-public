@@ -69,6 +69,7 @@ struct Artifacts<'a> {
 impl Artifacts<'_> {
     fn preview_verified(&self, capture: &Value, receipt: &Value) -> bool {
         let page = &receipt["measurement"];
+        let inputs = &page["module_inputs"];
         let candidate = "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6";
         receipt["source_commit"] == self.commit
             && receipt["wheel_sha256"] == hash(self.wheel)
@@ -76,6 +77,8 @@ impl Artifacts<'_> {
             && page["schema"] == 1
             && page["installed"] == true
             && page["identical_inputs"] == true
+            && page["same_commands"] == false
+            && super::measurements::module_inputs_valid(inputs)
             && page["module_sha256"] == hash(self.module)
             && page["prior_module_sha256"] == page["module_sha256"]
             && page["scanner_sha256"] == capture["scanner"]["sha256"]
@@ -282,6 +285,7 @@ fn linux_evidence_is_bound_to_both_snapshots_and_executables() {
     let receipt = &mut preview["measurement"];
     receipt.as_object_mut().unwrap().extend(json!({
         "installed":true,"identical_inputs":true,"prior_module_sha256":hash(inputs.module),
+        "same_commands":false,"module_inputs":{"base":"3".repeat(64),"upstream":"4".repeat(64),"draft":"6".repeat(64)},
         "scanner_sha256":scanner,"base":first,"upstream":second,"plan_id":"5".repeat(64),
         "sizes":[199465,199468,199467],"candidate_sha256":"7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6"
     }).as_object().unwrap().clone());
@@ -297,6 +301,12 @@ fn linux_evidence_is_bound_to_both_snapshots_and_executables() {
         ("installed", json!(false)),
         ("prior_module_sha256", json!("1".repeat(64))),
         ("identical_inputs", json!(false)),
+        ("same_commands", json!(true)),
+        ("module_inputs", Value::Null),
+        (
+            "module_inputs",
+            json!({"base":"1".repeat(64),"draft":"1".repeat(64),"upstream":"2".repeat(64)}),
+        ),
     ] {
         let mut changed = preview.clone();
         changed["measurement"][key] = bad;
