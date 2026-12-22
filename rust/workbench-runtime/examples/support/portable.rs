@@ -58,6 +58,109 @@ fn samples_valid(m: &Value, calls: Option<(usize, usize)>) -> bool {
     computed == m["medians"]
 }
 
+// Independent fixture pin for the base layer, Designer format and the only
+// non-selected file, CommonModules/Склад.xml. The three BSL variants are
+// regenerated from the shared source fixture when checking the receipt.
+const XML_INPUT: &str = "f8367ac91e27e485a49d77f70ee7e0e80147359c194d80f3ebd66972cccd13e3";
+const XML_BYTES: usize = 192;
+
+fn expected_read(page: &Value, side: &str) -> Value {
+    let draft = side == "draft";
+    let pin = if draft { "base" } else { side };
+    let bytes = super::preview_module::module(draft, pin == "upstream");
+    let retained = if draft {
+        super::preview_module::module(false, false).len()
+    } else {
+        bytes.len()
+    };
+    json!({"schema":1,"scope":"retained-input-verification-v1",
+        "origin":if draft {"draft"} else {"snapshot"}, "revision":draft.then_some(1),
+        "editor":"read_only","save_unresolved":false,"selected_snapshot":page[pin],
+        "module_input_id":page["module_inputs"][side],"build_inputs_id":page["build_inputs"][side],
+        "saved_sha256":hash(bytes.as_bytes()),"saved_bytes":XML_BYTES+bytes.len(),
+        "live_verified":false,"write_allowed":false,"verification":{
+            "schema":1,"scope":"verified-retained-sources-v1","files":2,
+            "source_set_id":page["source_sets"][pin]["source_set_id"],
+            "bytes":XML_BYTES+retained,"module_bytes":retained,
+            "live_verified":false,"write_allowed":false
+        }
+    })
+}
+
+fn verified_preview(page: &Value) -> bool {
+    use super::retained_receipts::{bindings, read_only};
+    let (sets, reads) = (&page["source_sets"], &page["verified_inputs"]);
+    let (access, git) = (&page["access"], &page["git"]);
+    let (history, link) = (&git["observation"], &git["correlation"]);
+    let comparison = &page["input_comparison"];
+    bindings(page, &reads["draft"], 1, 2)
+        && sets["base"]["other_sha256"] == XML_INPUT
+        && sets["base"]["other_bytes"] == XML_BYTES
+        && ["base", "draft", "upstream"]
+            .iter()
+            .all(|side| reads[side] == expected_read(page, side))
+        && comparison["head"]["snapshot"]["snapshot_id"] == page["upstream"]
+        && comparison["head_sha256"] == reads["upstream"]["saved_sha256"]
+        && comparison["object_matches"] == true
+        && access["scope"] == "linux-two-profiles-one-uid-v1"
+        && access["start_revision"] == 0
+        && access["end_revision"] == 4
+        && access["final_access"] == false
+        && access["head_unchanged"] == true
+        && access["index_unchanged"] == true
+        && access["module_and_draft_denials"]
+            == json!(["initial", "revoked", "receipt_replay", "final"])
+        && access["reads"].as_array().is_some_and(|returned| {
+            returned.len() == 2
+                && returned.iter().all(|r| {
+                    r["draft_sha256"] == reads["draft"]["saved_sha256"]
+                        && r["module_input_id"] == page["module_inputs"]["base"]
+                })
+        })
+        && git["working_files"] == 0
+        && git["index_unchanged"] == true
+        && read_only(history, "retained-git-base-v1")
+        && read_only(link, "git-selection-v1")
+        && history["git_ancestry_verified"] == true
+        && history["vendor_verified"] == false
+        && history["capture_origin_verified"] == false
+        && history["full_tree_verified"] == false
+        && ["base", "upstream"]
+            .iter()
+            .all(|s| history[s]["snapshot"]["snapshot_id"] == page[s] && history[s]["files"] == 2)
+        && history["evidence_id"]
+            .as_str()
+            .is_some_and(|s| is_hex(s, 64))
+        && link["evidence_id"] == history["evidence_id"]
+        && link["plan_id"] == page["plan_id"]
+}
+
+#[cfg(test)]
+fn preview_receipts(page: &mut Value) {
+    super::retained_receipts::with_sets(page, 1, 2, XML_BYTES as u64, XML_INPUT);
+    for name in ["base", "draft", "upstream"] {
+        page["verified_inputs"][name] = expected_read(page, name);
+    }
+    let draft = &page["verified_inputs"]["draft"];
+    page["input_comparison"] = json!({"schema":1,"scope":"retained-input-comparison-v1",
+        "origin":"draft","revision":1,"selected_snapshot":page["base"],"saved_sha256":draft["saved_sha256"],
+        "write_allowed":false,"live_verified":false,"module_matches":false,"inputs_match":false,
+        "other_files_match":true,"object_matches":true,"descriptors_match":true,"same_snapshot":false,
+        "head_sha256":page["verified_inputs"]["upstream"]["saved_sha256"],
+        "head":{"snapshot":{"snapshot_id":page["upstream"]}},
+        "selected_inputs_id":page["build_inputs"]["draft"],"head_inputs_id":page["build_inputs"]["upstream"]});
+    let read = json!({"draft_sha256":page["verified_inputs"]["draft"]["saved_sha256"],"module_input_id":page["module_inputs"]["base"]});
+    page["access"] = json!({"scope":"linux-two-profiles-one-uid-v1","start_revision":0,"end_revision":4,
+        "head_unchanged":true,"index_unchanged":true,"final_access":false,"reads":[read,read],
+        "module_and_draft_denials":["initial","revoked","receipt_replay","final"]});
+    page["git"] = json!({"working_files":0,"index_unchanged":true,"observation":{
+        "schema":1,"scope":"retained-git-base-v1","write_allowed":false,"live_verified":false,
+        "base":{"files":2,"snapshot":{"snapshot_id":page["base"]}},"upstream":{"files":2,"snapshot":{"snapshot_id":page["upstream"]}},
+        "git_ancestry_verified":true,"vendor_verified":false,"capture_origin_verified":false,"full_tree_verified":false,
+        "evidence_id":"e".repeat(64)},"correlation":{"schema":1,"scope":"git-selection-v1","write_allowed":false,
+        "live_verified":false,"plan_id":page["plan_id"],"evidence_id":"e".repeat(64)}});
+}
+
 struct Artifacts<'a> {
     commit: &'a str,
     tree: &'a str,
@@ -84,6 +187,7 @@ impl Artifacts<'_> {
             && page["scanner_sha256"] == capture["scanner"]["sha256"]
             && page["sizes"] == json!([199465, 199468, 199467])
             && page["candidate_sha256"] == candidate
+            && verified_preview(page)
             && page["base"] != page["upstream"]
             && ["base", "upstream", "plan_id", "scanner_sha256"]
                 .iter()
@@ -292,7 +396,35 @@ fn linux_evidence_is_bound_to_both_snapshots_and_executables() {
     for row in receipt["samples"].as_array_mut().unwrap() {
         row["processes"] = json!(if row["path"] == "before" { 7 } else { 5 });
     }
+    // A valid timing table alone does not establish what was read.
+    assert!(!inputs.preview_verified(&capture, &preview));
+    preview_receipts(&mut preview["measurement"]);
     assert!(inputs.preview_verified(&capture, &preview));
+    for key in [
+        "/verified_inputs",
+        "/verified_inputs/base/verification/source_set_id",
+        "/verified_inputs/draft/saved_sha256",
+        "/verified_inputs/upstream/build_inputs_id",
+        "/verified_inputs/draft/verification/bytes",
+        "/verified_inputs/base/verification/live_verified",
+        "/verified_inputs/upstream/write_allowed",
+        "/verified_inputs/draft/revision",
+        "/source_sets/base/other_sha256",
+        "/input_comparison/selected_inputs_id",
+        "/build_inputs/base",
+        "/input_comparison/head/snapshot/snapshot_id",
+        "/git/observation/git_ancestry_verified",
+        "/git/correlation/evidence_id",
+        "/access/module_and_draft_denials",
+        "/access/reads/1/module_input_id",
+    ] {
+        let mut changed = preview.clone();
+        *changed["measurement"].pointer_mut(key).unwrap() = Value::Null;
+        assert!(
+            !inputs.preview_verified(&capture, &changed),
+            "unchecked {key}"
+        );
+    }
     for (key, bad) in [
         ("candidate_sha256", json!("f".repeat(64))),
         ("plan_id", json!("short")),

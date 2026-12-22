@@ -130,6 +130,7 @@ class LocalRuntime:
         library, sha256, cache = config
         pin = SnapshotRef(ctx.project_id, snapshot, snapshot)
         metadata = operation == "semantic-query" and args["query"] == "metadata"
+        compile_inputs = operation == "proposal-platform-result"
         if operation == "semantic-query":
             verify_inputs = args["query"] == "inputs"
         module_identity = verify_inputs or operation == "module-source" or (
@@ -146,8 +147,8 @@ class LocalRuntime:
         def binding():
             checkpoint()
             with ctx.state.transaction(ctx.principal) as tx:
-                tx.require_all({"project:read"})
-                return tx.get_snapshot(snapshot), tx.get_snapshot_layers(snapshot) if metadata or module_identity else ()
+                tx.require_all(args["permissions"] if compile_inputs else {"project:read"})
+                return tx.get_snapshot(snapshot), tx.get_snapshot_layers(snapshot) if metadata or module_identity or compile_inputs else ()
 
         def authorize():
             if binding() != (catalog, layers):
@@ -165,6 +166,8 @@ class LocalRuntime:
                        for root in (project.source_root, project.state_root))):
             raise CoreError("SEMANTIC_CACHE_UNAVAILABLE", "Expected an external private cache")
         module = _semantic_module(library, sha256)
+        if compile_inputs and not callable(getattr(module, "compile_inputs", None)):
+            raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Compiler input verification requires a compatible module")
         if operation == "source-batch" and not callable(getattr(module, "sources", None)):
             raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Source batches require a compatible module")
         if metadata and not callable(getattr(module, "metadata", None)):
@@ -188,6 +191,11 @@ class LocalRuntime:
             session = stack.enter_context(_catalog_session(ctx, catalog, factory, checkpoint, **options))
             hooks = stack.close, authorize, cancelled
             identity = ctx.project_id, snapshot
+            if compile_inputs:
+                raw = module.compile_inputs(identity, args["selection"],
+                    [(layer.layer_id, layer.kind, layer.source_format) for layer in layers],
+                    args["documents"], session, (hooks, args["inspect"]))
+                return {"compile_inputs": json.loads(raw)}
             if operation == "source-batch":
                 raw = module.sources(str(self.registry_path), identity, args, (mcp, cli_id), session, hooks)
             elif operation == "module-source":

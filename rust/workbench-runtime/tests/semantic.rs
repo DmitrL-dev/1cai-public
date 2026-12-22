@@ -1,4 +1,6 @@
 use rentgen_workbench_runtime::{digest, semantic::*};
+#[path = "semantic/compile.rs"]
+mod compile;
 use std::{
     collections::BTreeMap,
     fs,

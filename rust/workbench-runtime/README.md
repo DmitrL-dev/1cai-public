@@ -193,6 +193,22 @@ The baseline needs support for `source_set`. The fixture covers empty and
 in alternating order. The split arm sums elapsed time and uses the higher
 of the two child RSS readings.
 
+### Checking a retained compiler report
+
+On native hosts `revision::compile::Check` takes a pinned catalogue and
+canonical Core documents. It derives two sorted file inventories while
+walking the catalogue. The candidate substitutes one saved BSL module.
+The projection stays private until every retained byte has been checked
+and the source reader has closed. The Windows adapter independently checks
+the retained trees, compiler logs and both module roundtrips. Core rereads
+the records and checks access before returning the reduced result.
+
+The [CLI contract](../../docs/product/PROPOSAL-PLATFORM-CHECK.md#сверка-файлов-и-отчёта)
+only binds proposal content. Identical saves share the same proposal.
+The selected draft operation is identified separately. A synthetic
+comparison in the Windows installed test exercises the reader without
+a compiler or database. Build, runtime and application remain unobserved.
+
 ## Durable navigation
 
 `workbench_storage` encodes and validates a bounded selection record for

@@ -349,6 +349,12 @@ def _parser():
             command.add_argument("--operation-id", required=True, action=_Once)
         elif name in {"proposal-platform-result", "proposal-test-result", "test-run-qualify"}:
             command.add_argument("--operation-id", required=True, action=_Once)
+            if name == "proposal-platform-result":
+                command.add_argument("--verify-draft-id", action=_Once)
+                command.add_argument("--revision", type=int, action=_Once)
+                command.add_argument("--platform-sha256", action=_Once)
+                command.add_argument("--semantic-module", type=Path, action=_Once)
+                command.add_argument("--semantic-sha256", action=_Once)
         elif name.startswith("proposal-live-"):
             command.add_argument("--operation-id", required=True, action=_Once)
             if name == "proposal-live-apply":
@@ -1684,9 +1690,20 @@ def _execute(args, *, proposal_scope=None):
         if proposal_scope is not None:
             proposal_scope.context = ctx
             proposal_scope.permissions = frozenset(permissions)
-        return _ProposalCommandResult(
-            get_platform_run(ctx, args.operation_id), ctx, frozenset(permissions)
-        )
+        options = (args.verify_draft_id, args.revision, args.platform_sha256,
+                   args.semantic_module, args.semantic_sha256)
+        if any(item is not None for item in options):
+            if None in options:
+                raise CoreError("INVALID_ARGUMENT", "Expected a draft revision and both executable and module pins")
+            from .metadata_apply_gate import inspect_saved_compile
+
+            value = inspect_saved_compile(
+                runtime, ctx, args.operation_id, (args.verify_draft_id, args.revision),
+                args.platform_sha256, args.semantic_module, args.semantic_sha256,
+            )
+        else:
+            value = get_platform_run(ctx, args.operation_id)
+        return _ProposalCommandResult(value, ctx, frozenset(permissions))
     if args.command.startswith("draft-"):
         if proposal_scope is not None:
             proposal_scope.context = ctx

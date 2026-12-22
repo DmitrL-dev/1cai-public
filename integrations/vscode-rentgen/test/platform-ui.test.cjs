@@ -31,6 +31,31 @@ test('diagnostics and incomplete recovery are not presented as successful tests'
   assert.ok(f.calls.some(c=>typeof c==='string'&&c.includes('не подтверждено')));
 });
 
+test('compare a historical draft without showing logs, restarting or implying a build',async()=>{
+  const f=fixture(), seen=[];
+  const item={id:'known',created_at:'then',receipt:{revision:4,source_ref:{relative_path:'Module.bsl'}}};
+  f.service.list=async()=>[item];
+  f.vscode.window.showQuickPick=async items=>items[0];
+  f.vscode.window.showInformationMessage=(message,options)=>seen.push(options.detail);
+  f.service.verifyInputs=async (id,original)=>{
+    assert.equal(id,item.id);assert.equal(original,item);
+    return {run_id:id,revision:4,baseline:'passed',candidate:'diagnostics_present',files:2,
+      baseline_bytes:80,candidate_bytes:92,build_inputs_id:'hash',report_sha256:'digest',log:'secret text'};
+  };
+  const verify=f.commands.get('rentgen.verifyCompileInputs');
+  assert.equal((await verify()).revision,4);
+  assert.match(seen[0],/Черновик v4 · есть замечания/);
+  assert.match(seen[0],/не различает эти сохранения/);
+  assert.match(seen[0],/не подтверждены/);
+  assert.doesNotMatch(seen[0],/secret/);
+  assert.deepEqual(f.calls,[]);
+  f.vscode.window.showQuickPick=async()=>undefined;
+  assert.equal(await verify(),null);
+  f.vscode.window.showQuickPick=async rows=>{f.vscode.workspace.isTrusted=false;return rows[0];};
+  await assert.rejects(verify(),/TRUST_REQUIRED/);
+  assert.equal(seen.length,1);
+});
+
 test('explicit automation path uses the same minted selection and service',async()=>{
   const f=fixture();let selected;
   f.vscode.window.showOpenDialog=async()=>{throw new Error('Unexpected picker');};

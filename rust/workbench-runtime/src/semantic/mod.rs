@@ -148,7 +148,7 @@ struct Form {
 }
 type Inventory = BTreeMap<Key, Entry>;
 
-fn check(source: &impl Capture) -> Result<()> {
+pub(crate) fn check(source: &impl Capture) -> Result<()> {
     if source.active() {
         Ok(())
     } else {

@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod compile;
 mod retained;
 pub use retained::{compare_inputs, verify_inputs, Verification};
 
@@ -288,6 +290,16 @@ impl SourceSet {
             .ok_or(INVALID)?
             .remove("source_set_id");
         id(&fields)
+    }
+
+    /// Recompute a development archive binding from previously checked IDs.
+    /// This checks the projection, without opening files or conferring access.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn checked_build_id(&self, snapshot: &str, module: &str) -> Option<String> {
+        if !hash(module) {
+            return None;
+        }
+        self.build_id(snapshot, module).ok()
     }
 
     fn build_id(&self, snapshot: &str, module: &str) -> Result<String> {

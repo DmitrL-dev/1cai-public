@@ -226,7 +226,14 @@ fn directory<'a>(
 }
 
 impl<'a> Request<'a> {
-    fn inventory(&self, source: &mut impl Capture, plan: ReadPlan) -> Result<Inventory<'_>> {
+    fn inventory<T>(
+        &self,
+        source: &mut impl Capture,
+        plan: ReadPlan,
+        project: impl FnOnce(&[Entry]) -> Result<T>,
+    ) -> Result<(Inventory<'_>, T)> {
+        check(source)?;
+        source.authorize()?;
         if self.path.len() > 4353 || self.layers.is_empty() || self.layers.len() > 64 {
             return Err(Failure::InvalidQuery);
         }
@@ -265,6 +272,7 @@ impl<'a> Request<'a> {
         }
         let mut unique = HashSet::with_capacity(count);
         entries.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+        let projection = project(&entries)?;
         let mut other_bytes = 0_u64;
         let mut peers = Vec::new();
         for entry in entries {
@@ -343,18 +351,21 @@ impl<'a> Request<'a> {
         {
             return Err(Failure::InvalidSource);
         }
-        Ok(Inventory {
-            layer,
-            format,
-            encoding,
-            module,
-            other_sha256: other.finalize().into(),
-            other_bytes,
-            count,
-            files,
-            peers,
-            selected,
-        })
+        Ok((
+            Inventory {
+                layer,
+                format,
+                encoding,
+                module,
+                other_sha256: other.finalize().into(),
+                other_bytes,
+                count,
+                files,
+                peers,
+                selected,
+            },
+            projection,
+        ))
     }
 
     pub fn run(&self, source: &mut impl Capture) -> Result<Reply> {
@@ -404,8 +415,21 @@ impl<'a> Request<'a> {
     /// Validate all retained bytes in one reader. Bypass the directory
     /// entirely, even when it happens to match the selected snapshot.
     pub fn verify_inputs(&self, source: &mut impl Capture) -> Result<Reply> {
-        self.execute(source, ReadPlan::VerifyInputs(None))
+        self.verify_and_project(source, |_| Ok(()))
             .map(|(page, _)| page)
+    }
+
+    /// Derive a private projection of the sorted catalogue. The caller
+    /// receives it only after checking every byte and closing the session.
+    pub(crate) fn verify_and_project<T>(
+        &self,
+        source: &mut impl Capture,
+        project: impl FnOnce(&[Entry]) -> Result<T>,
+    ) -> Result<(Reply, T)> {
+        let plan = ReadPlan::VerifyInputs(None);
+        let (inv, projection) = self.inventory(source, plan, project)?;
+        let (reply, _) = self.read_inventory(source, plan, inv)?;
+        Ok((reply, projection))
     }
 
     fn execute(
@@ -413,9 +437,16 @@ impl<'a> Request<'a> {
         source: &mut impl Capture,
         plan: ReadPlan,
     ) -> Result<(Reply, Option<String>)> {
-        check(source)?;
-        source.authorize()?;
-        let inv = self.inventory(source, plan)?;
+        let (inv, ()) = self.inventory(source, plan, |_| Ok(()))?;
+        self.read_inventory(source, plan, inv)
+    }
+
+    fn read_inventory(
+        &self,
+        source: &mut impl Capture,
+        plan: ReadPlan,
+        inv: Inventory<'_>,
+    ) -> Result<(Reply, Option<String>)> {
         let selected = &inv.selected;
         // Read the actual module, not just its name or its catalogue digest.
         let limit = match plan {

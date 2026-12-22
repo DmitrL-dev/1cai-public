@@ -34,6 +34,38 @@ test('intent and exact proposal survive a lost response; recovery starts no proc
   assert.equal((await reopened.inspect(runs[0].id)).status,'incomplete');
   assert.equal(f.calls.length,0);
 });
+test('retained input checks use the stored intent, keep working without an executable and never restart',async t=>{
+  const f=await fixture(t);
+  await f.service.start(receipt,f.platform);
+  const [intent]=await f.service.list();
+  await fs.unlink(f.platform);
+  let count=0;
+  f.client.compileInputs=async value=>{assert.deepEqual(value,intent);count++;return {revision:value.receipt.revision};};
+  await assert.rejects(f.service.verifyInputs('../file'),/INVALID_OPERATION_ID/);
+  await assert.rejects(f.service.verifyInputs(intent.id,{...intent,platformHash:'b'.repeat(64)}),/PLATFORM_REQUEST_INVALID/);
+  assert.deepEqual(await f.service.verifyInputs(intent.id,intent),{revision:2});
+  assert.equal(count,1);
+  f.client.compileInputs=async value=>{
+    const file=path.join(f.root,'platform-runs',intent.id,'request.json');
+    await fs.writeFile(file,JSON.stringify({...value,platformHash:'bad'}));
+    return {revision:2};
+  };
+  await assert.rejects(f.service.verifyInputs(intent.id),/PLATFORM_REQUEST_INVALID/);
+  assert.equal(f.calls.length,1);
+  assert.equal(f.service.running,false);
+});
+test('cancelling a verification or withdrawing trust suppresses its late result',async t=>{
+  const f=await fixture(t);
+  await f.service.start(receipt,f.platform);
+  const [intent]=await f.service.list();
+  let trusted=true;
+  const service=createPlatformService({root:f.root,config,client:f.client,trusted:()=>trusted});
+  f.client.compileInputs=async()=>{service.cancel();return {revision:2};};
+  await assert.rejects(service.verifyInputs(intent.id),/PLATFORM_CANCELLED/);
+  f.client.compileInputs=async()=>{trusted=false;return {revision:2};};
+  await assert.rejects(service.verifyInputs(intent.id),/TRUST_REQUIRED/);
+  assert.equal(service.running,false);
+});
 test('different revision receipt is refused before native execution',async t=>{
   const f=await fixture(t);
   f.client.proposal=async()=>({receipt:{...receipt,revision:3},proposal:{}});

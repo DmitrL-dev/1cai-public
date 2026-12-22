@@ -109,6 +109,27 @@ function createPlatformService({root, config, client, rustIndex, trusted = () =>
       throw error;
     } finally { busy = false; }
   }
+  async function verifyInputs(id, selected) {
+    check();
+    if (busy) throw new Error('PLATFORM_RUNNING');
+    if (!uuid.test(id)) throw new Error('INVALID_OPERATION_ID');
+    busy=true; cancelled=false;
+    const active=()=>{
+      check();
+      if (cancelled) throw new Error('PLATFORM_CANCELLED');
+    };
+    try {
+      const intent=await request(id);
+      active();
+      if (selected!==undefined && !isDeepStrictEqual(intent,selected)) throw new Error('PLATFORM_REQUEST_INVALID');
+      const result=await client.compileInputs(intent);
+      active();
+      const latest=await request(id);
+      active();
+      if (!isDeepStrictEqual(intent,latest)) throw new Error('PLATFORM_REQUEST_INVALID');
+      return result;
+    } finally {busy=false;}
+  }
   async function inspect(id) {
     check();
     if (!uuid.test(id)) throw new Error('INVALID_OPERATION_ID');
@@ -138,7 +159,7 @@ function createPlatformService({root, config, client, rustIndex, trusted = () =>
     )) throw new Error('PLATFORM_RESULT_MISMATCH');
     return lifecycle.inspect(intent,result);
   }
-  return {start, list, inspect, get running() {return busy;},
+  return {start, list, inspect, verifyInputs, get running() {return busy;},
     cancel() {cancelled = true; if (busy) cancel();},
     dispose() {disposed = true; if (busy) cancel();},
   };

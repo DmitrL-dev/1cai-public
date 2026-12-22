@@ -560,7 +560,8 @@ def exported_inventory(root, *, authorize):
     return _inventory(root, (".",), authorize=authorize, hashes=True)
 
 
-def _inventory(root, starts, *, authorize, hashes):
+def _inventory(root, starts, *, authorize, hashes, max_files=MAX_FILES,
+               max_file=MAX_FILE, max_total=MAX_TOTAL):
     root = Path(root)
     todo = [root / p for p in starts]
     rows, total, visited = [], 0, 0
@@ -570,7 +571,7 @@ def _inventory(root, starts, *, authorize, hashes):
             authorize()
             path = todo.pop()
             visited += 1
-            if visited > MAX_FILES * 2 or len(path.relative_to(root).parts) > 32:
+            if visited > max_files * 2 or len(path.relative_to(root).parts) > 32:
                 raise CoreError("EDT_RUNTIME_LIMIT", "Runtime tree exceeds limits")
             stamp = path.stat(follow_symlinks=False)
             if path.is_symlink() or getattr(stamp, "st_file_attributes", 0) & 0x400:
@@ -581,7 +582,7 @@ def _inventory(root, starts, *, authorize, hashes):
                 with pinned_directory(path), os.scandir(path) as children:
                     for child in children:
                         todo.append(Path(child.path))
-                        if len(todo) + visited > MAX_FILES * 2:
+                        if len(todo) + visited > max_files * 2:
                             raise CoreError(
                                 "EDT_RUNTIME_LIMIT", "Too many runtime entries"
                             )
@@ -592,7 +593,7 @@ def _inventory(root, starts, *, authorize, hashes):
                 if info.directory or ops.final_path(handle) != path:
                     raise CoreError("EDT_RUNTIME_INVALID", "Invalid runtime file")
                 total += info.size
-                if len(rows) >= MAX_FILES or info.size > MAX_FILE or total > MAX_TOTAL:
+                if len(rows) >= max_files or info.size > max_file or total > max_total:
                     raise CoreError(
                         "EDT_RUNTIME_LIMIT", "Runtime input volume exceeds limits"
                     )

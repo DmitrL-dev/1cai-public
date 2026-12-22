@@ -401,6 +401,54 @@ fn sources(
     Ok(PyBytes::new(py, &bytes).unbind())
 }
 
+/// Keep retained paths and log bytes inside Core. Only the small Rust
+/// comparison result can cross the outer command boundary.
+#[pyfunction]
+fn compile_inputs(
+    py: Python<'_>,
+    pin: (String, String),
+    selection: (String, u64, String, String),
+    layers: Vec<(String, String, String)>,
+    documents: (&[u8], &[u8], &[u8]),
+    session: Py<PyAny>,
+    callbacks: (Hooks, Py<PyAny>),
+) -> PyResult<String> {
+    use rentgen_workbench_runtime::revision::compile::Check;
+    let (draft, revision, run, executable_sha256) = selection;
+    let request = Check {
+        project: &pin.0,
+        snapshot: &pin.1,
+        draft: &draft,
+        revision,
+        run: &run,
+        executable_sha256: &executable_sha256,
+        layers: &layers,
+    };
+    let (hooks, inspect) = callbacks;
+    let mut batch = Batch::new(pin.clone(), session, hooks);
+    let mut retained_error = None;
+    let (receipt, proposal, record) = documents;
+    py.detach(|| {
+        request.verify(&mut batch, receipt, proposal, record, |before, after| {
+            Python::attach(|py| {
+                inspect
+                    .call1(py, (PyBytes::new(py, before), PyBytes::new(py, after)))?
+                    .extract::<String>(py)
+            })
+            .map_err(|e| {
+                retained_error = Some(e);
+                Failure::Access
+            })
+        })
+    })
+    .map(|value| value.to_string())
+    .map_err(|e| {
+        retained_error
+            .or(batch.error)
+            .unwrap_or_else(|| invalid(py, e))
+    })
+}
+
 #[pymodule]
 fn _rentgen_semantic(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ABI", 1_u32)?;
@@ -411,6 +459,7 @@ fn _rentgen_semantic(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(identity, m)?)?;
     m.add_function(wrap_pyfunction!(git_base::git_base, m)?)?;
     m.add_function(wrap_pyfunction!(module_source, m)?)?;
+    m.add_function(wrap_pyfunction!(compile_inputs, m)?)?;
     m.add_function(wrap_pyfunction!(sources, m)?)?;
     m.add_function(wrap_pyfunction!(query, m)?)
 }

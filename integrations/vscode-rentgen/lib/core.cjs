@@ -678,6 +678,32 @@ function createClient(config, { execute, trusted = () => true }) {
       sameRef(value.source_ref, ref, config.project_id);
       return value;
     },
+    async compileInputs({id,receipt,platformHash}) {
+      const pin = config.semantic;
+      requireValue(NATIVE_CORE_VERSIONS.includes(config.core_version), 'PLATFORM_REQUIRES_DEV8');
+      requireValue(pin?.module_identity === true, 'SEMANTIC_MODULE_UNAVAILABLE');
+      const ref = sourceRef(receipt?.source_ref,config.project_id);
+      requireValue(uuid.test(id) && hash.test(platformHash) && receipt.project_id===config.project_id &&
+        uuid.test(receipt.draft_id) && uuid.test(receipt.operation_id) && hash.test(receipt.proposal_content_id) &&
+        Number.isSafeInteger(receipt.revision) && receipt.revision>0,'PLATFORM_REQUEST_INVALID');
+      const {compile_inputs:r} = await call('proposal-platform-result', [
+        '--operation-id',id,'--verify-draft-id',receipt.draft_id,'--revision',String(receipt.revision),
+        '--platform-sha256',platformHash,'--semantic-module',pin.module,'--semantic-sha256',pin.sha256]);
+      requireValue(r?.schema===1 && r.scope==='retained-compile-inputs-v1' &&
+        r.project_id===config.project_id && r.snapshot_id===ref.snapshot.snapshot_id && r.run_id===id &&
+        r.draft_id===receipt.draft_id && r.operation_id===receipt.operation_id && r.revision===receipt.revision &&
+        r.platform_executable_sha256===platformHash && r.proposal_content_id===receipt.proposal_content_id &&
+        [r.report_sha256,r.baseline_input_sha256,r.candidate_input_sha256,r.candidate_sha256,
+         r.module_input_id,r.source_set_id,r.build_inputs_id].every(x=>typeof x==='string' && hash.test(x)) &&
+        [r.files,r.baseline_bytes,r.candidate_bytes].every(x=>Number.isSafeInteger(x) && x>0) &&
+        [r.baseline,r.candidate].every(x=>['passed','diagnostics_present'].includes(x)) &&
+        r.status===(r.baseline==='passed' && r.candidate==='passed'?'passed':'diagnostics') &&
+        r.draft_binding==='proposal_content_only' && r.evidence==='local_unattested' &&
+        r.runtime_dependencies==='not_fully_pinned' && r.tests==='not_run' &&
+        r.build==='unobserved' && r.database==='unobserved' && r.live_verified===false && r.write_allowed===false,
+        'PLATFORM_RESULT_MISMATCH');
+      return r;
+    },
     async platformResult(id) {
       requireValue(NATIVE_CORE_VERSIONS.includes(config.core_version), 'PLATFORM_REQUIRES_DEV8');
       requireValue(uuid.test(id), 'INVALID_OPERATION_ID');

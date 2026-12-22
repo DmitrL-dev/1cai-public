@@ -8,6 +8,11 @@ use rentgen_workbench_runtime::{
 use serde_json::{json, Value};
 use std::{env, fs, io::Write, path::Path, process::Command};
 
+#[path = "support/compile_replay.rs"]
+mod compile_replay;
+#[cfg(test)]
+#[path = "support/corpus.rs"]
+mod corpus;
 #[path = "support/git_replay.rs"]
 mod git_replay;
 #[path = "support/measurements.rs"]
@@ -836,9 +841,10 @@ fn main() {
         "Installed SDK, historical CLI and editor bindings differ"
     );
     let git_proof = git_replay::verify(&profile, &scenario, &pair, &receipt, &launcher);
+    let compile = compile_replay::verify(root, &profile, &scenario, &receipt, &launcher);
     println!("{medians}");
     let report = json!({"schema":3,"source_commit":commit,"baseline_commit":BASE,
-        "git_proof":git_proof,
+        "git_proof":git_proof,"compile_inputs":compile,
         "baseline_exe_sha256":sha(Path::new(&old)),"semantic_module_sha256":hash,
         "wheel_sha256":receipt["artifact_bindings"]["wheel_sha256"],
         "scope":"installed Windows CPython, four modules and three forms, page of references, shared OS cache",

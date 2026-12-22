@@ -6,6 +6,10 @@ use std::{env, fs, path::Path, process::Command};
 mod measurements;
 #[path = "support/portable.rs"]
 mod portable;
+#[path = "support/preview_module.rs"]
+mod preview_module;
+#[path = "support/retained_receipts.rs"]
+mod retained_receipts;
 
 fn editor_queries_checked(receipt: &Value) -> bool {
     receipt["phases"]["first"]["descriptor_identity"] == true
@@ -57,7 +61,7 @@ fn native_verified(editor: &Value, bench: &Value, commit: &str, bytes: &[u8]) ->
         && editor["phases"]["restart"]["git_proof"] == bench["git_proof"]
         && bench["installed_mcp_identity_matched"] == true
         && bench["installed_mcp_module_source_matched"] == true
-        && measurements::module_inputs_valid(&bench["module_inputs"])
+        && retained_receipts::retained(&editor["phases"], bench)
         && editor["phases"]["first"]["semantic_cold"] == true
         && editor["phases"]["restart"]["semantic_reopen"] == true
         && editor["phases"]["restart"]["semantic_delta"] == true
@@ -274,11 +278,17 @@ fn native_bundle_needs_both_receipts_and_same_wheel() {
         .as_object_mut()
         .unwrap()
         .extend(attestations.as_object().unwrap().clone());
+    retained_receipts::with_bindings(&mut editor["phases"], &mut probe);
     assert!(native_verified(&editor, &probe, &commit, b"module"));
     for field in [
         "installed_mcp_identity_matched",
         "installed_mcp_module_source_matched",
         "module_inputs",
+        "source_sets",
+        "build_inputs",
+        "verified_draft",
+        "input_comparison",
+        "compile_inputs",
         "git_proof",
         "installed_mcp_text_matched",
         "installed_mcp_metadata_matched",
@@ -290,6 +300,23 @@ fn native_bundle_needs_both_receipts_and_same_wheel() {
         let mut missing = probe.clone();
         missing.as_object_mut().unwrap().remove(field);
         assert!(!native_verified(&editor, &missing, &commit, b"module"));
+    }
+    for pointer in [
+        "/source_sets/base/source_set_id",
+        "/build_inputs/upstream",
+        "/verified_draft/verification/bytes",
+        "/input_comparison/other_files_match",
+        "/compile_inputs/proof/evidence",
+        "/compile_inputs/native_executed",
+        "/compile_inputs/samples/1/verified",
+        "/compile_inputs/samples/2/peak_job_bytes",
+    ] {
+        let mut wrong = probe.clone();
+        *wrong.pointer_mut(pointer).unwrap() = Value::Null;
+        assert!(
+            !native_verified(&editor, &wrong, &commit, b"module"),
+            "{pointer}"
+        );
     }
     let mut wrong = probe.clone();
     wrong["git_proof"]["plan_id"] = json!("a".repeat(64));

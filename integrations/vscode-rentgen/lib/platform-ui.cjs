@@ -68,7 +68,50 @@ function createPlatformUI(vscode, service, views, context, enabled) {
     }
     check(); return show(await service.inspect(id));
   }
-  for (const [name, fn] of [['rentgen.platformCheck',start],['rentgen.platformResult',inspect]]) {
+  async function verifyInputs(id) {
+    check(); if (busy || service.running) throw new Error('PLATFORM_RUNNING');
+    busy=true;
+    let original;
+    try {
+      if (id===undefined) {
+        const rows = await service.list();
+        check();
+        if (!rows.length) {void vscode.window.showInformationMessage('В этом профиле нет сохранённых проверок 1С.');return null;}
+        const selected = await vscode.window.showQuickPick(rows.map(row=>({
+          label:`v${row.receipt.revision} · ${row.receipt.source_ref.relative_path}`,
+          description:row.created_at,detail:row.id,id:row.id
+        })), {title:'Сверить файлы с сохранённой проверкой 1С'});
+        if (!selected) return null;
+        id=selected.id;
+        original=rows.find(row=>row.id===id);
+        if (!original) throw new Error('PLATFORM_REQUEST_INVALID');
+      }
+      check();
+      await vscode.commands.executeCommand('setContext','rentgen.platformRunning',true);
+      const result=await vscode.window.withProgress({location:vscode.ProgressLocation.Notification,
+        title:'Рентген · сверка сохранённых файлов и отчёта',cancellable:true},async(_,token)=>{
+        check();
+        if (token.isCancellationRequested) throw new Error('PLATFORM_CANCELLED');
+        const sub=token.onCancellationRequested(()=>service.cancel());
+        try {return await service.verifyInputs(id,original);} finally {sub.dispose();}
+      });
+      check();
+      const phase=status=>status==='passed'?'проверка пройдена':'есть замечания';
+      const detail=[
+        'Файлов в каждом наборе · '+result.files,
+        'Исходный снимок · '+phase(result.baseline)+' · '+result.baseline_bytes+' байт',
+        'Черновик v'+result.revision+' · '+phase(result.candidate)+' · '+result.candidate_bytes+' байт',
+        'Сверены содержимое предложения, файлы, журналы и выгрузки модуля. Если текст сохраняли повторно, отчёт не различает эти сохранения.',
+        'Платформа повторно не запускалась. Сборка, тесты и применение к базе не подтверждены.',
+        'Запуск · '+result.run_id, 'Входы выбранной версии · '+result.build_inputs_id,
+        'SHA-256 отчёта · '+result.report_sha256
+      ].join('\n');
+      void vscode.window.showInformationMessage('Содержимое совпало с сохранённой проверкой 1С', {modal:true,detail});
+      return result;
+    } finally {busy=false;await vscode.commands.executeCommand('setContext','rentgen.platformRunning',false);}
+  }
+  for (const [name, fn] of [['rentgen.platformCheck',start],['rentgen.platformResult',inspect],
+                           ['rentgen.verifyCompileInputs',verifyInputs]]) {
     subscribe(vscode.commands.registerCommand(name,async(...args)=>{
       try {return await fn(...args);} catch(error) {void vscode.window.showErrorMessage('Рентген: '+error.message);throw error;}
     }));

@@ -6,6 +6,8 @@
 mod access;
 #[path = "paired_sources/capture.rs"]
 mod capture;
+#[path = "paired_sources/compile.rs"]
+mod compile;
 #[path = "support/fixture_history.rs"]
 mod fixture_history;
 #[path = "paired_sources/git.rs"]
@@ -112,6 +114,10 @@ fn main() {
     } else {
         None
     };
+    if args.first().is_some_and(|s| s == "--compile-checks") {
+        args.remove(0);
+        return compile::run(args, previous.expect("Expected --sessions baseline"));
+    }
     if args.first().is_some_and(|s| s == "--input-checks") {
         args.remove(0);
         return inputs::run(args, previous.expect("Expected --sessions baseline"));

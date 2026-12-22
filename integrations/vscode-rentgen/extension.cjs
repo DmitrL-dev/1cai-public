@@ -129,7 +129,8 @@ exports.activate = async context => {
     const tests=createTestsUI(vscode,createTestService({root,config,rustIndex,client:testClient,trusted:()=>vscode.workspace.isTrusted,cancel:()=>testRunner?.dispose()}),views,context,nativeAvailable,{qualifyAvailable});
     let nativeRunner;
     const nativeClient = createClient(config,{trusted:()=>vscode.workspace.isTrusted,execute:async(command,args)=>{
-      const owned = createRunner({timeout:args[3]==='proposal-platform-check'?660000:30000});
+      const owned = createRunner({timeout:args[3]==='proposal-platform-check'?660000:
+        args[3]==='proposal-platform-result' && args.includes('--verify-draft-id')?100000:30000});
       nativeRunner = owned;
       try {return await owned.execute(command,args);} finally {owned.dispose();if(nativeRunner===owned) nativeRunner=null;}
     }});

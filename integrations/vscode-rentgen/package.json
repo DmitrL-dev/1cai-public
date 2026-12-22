@@ -59,12 +59,14 @@
       {"command": "rentgen.repairResult", "title": "Рентген: проверить результат правки", "icon": "$(history)", "enablement": "rentgen.ready && rentgen.repairAvailable && !rentgen.repairRunning"},
       {"command": "rentgen.platformCheck", "title": "Рентген: проверить версию в 1С", "icon": "$(beaker)", "enablement": "rentgen.ready && rentgen.platformAvailable && !rentgen.platformRunning"},
       {"command": "rentgen.platformResult", "title": "Рентген: результат проверки 1С", "icon": "$(history)", "enablement": "rentgen.ready && rentgen.platformAvailable && !rentgen.platformRunning"},
+      {"command":"rentgen.verifyCompileInputs","title":"Рентген: сверить файлы с сохранённой проверкой 1С","icon":"$(verified)","enablement":"rentgen.ready && rentgen.platformAvailable && rentgen.verifyInputsAvailable && !rentgen.platformRunning"},
       {"command": "rentgen.cancelRepair", "title": "Рентген: остановить правку", "icon": "$(debug-stop)", "enablement": "rentgen.repairRunning"}
     ],
     "menus": {"commandPalette": [
       {"command":"rentgen.inspectRevision","when":"rentgen.revisionAvailable"},
       {"command":"rentgen.compareRetainedInputs","when":"rentgen.retainedInputsAvailable"},
       {"command":"rentgen.verifyRetainedInputs","when":"rentgen.verifyInputsAvailable"},
+      {"command":"rentgen.verifyCompileInputs","when":"rentgen.platformAvailable && rentgen.verifyInputsAvailable"},
       {"command":"rentgen.previewBslUpdate","when":"rentgen.bslUpdateAvailable && resourceScheme == rentgen-view"},
       {"command":"rentgen.verifyGitBase","when":"rentgen.gitBaseAvailable"},
       {"command":"rentgen.previewBslWithGit","when":"rentgen.bslUpdateAvailable && rentgen.gitBaseAvailable && resourceScheme == rentgen-view"},

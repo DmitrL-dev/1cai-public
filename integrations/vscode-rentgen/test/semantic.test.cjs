@@ -14,6 +14,41 @@ const valid = {
   rows:[{kind:'definition',path:'base/a.bsl',sha256:'d'.repeat(64),line:3,name:'work'}],
 };
 
+test('compile comparison pins run, draft and binary in one read and rejects rebound results',async()=>{
+  const id='21000000-0000-4000-8000-000000000001',platformHash='b'.repeat(64);
+  const receipt={project_id,draft_id:'21000000-0000-4000-8000-000000000002',revision:2,
+    operation_id:'21000000-0000-4000-8000-000000000003',proposal_content_id:'1'.repeat(64),
+    source_ref:{snapshot:selected,layer_id:'base',relative_path:'CommonModules/Probe/Ext/Module.bsl',raw_sha256:'c'.repeat(64)}};
+  const params={id,receipt,platformHash}, answer={schema:1,scope:'retained-compile-inputs-v1',project_id,
+    snapshot_id:selected.snapshot_id,run_id:id,draft_id:receipt.draft_id,revision:2,operation_id:receipt.operation_id,
+    platform_executable_sha256:platformHash,proposal_content_id:receipt.proposal_content_id,
+    files:8,baseline_bytes:395,candidate_bytes:452,baseline:'passed',candidate:'diagnostics_present',status:'diagnostics',
+    draft_binding:'proposal_content_only',evidence:'local_unattested',runtime_dependencies:'not_fully_pinned',tests:'not_run',
+    build:'unobserved',database:'unobserved',live_verified:false,write_allowed:false};
+  for(const field of ['report_sha256','baseline_input_sha256','candidate_input_sha256','candidate_sha256',
+    'module_input_id','source_set_id','build_inputs_id']) answer[field]='e'.repeat(64);
+  const calls=[];
+  let value=answer;
+  const execute=async(exe,args)=>{
+    assert.equal(exe,config.python);
+    calls.push(args.slice(3));
+    return {code:0,stdout:Buffer.from(JSON.stringify({result:{compile_inputs:value}}))};
+  };
+  const client=createClient({...config,semantic:{...pin,module_identity:true},workbench_wasm_sha256:'b'.repeat(64)},{execute});
+  await assert.rejects(createClient(config,{execute}).compileInputs(params),/SEMANTIC_MODULE_UNAVAILABLE/);
+  await assert.rejects(client.compileInputs({...params,platformHash:'no'}),/PLATFORM_REQUEST_INVALID/);
+  assert.deepEqual(await client.compileInputs(params),answer);
+  assert.deepEqual(calls,[['proposal-platform-result','--registry',config.registry,'--project',project_id,
+    '--operation-id',id,'--verify-draft-id',receipt.draft_id,'--revision','2','--platform-sha256',platformHash,
+    '--semantic-module',pin.module,'--semantic-sha256',pin.sha256]]);
+  for(const invalid of [{run_id:project_id},{operation_id:id},{draft_id:id},{revision:4},{platform_executable_sha256:pin.sha256},
+    {snapshot_id:pin.sha256},{proposal_content_id:pin.sha256},{report_sha256:null},{files:0},{build:'passed'},
+    {status:'passed'},{draft_binding:'exact'},{live_verified:true},{write_allowed:true}]) {
+    value={...answer,...invalid};
+    await assert.rejects(client.compileInputs(params),/PLATFORM_RESULT_MISMATCH/);
+  }
+});
+
 test('startup discovery shares an in-flight read only and evaluates each group independently',async()=>{
   let calls=0;
   const client=createClient(config,{execute:async(_,args)=>{
