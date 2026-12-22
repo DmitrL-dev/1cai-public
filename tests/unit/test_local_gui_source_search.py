@@ -201,16 +201,22 @@ def test_direct_helper_rejects_invalid_offset_and_scope(running):
     result=finish(app,server,args(job,outcome,offset=200))
     assert result["status"]=="error" and result["error"]=="INVALID_QUERY_OPTIONS"
 
+@pytest.mark.parametrize("operation_name", ["read_entry", "search_entry"])
 @pytest.mark.parametrize("ending", ["cancel", "revoke"])
-def test_interrupted_real_source_read_reaps_before_any_result(running, monkeypatch, ending):
+def test_interrupted_real_source_read_reaps_before_any_result(running, monkeypatch, ending, operation_name):
     app, server, _ = running
     entries=files(1);entries['Catalogs/Owner/Ext/M000.bsl']=b'a'*65536+b'needle'
     job,outcome=upload(server,zip_bytes(entries))
     entered,proceed=threading.Event(),threading.Event();children=[]
+    if operation_name == "read_entry":
+        original_init = source_search.RustInputSession.__init__
+        def legacy(self, *args, **kwargs):
+            original_init(self, *args, **{**kwargs, "request_literal": False})
+        monkeypatch.setattr(source_search.RustInputSession, "__init__", legacy)
     original=source_search.RustInputSession.request
     def request_chunk(session,operation,**fields):
         result=original(session,operation,**fields)
-        if operation=='read_entry' and threading.current_thread().name=='rentgen-gui-search' and not children:
+        if operation == operation_name and threading.current_thread().name=='rentgen-gui-search' and not children:
             children.append(session.process);entered.set();assert proceed.wait(5)
         return result
     monkeypatch.setattr(source_search.RustInputSession,'request',request_chunk)

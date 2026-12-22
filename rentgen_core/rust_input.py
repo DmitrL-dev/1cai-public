@@ -112,7 +112,9 @@ def _executable(path, expected_hash, stack):
 class RustInputSession:
     """One sequential framed connection; all returned archive bytes are owned."""
 
-    def __init__(self, executable, executable_sha256, *, authorize):
+    def __init__(self, executable, executable_sha256, *, authorize, request_literal=False):
+        self._request_literal = request_literal
+        self.literal_search = False
         self.executable = executable
         self.executable_sha256 = executable_sha256
         self.authorize = authorize
@@ -133,11 +135,14 @@ class RustInputSession:
             with ExitStack() as files:
                 fd = _executable(self.executable, self.executable_sha256, files)
                 self.authorize()
+                env = {"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "RUST_BACKTRACE": "0"}
+                if self._request_literal:
+                    env["RENTGEN_LITERAL_SEARCH"] = "1"
                 self.process = subprocess.Popen(
                     [f"/proc/self/fd/{fd}", "--parent-pid", str(os.getpid())],
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     shell=False, close_fds=True, pass_fds=(fd,),
-                    env={"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "RUST_BACKTRACE": "0"},
+                    env=env,
                 )
             self.selector = selectors.DefaultSelector()
             for stream, label in ((self.process.stdout, "stdout"), (self.process.stderr, "stderr")):
@@ -145,14 +150,26 @@ class RustInputSession:
                 self.selector.register(stream, selectors.EVENT_READ, label)
             os.set_blocking(self.process.stdin.fileno(), False)
             hello = self._exchange(b"", min(self.deadline, time.monotonic() + 5))
-            if type(hello) is not dict or type(hello.get("protocol")) is not int or hello != {"protocol": 1, "kind": "hello", "implementation": "rentgen-input-core", "contract": "submitted-zip-v1"}:
-                raise _error()
+            self._accept_hello(hello)
             self.authorize()
             return self
         except BaseException:
             self._terminate()
             self.authorize()
             raise
+
+    def _accept_hello(self, hello):
+        expected = {"protocol": 1, "kind": "hello", "implementation": "rentgen-input-core",
+                    "contract": "submitted-zip-v1"}
+        if type(hello) is not dict or type(hello.get("protocol")) is not int:
+            raise _error()
+        if self._request_literal and "literal_search" in hello:
+            if type(hello["literal_search"]) is not int:
+                raise _error()
+            expected["literal_search"] = 1
+        if hello != expected:
+            raise _error()
+        self.literal_search = "literal_search" in expected
 
     def _exchange(self, output, deadline):
         """Pump stdin/stdout/stderr together, bounded before frame allocation."""
@@ -304,6 +321,52 @@ class RustInputSession:
         if len(raw) != entry["size_bytes"] or hashlib.sha256(raw).hexdigest() != entry["raw_sha256"]:
             raise _error()
         return raw
+
+    def search_entry(self, entry, query):
+        """The child must finish checking the entire entry before returning a hit."""
+        if not self.literal_search:
+            raise _error()
+        offset = 0
+        size = entry["size_bytes"]
+        while True:
+            result = self.request("search_entry", entry_id=entry["entry_id"], query=query, offset=offset)
+            _fields(result, ("entry_id", "total_bytes", "raw_sha256", "offset", "next_offset",
+                             "status", "first_match"))
+            _integer(result["entry_id"], entry["entry_id"], entry["entry_id"])
+            _integer(result["total_bytes"], size, size)
+            _integer(result["offset"], offset, offset)
+            if result["raw_sha256"] != entry["raw_sha256"]:
+                raise _error()
+            status, hit = result["status"], result["first_match"]
+            if status != "hit" and hit is not None:
+                raise _error()
+            if offset + 32768 < size:
+                offset += 32768
+                _integer(result["next_offset"], offset, offset)
+                if status != "more":
+                    raise _error()
+                continue
+            if result["next_offset"] is not None:
+                raise _error()
+            if status in ("invalid_utf8", "controls"):
+                return None, status
+            if status == "missing":
+                return None, None
+            if status != "hit":
+                raise _error()
+            _fields(hit, ("line", "excerpt", "truncated_before", "truncated_after"))
+            _integer(hit["line"], 1, size + 1)
+            text = hit["excerpt"]
+            if (type(text) is not str or len(text) > 512 or query not in text
+                    or any(ord(c) < 32 and c != "\t" for c in text)
+                    or any(type(hit[k]) is not bool for k in ("truncated_before", "truncated_after"))):
+                raise _error()
+            try:
+                if len(text.encode("utf-8")) + hit["line"] - 1 > size:
+                    raise _error()
+            except UnicodeError as exc:
+                raise _error() from exc
+            return hit, None
 
     def _drain_exit(self):
         """Require EOF after the close ACK; late output cannot bypass framing."""

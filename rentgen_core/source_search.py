@@ -71,6 +71,18 @@ def _excerpt(text, index, query):
             "truncated_before": start > line_start, "truncated_after": end < line_end}
 
 
+def _legacy_entry(session, entry, query, checkpoint):
+    """Compatibility for a pinned submitted-zip-v1 helper without literal_search."""
+    raw = session.read_entry(entry)
+    checkpoint()
+    try:
+        text = raw.decode("utf-8-sig", errors="strict")
+    except UnicodeError:
+        return None, "invalid_utf8"
+    index, skipped = _first_match(text, query, checkpoint)
+    return (None if index is None else _excerpt(text, index, query)), skipped
+
+
 def search_source_files(ctx, *, archive, archive_sha256, input_core, input_core_sha256,
                         query, prefix=None, offset=0, limit=GUI_PAGE_LIMIT, cancelled=None):
     _authorize(ctx)
@@ -93,11 +105,11 @@ def search_source_files(ctx, *, archive, archive_sha256, input_core, input_core_
     coverage = {"in_scope": 0, "searched": 0, "skipped_oversized": 0,
                 "skipped_invalid_utf8": 0, "skipped_controls": 0}
     try:
-        with RustInputSession(input_core, input_core_sha256, authorize=checkpoint) as session:
+        with RustInputSession(input_core, input_core_sha256, authorize=checkpoint,
+                              request_literal=True) as session:
             manifest = session.open_import(archive, archive_sha256)
             entries = session.entries(manifest)
             for entry in sorted(entries, key=lambda item: item["path"].encode("utf-8")):
-                raw = text = None
                 checkpoint()
                 path = entry["path"]
                 if not path.lower().endswith((".bsl", ".os", ".bsp")):
@@ -111,29 +123,23 @@ def search_source_files(ctx, *, archive, archive_sha256, input_core, input_core_
                     continue
                 if byte_count + entry["size_bytes"] > SCAN_BYTE_LIMIT:
                     raise CoreError("SOURCE_SEARCH_BUDGET_EXCEEDED", "Source byte scan did not complete")
-                raw = session.read_entry(entry)  # Every 32KiB protocol chunk is authorized and hash-checked.
-                byte_count += len(raw)
-                checkpoint()
-                try:
-                    text = raw.decode("utf-8-sig", errors="strict")
-                except UnicodeError:
-                    coverage["skipped_invalid_utf8"] += 1
-                    continue
-                index, skipped = _first_match(text, query, checkpoint)
+                if session.literal_search:
+                    hit, skipped = session.search_entry(entry, query)
+                else:
+                    hit, skipped = _legacy_entry(session, entry, query, checkpoint)
+                byte_count += entry["size_bytes"]
                 if skipped:
-                    coverage["skipped_controls"] += 1
+                    coverage["skipped_" + skipped] += 1
                     continue
                 coverage["searched"] += 1
-                if index is None:
+                if hit is None:
                     continue
                 matched += 1
                 if matched > offset and len(hits) < limit:
                     hits.append({"input_ref": {"input_sha256": archive_sha256, "relative_path": path,
                                                "raw_sha256": entry["raw_sha256"]},
                                  "size_bytes": entry["size_bytes"], "analysis": "literal_first_match",
-                                 "first_match": _excerpt(text, index, query)})
-                # No complete decoded file survives into another iteration or result.
-                del raw, text
+                                 "first_match": hit})
         checkpoint()
         if offset and offset >= matched:
             raise CoreError("INVALID_QUERY_OPTIONS", "Source page offset is beyond matching files")

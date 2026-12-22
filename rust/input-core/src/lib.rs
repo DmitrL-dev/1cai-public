@@ -1,6 +1,9 @@
 //! Experimental Linux-only immutable submitted-ZIP input sessions.
 //! Paths locate an initial file descriptor only; accepted bytes are retained in memory.
 
+mod literal;
+pub use literal::SearchReply;
+
 use caseless::Caseless;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -52,13 +55,15 @@ pub enum Request {
     OpenImport { protocol: u32, seq: u64, path: String, expected_sha256: String },
     Entries { protocol: u32, seq: u64, offset: usize, limit: usize },
     ReadEntry { protocol: u32, seq: u64, entry_id: usize, offset: usize, limit: usize },
+    SearchEntry { protocol: u32, seq: u64, entry_id: usize, offset: usize, query: String },
     Close { protocol: u32, seq: u64 },
 }
 impl Request {
     pub fn protocol_seq(&self) -> (u32, u64) {
         match self {
             Self::OpenImport { protocol, seq, .. } | Self::Entries { protocol, seq, .. }
-            | Self::ReadEntry { protocol, seq, .. } | Self::Close { protocol, seq } => (*protocol, *seq),
+            | Self::ReadEntry { protocol, seq, .. } | Self::SearchEntry { protocol, seq, .. }
+            | Self::Close { protocol, seq } => (*protocol, *seq),
         }
     }
 }
@@ -83,6 +88,7 @@ pub struct Session {
     _source: File,
     info: ImportInfo,
     entries: Vec<Entry>,
+    scan: Option<literal::Scan>,
 }
 impl Session {
     #[cfg(target_os = "linux")]
@@ -108,7 +114,7 @@ impl Session {
         if input_sha256 != expected_sha256 { return Err(ErrorCode::HashMismatch); }
         let (entries, entries_count, total_bytes) = import_bytes(&bytes, deadline)?;
         let info = ImportInfo { input_sha256, entries_count, files_count: entries.len(), total_bytes };
-        Ok(Self { _source: source, info, entries })
+        Ok(Self { _source: source, info, entries, scan: None })
     }
     pub fn info(&self) -> &ImportInfo { &self.info }
     pub fn entries(&self, offset: usize, limit: usize) -> Result<(Vec<&EntryInfo>, Option<usize>)> {
