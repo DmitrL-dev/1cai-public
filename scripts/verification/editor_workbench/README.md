@@ -170,3 +170,18 @@ both owners. The base event must open its own verified BSL declaration on the
 second line. The subsequent manual edit, diagnostics, conflict and restart
 operate on that exact module. These are synthetic Designer sources. No database
 or running form is needed or qualified.
+
+## Comparing editor shells without a 1C runtime
+
+On pushes to the stage-one development branch, after installed acceptance,
+`compare.ps1` verifies the [Eclipse Windows updater manifest pin](https://download.eclipse.org/theia/ide/1.78.100/windows/latest.yml)
+and extracts Theia IDE 1.78.100 without running its installer. VSCodium and
+Theia each open a new instance of the same synthetic fixture. Both use the
+same installed Companion payload, Core, BSL runtime, WebAssembly bytes and
+probe. Theia loads the installed extension directory as a local plugin.
+The probe measures startup, search, five opens, edit, save, diff, diagnostics
+and restart. The supervisor records peak committed memory for the job tree
+and guarantees closure even without a VS Code quit command. A negative Theia
+checkpoint is a comparison result only. Missing probe evidence or a failed
+reference run fails the experiment. This does not qualify another supported
+shell, a native debugger or human interaction. No editor binary is redistributed.

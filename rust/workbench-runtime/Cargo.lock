@@ -110,6 +110,7 @@ name = "rentgen-workbench-runtime"
 version = "0.1.0"
 dependencies = [
  "caseless",
+ "memchr",
  "rentgen-workbench-index",
  "serde",
  "serde_json",

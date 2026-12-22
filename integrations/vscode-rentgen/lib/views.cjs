@@ -175,9 +175,8 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
       const record = documents.get(uri.authority);
       if (uri.query || uri.fragment || uri.path !== '/' + record.basename) throw new Error('UNKNOWN_VIEW_HANDLE');
       if (record.kind === 'source') {
-        const text = await client.source(record.ref);
+        const text = await client.source(record.ref, record.onSource);
         check();
-        record.onSource?.(text);
         return text;
       }
       const result = await client.draft(record.receipt.draft_id, record.receipt.revision);
@@ -204,9 +203,10 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
       const basename = `[${record.ref.snapshot.snapshot_id.slice(0, 12)}] ${posix.basename(record.ref.relative_path)}`;
       // Use the verified bytes before the editor normalizes BOM or newlines.
       let location;
-      const onSource = rustIndex && record.handler ? text => {
+      const onSource = rustIndex && record.handler ? transfer => {
+        check();
         if (current() && sameSnapshot(selected, record.ref.snapshot)) {
-          location = modules.locate(record.ref, text, record.handler, record.binding);
+          location = modules.locate(record.ref, transfer, record.handler, record.binding);
         }
       } : undefined;
       const uri = document({...record, basename, onSource}, basename);

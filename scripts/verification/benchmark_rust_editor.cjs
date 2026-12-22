@@ -8,6 +8,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {ModuleIndex} = require('../../integrations/vscode-rentgen/lib/module-index.cjs');
+const {sourceText} = require('../../integrations/vscode-rentgen/lib/core.cjs');
 const {loadIndex} = require('../../integrations/vscode-rentgen/lib/rust-index.cjs');
 const sha = text => createHash('sha256').update(text).digest('hex');
 function sample(i) {
@@ -27,6 +28,12 @@ async function main() {
     await assert.rejects(loadIndex(dir,'0'.repeat(64)), /WORKBENCH_HASH_MISMATCH/);
     const runtime = await loadIndex(dir,sha(await fs.readFile(file)));
     const batch = Array.from({length:48},(_,i)=>sample(i));
+    const verified = batch.map(([ref,text,handler,binding]) => {
+      const bytes=Buffer.from(text);
+      const value = {ref, data:bytes.toString('base64'), raw_sha256:ref.raw_sha256,
+        encoding:'base64', size_bytes:bytes.length};
+      return [ref,value,handler,binding];
+    });
     const [ref,text,handler,binding] = batch[0];
     assert.throws(()=>runtime.locate(ref,text+'!',handler,binding),/CONTENT_HASH_MISMATCH/);
     assert.throws(()=>runtime.locate(ref,text,handler,{...binding,events:[]}),/INVALID_FORM_BINDING/);
@@ -37,21 +44,49 @@ async function main() {
     assert.throws(()=>runtime.locate(ref,text,handler,{...binding,events:[]}),/INVALID_FORM_BINDING/);
     assert.equal(runtime.locate(...sample(0)),1000);
     assert.deepEqual(runtime.stats(),{scans:1,hits:2});
-    const timings = {js_full:[],js_cached:[],rust_full:[],rust_cached:[]};
-    const engines = {js:new ModuleIndex(),rust:runtime};
+    const envelope = verified[0][1];
+    let expired;
+    sourceText(envelope,ref,t=>{expired=t;});
+    assert.throws(()=>runtime.locate(ref,expired,handler,binding),/INVALID_SOURCE_TRANSFER/);
+    assert.throws(()=>runtime.locate(ref,{bytes:Buffer.from(text)},handler,binding),/INVALID_SOURCE_TRANSFER/);
+    sourceText(envelope,ref,t=>{
+      assert.throws(()=>runtime.locate(batch[1][0],t,handler,batch[1][3]),/SOURCE_REF_MISMATCH/);
+      assert.throws(()=>runtime.locate(ref,t,handler,binding),/INVALID_SOURCE_TRANSFER/);
+    });
+    assert.throws(()=>sourceText({...envelope,data:Buffer.alloc(envelope.size_bytes).toString('base64')},
+      ref,()=>assert.fail('unverified bytes exposed')),/CONTENT_HASH_MISMATCH/);
+    // legacy = old string ABI, verified = installed byte transport. Compare both
+    // projections after decoding AND with the same real source-read envelope.
+    const timings = {js_full:[],js_cached:[],rust_full:[],rust_cached:[],
+      verified_full:[],verified_cached:[],js_decode:[],verified_decode:[]};
+    const js = new ModuleIndex();
     for (let i=0;i<33;i++) {
-      for (const name of i%2?['js','rust']:['rust','js']) {
-        const engine = engines[name];
+      for (const name of i%2?['js','rust','verified']:['verified','rust','js']) {
+        const engine = name === 'js' ? js : runtime;
         engine.clear();
         for (const mode of ['full','cached']) {
-          const start = performance.now();
-          const lines = batch.map(args=>engine.locate(...args));
-          if (i) timings[name+'_'+mode].push(performance.now()-start);
-          assert.deepEqual(lines, Array(48).fill(1000));
+          // Drain real one-use transfers synchronously. Count just the lookup
+          // between the same two clocks per module, independent of transport.
+          let elapsed = 0;
+          const lines = [];
+          const total = performance.now();
+          for (const [ref,value,handler,binding] of verified) {
+            function locate(input) {
+              const begin = performance.now();
+              const line = engine.locate(ref,input,handler,binding);
+              elapsed += performance.now()-begin;
+              lines.push(line);
+            }
+            const text = sourceText(value,ref,name === 'verified' ? locate : undefined);
+            if (name !== 'verified') locate(text);
+          }
+          if (i && name !== 'rust' && mode === 'full') timings[name+'_decode'].push(performance.now()-total);
+          if (i) timings[name+'_'+mode].push(elapsed);
+          assert.deepEqual(lines,Array(48).fill(1000));
         }
       }
     }
-    assert.deepEqual(runtime.stats(),{scans:1+48*33,hits:2+48*33});
+    assert.deepEqual(runtime.stats(),{scans:1+48*66,hits:2+48*66});
     const medians = {};
     for (const [key,values] of Object.entries(timings)) {
       const sorted = [...values].sort((a,b)=>a-b);

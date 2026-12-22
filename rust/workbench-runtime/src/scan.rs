@@ -12,11 +12,13 @@ struct Token<'a> {
 }
 fn lex(source: &str) -> Result<Vec<Token<'_>>, Error> {
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let mut base = 0;
     let mut chars = source.char_indices().peekable();
     let (mut line, mut col) = (1, 1);
     let mut tokens: Vec<Token> = vec![];
     let mut stack = vec![];
     while let Some((offset, c)) = chars.next() {
+        let offset = base + offset;
         let mut t = Token {
             text: "",
             ident: c == '_' || c.is_alphabetic(),
@@ -27,20 +29,33 @@ fn lex(source: &str) -> Result<Vec<Token<'_>>, Error> {
         };
         col += 1;
         match c {
-            '\n' => {
+            '\r' | '\n' => {
+                if c == '\r' {
+                    chars.next_if(|x| x.1 == '\n');
+                }
                 line += 1;
                 col = 1;
                 continue;
             }
             c if c.is_whitespace() => continue,
             '/' if chars.peek().is_some_and(|x| x.1 == '/') => {
-                while chars.next_if(|x| x.1 != '\n').is_some() {}
+                // No token can begin inside a comment. Resume at the original
+                // byte offset so a lone CR and CRLF also count as one row.
+                let tail = &source.as_bytes()[offset + 2..];
+                let Some(n) = memchr::memchr2(b'\n', b'\r', tail) else {
+                    break;
+                };
+                base = offset + 2 + n;
+                chars = source[base..].char_indices().peekable();
                 continue;
             }
             '"' | '\'' => {
                 while let Some((_, ch)) = chars.next() {
                     col += 1;
-                    if ch == '\n' {
+                    if ch == '\r' || ch == '\n' {
+                        if ch == '\r' {
+                            chars.next_if(|x| x.1 == '\n');
+                        }
                         line += 1;
                         col = 1;
                     }
@@ -75,7 +90,7 @@ fn lex(source: &str) -> Result<Vec<Token<'_>>, Error> {
             return Err(Error::Capacity);
         }
         t.end = line;
-        t.text = &source[offset..chars.peek().map_or(source.len(), |x| x.0)];
+        t.text = &source[offset..chars.peek().map_or(source.len(), |x| base + x.0)];
         tokens.push(t);
     }
     Ok(tokens)
@@ -163,26 +178,32 @@ fn keyword(s: &str) -> bool {
 }
 
 pub fn populate(module: &mut Module, source: &str) -> Result<(), Error> {
-    let normalized;
-    let text = if source.contains('\r') && source.split('\r').skip(1).any(|s| !s.starts_with('\n'))
-    {
-        normalized = source.replace("\r\n", "\n").replace('\r', "\n");
-        &normalized
-    } else {
-        source
-    };
-    let ts = lex(text)?;
+    scan::<true>(module, source)
+}
+
+// Navigation has no consumers for call sites or postfix expression stacks.
+// Use the same lexer, parameter matching and declaration rules in both modes.
+pub(crate) fn declarations(module: &mut Module, source: &str) -> Result<(), Error> {
+    scan::<false>(module, source)
+}
+
+fn scan<const CALLS: bool>(module: &mut Module, source: &str) -> Result<(), Error> {
+    let ts = lex(source)?;
     let mut body = None;
     // Start of each postfix expression. Never recurse on nested or chained calls.
-    let mut starts: Vec<usize> = (0..ts.len()).collect();
+    let len = if CALLS { ts.len() } else { 0 };
+    let mut starts: Vec<usize> = (0..len).collect();
     // Preserve computed evidence through the entire chain, e.g. A().B.C().
-    let mut computed = vec![false; ts.len()];
+    let mut computed = vec![false; len];
     let mut i = 0;
     while i < ts.len() {
         let t = &ts[i];
         let next = |n: usize| ts.get(i + n).map_or("", |x| x.text);
         let at_start = i == 0 || ts[i - 1].end < t.line;
-        let after_async = i > 0
+        let after_async = !at_start
+            && t.ident
+            && next(2) == "("
+            && i > 0
             && (i == 1 || ts[i - 2].end < ts[i - 1].line)
             && matches!(ts[i - 1].text.to_lowercase().as_str(), "async" | "асинх");
         if t.ident
@@ -211,7 +232,7 @@ pub fn populate(module: &mut Module, source: &str) -> Result<(), Error> {
                 continue;
             }
         }
-        if let Some(first) = body {
+        if let Some(first) = body.filter(|_| CALLS) {
             if t.ident
                 && matches!(
                     t.text.to_lowercase().as_str(),

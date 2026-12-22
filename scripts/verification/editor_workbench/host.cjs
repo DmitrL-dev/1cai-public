@@ -18,7 +18,9 @@ const editorPath = value => path.resolve(vscode.Uri.file(value).fsPath);
 // Normal workspace persistence is required for the restart experiment. The
 // --extensionTestsPath runner deliberately selects in-memory editor storage.
 // A normal quit still needs the strict private phase receipt to qualify success.
-exports.activate = () => start(exports.run, () => vscode.commands.executeCommand('workbench.action.quit'));
+exports.activate = () => start(process.env.RENTGEN_SHELL_TRIAL
+  ? () => require('./compare.cjs').run({moduleRow,replace,problems})
+  : exports.run, () => vscode.commands.executeCommand('workbench.action.quit'));
 
 function cliFor(config) {
   return async (command, ...extra) => {

@@ -24,10 +24,16 @@ A checkpoint can cancel between modules and during graph binding.
 
 In the editor each open goes through Core source-read. The profile opts in
 to WebAssembly. Core supplies metadata-object references, including the event
-list. The adapter sends UTF-8 before document normalization, only on a miss.
+list. For a new handle the decoder hands the original UTF-8 buffer and its
+computed SHA-256 to the pinned WASM module before document normalization.
+A single-use handle is valid only inside that synchronous callback. The digest
+does not come from request JSON. Rust compares it to the selected reference.
+The string ABI still hashes unverified bytes in Rust. Both use the same lexer
+and declaration rules. Editor lookups omit call sites and graph binding.
+The complete graph is available via Runtime::apply for analysis and updates.
 The Rust session holds a bounded active index and the preceding snapshot of
 the same project. A fresh authorized reference for the same normalized path
-and exact digest can reuse facts. Bindings are recomputed in the new scope.
+and exact digest can reuse facts. Owner, form and event bindings are checked again.
 A frozen tree handle can reuse a reply until the selection changes. No
 source text, snapshot index or permission is persisted by this runtime.
 The editor indexes opened event modules on demand. The offline project
@@ -51,6 +57,12 @@ rustup target add --toolchain 1.92.0 wasm32-unknown-unknown
 cargo +1.92.0 build --locked --release --lib --target wasm32-unknown-unknown --manifest-path "$manifest"
 node scripts/verification/benchmark_rust_editor.cjs "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/rentgen_workbench_runtime.wasm"
 ~~~
+
+The editor benchmark alternates 32 measured batches of 48 handlers after one
+warm-up. Compare `verified_full` with `js_full` for lookup alone and
+`verified_decode` with `js_decode` for validation plus lookup. The
+`rust_full` control uses the older string transport. Compilation, IPC and
+rendering are excluded. No elapsed time threshold is used in CI.
 
 For an offline load test use a trusted extracted Designer tree under
 <code>$DATA/base/</code> with module files, Form.xml and owner descriptors.

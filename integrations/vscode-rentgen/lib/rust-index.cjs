@@ -4,6 +4,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {createHash} = require('node:crypto');
+const {takeSource} = require('./core.cjs');
 
 async function loadIndex(root, expected) {
   const file = await fs.open(path.join(root, 'workbench.wasm'), 'r');
@@ -27,17 +28,23 @@ async function loadIndex(root, expected) {
         !['reserve','run','result_ptr'].every(k => typeof wasm[k] === 'function')) throw new Error('INVALID_WORKBENCH_RUNTIME');
   }
   clear();
-  function send(meta, text) {
-    const size = meta.length + (text === undefined ? 0 : 1 + Buffer.byteLength(text));
+  function send(meta, text, digest) {
+    const hashed = digest !== undefined && typeof wasm.run_hashed === 'function';
+    const offset = meta.length + (hashed ? 32 : 1);
+    const size = text === undefined ? meta.length : offset + Buffer.byteLength(text);
     const ptr = wasm.reserve(size);
     if (!ptr) throw new Error('MODULE_INDEX_LIMIT');
     const dst = Buffer.from(wasm.memory.buffer, ptr, size);
     dst.set(meta);
     if (text !== undefined) {
-      dst[meta.length] = 0;
-      dst.write(text, meta.length + 1);
+      if (Buffer.isBuffer(text)) dst.set(text, offset);
+      else dst.write(text, offset);
+      // Native transport checksum. Never trust a digest from the source ref
+      // as proof of the bytes we actually transferred.
+      if (hashed) dst.set(digest, meta.length);
+      else dst[meta.length] = 0;
     }
-    const len = wasm.run(meta.length);
+    const len = hashed ? wasm.run_hashed(meta.length) : wasm.run(meta.length);
     if (len > 256) throw new Error('INVALID_WORKBENCH_REPLY');
     return JSON.parse(Buffer.from(wasm.memory.buffer, wasm.result_ptr(), len).toString());
   }
@@ -45,7 +52,8 @@ async function loadIndex(root, expected) {
     clear,
     resetHandles() { replies = new WeakMap(); },
     stats: () => ({scans, hits}),
-    locate(ref, text, handler, binding) {
+    locate(ref, input, handler, binding) {
+      const transfer = typeof input === 'string' ? null : takeSource(input, ref);
       // Only reuse an immutable Rust answer for the same live tree handle.
       // New handles always pass through the Rust snapshot and digest checks.
       const last = replies.get(ref);
@@ -54,8 +62,11 @@ async function loadIndex(root, expected) {
         return last.line;
       }
       const meta = Buffer.from(JSON.stringify({...binding, module:ref, handler}));
-      let result = send(meta);
-      if (result.error === 'NEED_SOURCE') result = send(meta, text);
+      // A legacy module still verifies its own bytes. New modules compare
+      // the actual digest from Core's decoder to the selected module in Rust.
+      let result = transfer && typeof wasm.run_hashed === 'function'
+        ? send(meta, transfer.bytes, transfer.actual) : send(meta);
+      if (result.error === 'NEED_SOURCE') result = send(meta, transfer?.bytes ?? input);
       if (result.error) throw new Error(result.error);
       if (!Number.isSafeInteger(result.line) || result.line < 0 || typeof result.scanned !== 'boolean')
         throw new Error('INVALID_WORKBENCH_REPLY');

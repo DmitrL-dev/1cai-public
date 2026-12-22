@@ -85,3 +85,45 @@ fn unchanged_facts_require_fresh_same_project_admission() {
     assert_eq!(s.locate(&next(changed, "c"), None), Err("NEED_SOURCE"));
     assert_eq!(s.locate(&next(changed, "c"), Some(changed)), Ok((0, true)));
 }
+
+#[test]
+fn comments_and_mixed_newlines_do_not_create_handlers() {
+    for eol in ["\n", "\r", "\r\n"] {
+        let text = [
+            "\u{feff}// Процедура ПриОткрытии()",
+            "X = \"text",
+            "Процедура ПриОткрытии()",
+            "|\";",
+            "Асинх Процедура ПриОткрытии(Знач П = \"()\") Экспорт",
+            "КонецПроцедуры",
+            "// Процедура ПриОткрытии()",
+        ]
+        .join(eol);
+        assert_eq!(
+            Session::default().locate(&parse(request(&text)), Some(&text)),
+            Ok((4, true))
+        );
+    }
+}
+
+#[test]
+fn rejected_inputs_never_flush_or_publish_declarations() {
+    let mut session = Session::default();
+    let req = parse(request(CODE));
+    assert_eq!(session.locate(&req, Some(CODE)), Ok((1, true)));
+    let mut v = request(CODE);
+    for field in ["owner", "form", "module"] {
+        v[field]["snapshot"]["project_id"] = json!("new-project");
+    }
+    let other = parse(v);
+    assert_eq!(
+        session.locate(&other, Some("changed")),
+        Err("CONTENT_HASH_MISMATCH")
+    );
+    assert_eq!(
+        session.locate(&other, Some(&"x".repeat(1048577))),
+        Err("DOCUMENT_SIZE_LIMIT")
+    );
+    assert_eq!(session.locate(&other, None), Err("NEED_SOURCE"));
+    assert_eq!(session.locate(&req, None), Ok((1, false)));
+}

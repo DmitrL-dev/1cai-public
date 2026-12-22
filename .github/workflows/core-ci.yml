@@ -411,3 +411,10 @@ jobs:
             ${{ steps.editor_paths.outputs.work }}/evidence/supervisor-*.json
           if-no-files-found: warn
           retention-days: 14
+      - name: Compare installed VSCodium and Theia on the same synthetic task
+        if: github.event_name == 'push' && github.ref == 'refs/heads/codex/stage1-workbench'
+        shell: pwsh
+        env:
+          EDITOR_WORKDIR: ${{ steps.editor_paths.outputs.work }}
+          PYTHONUTF8: '1'
+        run: ./scripts/verification/editor_workbench/compare.ps1 -Work $env:EDITOR_WORKDIR

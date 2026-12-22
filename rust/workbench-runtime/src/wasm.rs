@@ -16,20 +16,43 @@ pub extern "C" fn reserve(len: usize) -> *mut u8 {
         b.as_mut_ptr()
     })
 }
-fn locate(raw: &[u8], offset: usize) -> Result<(u32, bool), &'static str> {
+fn locate(raw: &[u8], offset: usize, transport_hash: bool) -> Result<(u32, bool), &'static str> {
     let (meta, data) = raw.split_at_checked(offset).ok_or("INVALID_FORM_BINDING")?;
     let req: Request = serde_json::from_slice(meta).map_err(|_| "INVALID_FORM_BINDING")?;
-    let text = if data.is_empty() {
+    let source = if transport_hash {
+        // Fixed-width prefix outside the JSON. The trusted adapter computes
+        // this over the exact UTF-8 bytes copied to the WASM input buffer.
+        let (hash, bytes) = data
+            .split_first_chunk::<32>()
+            .ok_or("INVALID_FORM_BINDING")?;
+        Some((
+            std::str::from_utf8(bytes).map_err(|_| "DOCUMENT_NOT_UTF8")?,
+            Some(*hash),
+        ))
+    } else if data.is_empty() {
         None
     } else {
-        Some(std::str::from_utf8(&data[1..]).map_err(|_| "DOCUMENT_NOT_UTF8")?)
+        Some((
+            std::str::from_utf8(&data[1..]).map_err(|_| "DOCUMENT_NOT_UTF8")?,
+            None,
+        ))
     };
-    SESSION.with_borrow_mut(|s| s.locate(&req, text))
+    SESSION.with_borrow_mut(|s| s.resolve(&req, source))
 }
+
 #[no_mangle]
 pub extern "C" fn run(offset: usize) -> usize {
+    dispatch(offset, false)
+}
+
+#[no_mangle]
+pub extern "C" fn run_hashed(offset: usize) -> usize {
+    dispatch(offset, true)
+}
+
+fn dispatch(offset: usize, transport_hash: bool) -> usize {
     BUFFER.with_borrow_mut(|b| {
-        let response = match locate(b, offset) {
+        let response = match locate(b, offset, transport_hash) {
             Ok((line, scanned)) => json!({"line":line,"scanned":scanned}),
             Err(e) => json!({"error":e}),
         };

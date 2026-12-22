@@ -1,0 +1,86 @@
+'use strict';
+// An isolated Extension Host trial. Both editors receive identical test code.
+// This does not run in the product, modify the VSIX, or simulate a VS Code API.
+const vscode = require('vscode');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const {createHash} = require('node:crypto');
+const {failure} = require('./phase.cjs');
+
+exports.run = async ({moduleRow,replace,problems}) => {
+  const phase = process.env.RENTGEN_SHELL_TRIAL;
+  const root = process.env.RENTGEN_EDITOR_PROFILE;
+  const read = async name => JSON.parse(await fs.readFile(path.join(root,name+'.json'),'utf8'));
+  const write = async (name,value) => fs.writeFile(path.join(root,name+'.json'),JSON.stringify(value),{flag:'wx'});
+  const report = {phase,passed:false,checkpoint:'environment',pid:process.pid,api:vscode.version,
+    activation_ms:Date.now()-Number(process.env.RENTGEN_START_MS)};
+  const mark = async (name,run) => {
+    report.checkpoint = name;
+    const start = process.hrtime.bigint();
+    const result = await run();
+    report[name+'_us'] = Number((process.hrtime.bigint()-start)/1000n);
+    return result;
+  };
+  try {
+    const scenario = await read('scenario');
+    report.trusted = vscode.workspace.isTrusted;
+    assert.equal(report.trusted,true);
+    assert.equal(vscode.workspace.workspaceFolders?.length,1);
+    assert.equal(path.resolve(vscode.workspace.workspaceFolders[0].uri.fsPath).toLowerCase(),
+      path.resolve(scenario.workspace).toLowerCase());
+    const ext = vscode.extensions.getExtension('rentgen.project-companion');
+    assert.equal(ext?.packageJSON?.version, (await read('trial')).version);
+    const api = await mark('activate',()=>ext.activate());
+    report.checkpoint = 'profile';
+    if (!api?.ready) {
+      report.reason = ['TRUST_REQUIRED','EDITOR_PROFILE_REQUIRED','WINDOWS_PROFILE_REQUIRED'].includes(api?.error)
+        ? api.error : 'NOT_READY';
+      throw new Error('NOT_READY');
+    }
+    assert.equal(api.projectId, scenario.snapshot.project_id);
+    assert.deepEqual(api.selectedSnapshot(),scenario.snapshot);
+    report.ready_ms = Date.now()-Number(process.env.RENTGEN_START_MS);
+    if (phase === 'resume') {
+      const prior = await read('expected');
+      report.checkpoint = 'restore';
+      assert.notEqual(process.pid,prior.pid);
+      assert.deepEqual(api.workbenchSnapshot().selection,prior.selection);
+      const draft = await api.draftDocument(prior.receipt);
+      assert.equal((await vscode.workspace.openTextDocument(draft.uri)).getText(),scenario.edited);
+    } else {
+      assert.equal(phase,'start');
+      const item = await mark('search',()=>moduleRow(api,scenario));
+      const run = vscode.commands.executeCommand.bind(vscode.commands);
+      for (let n=0;n<5;n++) {
+        await mark('open'+n,()=>run('rentgen.openSelection',item.token));
+        const editor = vscode.window.activeTextEditor;
+        assert.equal(editor.selection.active.line,1);
+        assert.equal(createHash('sha256').update(editor.document.getText()).digest('hex'),scenario.original_sha256);
+      }
+      assert.equal(api.workbenchIndexStats().scans,1);
+      assert.ok(api.workbenchIndexStats().hits>=4);
+      await mark('edit',()=>run('rentgen.editSource',item.token,{title:'Shell comparison'}));
+      await replace(vscode.window.activeTextEditor.document,scenario.edited);
+      const saved = await mark('save',()=>run('rentgen.saveDraftEdit'));
+      assert.equal(saved.status,'saved');
+      assert.equal(saved.receipt.revision,1);
+      await api.refreshDrafts();
+      const row = (await api.drafts()).find(r=>r.receipt?.draft_id===saved.receipt.draft_id);
+      assert.deepEqual(row.receipt,saved.receipt);
+      await mark('draft',()=>run('rentgen.openSelection',row.token));
+      const selection = api.workbenchSnapshot().selection;
+      assert.equal(selection.kind,'draft');
+      assert.equal(selection.draft_id,saved.receipt.draft_id);
+      await write('expected',{selection,receipt:saved.receipt,pid:process.pid});
+      await mark('diagnostics',async()=>problems(api,row.receipt,await run('rentgen.bslCheck',row.token)));
+    }
+    report.checkpoint='complete';
+    report.passed=true;
+  } catch (error) {
+    report.error=failure(error);
+  } finally {
+    report.host_rss_bytes = process.memoryUsage().rss;
+    await write('result-'+phase,report);
+  }
+};

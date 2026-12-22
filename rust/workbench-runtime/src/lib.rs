@@ -8,12 +8,15 @@ use unicode_normalization::UnicodeNormalization;
 mod scan;
 
 pub fn key(input: &str) -> Key {
+    if input.is_ascii() {
+        return input.to_ascii_lowercase().into();
+    }
     input.nfc().default_case_fold().collect::<String>().into()
 }
 pub fn digest(raw: &[u8]) -> Digest {
     Sha256::digest(raw).into()
 }
-pub fn path_key(path: &str) -> Result<Key, Error> {
+fn validate_path(path: &str) -> Result<(), Error> {
     if path.len() > 4353
         || path.contains([':', '\\', '\0'])
         || path.split('/').any(|s| matches!(s, "" | "." | ".."))
@@ -21,6 +24,10 @@ pub fn path_key(path: &str) -> Result<Key, Error> {
     {
         return Err(Error::BadDelta);
     }
+    Ok(())
+}
+pub fn path_key(path: &str) -> Result<Key, Error> {
+    validate_path(path)?;
     Ok(key(path))
 }
 pub struct Edit<'a> {

@@ -39,19 +39,38 @@ function sourceRef(value, project) {
 function sameRef(left, right, project) {
   requireValue(JSON.stringify(sourceRef(left, project)) === JSON.stringify(sourceRef(right, project)), 'SOURCE_REF_MISMATCH');
 }
-function decode(data, size, digest) {
+// A verified transfer exists only while the synchronous consumer is running.
+// No extension arguments, JSON fields or caller-supplied digests are accepted.
+const transfers = new WeakMap();
+function takeSource(handle, ref) {
+  const transfer = transfers.get(handle);
+  if (!transfer) throw new Error('INVALID_SOURCE_TRANSFER');
+  transfers.delete(handle);
+  if (transfer.ref !== ref) sameRef(transfer.ref, ref, ref.snapshot.project_id);
+  return transfer;
+}
+function decode(data, size, digest, onVerified, ref) {
   requireValue(Number.isSafeInteger(size) && size >= 0 && size <= MAX_BYTES, 'DOCUMENT_SIZE_LIMIT');
   requireValue(typeof data === 'string' && data.length <= 4 * Math.ceil(MAX_BYTES / 3) &&
     /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(data));
   const bytes = Buffer.from(data, 'base64');
   requireValue(bytes.length === size && bytes.toString('base64') === data);
-  requireValue(hash.test(digest) && createHash('sha256').update(bytes).digest('hex') === digest, 'CONTENT_HASH_MISMATCH');
-  try { return utf8(bytes); } catch { throw new Error('DOCUMENT_NOT_UTF8'); }
+  const actual = createHash('sha256').update(bytes).digest();
+  requireValue(hash.test(digest) && actual.toString('hex') === digest, 'CONTENT_HASH_MISMATCH');
+  let text;
+  try { text = utf8(bytes); } catch { throw new Error('DOCUMENT_NOT_UTF8'); }
+  // Synchronous handoff before the editor can normalize BOM or newlines.
+  if (onVerified) {
+    const handle = Object.freeze({});
+    transfers.set(handle, {bytes, actual, ref});
+    try { onVerified(handle); } finally { transfers.delete(handle); }
+  }
+  return text;
 }
-function sourceText(value, ref) {
+function sourceText(value, ref, onVerified) {
   sameRef(value?.ref, ref, ref.snapshot.project_id);
   requireValue(value.encoding === 'base64' && value.raw_sha256 === ref.raw_sha256);
-  return decode(value.data, value.size_bytes, value.raw_sha256);
+  return decode(value.data, value.size_bytes, value.raw_sha256, onVerified, ref);
 }
 function receipt(value, project) {
   requireValue(value?.project_id === project, 'PROJECT_MISMATCH');
@@ -224,10 +243,10 @@ function createClient(config, { execute, trusted = () => true }) {
       }
       return value;
     },
-    async source(ref) {
+    async source(ref, onVerified) {
       ref = sourceRef(ref, config.project_id);
       const value = await call('source-read', ['--snapshot', ref.snapshot.snapshot_id, '--layer='+ref.layer_id, '--path='+ref.relative_path, '--base64']);
-      return sourceText(value, ref);
+      return sourceText(value, ref, onVerified);
     },
     async metadataSummary(selected, {layer = null} = {}) {
       selected = snapshot(selected, config.project_id);
@@ -392,4 +411,4 @@ function createClient(config, { execute, trusted = () => true }) {
     },
   });
 }
-module.exports = { createClient, sourceText, draftText, sourceRef, draftTitle, profileConfig, MAX_OUTPUT };
+module.exports = { createClient, takeSource, sourceText, draftText, sourceRef, draftTitle, profileConfig, MAX_OUTPUT };

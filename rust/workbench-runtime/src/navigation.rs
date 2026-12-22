@@ -1,8 +1,9 @@
 //! Join Designer events admitted by Core with the exact module in that snapshot.
 //! This projection is never a substitute for a fresh Core source-read.
-use crate::{digest, key, path_key, Edit, Runtime};
-use rentgen_workbench_index::{Digest, Limits, Module};
+use crate::{digest, key, path_key, scan};
+use rentgen_workbench_index::{Digest, Key, Module};
 use serde::Deserialize;
+use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Deserialize, PartialEq, Eq)]
 struct Snapshot {
@@ -69,11 +70,12 @@ pub fn line(module: &Module, handler: &str) -> Result<u32> {
     }
 }
 impl Request {
-    fn validate(&self) -> Result<(Digest, String, Digest)> {
+    fn validate(&self) -> Result<(Key, Digest)> {
         let m = &self.module;
         let snap = &m.snapshot;
         if snap.project_id.is_empty()
             || snap.snapshot_id != snap.manifest_hash
+            || m.layer_id.is_empty()
             || m.layer_id.contains('/')
             || self.events.len() > 200
             || !self.events.contains(&self.handler)
@@ -88,100 +90,116 @@ impl Request {
             return Err(INVALID);
         }
         hash(&snap.snapshot_id)?;
+        hash(&self.owner.raw_sha256)?;
+        hash(&self.form.raw_sha256)?;
         for reference in [&self.owner, &self.form, m] {
             if reference.snapshot != *snap || reference.layer_id != m.layer_id {
                 return Err(INVALID);
             }
-            hash(&reference.raw_sha256)?;
-            path_key(&reference.relative_path).map_err(|_| INVALID)?;
+            crate::validate_path(&reference.relative_path).map_err(|_| INVALID)?;
         }
-        let scope =
-            digest(format!("workbench/1/{}/{}", snap.project_id, snap.manifest_hash).as_bytes());
-        Ok((
-            scope,
-            format!("{}/{}", m.layer_id, m.relative_path),
-            hash(&m.raw_sha256)?,
-        ))
+        let path = path_key(&format!("{}/{}", m.layer_id, m.relative_path)).map_err(|_| INVALID)?;
+        Ok((path, hash(&m.raw_sha256)?))
     }
 }
+
+const MAX_MODULES: usize = 64;
+const MAX_DEFINITIONS: usize = 200_000;
+
+#[derive(Default)]
+struct Table {
+    snapshot: String,
+    entries: BTreeMap<Key, Arc<Module>>,
+    definitions: usize,
+}
+
 #[derive(Default)]
 pub struct Session {
     project: String,
-    current: Option<Runtime>,
-    previous: Option<Runtime>,
+    current: Table,
+    previous: Table,
 }
+
 impl Session {
-    // Each request follows a fresh authorized Core read. Carry over only raw
-    // facts for that exact path + SHA. Never copy bindings across snapshots.
     pub fn locate(&mut self, req: &Request, source: Option<&str>) -> Result<(u32, bool)> {
-        let (scope, path, sha) = req.validate()?;
-        let id = path_key(&path).map_err(|_| INVALID)?;
-        let limits = Limits {
-            modules: 64,
-            facts: 200_000,
-        };
-        if self.project != req.module.snapshot.project_id {
-            self.project = req.module.snapshot.project_id.clone();
-            self.current = None;
-            self.previous = None;
-        }
-        if self
-            .current
-            .as_ref()
-            .is_some_and(|r| r.index.revision().scope != scope)
-        {
-            self.previous = self.current.take();
-        }
-        let rt = self
-            .current
-            .get_or_insert_with(|| Runtime::new(scope, limits));
-        if let Some((module, _)) = rt
-            .index
-            .lookup(rt.index.revision(), &id)
-            .map_err(|_| INVALID)?
-        {
-            if module.digest != sha {
-                return Err("SOURCE_REF_MISMATCH");
+        self.resolve(req, source.map(|text| (text, None)))
+    }
+
+    // Only the synchronous, trusted transport can provide the digest of the
+    // actual buffer. It never comes from a workspace or a JSON request.
+    pub(crate) fn resolve(
+        &mut self,
+        req: &Request,
+        source: Option<(&str, Option<Digest>)>,
+    ) -> Result<(u32, bool)> {
+        let (id, sha) = req.validate()?;
+        let snap = &req.module.snapshot;
+        let same_project = self.project == snap.project_id;
+        let same_snapshot = same_project && self.current.snapshot == snap.snapshot_id;
+        if same_snapshot {
+            if let Some(m) = self.current.entries.get(&id) {
+                if m.digest != sha {
+                    return Err("SOURCE_REF_MISMATCH");
+                }
+                return Ok((line(m, &req.handler)?, false));
             }
-            return Ok((line(module, &req.handler)?, false));
         }
-        let prior = self
-            .previous
-            .as_ref()
-            .and_then(|r| r.index.lookup(r.index.revision(), &id).ok().flatten())
-            .map(|(module, _)| module)
-            .filter(|m| m.digest == sha);
-        if rt.index.revision().generation >= limits.modules as u64 {
-            *rt = Runtime::new(scope, limits);
-        }
-        let revision = if let Some(module) = prior {
-            let delta = [(id.clone(), Some(module.clone()))].into_iter().collect();
-            rt.index
-                .apply(rt.index.revision(), delta, || true)
-                .map_err(|_| "MODULE_INDEX_LIMIT")?
-                .revision
+        // Reuse declarations only. A fresh request must link the owner, form,
+        // layer, event and module again, even for identical source bytes.
+        let prior = if same_snapshot {
+            &self.previous
         } else {
-            let text = source.ok_or("NEED_SOURCE")?;
+            &self.current
+        };
+        let cached = prior
+            .entries
+            .get(&id)
+            .filter(|m| same_project && m.digest == sha);
+        let scanned = cached.is_none();
+        let module = if let Some(m) = cached {
+            Arc::clone(m)
+        } else {
+            let (text, actual) = source.ok_or("NEED_SOURCE")?;
             if text.len() > 1048576 {
                 return Err("DOCUMENT_SIZE_LIMIT");
             }
-            let edit = Edit {
-                path: &path,
-                content: Some((sha, Some(text))),
+            if actual.unwrap_or_else(|| digest(text.as_bytes())) != sha {
+                return Err("CONTENT_HASH_MISMATCH");
+            }
+            let mut m = Module {
+                digest: sha,
+                common: None,
+                definitions: BTreeMap::new(),
+                sites: vec![],
             };
-            rt.apply(rt.index.revision(), [edit], || true)
-                .map_err(|e| match e {
-                    crate::Error::Capacity => "MODULE_INDEX_LIMIT",
-                    _ => "CONTENT_HASH_MISMATCH",
-                })?
-                .update
-                .revision
+            scan::declarations(&mut m, text).map_err(|_| "MODULE_INDEX_LIMIT")?;
+            Arc::new(m)
         };
-        let (module, _) = rt
-            .index
-            .lookup(revision, &id)
-            .map_err(|_| INVALID)?
-            .ok_or(INVALID)?;
-        Ok((line(module, &req.handler)?, prior.is_none()))
+        let size = module.definitions.len();
+        if size > MAX_DEFINITIONS {
+            return Err("MODULE_INDEX_LIMIT");
+        }
+        // A miss or a malformed response must not evict a valid snapshot.
+        if !same_snapshot {
+            self.previous = if same_project {
+                std::mem::take(&mut self.current)
+            } else {
+                Table::default()
+            };
+            self.project.clone_from(&snap.project_id);
+            self.current = Table {
+                snapshot: snap.snapshot_id.clone(),
+                ..Table::default()
+            };
+        }
+        let table = &mut self.current;
+        if table.entries.len() == MAX_MODULES || table.definitions + size > MAX_DEFINITIONS {
+            table.entries.clear();
+            table.definitions = 0;
+        }
+        table.definitions += size;
+        let row = line(&module, &req.handler);
+        table.entries.insert(id, module);
+        Ok((row?, scanned))
     }
 }

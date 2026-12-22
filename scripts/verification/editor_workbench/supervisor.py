@@ -6,9 +6,16 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 
 def editor_command(launch, base, mode):
+    if mode in {"start", "resume"}:
+        args = [launch["editor"], "--user-data-dir=" + str(base / "trial-user"), "--disable-gpu"]
+        if launch["shell"] == "codium":
+            args.extend(["--extensions-dir=" + launch["extensions"], "--extensionDevelopmentPath=" + launch["harness"],
+                         "--disable-workspace-trust", "--skip-welcome", "--skip-release-notes", "--new-window"])
+        return [*args, str(base / "profile/workspace")]
     if mode not in {"install", "first", "peer", "restart"}:
         raise ValueError("Unknown editor mode")
     editor = Path(launch["editor"])
@@ -25,7 +32,7 @@ def editor_command(launch, base, mode):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--launch", required=True, type=Path)
-    parser.add_argument("--mode", required=True, choices=("install", "first", "peer", "restart"))
+    parser.add_argument("--mode", required=True, choices=("install", "first", "peer", "restart", "start", "resume"))
     args = parser.parse_args()
     if sys.platform != "win32":
         raise RuntimeError("Real Windows editor required")
@@ -54,7 +61,13 @@ def main():
     for name in ("temp", "user-profile", "app-data"):
         (base / name).mkdir(exist_ok=True)
     command = editor_command(launch, base, args.mode)
-    if args.mode == "install":
+    trial = args.mode in {"start", "resume"}
+    if trial:
+        env.update(RENTGEN_SHELL_TRIAL=args.mode, RENTGEN_START_MS=str(time.time_ns() // 1_000_000))
+        if launch["shell"] == "theia":
+            env.update(THEIA_CONFIG_DIR=str(base / "config"),
+                       THEIA_PLUGINS=(base / "plugins").as_uri().replace("file:", "local-dir:", 1))
+    elif args.mode == "install":
         env["ELECTRON_RUN_AS_NODE"] = "1"
     else:
         env.update(RENTGEN_WORKBENCH_PHASE=args.mode, RENTGEN_WORKBENCH_LAUNCH=str(args.launch.resolve(strict=True)))
@@ -68,14 +81,33 @@ def main():
             try:
                 with OwnedProcess(subprocess.list2cmdline(command), editor, log, log, cwd=base) as child:
                     report["editor_process_id"] = child.pid
-                    report["exit_code"] = child.wait(timeout=360 if args.mode != "install" else 120)
+                    if trial:
+                        end = time.monotonic() + 155
+                        while not (profile / ("result-" + args.mode + ".json")).exists():
+                            if child.poll() is not None or time.monotonic() >= end:
+                                raise RuntimeError("Missing editor comparison receipt")
+                            time.sleep(0.25)
+                        # A shell without workbench.action.quit is still closed
+                        # by the job owner after allowing workspace state to flush.
+                        try:
+                            report["exit_code"] = child.wait(timeout=10)
+                        except subprocess.TimeoutExpired:
+                            report["exit_code"] = None
+                        import ctypes
+                        from rentgen_core.native_process import _api, _Extended
+                        stats = _Extended()
+                        if not _api().QueryInformationJobObject(child.job.handle, 9, ctypes.byref(stats), ctypes.sizeof(stats), None):
+                            raise ctypes.WinError()
+                        report["peak_job_bytes"] = stats.peak_job
+                    else:
+                        report["exit_code"] = child.wait(timeout=360 if args.mode != "install" else 120)
                     report["active_before_owned_cleanup"] = child.job.active()
                 report["cleanup_complete"] = True
             finally:
                 if child is not None and child.job.handle is not None:
                     child.close()
                     report["cleanup_complete"] = True
-        if report["exit_code"] != 0:
+        if report["exit_code"] != 0 and not (trial and report["exit_code"] is None):
             raise RuntimeError("Editor process returned nonzero")
         report["accepted"] = True
     except Exception as error:
