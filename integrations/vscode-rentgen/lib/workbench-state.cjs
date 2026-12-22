@@ -95,22 +95,32 @@ function createWorkbenchState(storage, config) {
       return freeze(data);
     });
   }
-  async function existing() {
+  async function existing(peek = false) {
     if (blocked) throw error(blocked);
-    const value = await storage.get(WORKBENCH_STATE_KEY);
+    const value = peek && storage.peek ? await storage.peek(WORKBENCH_STATE_KEY) :
+      await storage.get(WORKBENCH_STATE_KEY);
     if (value === undefined) return null;
     try { return record(value); }
     catch (failure) { blocked = failure.code; throw failure; }
   }
   return Object.freeze({
     load() { return enqueue(existing); },
+    reload() {
+      return enqueue(async () => {
+        if (storage.recover) await storage.recover();
+        // Revalidate the profile on explicit reload, including a record
+        // repaired in another window since the last refusal.
+        blocked = null;
+        return existing();
+      });
+    },
     async save(value) {
       // Clone before joining the queue, so callers cannot alter a pending save.
       const data = validate(() => descriptor(value, trusted.project_id));
       const saved = freeze({schema: 1, profile_hash, ...data});
       validate(() => requireValue(Buffer.byteLength(JSON.stringify(saved), 'utf8') <= MAX_STATE_BYTES));
       return enqueue(async () => {
-        await existing();
+        await existing(true);
         await storage.update(WORKBENCH_STATE_KEY, saved);
       });
     },

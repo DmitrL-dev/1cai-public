@@ -83,4 +83,16 @@ foreach ($trial in @('codium','theia','theia-delayed','codium-durable','theia-du
             if ($phase -ne 'start' -or !(Test-Path -LiteralPath "$project/expected.json")) { break }
         }
     }
+    if ($durable) {
+        $peer = if ($shell -eq 'codium') { "$base/trial-peer/User" } else { "$base/peer-config" }
+        New-Item -ItemType Directory -Path $peer | Out-Null
+        $settings | ConvertTo-Json | Set-Content "$peer/settings.json" -Encoding utf8NoBOM
+    }
+}
+
+# Finish both original restart experiments before starting two windows.
+foreach ($shell in @('codium','theia')) {
+    Write-Host "Testing two $shell windows and a fresh process"
+    cargo +1.92.0 run --locked --manifest-path rust/workbench-runtime/Cargo.toml --example window_trial -- $Work $shell "$PSScriptRoot/supervisor.py" $env:GITHUB_SHA
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }

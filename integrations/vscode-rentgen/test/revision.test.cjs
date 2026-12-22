@@ -177,6 +177,11 @@ test('immediate reopen uses the synced record with an empty or stale host mement
     await assert.rejects(second.clear(),/WORKBENCH_STATE_INVALID/);
     assert.deepEqual(await fs.readFile(link),copy);
     await fs.unlink(link);
+    // The damaged record that this window read has been replaced externally.
+    // A reset cannot silently remove somebody else's recovered state.
+    await assert.rejects(second.clear(),/WORKBENCH_STATE_CONFLICT/);
+    assert.deepEqual(await fs.readFile(file),copy);
+    assert.deepEqual(await second.reload(),source);
     await second.clear();
     assert.equal(await second.load(),null);
   });

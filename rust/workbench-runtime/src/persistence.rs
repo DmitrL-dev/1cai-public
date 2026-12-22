@@ -6,9 +6,57 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 const INVALID: &str = "WORKBENCH_STATE_INVALID";
+const CONFLICT: &str = "WORKBENCH_STATE_CONFLICT";
 const MAX_STATE: usize = 16 * 1024;
 const MAX_RECORD: usize = MAX_STATE + 512;
 type Result<T> = std::result::Result<T, &'static str>;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Observation {
+    workspace: String,
+    expected: Option<String>,
+    // Decimal strings preserve the host's entire file ID and nanoseconds.
+    stat: Option<[String; 4]>,
+}
+
+/// Bind a window to the last record it actually observed, including absence.
+/// A replacement with identical bytes is still a new generation. Rename on
+/// the same volume preserves the file ID and mtime, but can change ctime.
+/// Capture a damaged record too, so an explicit reset can compare it again.
+pub fn version(header: &[u8], payload: &[u8]) -> Result<Value> {
+    if header.len() > 512 || payload.len() > MAX_RECORD {
+        return Err(INVALID);
+    }
+    let observation: Observation = serde_json::from_slice(header).map_err(|_| INVALID)?;
+    if !hash(&observation.workspace) || observation.expected.as_deref().is_some_and(|v| !hash(v)) {
+        return Err(INVALID);
+    }
+    let mut h = Sha256::new();
+    h.update(b"rentgen-navigation-generation-v1\0");
+    h.update(observation.workspace.as_bytes());
+    if let Some([dev, ino, modified, size]) = observation.stat {
+        let size = size.parse::<u64>().map_err(|_| INVALID)?;
+        if size <= MAX_RECORD as u64 && size != payload.len() as u64
+            || size > MAX_RECORD as u64 && !payload.is_empty()
+        {
+            return Err(INVALID);
+        }
+        for id in [dev, ino] {
+            h.update(id.parse::<u64>().map_err(|_| INVALID)?.to_le_bytes());
+        }
+        h.update(modified.parse::<i128>().map_err(|_| INVALID)?.to_le_bytes());
+        h.update(size.to_le_bytes());
+        h.update(payload);
+    } else if !payload.is_empty() {
+        return Err(INVALID);
+    }
+    let version = format!("{:x}", h.finalize());
+    if observation.expected.is_some_and(|v| v != version) {
+        return Err(CONFLICT);
+    }
+    Ok(json!({"version":version}))
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

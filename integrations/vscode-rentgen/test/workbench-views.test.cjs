@@ -204,6 +204,52 @@ test('restored source is re-read by its exact reference and keeps the saved modu
   assert.equal(second.views.workbenchSnapshot().query,'Первый');assert.equal(second.shown.length,1);
   assert.equal(second.shown[0].text,'a'.repeat(64));assert.equal(second.state.headReads,0);
 });
+test('a failed restore cannot replace a saved selection with an unverified empty context',async()=>{
+  const storage=memory(),first=fixture(storage);
+  await first.views.initialize();
+  await first.views.search('Договор');
+  await first.views.openDraft(receipt(2));
+  first.dispose();
+  const saved=storage.value(),second=fixture(storage);
+  second.state.head=snapshot('b');
+  second.state.denied=new Error('PROJECT_FORBIDDEN');
+  await assert.rejects(second.views.initialize(),/PROJECT_FORBIDDEN/);
+  second.vscode.window.showInputBox=async()=> 'другое';
+  const error=await second.commands.get('rentgen.searchSources')().then(()=>null,error=>error);
+  assert.equal(storage.value(),saved);
+  assert.match(error?.message,/SNAPSHOT_REQUIRED/);
+  assert.equal(second.state.headReads,0);
+  second.state.denied=null;
+  await second.commands.get('rentgen.reloadWorkbench')();
+  assert.deepEqual(second.views.selectedSnapshot(),snapshot('a'));
+  assert.equal(second.views.workbenchSnapshot().selection.revision,2);
+  assert.equal(second.views.workbenchSnapshot().query,'Договор');
+  await second.views.search('другое');
+  assert.equal(storage.value().query,'другое');
+});
+test('a dirty editor still requires the exact pinned source during reload',async()=>{
+  const storage=memory(),first=fixture(storage);
+  await first.views.initialize();
+  const [source]=await first.views.sources();
+  await first.commands.get('rentgen.openSelection')(source.token);
+  first.dispose();
+  const saved=storage.value(),second=fixture(storage),dirty={isDirty:true,getText:()=> 'local'};
+  second.vscode.window.activeTextEditor={document:dirty};
+  let reads=0;
+  second.client.source=async value=>{
+    assert.deepEqual(value,saved.selection.ref);
+    reads++;
+    throw new Error('PROJECT_FORBIDDEN');
+  };
+  await assert.rejects(second.commands.get('rentgen.reloadWorkbench')(),/PROJECT_FORBIDDEN/);
+  assert.equal(reads,1);
+  assert.equal(second.views.selectedSnapshot(),null);
+  assert.equal(second.state.headReads,0);
+  assert.equal(storage.value(),saved);
+  assert.equal(second.vscode.window.activeTextEditor.document,dirty);
+  assert.equal(dirty.getText(),'local');
+  assert.deepEqual(second.shown,[]);
+});
 test('unavailable historical pin fails explicitly and only reset selects the latest head',async()=>{
   const storage=memory(),first=fixture(storage);await first.views.initialize();first.dispose();
   const second=fixture(storage);second.state.head=snapshot('b');second.state.denied=new Error('SNAPSHOT_NOT_FOUND');
@@ -220,6 +266,62 @@ test('dirty document survives restoring selection without buffer save, close or 
   assert.deepEqual(second.shown,[]);assert.deepEqual(second.comparisons,[]);
   assert.equal(second.vscode.window.activeTextEditor.document,document);assert.equal(document.getText(),'unsaved local change');
   assert.equal(second.views.workbenchSnapshot().selection.revision,3);
+});
+test('reload reauthorizes the other selection without publishing, replacing a dirty editor or using HEAD',async()=>{
+  const storage=memory(), first=fixture(storage);
+  await first.views.initialize();
+  const second=fixture(storage);
+  await second.views.initialize();
+  await first.views.selectSnapshot(snapshot('d'));
+  await first.views.search('Остатки');
+  await first.views.openDraft(receipt(3));
+  const saved=storage.value(), dirty={isDirty:true,getText:()=>'local changes'};
+  second.vscode.window.activeTextEditor={document:dirty};
+  const reload=second.commands.get('rentgen.reloadWorkbench');
+  assert.deepEqual(await reload(),snapshot('d'));
+  assert.deepEqual(second.state.sourceReads.at(-1),snapshot('d'));
+  assert.deepEqual(second.state.draftReads.at(-1),[receipt(3).draft_id,3]);
+  assert.deepEqual(second.views.workbenchSnapshot(),{snapshot:snapshot('d'),query:'Остатки',
+    selection:{kind:'draft',draft_id:receipt(3).draft_id,revision:3}});
+  assert.equal(second.vscode.window.activeTextEditor.document,dirty);
+  assert.equal(second.shown.length,0);
+  assert.equal(second.state.headReads,0);
+  assert.equal(storage.value(),saved);
+  second.vscode.window.activeTextEditor=null;
+  await reload();
+  assert.equal(storage.value(),saved);
+  assert.ok(second.comparisons.some(([name])=>name==='vscode.diff'));
+  second.state.denied=new Error('PROJECT_FORBIDDEN');
+  await assert.rejects(reload(),/PROJECT_FORBIDDEN/);
+  assert.equal(second.views.selectedSnapshot(),null);
+  assert.equal(second.state.headReads,0);
+  assert.equal(storage.value(),saved);
+});
+test('reload blocks overlapping writes and leaves a reset marker unchanged',async()=>{
+  const storage=memory(), f=fixture(storage);
+  await f.views.initialize();
+  await f.views.search('старый фильтр');
+  await f.workbench.clear();
+  const reload=f.commands.get('rentgen.reloadWorkbench');
+  const pending=reload();
+  await assert.rejects(reload(),/WORKBENCH_RELOAD_IN_PROGRESS/);
+  await pending;
+  assert.equal(storage.value(),undefined);
+  assert.equal(f.views.workbenchSnapshot().query,'');
+  f.trust(false);
+  await assert.rejects(reload(),/TRUST_REQUIRED/);
+});
+test('a displayed source retains its binding when the save reports a conflict',async()=>{
+  const storage=memory(), f=fixture(storage), messages=[];
+  await f.views.initialize();
+  const saved=storage.value();
+  storage.update=async()=>{throw new Error('WORKBENCH_STATE_CONFLICT');};
+  f.vscode.window.showErrorMessage=message=>messages.push(message);
+  const item=(await f.views.sources())[0];
+  await assert.rejects(f.commands.get('rentgen.openSelection')(item.token),/WORKBENCH_STATE_CONFLICT/);
+  assert.match(messages.at(-1),/перечитать сохранённый рабочий контекст/);
+  assert.deepEqual(f.views.revisionBinding(f.shown[0].uri).ref,ref(snapshot('a')));
+  assert.equal(storage.value(),saved);
 });
 test('corrupt persisted state performs no Core read and cannot be overwritten by selecting a pin',async()=>{
   const storage=memory();await storage.update('',{schema:999});const f=fixture(storage);

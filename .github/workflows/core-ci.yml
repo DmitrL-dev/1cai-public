@@ -363,7 +363,7 @@ jobs:
       - name: Verify saved versions, BSL previews, interruption records and navigation with the exact workbench module
         env:
           RENTGEN_TEST_WORKBENCH_WASM: rust/workbench-runtime/target/wasm32-unknown-unknown/release/rentgen_workbench_runtime.wasm
-        run: node --test integrations/vscode-rentgen/test/revision.test.cjs integrations/vscode-rentgen/test/bsl-update.test.cjs integrations/vscode-rentgen/test/run-lifecycle.test.cjs
+        run: node --test integrations/vscode-rentgen/test/revision.test.cjs integrations/vscode-rentgen/test/navigation-storage.test.cjs integrations/vscode-rentgen/test/bsl-update.test.cjs integrations/vscode-rentgen/test/run-lifecycle.test.cjs
       - name: Build optional Rust Core module for CPython 3.11
         env:
           PYO3_BUILD_EXTENSION_MODULE: '1'
@@ -459,6 +459,14 @@ jobs:
           EDITOR_WORKDIR: ${{ steps.editor_paths.outputs.work }}
           PYTHONUTF8: '1'
         run: ./scripts/verification/editor_workbench/compare.ps1 -Work $env:EDITOR_WORKDIR
+      - name: Keep reduced navigation observations from concurrent windows
+        if: always() && steps.editor_paths.outputs.work != '' && github.event_name == 'push' && github.ref == 'refs/heads/codex/stage1-workbench'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: concurrent-navigation-evidence
+          path: ${{ steps.editor_paths.outputs.work }}/evidence/navigation-*.json
+          if-no-files-found: warn
+          retention-days: 14
 
   semantic-corpus:
     if: github.event_name == 'push' && github.ref == 'refs/heads/codex/stage1-workbench'

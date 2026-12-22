@@ -249,6 +249,25 @@ def test_shell_trial_preserves_the_workspace_argument(modules, tmp_path, phase):
         supervisor.editor_command(dict(launch, shell="unknown"), root, phase)
 
 
+@pytest.mark.parametrize("shell", ["theia", "codium"])
+def test_two_hosts_share_workspace_and_pin_but_not_editor_user_data(modules, tmp_path, shell):
+    inputs, _ = modules
+    supervisor = inputs.load(HERE / "supervisor.py", "navigation_trial_controls")
+    launch = dict(editor="standalone.exe", shell=shell, extensions="installed", harness="probe")
+    workspace = str(tmp_path / "profile/workspace")
+    for phase in ("nav-owner", "nav-peer", "nav-reopen"):
+        with pytest.raises(ValueError, match="Durable"):
+            supervisor.editor_command(launch, tmp_path, phase)
+        command = supervisor.editor_command(dict(launch, durable=True), tmp_path, phase)
+        user = "trial-peer" if phase == "nav-peer" else "trial-user"
+        assert command.count(workspace) == 1
+        assert "--user-data-dir=" + str(tmp_path / user) in command
+        if shell == "codium":
+            assert "--extensions-dir=installed" in command
+        else:
+            assert command[1] == workspace
+
+
 @pytest.mark.parametrize("primary_failure", [False, True])
 def test_final_receipt_io_failure_refuses_success_and_preserves_primary_error(modules, tmp_path, monkeypatch, primary_failure):
     _, runner = modules

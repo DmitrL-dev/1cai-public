@@ -68,7 +68,71 @@ exports.run = async ({moduleRow,replace,problems}) => {
     report.navigation_storage=api.navigationStorage;
     assert.deepEqual(api.selectedSnapshot(),scenario.snapshot);
     report.ready_ms = Date.now()-Number(process.env.RENTGEN_START_MS);
-    if (phase === 'resume') {
+    if (phase.startsWith('nav-')) {
+      assert.equal(trial.durable,true);
+      const prior = await read('expected');
+      const restored = {kind:'source',ref:scenario.ref};
+      const signal = id => fs.mkdir(path.join(root,id));
+      const waitFor = async id => {
+        const end = Date.now()+65000;
+        while (Date.now()<end) {
+          try {
+            assert.ok((await fs.lstat(path.join(root,id))).isDirectory());
+            return;
+          } catch (error) { if (error.code!=='ENOENT') throw error; }
+          await new Promise(resolve=>setTimeout(resolve,100));
+        }
+        throw Object.assign(new Error('EDITOR_BARRIER_TIMEOUT'),{code:'ETIMEDOUT'});
+      };
+      report.checkpoint='nav-restored';
+      assert.deepEqual(api.workbenchSnapshot().selection,phase==='nav-reopen'?restored:prior.selection);
+      report.selection_restored=true;
+      if (phase==='nav-owner') {
+        report.checkpoint='nav-wait-peer';
+        await waitFor('navigation-ready');
+        await mark('change',()=>api.openSourceRef(scenario.ref));
+        assert.deepEqual(api.workbenchSnapshot().selection,restored);
+        assert.equal(createHash('sha256').update(vscode.window.activeTextEditor.document.getText()).digest('hex'),scenario.original_sha256);
+        await signal('navigation-changed');
+        report.checkpoint='nav-wait-reload';
+        await waitFor('navigation-reloaded');
+        report.selection_published=true;
+      } else if (phase==='nav-peer') {
+        report.checkpoint='nav-unsaved';
+        const filename=path.join(scenario.workspace,'peer-navigation.bsl');
+        await fs.writeFile(filename,'// original',{flag:'wx'});
+        const doc=await vscode.workspace.openTextDocument(vscode.Uri.file(filename));
+        await vscode.window.showTextDocument(doc,{preview:false});
+        const local='// unsaved peer selection';
+        await replace(doc,local,async()=>{
+          assert.equal(doc.isDirty,true);
+          await signal('navigation-ready');
+          report.checkpoint='nav-wait-change';
+          await waitFor('navigation-changed');
+          const conflict=/WORKBENCH_STATE_CONFLICT/;
+          await mark('stale_save',()=>assert.rejects(api.search('stale'),conflict));
+          report.stale_save_refused=true;
+          await mark('stale_reset',()=>assert.rejects(vscode.commands.executeCommand('rentgen.resetWorkbench'),conflict));
+          report.stale_reset_refused=true;
+          await mark('reload',()=>vscode.commands.executeCommand('rentgen.reloadWorkbench'));
+          assert.deepEqual(api.workbenchSnapshot().selection,restored);
+          assert.equal(api.workbenchSnapshot().query,'');
+          report.selection_reloaded=true;
+          assert.equal(doc.isDirty,true);
+          assert.equal(doc.getText(),local);
+          assert.equal(vscode.window.activeTextEditor.document.uri.toString(),doc.uri.toString());
+          assert.equal(await fs.readFile(filename,'utf8'),'// original');
+          report.dirty_retained=true;
+          await signal('navigation-reloaded');
+        });
+      } else {
+        assert.equal(phase,'nav-reopen');
+        report.checkpoint='nav-verify-source';
+        assert.equal(createHash('sha256').update(vscode.window.activeTextEditor.document.getText()).digest('hex'),scenario.original_sha256);
+        assert.equal(api.workbenchSnapshot().query,'');
+        report.source_verified=true;
+      }
+    } else if (phase === 'resume') {
       const prior = await read('expected');
       report.checkpoint = 'restore';
       assert.notEqual(process.pid,prior.pid);

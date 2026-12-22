@@ -240,3 +240,14 @@ diagnostics. This crosses the 60–70 second timer in
 The delay belongs only to this experiment. The probe captures the selection
 before reading the saved draft and reports the two checks separately.
 The delayed result cannot qualify immediate recovery.
+
+After both durable restarts, `window_trial` starts two Windows process
+trees with separate editor user data and the same workspace and profile.
+Both must restore the prior draft. The first window publishes a source
+selection. The peer must refuse both an obsolete save and an explicit reset.
+It reloads the saved selection with an active dirty file in the generated
+workspace. Check its text, focus and unchanged on-disk bytes before the
+fixture saves it. Require a fresh third process to verify the source.
+The supervisor still owns each editor tree and records peak job memory.
+Only the reduced results and artifact bindings under `navigation-*.json`
+are collected. These checks cover local disk and compatible host adapters.

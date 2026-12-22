@@ -33,6 +33,7 @@
       {"command":"rentgen.searchMetadata","title":"Рентген: найти объект метаданных","icon":"$(search)","enablement":"rentgen.ready && rentgen.metadataAvailable"},
       {"command":"rentgen.metadataPage","title":"Рентген: перелистнуть результаты поиска метаданных","enablement":"rentgen.ready && rentgen.metadataAvailable"},
       {"command":"rentgen.selectSnapshot","title":"Рентген: открыть точный снимок","icon":"$(history)","enablement":"rentgen.profileLoaded"},
+      {"command":"rentgen.reloadWorkbench","title":"Рентген: перечитать сохранённый рабочий контекст","enablement":"rentgen.profileLoaded"},
       {"command":"rentgen.resetWorkbench","title":"Рентген: сбросить рабочий контекст и открыть последний снимок","enablement":"rentgen.profileLoaded"},
       {"command":"rentgen.testDraft","title":"Рентген: выполнить тесты версии","icon":"$(testing-run-icon)","enablement":"rentgen.ready && rentgen.testsAvailable && !rentgen.testsRunning"},
       {"command":"rentgen.testResult","title":"Рентген: результат тестов","icon":"$(history)","enablement":"rentgen.ready && rentgen.testsAvailable && !rentgen.testsRunning"},

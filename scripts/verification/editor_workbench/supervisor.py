@@ -9,10 +9,16 @@ import sys
 import time
 
 
+NAVIGATION = ("nav-owner", "nav-peer", "nav-reopen")
+TRIALS = ("start", "resume", *NAVIGATION)
+
+
 def editor_command(launch, base, mode):
-    if mode in {"start", "resume"}:
+    if mode in TRIALS:
+        if mode in NAVIGATION and launch.get("durable") is not True:
+            raise ValueError("Durable profile required")
         workspace = str(base / "profile/workspace")
-        user = str(base / "trial-user")
+        user = str(base / ("trial-peer" if mode == "nav-peer" else "trial-user"))
         if launch["shell"] == "theia":
             # Theia parses its first positional argument with yargs. An
             # unknown Chromium switch can consume the workspace as its value.
@@ -38,7 +44,7 @@ def editor_command(launch, base, mode):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--launch", required=True, type=Path)
-    parser.add_argument("--mode", required=True, choices=("install", "first", "peer", "restart", "start", "resume"))
+    parser.add_argument("--mode", required=True, choices=("install", "first", "peer", "restart", *TRIALS))
     args = parser.parse_args()
     if sys.platform != "win32":
         raise RuntimeError("Real Windows editor required")
@@ -67,11 +73,11 @@ def main():
     for name in ("temp", "user-profile", "app-data"):
         (base / name).mkdir(exist_ok=True)
     command = editor_command(launch, base, args.mode)
-    trial = args.mode in {"start", "resume"}
+    trial = args.mode in TRIALS
     if trial:
         env.update(RENTGEN_SHELL_TRIAL=args.mode, RENTGEN_START_MS=str(time.time_ns() // 1_000_000))
         if launch["shell"] == "theia":
-            env.update(THEIA_CONFIG_DIR=str(base / "config"),
+            env.update(THEIA_CONFIG_DIR=str(base / ("peer-config" if args.mode == "nav-peer" else "config")),
                        THEIA_PLUGINS=(base / "plugins").as_uri().replace("file:", "local-dir:", 1))
     elif args.mode == "install":
         env["ELECTRON_RUN_AS_NODE"] = "1"

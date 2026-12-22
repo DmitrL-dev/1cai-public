@@ -1,9 +1,49 @@
-use rentgen_workbench_runtime::persistence::process;
+use rentgen_workbench_runtime::persistence::{process, version};
 use serde_json::{json, Value};
 
 fn snapshot() -> Value {
     json!({"project_id":"11111111-1111-4111-8111-111111111111",
         "snapshot_id":"a".repeat(64),"manifest_hash":"a".repeat(64)})
+}
+
+#[test]
+fn generations_protect_absence_contents_file_identity_and_workspace() {
+    let mut header = json!({"workspace":"4".repeat(64),"expected":null,"stat":null});
+    let check = |h: &Value, b: &[u8]| version(h.to_string().as_bytes(), b);
+    let missing = check(&header, b"").unwrap()["version"].clone();
+    let stat = json!(["17", "18446744073709551615", "1777700000000000123", "3"]);
+    header["stat"] = stat.clone();
+    header["expected"] = missing;
+    assert_eq!(check(&header, b"abc"), Err("WORKBENCH_STATE_CONFLICT"));
+    header["expected"] = Value::Null;
+    let original = check(&header, b"abc").unwrap();
+    header["expected"] = original["version"].clone();
+    assert_eq!(check(&header, b"abc").unwrap(), original);
+    assert_eq!(check(&header, b"xyz"), Err("WORKBENCH_STATE_CONFLICT"));
+    for col in 0..3 {
+        let mut newer = header.clone();
+        newer["stat"][col] = json!("2");
+        assert_eq!(check(&newer, b"abc"), Err("WORKBENCH_STATE_CONFLICT"));
+    }
+    header["workspace"] = json!("5".repeat(64));
+    assert_eq!(check(&header, b"abc"), Err("WORKBENCH_STATE_CONFLICT"));
+    header["workspace"] = json!("4".repeat(64));
+    header["stat"] = Value::Null;
+    assert_eq!(check(&header, b""), Err("WORKBENCH_STATE_CONFLICT"));
+    assert_eq!(check(&header, b"abc"), Err("WORKBENCH_STATE_INVALID"));
+    header["stat"] = stat;
+    assert_eq!(check(&header, b""), Err("WORKBENCH_STATE_INVALID"));
+    header["stat"][3] = json!("18000");
+    assert_eq!(check(&header, b""), Err("WORKBENCH_STATE_CONFLICT"));
+    assert_eq!(check(&header, b"abc"), Err("WORKBENCH_STATE_INVALID"));
+    assert!(check(&header, &[0u8; 18000]).is_err());
+    header["stat"][3] = json!("3");
+    header["expected"] = json!("unbound");
+    assert_eq!(check(&header, b"abc"), Err("WORKBENCH_STATE_INVALID"));
+    header["expected"] = Value::Null;
+    header["stat"][0] = json!("not-a-device");
+    assert_eq!(check(&header, b"abc"), Err("WORKBENCH_STATE_INVALID"));
+    assert!(version(&[b' '; 513], b"").is_err());
 }
 fn sample() -> Value {
     json!({"schema":1,"profile_hash":"b".repeat(64),"snapshot":snapshot(),"query":"Клиент",

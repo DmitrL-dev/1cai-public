@@ -1,0 +1,296 @@
+//! Run two installed, independent hosts against one navigation file, then a
+//! fresh host. Raw editor logs and workspace contents stay in the private kit.
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    io::Write,
+    path::Path,
+    process::{Command, Stdio},
+    thread,
+};
+const MODES: [&str; 3] = ["nav-owner", "nav-peer", "nav-reopen"];
+fn read(file: &Path) -> Value {
+    let info = fs::symlink_metadata(file).unwrap();
+    assert!(info.is_file() && info.len() <= 1024 * 1024);
+    serde_json::from_slice(&fs::read(file).unwrap()).unwrap()
+}
+fn digest(file: &Path) -> String {
+    assert!(fs::symlink_metadata(file).unwrap().is_file());
+    let mut h = Sha256::new();
+    std::io::copy(&mut fs::File::open(file).unwrap(), &mut h).unwrap();
+    format!("{:x}", h.finalize())
+}
+fn inventory(root: &Path) -> BTreeMap<String, String> {
+    fn add(root: &Path, folder: &Path, files: &mut BTreeMap<String, String>) {
+        assert!(fs::symlink_metadata(folder).unwrap().is_dir());
+        for entry in fs::read_dir(folder).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                add(root, &path, files);
+            } else {
+                let name = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .replace('\\', "/");
+                assert!(files.len() < 4096 && files.insert(name, digest(&path)).is_none());
+            }
+        }
+    }
+    let mut files = BTreeMap::new();
+    add(root, root, &mut files);
+    assert!(
+        files.contains_key("extension.cjs") && files.contains_key("lib/navigation-storage.cjs")
+    );
+    files
+}
+
+fn positive(value: &Value) -> bool {
+    value.as_u64().is_some_and(|v| v > 0)
+}
+fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
+    let (flags, times): (&[&str], &[&str]) = match phase {
+        "nav-owner" => (&["selection_published"], &["change_us"]),
+        "nav-peer" => (
+            &[
+                "stale_save_refused",
+                "stale_reset_refused",
+                "selection_reloaded",
+                "dirty_retained",
+            ],
+            &["stale_save_us", "stale_reset_us", "reload_us"],
+        ),
+        "nav-reopen" => (&["source_verified"], &[]),
+        _ => return None,
+    };
+    if host["phase"] != phase
+        || owner["mode"] != phase
+        || host["passed"] != true
+        || host["checkpoint"] != "complete"
+        || host["navigation_storage"] != "durable-v1"
+        || host["selection_restored"] != true
+        || host["trusted"] != true
+        || host.get("error").is_some()
+        || !positive(&host["pid"])
+        || !positive(&host["ready_ms"])
+        || !positive(&host["host_rss_bytes"])
+        || owner["schema"] != 1
+        || owner["runtime"] != "actual_windows_process_tree"
+        || owner["accepted"] != true
+        || owner["cleanup_complete"] != true
+        || owner["credential_environment"] != "explicit_allowlist"
+        || !positive(&owner["peak_job_bytes"])
+        || !positive(&owner["editor_process_id"])
+        || !flags.iter().all(|&f| host[f] == true)
+        || !times.iter().all(|&t| positive(&host[t]))
+    {
+        return None;
+    }
+    let mut output = json!({"phase":phase,"host_pid":host["pid"],"editor_pid":owner["editor_process_id"],
+        "ready_ms":host["ready_ms"],"host_rss_bytes":host["host_rss_bytes"],"peak_job_bytes":owner["peak_job_bytes"],
+        "selection_restored":true,"cleanup_complete":true});
+    for &key in flags.iter().chain(times) {
+        output[key] = host[key].clone();
+    }
+    Some(output)
+}
+fn distinct(rows: &[Value]) -> bool {
+    rows.len() == MODES.len()
+        && MODES.iter().enumerate().all(|(i, &phase)| {
+            rows[i]["phase"] == phase
+                && ["host_pid", "editor_pid"].iter().all(|&id| {
+                    positive(&rows[i][id]) && rows[..i].iter().all(|other| other[id] != rows[i][id])
+                })
+        })
+}
+
+fn main() {
+    let [work, shell, supervisor, commit]: [String; 4] =
+        env::args().skip(1).collect::<Vec<_>>().try_into().unwrap();
+    assert!(cfg!(windows) && matches!(shell.as_str(), "codium" | "theia"));
+    assert!(commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit()));
+    let root = Path::new(&work);
+    let base = root.join(format!("{shell}-durable"));
+    let profile = base.join("profile");
+    let launch = base.join("launch.json");
+    let trial = read(&launch);
+    let receipt = read(&root.join("evidence/acceptance.json"));
+    assert!(root.is_absolute() && Path::new(&supervisor).is_absolute());
+    assert!(
+        trial["durable"] == true
+            && trial["shell"] == shell
+            && trial == read(&profile.join("trial.json"))
+    );
+    assert!(
+        receipt["source_commit"] == commit
+            && receipt["accepted"] == true
+            && receipt["exact_source_and_installed_bytes_verified"] == true
+            && receipt["all_editor_process_trees_closed"] == true
+    );
+    let bindings = &receipt["artifact_bindings"];
+    let main = read(&root.join("launch.json"));
+    let installed = Path::new(main["extension_path"].as_str().unwrap());
+    let extension = if shell == "codium" {
+        installed.to_path_buf()
+    } else {
+        base.join("plugins/companion")
+    };
+    let original = inventory(installed);
+    let editor = Path::new(trial["editor"].as_str().unwrap());
+    let check = || {
+        assert_eq!(digest(editor), trial["editor_exe_sha256"]);
+        if shell == "codium" {
+            assert_eq!(trial["editor_exe_sha256"], bindings["editor_exe_sha256"]);
+        }
+        assert_eq!(
+            digest(Path::new(main["vsix"].as_str().unwrap())),
+            bindings["vsix_sha256"]
+        );
+        assert_eq!(
+            digest(&profile.join("workbench.wasm")),
+            bindings["workbench_wasm_sha256"]
+        );
+        assert_eq!(inventory(&extension), original);
+        assert_eq!(
+            read(&profile.join("profile.json"))["workbench_navigation"],
+            "durable-v1"
+        );
+    };
+    check();
+    let python = root.join("python/python.exe");
+    let run = |phase: &str| {
+        let status = Command::new(&python)
+            .args(["-I", "-B", &supervisor, "--launch"])
+            .arg(&launch)
+            .args(["--mode", phase])
+            .stdin(Stdio::null())
+            .status()
+            .unwrap();
+        let owner = read(&base.join(format!("evidence/supervisor-{phase}.json")));
+        let host = read(&profile.join(format!("result-{phase}.json")));
+        let result = project(phase, &host, &owner);
+        if !status.success() || result.is_none() {
+            let checkpoint = host["checkpoint"]
+                .as_str()
+                .filter(|s| {
+                    s.len() <= 40
+                        && s.bytes()
+                            .all(|b| b.is_ascii_lowercase() || matches!(b, b'-' | b'_'))
+                })
+                .unwrap_or("unknown");
+            panic!("Navigation probe failed in {shell} {phase} at {checkpoint}");
+        }
+        result.unwrap()
+    };
+    let (owner, peer) = thread::scope(|scope| {
+        let peer = scope.spawn(|| run(MODES[1]));
+        (run(MODES[0]), peer.join().unwrap())
+    });
+    let rows = [owner, peer, run(MODES[2])];
+    assert!(distinct(&rows));
+    check();
+    let evidence = json!({"schema":1,"source_commit":commit,"shell":shell,"scope":"two-windows-durable-v1",
+        "editor_sha256":trial["editor_exe_sha256"],"vsix_sha256":bindings["vsix_sha256"],
+        "wasm_sha256":bindings["workbench_wasm_sha256"],"wheel_sha256":bindings["wheel_sha256"],
+        "installed_extension_matches":true,"live_1c_apply":false,"observations":rows});
+    let mut out =
+        fs::File::create_new(root.join(format!("evidence/navigation-{shell}.json"))).unwrap();
+    out.write_all(&serde_json::to_vec_pretty(&evidence).unwrap())
+        .unwrap();
+    out.sync_all().unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn input(phase: &str) -> (Value, Value) {
+        (
+            json!({"phase":phase,"passed":true,"checkpoint":"complete","pid":1,"trusted":true,"navigation_storage":"durable-v1",
+            "selection_restored":true,"ready_ms":22,"host_rss_bytes":525,"selection_published":true,"stale_save_refused":true,
+            "stale_reset_refused":true,"selection_reloaded":true,"dirty_retained":true,"source_verified":true,
+            "stale_save_us":12,"stale_reset_us":23,"reload_us":22,"change_us":11,"private":"unpublished"}),
+            json!({"schema":1,"mode":phase,"editor_process_id":7,"runtime":"actual_windows_process_tree",
+            "credential_environment":"explicit_allowlist","cleanup_complete":true,"accepted":true,"peak_job_bytes":909}),
+        )
+    }
+    #[test]
+    fn projection_requires_editor_and_supervisor_and_excludes_untrusted_fields() {
+        for mode in MODES {
+            let (host, owner) = input(mode);
+            let clean = project(mode, &host, &owner).unwrap();
+            assert!(clean.get("private").is_none());
+            assert!(project("other", &host, &owner).is_none());
+            for key in [
+                "passed",
+                "selection_restored",
+                "trusted",
+                "ready_ms",
+                "host_rss_bytes",
+                "pid",
+                "navigation_storage",
+                "checkpoint",
+                "phase",
+            ] {
+                let mut bad = host.clone();
+                bad[key] = Value::Null;
+                assert!(project(mode, &bad, &owner).is_none());
+            }
+            for key in [
+                "editor_process_id",
+                "runtime",
+                "mode",
+                "schema",
+                "credential_environment",
+                "cleanup_complete",
+                "accepted",
+                "peak_job_bytes",
+            ] {
+                let mut bad = owner.clone();
+                bad[key] = Value::Null;
+                assert!(project(mode, &host, &bad).is_none());
+            }
+            for key in clean.as_object().unwrap().keys().filter(|k| {
+                k.ends_with("_us")
+                    || k.starts_with("stale_")
+                    || matches!(
+                        k.as_str(),
+                        "selection_published"
+                            | "dirty_retained"
+                            | "source_verified"
+                            | "selection_reloaded"
+                    )
+            }) {
+                let mut bad = host.clone();
+                bad[key] = json!(false);
+                assert!(project(mode, &bad, &owner).is_none());
+            }
+        }
+    }
+    #[test]
+    fn no_duplicate_or_missing_editor_or_host_in_the_three_roles() {
+        let mut rows = MODES
+            .into_iter()
+            .enumerate()
+            .map(|(i, mode)| {
+                let (mut host, mut owner) = input(mode);
+                host["pid"] = json!(101 + i);
+                owner["editor_process_id"] = json!(201 + i);
+                project(mode, &host, &owner).unwrap()
+            })
+            .collect::<Vec<_>>();
+        assert!(distinct(&rows));
+        assert!(!distinct(&rows[..2]));
+        let mut stale = rows.clone();
+        stale[1]["host_pid"] = stale[0]["host_pid"].clone();
+        assert!(!distinct(&stale));
+        let mut same = rows.clone();
+        same[2]["editor_pid"] = same[1]["editor_pid"].clone();
+        assert!(!distinct(&same));
+        rows.swap(0, 1);
+        assert!(!distinct(&rows));
+    }
+}

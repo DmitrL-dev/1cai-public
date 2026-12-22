@@ -17,7 +17,20 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
   const check = () => {if (disposed || !trusted()) throw new Error('TRUST_REQUIRED');};
   const subscribe = item => { context.subscriptions.push(item); return item; };
   subscribe(sourceEvents); subscribe(draftEvents); subscribe(contextEvents);
-  const persist = () => workbench ? workbench.save({snapshot:selected, query, selection}) : Promise.resolve();
+  const conflictMessage = 'Сохранение рабочего контекста в другом окне. Проверьте его и выполните «Рентген: перечитать сохранённый рабочий контекст». Ваш выбор не записан.';
+  let reloading = false;
+  function mutable() {
+    check();
+    if (reloading) throw new Error('WORKBENCH_RELOAD_IN_PROGRESS');
+  }
+  async function persist() {
+    if (!workbench) return;
+    try { await workbench.save({snapshot:selected, query, selection}); }
+    catch (error) {
+      if (error.message === 'WORKBENCH_STATE_CONFLICT') sourceView.message = conflictMessage;
+      throw error;
+    }
+  }
   const sameSnapshot = (left, right) => isDeepStrictEqual(left, right);
   function changed() {contextGeneration++; contextEvents.fire();}
   function unavailable(error) {
@@ -114,7 +127,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     draftView.message = 'Черновики сравниваются с собственным исходным снимком. Выбор черновика не меняет снимок дерева.';
   }
   async function refreshSources() {
-    check();
+    mutable();
     const generation = ++selectionGeneration;
     let head;
     try {head = await client.head(); check();}
@@ -126,11 +139,12 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     await persist();
   }
   async function selectSnapshot(value) {
-    check();
+    mutable();
     if (value === undefined) {
       const id = await vscode.window.showInputBox({title:'Открыть сохранённый снимок',
         prompt:'Полный SHA-256 снимка текущего проекта. Последний снимок выбирается отдельной командой обновления.'});
       if (id === undefined) return null;
+      mutable();
       value = {project_id:projectId || selected?.project_id, snapshot_id:id, manifest_hash:id};
     }
     const generation = ++selectionGeneration;
@@ -146,7 +160,10 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     await persist(); return selected;
   }
   function search(value) {
-    check();
+    mutable();
+    // A failed restore leaves the saved pin intact. A filter change cannot
+    // replace it with an empty context before a successful Core read.
+    if (!selected) throw new Error('SNAPSHOT_REQUIRED');
     if (typeof value !== 'string' || [...value].length > 256 || Buffer.byteLength(value, 'utf8') > 1024 || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(value)) throw new Error('INVALID_SEARCH');
     query = value; sourceHandles.clear(); sources.reset(); sourceDescription(); sourceEvents.fire(); changed();
     return persist();
@@ -205,8 +222,8 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
       for (const [key, uri] of draftDocuments) if (uri.authority === doc.uri.authority) draftDocuments.delete(key);
     }
   }));
-  async function openSelection(token, isCurrent = () => true) {
-    check();
+  async function openSelection(token, isCurrent = () => true, restoring = false) {
+    if (restoring) check(); else mutable();
     let record;
     try { record = sourceHandles.get(token); } catch { record = draftHandles.get(token); }
     if (!isCurrent()) return null;
@@ -224,6 +241,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
         }
       } : undefined;
       const uri = document({...record, basename, onSource}, basename);
+      let displayed = false;
       try {
         const document = await vscode.workspace.openTextDocument(uri); check();
         if (!current()) {documents.delete(uri.authority); return null;}
@@ -248,12 +266,14 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
           if (line === undefined) throw new Error('INVALID_FORM_BINDING');
           options.selection = new vscode.Range(line, 0, line, 0);
         }
-        await vscode.window.showTextDocument(document, options); check();
-        if (current([uri]) && sameSnapshot(selected, record.ref.snapshot)) {
+        await vscode.window.showTextDocument(document, options);
+        displayed = true;
+        check();
+        if (!restoring && current([uri]) && sameSnapshot(selected, record.ref.snapshot)) {
           selection = {kind:'source', ref:record.ref}; await persist();
         }
       }
-      catch (error) { documents.delete(uri.authority); throw error; }
+      catch (error) { if (!displayed) documents.delete(uri.authority); throw error; }
       return [uri];
     }
     if (!['draft', 'version'].includes(record.kind)) throw new Error('UNKNOWN_VIEW_HANDLE');
@@ -281,7 +301,9 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
       displayed = true;
       check();
       if (current([original, candidate]) && selected) {
-        selection = {kind:'draft', draft_id:saved.draft_id, revision:saved.revision}; await persist();
+        if (!restoring) {
+          selection = {kind:'draft', draft_id:saved.draft_id, revision:saved.revision}; await persist();
+        }
         draftView.message = `Открыта версия ${saved.revision} · исходник ${saved.source_ref.snapshot.snapshot_id.slice(0, 12)}. Дерево: ${selected.snapshot_id.slice(0, 12)}.`;
       }
     } finally {
@@ -334,7 +356,13 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
   function register(name, callback) {
     subscribe(vscode.commands.registerCommand(name, async (...args) => {
       try { return await callback(...args); }
-      catch (error) { void vscode.window.showErrorMessage('Рентген: ' + error.message); throw error; }
+      catch (error) {
+        const message = error.message === 'WORKBENCH_STATE_CONFLICT' ? conflictMessage :
+          error.message === 'SNAPSHOT_REQUIRED' ? 'Для поиска сначала откройте снимок или перечитайте сохранённый рабочий контекст.' :
+          error.message === 'WORKBENCH_RELOAD_IN_PROGRESS' ? 'Дождитесь загрузки рабочего контекста.' : error.message;
+        void vscode.window.showErrorMessage('Рентген: ' + message);
+        throw error;
+      }
     }));
   }
   register('rentgen.openSelection', token => openSelection(token));
@@ -364,35 +392,62 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     const choice = await vscode.window.showQuickPick([{label: 'Активные', status: 'active'}, {label: 'Архив', status: 'archived'}], {title: 'Показать черновики'});
     if (choice) refreshDrafts(choice.status);
   });
-  async function initialize() {
+  async function restore(explicit) {
     check();
     const generation = ++selectionGeneration;
     try {
-      const saved = workbench ? await workbench.load() : null; check();
+      const saved = workbench ? await (explicit ? workbench.reload() : workbench.load()) : null; check();
       if (generation !== selectionGeneration) return;
-      if (saved === null) return refreshSources();
+      if (saved === null && !explicit) return refreshSources();
       // This request reauthorizes and verifies the saved snapshot. Never replace
       // a missing/forbidden historical snapshot with the current head.
-      if (saved.snapshot) await client.sources(saved.snapshot, {query:saved.query});
-      else await client.head();
+      let head;
+      if (saved?.snapshot) await client.sources(saved.snapshot, {query:saved.query});
+      else head = await client.head();
       check(); if (generation !== selectionGeneration) return;
-      selected = saved.snapshot; query = saved.query; selection = saved.selection;
+      const target = saved === null ? head.snapshot : saved.snapshot;
+      if (!sameSnapshot(selected,target)) rustIndex?.resetHandles();
+      selected = target; query = saved?.query ?? ''; selection = saved?.selection ?? null;
       sourceHandles.clear(); sources.reset(); sourceDescription(); sourceEvents.fire(); changed();
       const current = () => generation === selectionGeneration && trusted() && !disposed && !vscode.window.activeTextEditor?.document?.isDirty;
       if (selection?.kind === 'source') {
-        const token = row('source', {ref:selection.ref}, sourceHandles).token;
-        await openSelection(token, current);
+        if (vscode.window.activeTextEditor?.document?.isDirty) {
+          // Reauthorize even when display is deferred. The selected source
+          // may be outside the first page or the saved filter.
+          await client.source(selection.ref);
+          check();
+        } else {
+          const token = row('source', {ref:selection.ref}, sourceHandles).token;
+          await openSelection(token, current, true);
+        }
       } else if (selection?.kind === 'draft') {
         const savedDraft = await client.draft(selection.draft_id, selection.revision); check();
-        if (current()) await api.openDraft(savedDraft.receipt, current);
+        if (current()) await showDraft(savedDraft.receipt, current, true);
       }
     } catch (error) {
       if (generation === selectionGeneration) unavailable(error);
       throw error;
     }
   }
+  function initialize() { return restore(false); }
+  async function showDraft(receipt, isCurrent, restoring = false) {
+    const token = row('version', {receipt}, draftHandles).token;
+    try { return await openSelection(token, isCurrent, restoring); }
+    finally { draftHandles.delete(token); }
+  }
+  register('rentgen.reloadWorkbench', async () => {
+    mutable();
+    reloading = true;
+    try {
+      changed();
+      await restore(true);
+      check();
+      await vscode.commands.executeCommand('setContext','rentgen.ready',true);
+      return selected;
+    } finally { reloading = false; }
+  });
   register('rentgen.resetWorkbench', async () => {
-    check(); if (workbench) await workbench.clear();
+    mutable(); if (workbench) await workbench.clear();
     await refreshSources(); await vscode.commands.executeCommand('setContext','rentgen.ready',true);
     return selected;
   });
@@ -443,9 +498,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     selectedSource(token) { const record = sourceHandles.get(token); if (record.kind !== 'source') throw new Error('UNKNOWN_VIEW_HANDLE'); return record.ref; },
     selectedDraft(token) { const record = draftHandles.get(token); if (!['draft','version'].includes(record.kind)) throw new Error('UNKNOWN_VIEW_HANDLE'); return record.receipt; },
     async openDraft(receipt, isCurrent = () => true) {
-      const token = row('version', {receipt}, draftHandles).token;
-      try { return await openSelection(token, isCurrent); }
-      finally { draftHandles.delete(token); }
+      return showDraft(receipt, isCurrent);
     },
   });
   return api;

@@ -86,13 +86,28 @@ snapshot, query and selection. It checks that a source belongs to that
 snapshot. A historical draft retains its own identity and revision.
 A checksum covers the workspace and complete canonical state. A reset
 writes a tombstone to prevent restoring a stale host memento. The checksum
-detects accidental changes and grants no access. File sync is not a claim
-of survival after a power loss or of isolation between simultaneous writers.
+detects accidental changes and grants no access.
+
+`workbench_version` binds each window to the last observed bytes, file ID,
+modification time, size and workspace, including a missing record. The host
+presents the previous version for both save and reset. It checks the actual
+file while holding an exclusive nonempty publication directory. Renaming the
+uniquely named proposal into place consumes the claim. The host can remove
+only an empty directory or its own file. An explicit reload after contention
+can quarantine the observed unfinished proposal. A delayed owner then loses
+its rename. Reopening a selected document does not write the record again.
+
+The on-disk schema remains unchanged. An older pinned runtime uses the host's
+byte and file identity check. Concurrent protection requires the updated host
+adapter in every writer. Network filesystems and power loss remain unqualified.
 
 Run `cargo test --locked --test persistence` and the WASM tests above.
 The Windows [comparison](../../scripts/verification/editor_workbench/compare.ps1)
 retains the previous host-storage trials including the delayed control.
 Two additional trials require immediate reopen with fresh editor processes.
+The [two-window trial](examples/window_trial.rs) reuses these installed
+profiles, requires a stale save and reset to fail, verifies a dirty document
+across reload and checks the published source in a fresh process.
 
 ## Interrupted checks
 

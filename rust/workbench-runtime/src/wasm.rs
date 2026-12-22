@@ -90,6 +90,16 @@ pub extern "C" fn run_operation(offset: usize) -> usize {
 }
 
 #[no_mangle]
+pub extern "C" fn workbench_version(offset: usize) -> usize {
+    reply(|b| {
+        let Some((header, payload)) = b.split_at_checked(offset) else {
+            return json!({"error":"WORKBENCH_STATE_INVALID"});
+        };
+        crate::persistence::version(header, payload).unwrap_or_else(|e| json!({"error":e}))
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn workbench_storage(offset: usize) -> usize {
     reply(|b| {
         let Some((command, payload)) = b.split_at_checked(offset) else {

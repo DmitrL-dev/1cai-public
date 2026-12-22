@@ -52,7 +52,7 @@ async function loadIndex(root, expected, observationHash) {
     const buffer = Buffer.from(wasm.memory.buffer, wasm.result_ptr(), len);
     let result;
     try { result = JSON.parse(buffer.toString()); } finally { buffer.fill(0); }
-    if (['WORKBENCH_STATE_INVALID','WORKBENCH_BINDING_MISMATCH',
+    if (['WORKBENCH_STATE_INVALID','WORKBENCH_STATE_CONFLICT','WORKBENCH_BINDING_MISMATCH',
       'RUN_RECOVERY_INVALID','RUN_RECOVERY_MISMATCH'].includes(result?.error)) throw new Error(result.error);
     return result;
   }
@@ -111,6 +111,8 @@ async function loadIndex(root, expected, observationHash) {
       exchange(wasm.run_operation, command, request, 2048),
     storage: typeof wasm.workbench_storage !== 'function' ? undefined : (op, workspace, payload) =>
       exchange(wasm.workbench_storage, {op, workspace}, payload, 40*1024),
+    storageVersion: typeof wasm.workbench_version !== 'function' ? undefined : (header, payload) =>
+      exchange(wasm.workbench_version, header, payload, 128).version,
     compareRevision: typeof wasm.compare_revision === 'function' ? compareRevision : undefined,
     previewBslUpdate: typeof wasm.preview_bsl_update === 'function' && typeof wasm.reserve_update === 'function'
       ? previewBslUpdate : undefined,
