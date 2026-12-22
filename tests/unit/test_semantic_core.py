@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -209,8 +210,9 @@ def batch_refs(g):
              "raw_sha256": hashlib.sha256(raw).hexdigest()} for path, raw in reversed(list(g.contents.items()))]
 
 
-def private_launcher(tmp_path, *, server=False):
-    root = Path(__file__).resolve().parents[2]
+def private_launcher(tmp_path, *, server=False, root=None):
+    if root is None:
+        root = Path(__file__).resolve().parents[2]
     launcher = tmp_path / ("fixture_mcp.py" if server else "fixture_cli.py")
     launcher.write_text(f"""import sys
 from types import SimpleNamespace
@@ -320,12 +322,26 @@ def test_private_metadata_process_pairs(tmp_path, monkeypatch, make_generation):
     g, runtime, (lib, digest, cache) = owned_installation(
         tmp_path, monkeypatch, make_generation, ("designer_xml", descriptors))
     request = dict(snapshot=asdict(g.snapshot), term="Пользователь", candidates=1938, matches=55, cache=str(cache))
-    result = subprocess.run([os.environ["RENTGEN_TEST_PAIRED_SOURCES"], "--metadata", sys.executable,
+    compare = []
+    if os.environ.get("RENTGEN_TEST_PRIOR_CORE") or os.environ.get("RENTGEN_TEST_PRIOR_MODULE"):
+        root = Path(os.environ["RENTGEN_TEST_PRIOR_CORE"])
+        old = Path(os.environ["RENTGEN_TEST_PRIOR_MODULE"])
+        assert root.is_absolute() and (root / "rentgen_core" / "local.py").is_file()
+        assert old.is_absolute() and old.name == "_rentgen_semantic.so"
+        previous = tmp_path / "baseline"
+        previous.mkdir(mode=0o700)
+        compare = ["--sessions", private_launcher(previous, root=root), old, hashlib.sha256(old.read_bytes()).hexdigest()]
+    result = subprocess.run([os.environ["RENTGEN_TEST_PAIRED_SOURCES"], *compare, "--metadata", sys.executable,
         private_launcher(tmp_path), runtime.registry_path, "fixture", lib, digest, json.dumps(request)],
         check=True, capture_output=True, timeout=720, cwd=tmp_path)
     data = json.loads(result.stdout)
     assert data["installed"] is False and data["identical_rows"] is True and not result.stderr
-    assert data["matches"] == 55 and data["candidates"] == 1938 and len(data["samples"]) == 18
+    assert data["matches"] == 55 and data["candidates"] == 1938
+    assert data["module_sha256"] == digest and data["snapshot"] == g.snapshot.snapshot_id
+    assert len(data["samples"]) == (24 if compare else 18)
+    if compare:
+        assert data["previous_module_sha256"] == compare[-1] and len(data["image_sha256"]) == 64
+        assert set(data["medians"]) == {"before_cold", "before_reopen", "after_cold", "after_reopen"}
     (tmp_path / "measurements.json").write_bytes(result.stdout)
     print(data["medians"])
 
@@ -462,6 +478,148 @@ def test_cli_then_mcp_open_one_verified_session_each(installed, monkeypatch, cap
     assert len(sessions) == 2 and len(reads) == 2
     assert all(s._phase == "closed" and not s._buffers for s in sessions)
     assert len(list(cache.glob("*.rgs"))) == 1
+
+
+@native
+def test_snapshot_checks_reopen_transactions_without_reopening_wal(installed, monkeypatch):
+    g, _, _ = installed
+    connections = []
+    transactions = []
+    connect = sqlite3.connect
+
+    def trace(path, *args, **kwargs):
+        db = connect(path, *args, **kwargs)
+        if str(path).startswith(g.state.path.as_uri() + "?"):
+            statements = []
+            db.set_trace_callback(statements.append)
+            connections.append(db)
+            transactions.append(statements)
+        return db
+
+    monkeypatch.setattr(sqlite3, "connect", trace)
+    assert write(installed, sdk(installed))["result"]["semantic"]["scanned"] == 2
+    checkpoints = [events for events in transactions if events.count("BEGIN") > 1]
+    assert len(checkpoints) == 1
+    checks = checkpoints[0]
+    count = checks.count("BEGIN")
+    assert count >= 2 * len(g.contents) and count == checks.count("COMMIT")
+    assert checks.count("PRAGMA query_only=ON") == 1
+    assert sum(" FROM snapshots WHERE " in sql for sql in checks) == count
+    assert sum(" FROM membership_permissions " in sql for sql in checks) >= count
+    for connection in connections:
+        with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
+            connection.execute("SELECT 1")
+
+
+@native
+@pytest.mark.parametrize("event,code", [
+    ("revoke", "PROJECT_FORBIDDEN"), ("catalog", "SNAPSHOT_CORRUPT"),
+    ("replace", "STATE_UNAVAILABLE"), ("link", "STATE_UNAVAILABLE"),
+    ("-shm", "STATE_UNAVAILABLE"), ("-wal", "STATE_UNAVAILABLE"),
+    ("cancel", "OPERATION_INTERRUPTED"),
+])
+def test_mid_read_checkpoint_refuses_disclosure_and_cache(installed, monkeypatch, event, code):
+    g, runtime, config = installed
+    pin = g.snapshot.snapshot_id
+    original = posix._PosixSnapshotSession._entry
+    readers = []
+
+    def changed(session, ref):
+        entry = original(session, ref)
+        assert not readers and session._checkpoints is not None
+        readers.append(session._checkpoints)
+        path = g.state.path
+        if event == "revoke":
+            with g.state.transaction(g.owner, write=True) as tx:
+                revoke_membership(tx, g.principal)
+        elif event == "catalog":
+            with _sqlite.transaction(path, write=True) as db:
+                db.execute("UPDATE snapshots SET graph_hash=?", ("f" * 64,))
+        elif event in {"-shm", "-wal"}:
+            sidecar = Path(str(path) + event)
+            sidecar.chmod(0o400)
+        elif event in {"replace", "link"}:
+            # Same path and contents, different namespace binding. Only our
+            # private fixture is affected. Do not open the replacement in SQLite.
+            old = path.rename(path.with_suffix(".old"))
+            if event == "link":
+                path.symlink_to(old.name)
+            else:
+                path.write_bytes(old.read_bytes())
+                path.chmod(old.stat().st_mode & 0o777)
+        return entry
+
+    monkeypatch.setattr(posix._PosixSnapshotSession, "_entry", changed)
+    with pytest.raises(CoreError) as failure:
+        runtime.semantic_query(runtime.state_context(g.principal, PROJECT), pin, config, ARGS,
+                               cancelled=lambda: event == "cancel" and bool(readers))
+    assert len(readers) == 1 and failure.value.code == code
+    assert not list(config[2].glob("*.rgs"))
+    with pytest.raises(CoreError, match="binding changed"):
+        readers[0].checkout(g.state.path, lambda *_: pytest.fail("Closed checkpoint reopened"))
+
+
+@native
+def test_reader_close_error_prevents_publishing_the_index(installed, monkeypatch):
+    g, runtime, config = installed
+    connect = sqlite3.connect
+    failed = []
+
+    class Reader(sqlite3.Connection):
+        begins = 0
+
+        def execute(self, sql, *args, **kwargs):
+            self.begins += sql == "BEGIN"
+            return super().execute(sql, *args, **kwargs)
+
+        def close(self):
+            super().close()
+            if self.begins > 1:
+                failed.append(self)
+                raise sqlite3.OperationalError("close failed after releasing connection")
+
+    def observed(path, *args, **kwargs):
+        if str(path).startswith(g.state.path.as_uri() + "?"):
+            kwargs["factory"] = Reader
+        return connect(path, *args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", observed)
+    with pytest.raises(CoreError) as failure:
+        runtime.semantic_query(runtime.state_context(g.principal, PROJECT), g.snapshot.snapshot_id, config, ARGS)
+    assert len(failed) == 1 and failure.value.code == "STATE_UNAVAILABLE"
+    assert not list(config[2].glob("*.rgs"))
+
+
+@native
+def test_older_abi_and_non_wal_state_have_the_same_answers(installed, monkeypatch):
+    from rentgen_core import local
+
+    g, runtime, config = installed
+    module = local._semantic_module(*config[:2])
+    reader = module.Checkpoints(g.state.path)
+    try:
+        with pytest.raises(CoreError, match="requires a read transaction"):
+            with _sqlite.transaction(g.state.path, write=True, checkpoints=reader):
+                pytest.fail("A checkpoint was promoted to a writer")
+        with _sqlite.transaction(g.state.path, checkpoints=reader) as db:
+            with pytest.raises(sqlite3.OperationalError, match="readonly"):
+                db.execute("UPDATE snapshots SET graph_hash=graph_hash")
+            with pytest.raises(CoreError, match="binding changed"):
+                with _sqlite.transaction(g.state.path, checkpoints=reader):
+                    pytest.fail("Reader transaction was nested")
+    finally:
+        reader.close()
+    page = write(installed, sdk(installed))["result"]["semantic"]
+    expected = page | {"scanned": 0, "reused": 2}
+    with monkeypatch.context() as m:
+        m.setattr(local, "_semantic_module", lambda *_: SimpleNamespace(ABI=1, query=module.query))
+        assert write(installed, sdk(installed))["result"]["semantic"] == expected
+    connection = sqlite3.connect(g.state.path, isolation_level=None)
+    try:
+        assert connection.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
+    finally:
+        connection.close()
+    assert write(installed, sdk(installed))["result"]["semantic"] == expected
 
 
 @native

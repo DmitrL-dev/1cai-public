@@ -9,7 +9,7 @@ import sys
 from threading import get_ident
 from time import monotonic
 
-from . import _posix_source_tree as retained
+from . import _posix_source_tree as retained, _sqlite
 from ._read_operation_budget import ReadOperationBudget
 from ._verified_graph import VerifiedGraphLimits
 from .context import Principal, SnapshotRef
@@ -50,16 +50,16 @@ def _limit():
 
 def open_posix_snapshot_session(*, state, principal, snapshot, graph_reader_factory,
                                 limits, graph_limits, authorize_read, operation_budget=None,
-                                expected_catalog=None):
+                                expected_catalog=None, checkpoints=None):
     """Trusted internal factory; derive the retained root from the state locator."""
     return _PosixSnapshotSession(state, principal, snapshot, graph_reader_factory,
                                  limits, graph_limits, authorize_read, operation_budget,
-                                 expected_catalog)
+                                 expected_catalog, checkpoints)
 
 
 class _PosixSnapshotSession:
     def __init__(self, state, principal, snapshot, factory, limits, graph_limits, authorize,
-                 operation_budget=None, expected_catalog=None):
+                 operation_budget=None, expected_catalog=None, checkpoints=None):
         if (type(state) is not ProjectState or type(principal) is not Principal
                 or type(snapshot) is not SnapshotRef or state.project_id != snapshot.project_id
                 or type(limits) is not PosixSnapshotLimits
@@ -67,6 +67,7 @@ class _PosixSnapshotSession:
                 or (operation_budget is not None and type(operation_budget) is not ReadOperationBudget)):
             raise CoreError("INVALID_QUERY_OPTIONS", "Typed trusted POSIX session inputs required")
         self._state, self._principal, self.snapshot = state, principal, snapshot
+        self._checkpoints = checkpoints
         if expected_catalog is not None:
             self._catalog = expected_catalog
         self._factory, self._limits, self._graph_limits = factory, limits, graph_limits
@@ -77,6 +78,7 @@ class _PosixSnapshotSession:
         self._manifest = self._document = None
         self._entries, self._index = (), {}
         self._used, self._resident_peak = 0, 0
+        self._source_bytes = 0
         self._summary = None
         self._operation_budget = operation_budget
         self._budget_leases = []
@@ -96,7 +98,12 @@ class _PosixSnapshotSession:
         self._deadline_check()
         self._authorize_read()
         self._deadline_check()
-        with self._state.transaction(self._principal) as tx:
+        if self._checkpoints is None:
+            context = self._state.transaction(self._principal)
+        else:
+            unit = _sqlite.transaction(self._state.path, checkpoints=self._checkpoints)
+            context = self._state._checked_transaction(self._principal, False, unit)
+        with context as tx:
             tx.require_all({"project:read"})
             catalog = tx.get_snapshot(self.snapshot.snapshot_id)
         if catalog.snapshot != self.snapshot or (
@@ -134,7 +141,8 @@ class _PosixSnapshotSession:
                 if self._used + size > self._limits.copied_byte_budget:
                     raise _limit()
                 # read(size + 1) bounds even a concurrent grow; no whole-file bytearray.
-                held = len(self._manifest or b"") + sum(map(len, self._buffers.values()))
+                # Derived inputs count towards _used but are discarded after verification.
+                held = len(self._manifest or b"") + self._source_bytes
                 self._reserve_resident(held + size + 1)
                 if self._operation_budget is not None:
                     # Charge the entire possible read, including its grow/probe
@@ -303,6 +311,7 @@ class _PosixSnapshotSession:
             for entry in self._entries:
                 relative = "sources/" + entry.ref.layer_id + "/" + entry.ref.relative_path
                 self._buffers[entry.ref] = self._copy(relative, entry.size_bytes, exact=entry.size_bytes, digest=entry.ref.raw_sha256)
+                self._source_bytes += entry.size_bytes
             for entry in derived:
                 self._copy(entry["relative_path"], entry["size_bytes"], exact=entry["size_bytes"], digest=entry["raw_sha256"])
             graph = self._copy("graph.sqlite3", self._graph_limits.max_graph_bytes, digest=self._catalog.graph_hash)
@@ -417,8 +426,9 @@ class _PosixSnapshotSession:
         self._descriptor_caps.clear()
         self._stamps.clear()
         self._buffers.clear()
+        self._source_bytes = 0
         self._manifest = self._document = self._authorize_read = None
-        self._factory = self._state = self._principal = None
+        self._factory = self._state = self._principal = self._checkpoints = None
         self._entries, self._index = (), {}
         # A failed native close is not an acknowledgement of zero resources.
         # Keep reservations outstanding on that failed operation; preserve its

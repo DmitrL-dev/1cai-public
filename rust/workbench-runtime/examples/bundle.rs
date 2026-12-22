@@ -4,6 +4,8 @@ use sha2::{Digest, Sha256};
 use std::{env, fs, path::Path, process::Command};
 #[path = "support/measurements.rs"]
 mod measurements;
+#[path = "support/portable.rs"]
+mod portable;
 
 fn accepted(receipt: &Value, commit: &str, bytes: &[u8]) -> bool {
     let sha = format!("{:x}", Sha256::digest(bytes));
@@ -102,6 +104,9 @@ fn notices(platform: &str, manifest_path: &str) -> String {
 }
 
 fn main() {
+    if env::args().nth(1).as_deref() == Some("linux-semantic") {
+        return portable::package(&env::args().skip(2).collect::<Vec<_>>());
+    }
     if let [mode, editor, measurements, commit, lib, out] =
         env::args().skip(1).collect::<Vec<_>>().as_slice()
     {

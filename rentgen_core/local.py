@@ -120,7 +120,15 @@ class LocalRuntime:
             raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Metadata search requires a compatible module")
         factory = self.graph_reader_factory or RentgenGraphReaderFactory()
         with ExitStack() as stack:
-            session = stack.enter_context(_catalog_session(ctx, catalog, factory, checkpoint))
+            # Older ABI 1 builds and Windows keep their existing per-check connections.
+            reader = getattr(module, "Checkpoints", None)
+            options = {}
+            if reader is not None:
+                from ._sqlite import close_checkpoints
+                owned = reader(ctx.state.path)
+                stack.callback(close_checkpoints, owned)
+                options["checkpoints"] = owned
+            session = stack.enter_context(_catalog_session(ctx, catalog, factory, checkpoint, **options))
             hooks = stack.close, authorize, cancelled
             identity = ctx.project_id, snapshot
             if operation == "source-batch":

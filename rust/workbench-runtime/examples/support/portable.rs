@@ -1,0 +1,290 @@
+//! Bind the development binaries to the installed Linux capture receipts.
+//! This does not create a distribution or attest a public release.
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{fs, path::Path};
+
+fn hash(raw: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(raw))
+}
+
+fn is_hex(value: &str, n: usize) -> bool {
+    value.len() == n
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+fn samples_valid(m: &Value, batches: bool) -> bool {
+    let Some(samples) = m["samples"].as_array() else {
+        return false;
+    };
+    let paths: &[&str] = if batches {
+        &["before", "after"]
+    } else {
+        &["before", "cold", "reopen"]
+    };
+    if samples.len() != 6 * paths.len() {
+        return false;
+    }
+    for (i, group) in samples.chunks_exact(paths.len()).enumerate() {
+        for (j, row) in group.iter().enumerate() {
+            let name = paths[(j + i % 2) % paths.len()];
+            if row["trial"] != i
+                || row["path"] != name
+                || (batches && row["processes"] != if name == "before" { 4 } else { 1 })
+            {
+                return false;
+            }
+        }
+    }
+    let mut computed = json!({});
+    for &name in paths {
+        for key in ["elapsed_us", "peak_rss_bytes"] {
+            let mut raw: Vec<_> = samples
+                .iter()
+                .filter(|s| s["path"] == name)
+                .filter_map(|s| s[key].as_u64().filter(|v| *v > 0))
+                .collect();
+            if raw.len() != 6 {
+                return false;
+            }
+            raw.sort_unstable();
+            computed[name][key] = json!(raw[2].midpoint(raw[3]));
+        }
+    }
+    computed == m["medians"]
+}
+
+struct Artifacts<'a> {
+    commit: &'a str,
+    tree: &'a str,
+    module: &'a [u8],
+    helper: &'a [u8],
+    wheel: &'a [u8],
+}
+
+impl Artifacts<'_> {
+    fn verified(
+        &self,
+        capture: &Value,
+        semantic: &Value,
+        sources: &Value,
+        metadata: &Value,
+    ) -> bool {
+        let first = &capture["first"]["snapshot_id"];
+        let second = &capture["second"]["snapshot_id"];
+        if !is_hex(self.commit, 40)
+            || !is_hex(self.tree, 40)
+            || self.module.is_empty()
+            || self.helper.is_empty()
+            || self.wheel.is_empty()
+            || first == second
+            || ![first, second]
+                .iter()
+                .all(|p| p.as_str().is_some_and(|s| is_hex(s, 64)))
+            || capture["schema"] != 1
+            || capture["source_tree"] != self.tree
+            || capture["installed_product_bytes_equal_checkout"] != true
+            || capture["isolated_installed_core_and_graph"] != true
+            || capture["every_cli_call_fresh_isolated_process"] != true
+            || ![
+                "capture",
+                "historical_snapshot",
+                "forged_ref_refused",
+                "replay_without_source_or_scanner",
+            ]
+            .iter()
+            .all(|key| capture["outcomes"][key] == true)
+            || semantic["schema"] != 1
+            || semantic["refused_wrong_pin"] != true
+            || semantic["refused_mixed_snapshots"] != true
+            || semantic["absent_live_and_scanner"] != true
+            || semantic["batches"]
+                != json!([
+                {"snapshot_id":first,"files":4,"total_bytes":314},
+                {"snapshot_id":second,"files":2,"total_bytes":127}])
+        {
+            return false;
+        }
+        let Some(pages) = semantic["pages"].as_array() else {
+            return false;
+        };
+        if pages.len() != 4 {
+            return false;
+        }
+        for (i, p) in pages.iter().enumerate() {
+            let scans = [2, 0, 1, 0][i];
+            if &p["snapshot_id"] != if i < 2 { first } else { second }
+                || p["scanned"] != scans
+                || p["reused"] != 2 - scans
+                || p["line"] != 2 + i / 2
+                || p["text_hits"] != 2
+                || p["text_read_modules"] != 2
+            {
+                return false;
+            }
+        }
+        let (module, helper, wheel) = (hash(self.module), hash(self.helper), hash(self.wheel));
+        if ![capture, semantic, sources, metadata]
+            .iter()
+            .all(|r| r["source_commit"] == self.commit)
+            || capture["wheel"]["sha256"] != wheel
+            || capture["wheel"]["size_bytes"] != self.wheel.len()
+            || semantic["wheel_sha256"] != wheel
+            || semantic["module_sha256"] != module
+        {
+            return false;
+        }
+        for (receipt, batches) in [(sources, true), (metadata, false)] {
+            let m = &receipt["measurement"];
+            if receipt["helper_sha256"] != helper
+                || receipt["wheel_sha256"] != wheel
+                || m["module_sha256"] != module
+                || m["schema"] != 1
+                || &m["snapshot"] != first
+                || m["installed"] != true
+                || m["identical_rows"] != true
+                || (batches && (m["files"] != 4 || m["total_bytes"] != 314))
+                || (!batches && (m["matches"] != 1 || m["candidates"] != 1))
+                || !samples_valid(m, batches)
+            {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+pub(super) fn package(args: &[String]) {
+    let [dir, commit, tree, module, helper, wheel, out] = args else {
+        panic!("Expected Linux receipts, commit, tree, module, helper, wheel and output directory")
+    };
+    let read = |name: &str| -> Value {
+        serde_json::from_slice(&fs::read(Path::new(dir).join(name)).unwrap()).unwrap()
+    };
+    let files = Artifacts {
+        commit,
+        tree,
+        module: &fs::read(module).unwrap(),
+        helper: &fs::read(helper).unwrap(),
+        wheel: &fs::read(wheel).unwrap(),
+    };
+    assert!(
+        files.verified(
+            &read("acceptance.json"),
+            &read("semantic.json"),
+            &read("source-pairs.json"),
+            &read("metadata-pairs.json")
+        ),
+        "Linux installed evidence or artifact binding differs"
+    );
+    let text = super::notices("x86_64-unknown-linux-gnu", "rust/semantic-core/Cargo.toml");
+    assert!(text.contains("--- pyo3 0.29.0 ---") && text.contains("--- base64 0.22.1 ---"));
+    let dir = Path::new(out);
+    fs::create_dir(dir).unwrap();
+    fs::write(dir.join("_rentgen_semantic.so"), files.module).unwrap();
+    fs::write(dir.join("paired_sources"), files.helper).unwrap();
+    fs::write(dir.join("NOTICES.txt"), text).unwrap();
+}
+
+#[test]
+fn linux_evidence_is_bound_to_both_snapshots_and_executables() {
+    let (commit, tree) = ("a".repeat(40), "b".repeat(40));
+    let (first, second) = ("1".repeat(64), "2".repeat(64));
+    let mut inputs = Artifacts {
+        commit: &commit,
+        tree: &tree,
+        module: b"core",
+        helper: b"pairs",
+        wheel: b"wheel",
+    };
+    let mut capture = json!({"schema":1,"source_commit":commit,"source_tree":tree,
+        "wheel":{"sha256":hash(inputs.wheel),"size_bytes":5},
+        "installed_product_bytes_equal_checkout":true,"isolated_installed_core_and_graph":true,
+        "every_cli_call_fresh_isolated_process":true,
+        "outcomes":{"capture":true,"historical_snapshot":true,"forged_ref_refused":true,
+        "replay_without_source_or_scanner":true},
+        "first":{"snapshot_id":first},"second":{"snapshot_id":second}});
+    let mut page = json!({"schema":1,"source_commit":commit,"module_sha256":hash(inputs.module),
+        "wheel_sha256":hash(inputs.wheel),"absent_live_and_scanner":true,"refused_mixed_snapshots":true,
+        "refused_wrong_pin":true,"batches":[{"snapshot_id":first,"files":4,"total_bytes":314},
+        {"snapshot_id":second,"files":2,"total_bytes":127}],"pages":[]});
+    for (i, scans) in [2, 0, 1, 0].into_iter().enumerate() {
+        page["pages"].as_array_mut().unwrap().push(json!({
+            "snapshot_id":if i < 2 {&first} else {&second}, "line":2+i/2,"scanned":scans,
+            "reused":2-scans,"text_read_modules":2,"text_hits":2
+        }));
+    }
+    let receipt = |paths: &[&str]| {
+        let mut m = json!({"schema":1,"installed":true,"identical_rows":true,"snapshot":first,
+            "module_sha256":hash(inputs.module),"samples":[],"medians":{}});
+        if paths.len() == 2 {
+            m["files"] = json!(4);
+            m["total_bytes"] = json!(314);
+        } else {
+            m["candidates"] = json!(1);
+            m["matches"] = json!(1);
+        }
+        for i in 0..6 {
+            let mut trial = paths.to_vec();
+            trial.rotate_left(i % 2);
+            for name in trial {
+                m["samples"].as_array_mut().unwrap().push(json!({"trial":i,"path":name,
+                    "elapsed_us":13,"peak_rss_bytes":202,"processes":if name=="before" {4} else {1}}));
+                m["medians"][name] = json!({"elapsed_us":13,"peak_rss_bytes":202});
+            }
+        }
+        json!({"source_commit":commit,"wheel_sha256":hash(inputs.wheel),
+            "helper_sha256":hash(inputs.helper),"measurement":m})
+    };
+    let a = receipt(&["before", "after"]);
+    let b = receipt(&["before", "cold", "reopen"]);
+    assert!(inputs.verified(&capture, &page, &a, &b));
+    assert!(!inputs.verified(&capture, &page, &b, &a));
+    inputs.module = b"changed";
+    assert!(!inputs.verified(&capture, &page, &a, &b));
+    inputs.module = b"core";
+    inputs.helper = b"changed";
+    assert!(!inputs.verified(&capture, &page, &a, &b));
+    inputs.helper = b"pairs";
+    inputs.wheel = b"other";
+    assert!(!inputs.verified(&capture, &page, &a, &b));
+    inputs.wheel = b"wheel";
+    page["pages"][3]["text_hits"] = json!(1);
+    assert!(!inputs.verified(&capture, &page, &a, &b));
+    page["pages"][3]["text_hits"] = json!(2);
+    capture["second"]["snapshot_id"] = json!(first);
+    assert!(!inputs.verified(&capture, &page, &a, &b));
+}
+
+#[test]
+fn changed_order_and_invalid_peak_must_not_pass_on_matching_medians() {
+    let mut m = json!({"samples":[],"medians":{}});
+    for i in 0..6 {
+        for j in 0..2 {
+            let before = (i + j) % 2 == 0;
+            let path = if before { "before" } else { "after" };
+            m["samples"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"trial":i,"path":path,
+                "elapsed_us":i+1,"peak_rss_bytes":777,"processes":if before {4} else {1}}));
+            m["medians"][path] = json!({"elapsed_us":3,"peak_rss_bytes":777});
+        }
+    }
+    assert!(samples_valid(&m, true));
+    for (key, bad) in [
+        ("path", json!("after")),
+        ("trial", json!(1)),
+        ("peak_rss_bytes", json!(0)),
+        ("elapsed_us", json!(-1)),
+        ("processes", json!(1)),
+    ] {
+        let mut changed = m.clone();
+        changed["samples"][0][key] = bad;
+        assert!(!samples_valid(&changed, true));
+    }
+    m["medians"]["before"]["elapsed_us"] = json!(4);
+    assert!(!samples_valid(&m, true));
+}

@@ -86,7 +86,18 @@ fn measure(
 
 fn main() {
     let mut args = env::args().skip(1).collect::<Vec<_>>();
+    let previous = if args.first().is_some_and(|s| s == "--sessions") {
+        args.remove(0);
+        let [entry, module, sha]: [String; 3] =
+            args.drain(..3).collect::<Vec<_>>().try_into().unwrap();
+        assert!(cfg!(target_os = "macos") && Path::new(&entry).is_absolute());
+        assert_eq!(hex(digest(&fs::read(&module).unwrap())), sha);
+        Some((entry, module, sha))
+    } else {
+        None
+    };
     let metadata = args.first().is_some_and(|s| s == "--metadata");
+    assert!(previous.is_none() || metadata);
     if metadata {
         args.remove(0);
     }
@@ -115,7 +126,9 @@ fn main() {
         common.extend(["--identity-profile", &identity]);
     }
     if metadata {
-        return metadata_pairs(&python, &launcher, &common, &library, &hash, &input);
+        return metadata_pairs(
+            &python, &launcher, &common, &library, &hash, &input, previous,
+        );
     }
     let refs = input.as_array().unwrap();
     assert!((2..=32).contains(&refs.len()) && refs.iter().all(|r| &r["snapshot"] == pin));
@@ -266,6 +279,7 @@ fn metadata_pairs(
     library: &str,
     hash: &str,
     input: &Value,
+    previous: Option<(String, String, String)>,
 ) {
     let snapshot = &input["snapshot"]["snapshot_id"];
     let term = input["term"].as_str().unwrap();
@@ -274,7 +288,13 @@ fn metadata_pairs(
     assert!(cache.is_absolute() && scans > 0 && cache.symlink_metadata().unwrap().is_dir());
     let mut samples = vec![];
     let mut oracle = None;
-    let paths = ["before", "cold", "reopen"];
+    let paths: &[&str] = if previous.is_some() {
+        assert_ne!(launcher, "installed");
+        &["before_cold", "before_reopen", "after_cold", "after_reopen"]
+    } else {
+        &["before", "cold", "reopen"]
+    };
+    let mut image_digest = None;
     for trial in 0..TRIALS {
         let dir = cache.join(format!("trial-{trial}"));
         let mut builder = fs::DirBuilder::new();
@@ -284,8 +304,35 @@ fn metadata_pairs(
             builder.mode(0o700);
         }
         builder.create(&dir).unwrap();
-        for mode in if trial % 2 == 0 { [0, 1, 2] } else { [1, 2, 0] } {
-            let (elapsed, rss, mut payload) = if mode == 0 {
+        let pre_dir = dir.join("before");
+        let post_dir = dir.join("after");
+        let order: &[usize] = match (previous.is_some(), trial % 2) {
+            (true, n) => {
+                builder.create(&pre_dir).unwrap();
+                builder.create(&post_dir).unwrap();
+                if n == 0 {
+                    &[0, 1, 2, 3]
+                } else {
+                    &[2, 3, 0, 1]
+                }
+            }
+            (_, 0) => &[0, 1, 2],
+            _ => &[1, 2, 0],
+        };
+        for &mode in order {
+            let (launcher, library, hash, dir, indexed, cold) = match previous.as_ref() {
+                Some((entry, module, sha)) if mode < 2 => (
+                    entry.as_str(),
+                    module.as_str(),
+                    sha.as_str(),
+                    &pre_dir,
+                    true,
+                    mode == 0,
+                ),
+                Some(_) => (launcher, library, hash, &post_dir, true, mode == 2),
+                None => (launcher, library, hash, &dir, mode != 0, mode == 1),
+            };
+            let (elapsed, rss, mut payload) = if !indexed {
                 measure(
                     python,
                     launcher,
@@ -313,12 +360,12 @@ fn metadata_pairs(
                     ],
                 )
             };
-            let result = if mode == 0 {
+            let result = if !indexed {
                 assert!(payload["snapshot"] == input["snapshot"] && payload["truncated"] == false);
                 payload
             } else {
                 let page = payload["semantic"].take();
-                let expected = if mode == 1 { scans } else { 0 };
+                let expected = if cold { scans } else { 0 };
                 assert!(
                     &page["snapshot"] == snapshot
                         && page["scope"] == hex(scope(common[1], common[3]))
@@ -327,9 +374,19 @@ fn metadata_pairs(
                         && page["scanned"] == expected
                         && page["reused"] == scans - expected
                 );
+                if previous.is_some() {
+                    let files: Vec<_> = fs::read_dir(dir)
+                        .unwrap()
+                        .map(|r| r.unwrap().path())
+                        .filter(|p| p.extension().is_some_and(|ext| ext == "rgs"))
+                        .collect();
+                    assert_eq!(files.len(), 1);
+                    let sha = hex(digest(&fs::read(&files[0]).unwrap()));
+                    assert_eq!(&sha, image_digest.get_or_insert_with(|| sha.clone()));
+                }
                 page
             };
-            let rows = metadata_rows(&result, input, mode != 0);
+            let rows = metadata_rows(&result, input, indexed);
             if let Some(ref prior) = oracle {
                 assert!(&rows == prior, "Metadata or SourceRef differs");
             } else {
@@ -340,13 +397,15 @@ fn metadata_pairs(
             );
         }
     }
-    println!(
-        "{}",
-        json!({"schema":1,"installed":launcher=="installed","module_sha256":hash,"snapshot":snapshot,
+    let mut receipt = json!({"schema":1,"installed":launcher=="installed","module_sha256":hash,"snapshot":snapshot,
         "candidates":scans,"matches":input["matches"],"identical_rows":true,"samples":samples,
-        "medians":summarize(&samples,&paths),
-        "method":"alternating order, new index per trial, fresh CLI, wall time including /usr/bin/time, process peak RSS"})
-    );
+        "medians":summarize(&samples,paths),
+        "method":"alternating order, new index per trial, fresh CLI, wall time including /usr/bin/time, process peak RSS"});
+    if let Some((_, _, prior_hash)) = previous {
+        receipt["previous_module_sha256"] = json!(prior_hash);
+        receipt["image_sha256"] = json!(image_digest.unwrap());
+    }
+    println!("{}", receipt);
 }
 
 #[test]

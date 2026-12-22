@@ -1,5 +1,8 @@
 //! Optional, in-process Rust consumer of one authorized Core read session.
 #![forbid(unsafe_code)]
+#[cfg(unix)]
+mod checkpoints;
+
 use pyo3::{prelude::*, types::PyBytes};
 use rentgen_workbench_runtime::{
     path_key,
@@ -306,6 +309,8 @@ fn sources(
 #[pymodule]
 fn _rentgen_semantic(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ABI", 1_u32)?;
+    #[cfg(unix)]
+    m.add_class::<checkpoints::Checkpoints>()?;
     m.add_function(wrap_pyfunction!(metadata, m)?)?;
     m.add_function(wrap_pyfunction!(sources, m)?)?;
     m.add_function(wrap_pyfunction!(query, m)?)

@@ -410,6 +410,18 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+      - name: Bind the measured Linux Rust binaries to installed capture evidence
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/workbench-index
+        run: |
+          set -euo pipefail
+          wheels=(dist/*.whl)
+          test "${#wheels[@]}" -eq 1
+          cargo +1.92.0 run --locked --offline --release --manifest-path rust/workbench-runtime/Cargo.toml --example bundle -- \
+            linux-semantic output/installed-linux-capture "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')" \
+            "$RENTGEN_SEMANTIC_MODULE" "$RENTGEN_PAIRED_SOURCES" "${wheels[0]}" output/verified-linux-semantic
+          cmp "$RENTGEN_SEMANTIC_MODULE" output/verified-linux-semantic/_rentgen_semantic.so
+          cmp "$RENTGEN_PAIRED_SOURCES" output/verified-linux-semantic/paired_sources
       - name: Upload scoped evidence and development artifacts
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
@@ -419,6 +431,7 @@ jobs:
             output/portable-contracts.xml
             output/workbench-graph.json
             output/semantic-core.xml
+            output/verified-linux-semantic/
             output/installed-linux-capture/semantic.json
             output/installed-linux-capture/source-pairs.json
             output/installed-linux-capture/metadata-pairs.json

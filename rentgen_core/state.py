@@ -248,14 +248,17 @@ class ProjectState:
 
         return migrate_state(self, principal, operation_id=operation_id, backup=backup)
 
-    @contextmanager
     def transaction(self, principal: Principal, *, write: bool = False):
         """Check current membership, commit on success, roll back/close on all exits.
 
         Write locks serialize permission checking and membership changes. Keep
         use cases short; never do parsing or external effects inside this scope.
         """
-        with _sqlite.transaction(self.path, write=write) as connection:
+        return self._checked_transaction(principal, write, _sqlite.transaction(self.path, write=write))
+
+    @contextmanager
+    def _checked_transaction(self, principal, write, unit):
+        with unit as connection:
             self._check_identity(connection)
             tx = StateTransaction(
                 connection, self.project_id, principal, write, self.path.parent

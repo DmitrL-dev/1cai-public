@@ -255,6 +255,25 @@ def test_real_source_change_during_descriptor_copy_is_rejected(generation, monke
     assert session._phase == "closed" and not session._buffers
 
 
+def test_resident_accounting_does_not_rescan_retained_images(make_generation):
+    class ObservedBuffers(dict):
+        inspected = 0
+
+        def values(self):
+            self.inspected += len(self)
+            return super().values()
+
+    g = make_generation(extra={f"data/{i}.bin": b"x" * i for i in range(96)})
+    session = opened(g)
+    images = session._buffers = ObservedBuffers()
+    with session:
+        assert len(session.entries()) == len(images) == len(g.contents)
+    assert not images
+    assert session.validation_summary["verified_total_bytes"] == g.copied
+    assert session.validation_summary["resident_image_accounting"] == g.resident
+    assert images.inspected <= len(g.contents)
+
+
 @pytest.mark.parametrize("budget", ["copied_byte_budget", "resident_byte_budget"])
 def test_aggregate_budget_refuses_before_source_or_graph_copy(generation, monkeypatch, budget):
     limits = replace(generation.options["limits"], **{budget: getattr(generation.options["limits"], budget) - 1})

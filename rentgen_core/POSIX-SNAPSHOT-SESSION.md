@@ -30,6 +30,17 @@ Depth, inventory items and `max_retained_descriptors` are bounded before opening
 children. Mutable state SQLite connections are owned separately by their existing
 transaction contract; they are not included in the retained-descriptor count.
 
+The optional native Core module can own one query-only WAL connection for
+the duration of a single request. Rust checks the POSIX identities and modes
+of the state directory, database and both sidecars around each transaction.
+No read transaction spans checkpoints. Each checkpoint still reads project
+identity, schema, membership, permissions and the snapshot catalog anew.
+Another connection can revoke membership during verification. Non-WAL
+connections close after each transaction. Ordinary session users and older
+ABI 1 modules keep the original connection lifetime. The request closes
+the reader after session exit and before cache publication. Independent
+authorization outside the session continues to use fresh connections.
+
 All sources and both derived inputs are read through held directory descriptors
 with exact size/hash checks and pre/post file stamps. Source bytes remain private
 immutable Python `bytes`; derived inputs are verified then discarded. SQLite gets
@@ -56,6 +67,9 @@ Both session budgets are mandatory; neither is a process RSS cap:
   checked before source/derived/graph copying. Caller-selected graph image limits are
   also checked before graph copying; the graph maximum remains 1 GiB. No helper
   `MAX_BYTES` was increased and no 1 GiB workload acceptance is claimed.
+  The retained source byte count advances only after a successful exact
+  copy. Derived bytes increase the cumulative budget and are then discarded.
+  Accounting for the next copy takes constant time.
 - This is per-session accounting. There is no shared reservation across sessions;
   snapshot diff must not use it until its caller supplies an aggregate budget.
   Callers must account separately for retained results, concurrent sessions and
