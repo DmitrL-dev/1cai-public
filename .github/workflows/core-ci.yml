@@ -360,10 +360,10 @@ jobs:
           cargo +1.92.0 build --locked --release --lib --target wasm32-unknown-unknown --manifest-path rust/workbench-runtime/Cargo.toml
       - name: Check Rust WebAssembly transport and compare editor lookups
         run: node scripts/verification/benchmark_rust_editor.cjs rust/workbench-runtime/target/wasm32-unknown-unknown/release/rentgen_workbench_runtime.wasm
-      - name: Verify saved versions, interruption records and navigation with the exact workbench module
+      - name: Verify saved versions, BSL previews, interruption records and navigation with the exact workbench module
         env:
           RENTGEN_TEST_WORKBENCH_WASM: rust/workbench-runtime/target/wasm32-unknown-unknown/release/rentgen_workbench_runtime.wasm
-        run: node --test integrations/vscode-rentgen/test/revision.test.cjs integrations/vscode-rentgen/test/run-lifecycle.test.cjs
+        run: node --test integrations/vscode-rentgen/test/revision.test.cjs integrations/vscode-rentgen/test/bsl-update.test.cjs integrations/vscode-rentgen/test/run-lifecycle.test.cjs
       - name: Build optional Rust Core module for CPython 3.11
         env:
           PYO3_BUILD_EXTENSION_MODULE: '1'
@@ -634,6 +634,42 @@ jobs:
             done
           done
           jq -e -s 'length == 18 and (map(.result.identity) | unique | length) == 1' measurements/identity-*.json
+          # Lexical coverage is separate from a three-input, identity-bound preview.
+          preview="$new/block_preview"
+          old_text="$GITHUB_WORKSPACE/rentgen_core/bsl_three_way.py"
+          echo "90b067199bd24c86047a61c1daad205186499b04a067048a427cf13368a66aa2  $old_text" | sha256sum -c -
+          sha256sum "$preview" "$old_text" | sed "s|$GITHUB_WORKSPACE/||" > measurements/bsl-preview.sha256
+          "$preview" corpus data > measurements/bsl-coverage.json
+          jq -e '.modules == 2109 and .outcomes.layout_only >= 1892 and .multiple_bodies >= 1522 and
+                 .blocks >= 27422 and ([.outcomes[]] | add) == .modules' measurements/bsl-coverage.json
+          "$preview" fixture inputs-bsl > measurements/bsl-fixture.json
+          for trial in 0 1 2 3 4 5; do
+            order=(before after)
+            if (( trial % 2 )); then order=(after before); fi
+            for leg in "${order[@]}"; do
+              dest="measurements/bsl-$trial-$leg"
+              if [[ $leg == before ]]; then
+                /usr/bin/time -f '%M' -o "$dest.kib" python3 -I -B -S -c '
+          import json,pathlib,sys,time
+          sys.path.insert(0,sys.argv[1])
+          from rentgen_core.bsl_three_way import materialize_bsl_three_way
+          folder=pathlib.Path(sys.argv[2])
+          a,b,c,expected=[(folder/f).read_bytes() for f in ("base","current","upstream","expected")]
+          start=time.perf_counter_ns()
+          out=materialize_bsl_three_way(a,b,c)
+          dt=time.perf_counter_ns()-start
+          assert out["candidate"]==expected and out["counts"]["merged_hunks"]==2
+          print(json.dumps(dict(operation_ms=dt/1e6,sha256=out["candidate_digest"],python=sys.version.split()[0])))
+          ' "$GITHUB_WORKSPACE" inputs-bsl > "$dest.json"
+              else
+                /usr/bin/time -f '%M' -o "$dest.kib" "$preview" measure inputs-bsl > "$dest.json"
+              fi
+              test "$(cat "$dest.kib")" -gt 0
+            done
+          done
+          jq -e -s 'length == 12 and all(.[]; .operation_ms > 0 and
+            .sha256 == "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6") and
+            ([.[] | select(.plan_id)] | length == 6 and (map(.plan_id) | unique | length) == 1)' measurements/bsl-[0-5]-*.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: semantic-corpus-measurements

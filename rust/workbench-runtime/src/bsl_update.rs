@@ -1,0 +1,238 @@
+//! Read-only, atomic BSL body decisions for a saved draft and a retained head.
+//! The adapter is responsible for current authorization and obtaining these exact inputs.
+//! No native validation, write capability, filesystem, execution or inference of ancestry.
+use crate::{
+    module_identity::Binding,
+    revision::{hash, Draft, Snapshot, Source},
+    scan::blocks::{layout, Layout, LAYOUT, LIMIT},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+const INVALID: &str = "BSL_UPDATE_INVALID";
+const MISMATCH: &str = "BSL_UPDATE_MISMATCH";
+const CHANGED: &str = "BSL_UPDATE_IDENTITY_CHANGED";
+pub const MAX_META: usize = 32 * 1024;
+pub const MAX_SOURCE: usize = 1 << 20;
+const MAX_EDITS: usize = 256;
+type Result<T> = std::result::Result<T, &'static str>;
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Head {
+    snapshot: Snapshot,
+    project_id: String,
+    revision: u64,
+    source_revision: u64,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Inputs {
+    base: Binding,
+    upstream: Binding,
+    source_ref: Source,
+    upstream_ref: Source,
+    head: Head,
+    draft: Draft,
+    proposal_content_id: String,
+    sizes: [usize; 3],
+}
+
+fn sha(bytes: impl AsRef<[u8]>) -> String {
+    format!("{:x}", Sha256::digest(bytes.as_ref()))
+}
+
+impl Inputs {
+    fn documents<'a>(&self, payload: &'a [u8]) -> Result<[&'a str; 3]> {
+        let [a, b, c] = self.sizes;
+        if self.sizes.iter().any(|n| *n > MAX_SOURCE) {
+            return Err(LIMIT);
+        }
+        let (base, upstream, head) = (&self.base, &self.upstream, &self.head);
+        let valid_rev = 1..=9_007_199_254_740_991u64;
+        if payload.len() != a + b + c
+            || !hash(&self.proposal_content_id)
+            || !valid_rev.contains(&head.revision)
+            || !valid_rev.contains(&head.source_revision)
+            || !self.source_ref.matches(base)
+            || !self.upstream_ref.matches(upstream)
+            || !head.snapshot.matches(&head.project_id, &upstream.snapshot)
+            || head.project_id != upstream.project_id
+            || head.project_id != base.project_id
+            || base.snapshot == upstream.snapshot
+        {
+            return Err(MISMATCH);
+        }
+        if base.path != upstream.path
+            || base.source_format != upstream.source_format
+            || base.encoding != upstream.encoding
+            || base.object != upstream.object
+            || base.owner != upstream.owner
+        {
+            return Err(CHANGED);
+        }
+        let checked = |data: &'a [u8], pin: &str| -> Result<&'a str> {
+            if sha(data) != pin {
+                return Err(MISMATCH);
+            }
+            simdutf8::basic::from_utf8(data).map_err(|_| "BSL_UPDATE_FORMAT")
+        };
+        Ok([
+            checked(&payload[..a], &base.sha256)?,
+            checked(
+                &payload[a..a + b],
+                self.draft.digest().map_err(|_| INVALID)?,
+            )?,
+            checked(&payload[a + b..], &upstream.sha256)?,
+        ])
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Action {
+    Unchanged,
+    SameChange,
+    KeepCurrent,
+    TakeUpstream,
+    Conflict,
+}
+fn decide(base: &str, current: &str, upstream: &str) -> Action {
+    if current == upstream {
+        if current == base {
+            Action::Unchanged
+        } else {
+            Action::SameChange
+        }
+    } else if base == current {
+        Action::TakeUpstream
+    } else if base == upstream {
+        Action::KeepCurrent
+    } else {
+        Action::Conflict
+    }
+}
+
+fn span(doc: &Layout<'_>, i: usize) -> Value {
+    let body = &doc.bodies[i];
+    json!({"bytes":body.bytes,"lines":body.lines,"sha256":sha(doc.body(i))})
+}
+
+fn append(candidate: &mut String, text: &str) -> Result<()> {
+    if text.len() > MAX_SOURCE - candidate.len() {
+        return Err(LIMIT);
+    }
+    candidate.push_str(text);
+    Ok(())
+}
+
+fn assemble(docs: &[Layout<'_>; 3], actions: &[Action]) -> Result<String> {
+    let [base, current, upstream] = docs;
+    let mut candidate = String::with_capacity(current.text.len());
+    for (i, action) in actions.iter().enumerate() {
+        append(&mut candidate, base.gap(i))?;
+        let selected = match action {
+            Action::Conflict => return Err(INVALID),
+            Action::TakeUpstream => upstream,
+            _ => current,
+        };
+        append(&mut candidate, selected.body(i))?;
+    }
+    append(&mut candidate, base.gap(actions.len()))?;
+    Ok(candidate)
+}
+
+fn plan(inputs: &Inputs, docs: &[Layout<'_>; 3]) -> Result<Value> {
+    let [base, current, upstream] = docs;
+    if !base.same_envelope(current) || !base.same_envelope(upstream) {
+        return Err(LAYOUT);
+    }
+    let actions: Vec<_> = (0..base.bodies.len())
+        .map(|i| decide(base.body(i), current.body(i), upstream.body(i)))
+        .collect();
+    let changed = actions.iter().filter(|a| **a != Action::Unchanged).count();
+    if changed > MAX_EDITS {
+        return Err(LIMIT);
+    }
+    let evidence = |i: usize| {
+        json!({"action":actions[i],"name":base.bodies[i].name,
+        "base":span(base,i),"current":span(current,i),"upstream":span(upstream,i)})
+    };
+    let mut report = json!({"schema":1,"scope":"bsl-body-preview-v1","inputs":inputs,
+        "blocks":actions.len(),"write_allowed":false,"live_verified":false,"ancestry_verified":false});
+    let mut out = json!({});
+    if actions.contains(&Action::Conflict) {
+        let conflicts: Vec<_> = (0..actions.len())
+            .filter(|&i| actions[i] == Action::Conflict)
+            .map(evidence)
+            .collect();
+        report["status"] = json!("conflict");
+        report["conflicts"] = Value::Array(conflicts);
+    } else {
+        let candidate = assemble(docs, &actions)?;
+        // Re-open the assembled bytes. Even the unchanged regions must still
+        // align with the same named blocks before an expected diff is shown.
+        let result = layout(&candidate)?;
+        if !base.same_envelope(&result) {
+            return Err(LAYOUT);
+        }
+        let mut changes = Vec::with_capacity(changed);
+        let mut from_current = Vec::new();
+        let mut from_upstream = Vec::new();
+        for (i, action) in actions.iter().enumerate() {
+            let local = result.body(i) != current.body(i);
+            let incoming = result.body(i) != upstream.body(i);
+            if local != (*action == Action::TakeUpstream)
+                || incoming != (*action == Action::KeepCurrent)
+            {
+                return Err(MISMATCH);
+            }
+            if *action == Action::Unchanged {
+                continue;
+            }
+            if local {
+                from_current.push(changes.len())
+            }
+            if incoming {
+                from_upstream.push(changes.len())
+            }
+            let mut row = evidence(i);
+            row["candidate"] = span(&result, i);
+            changes.push(row);
+        }
+        report["status"] = json!("preview");
+        report["changes"] = Value::Array(changes);
+        report["expected_diff"] = json!({"current":from_current, "upstream":from_upstream});
+        report["candidate_sha256"] = json!(sha(&candidate));
+        out["candidate"] = Value::String(candidate);
+    }
+    report["plan_id"] = json!(sha(serde_json::to_vec(&report).map_err(|_| INVALID)?));
+    out["plan"] = report;
+    Ok(out)
+}
+
+/// Counts lexical bodies accepted by the preview. This does not attest
+/// provenance, identity, agreement between versions or BSL correctness.
+pub fn inspect_layout(bytes: &[u8]) -> Result<usize> {
+    if bytes.len() > MAX_SOURCE {
+        return Err(LIMIT);
+    }
+    let text = simdutf8::basic::from_utf8(bytes).map_err(|_| "BSL_UPDATE_FORMAT")?;
+    Ok(layout(text)?.bodies.len())
+}
+
+/// Payload concatenates the exact UTF-8 base, saved replacement and retained head.
+/// On conflict only bounded evidence is returned. This is never an apply receipt.
+pub fn preview(header: &[u8], payload: &[u8]) -> Result<Value> {
+    if header.len() > MAX_META || payload.len() > 3 * MAX_SOURCE {
+        return Err(LIMIT);
+    }
+    let inputs: Inputs = serde_json::from_slice(header).map_err(|_| INVALID)?;
+    let [base, current, upstream] = inputs.documents(payload)?;
+    plan(
+        &inputs,
+        &[layout(base)?, layout(current)?, layout(upstream)?],
+    )
+}

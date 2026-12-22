@@ -8,7 +8,19 @@ thread_local! {
 }
 #[no_mangle]
 pub extern "C" fn reserve(len: usize) -> *mut u8 {
-    if len == 0 || len > 2 * 1024 * 1024 {
+    reserve_bounded(len, 2 * 1024 * 1024)
+}
+
+#[no_mangle]
+pub extern "C" fn reserve_update(len: usize) -> *mut u8 {
+    reserve_bounded(
+        len,
+        crate::bsl_update::MAX_META + 3 * crate::bsl_update::MAX_SOURCE,
+    )
+}
+
+fn reserve_bounded(len: usize, limit: usize) -> *mut u8 {
+    if len == 0 || len > limit {
         return std::ptr::null_mut();
     }
     BUFFER.with_borrow_mut(|b| {
@@ -54,6 +66,16 @@ fn dispatch(offset: usize, transport_hash: bool) -> usize {
     reply(|b| match locate(b, offset, transport_hash) {
         Ok((line, scanned)) => json!({"line":line,"scanned":scanned}),
         Err(e) => json!({"error":e}),
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn preview_bsl_update(offset: usize) -> usize {
+    reply(|b| {
+        let Some((header, payload)) = b.split_at_checked(offset) else {
+            return json!({"error":"BSL_UPDATE_INVALID"});
+        };
+        crate::bsl_update::preview(header, payload).unwrap_or_else(|e| json!({"error":e}))
     })
 }
 

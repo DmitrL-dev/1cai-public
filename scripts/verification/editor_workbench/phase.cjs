@@ -5,7 +5,7 @@ const {createHash} = require('node:crypto');
 const CHECKPOINTS = Object.freeze(['environment', 'activation', 'initial-inventories',
   'peer.open', 'peer.conflict', 'first.snapshot', 'first.semantic', 'restart.semantic', 'first.metadata', 'first.forged-handle', 'first.navigation', 'first.cancel', 'first.manual-draft',
   'first.bsl', 'first.cancel-bsl', 'first.concurrent-edit', 'first.revocation', 'first.unobserved-commit',
-  'first.advance-head', 'first.persist-selection', 'first.handoff',
+  'first.advance-head', 'first.persist-selection', 'first.handoff', 'first.update-drafts', 'restart.bsl-updates',
   'restart.handoff', 'restart.process', 'restart.snapshot', 'restart.selection',
   'restart.current-head', 'restart.historical-draft', 'restart.intent-recovery', 'restart.compare',
   'restart.receipt-replay', 'restart.interrupted-bsl', 'restart.historical-bsl', 'restart.source', 'restart.edt',

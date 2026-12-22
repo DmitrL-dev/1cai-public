@@ -57,3 +57,75 @@ bounded intervals only, without candidate bytes or source payload. A conflict
 reports the first conflicting pair, not a complete conflict inventory. The
 combined candidate must also satisfy byte, line-count and line-byte limits;
 no partial candidate is exposed on failure.
+
+## Saved draft preview
+
+The [development Companion](../../integrations/vscode-rentgen/README.md#сравнение-черновика-bsl-с-двумя-снимками)
+uses a separate `bsl-body-preview-v1` contract. The existing Python API and
+its line-based semantics are unchanged. The new [Rust operation](../../rust/workbench-runtime/src/bsl_update.rs)
+is available in memory and through a pinned WASM export. It cannot save,
+apply or run a result.
+
+The base is the retained `source_ref` in the exact saved draft receipt.
+The current version is the replacement from that revision, including its
+operation ID, revision and proposal content ID. The incoming version is the
+same path and layer in the current retained project head, read independently.
+The host rereads the head before opening the preview. A different head
+revision, even at the same snapshot, invalidates the operation. The starting
+point of the draft is known. The head's vendor lineage or Git ancestry has
+not been verified. This contract grants no authority to update a tree.
+
+Both retained modules require independent [descriptor observations](../../rust/semantic-core/README.md#объект-модуля).
+The path, layer, project, source format, descriptor format, name, type, UUID
+and digest of each description must agree. For form modules this also
+applies to the owner. All three input byte digests are recomputed in Rust.
+Unavailable descriptions, another object with identical BSL, mismatched
+bytes, a missing current file or a moved module prevent the preview.
+
+### Atomic decisions
+
+The [lexical reader](../../rust/workbench-runtime/src/scan/blocks.rs)
+requires unique procedure and function names under the workbench's Unicode
+comparison rules. A body spans whole lines after the signature through
+the start of the closing keyword's line. Signatures, end keywords, ordering,
+annotations and all intervening text must remain byte-identical. It accepts
+stable nested regions and conditional directives with balanced boundaries.
+Branches cannot enter or leave a method midway. The sequence and exact
+bytes of directive lines within each body must agree in all versions.
+All arms are considered together. No preprocessor condition is evaluated.
+
+| Current and incoming bodies relative to base | Decision |
+| --- | --- |
+| Both original | Omit unchanged block from evidence |
+| Both changed to identical bytes | `same_change` |
+| Only current changed | `keep_current` |
+| Only incoming changed | `take_upstream` |
+| Both changed differently, including on distinct lines of one body | `conflict` |
+
+A conflict reports the conflicting names, ranges and hashes without a
+candidate, partial diff or snippets. The editor shows the saved draft and
+the actual incoming version. A successful preview is parsed again and
+compared with both inputs before returning candidate bytes. `changes`
+lists the changed bodies in source order. Each row gives SHA-256 and
+half-open ranges in all four versions. Byte offsets start at zero including
+the BOM, physical lines at one. `expected_diff.current` and
+`expected_diff.upstream` are zero-based indices into `changes`. Applying the
+listed replacements backwards to the specified version must reproduce
+the complete candidate byte for byte, including empty bodies. `plan_id`
+is SHA-256 of the compact sorted UTF-8 plan without `plan_id`. It covers
+the inputs and the candidate digest. It confers no permission or signature.
+
+The module accepts at most 32 KiB of typed header data, 1 MiB per UTF-8 input
+and candidate, 200,000 lines, 100,000 tokens, 2,048 bodies, 64 levels of
+directives and 256 changed bodies. NUL, interior BOM, lone CR, mixed newline
+styles or a changed BOM are rejected. A bound failure produces no truncated
+preview. The host supplies a one-time read-only URI and returns just the plan
+to callers. Its comparison does not modify the draft, files or project head.
+
+[Rust tests](../../rust/workbench-runtime/tests/bsl_update.rs) replay both
+diffs, exercise the limits and reject ambiguous, altered or incomplete inputs.
+[Editor tests](../../integrations/vscode-rentgen/test/bsl-update.test.cjs)
+exercise the WASM transport, permissions and selection changes.
+See the [measurements](INDEX-MEASUREMENTS.md#сравнение-тел-процедур-и-функций).
+Compilation, semantic equivalence, whole-project conflicts, vendor rules,
+native diff, application and rollback remain separate checks.

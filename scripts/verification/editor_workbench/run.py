@@ -22,7 +22,7 @@ PHASE_FLAGS = {
     "first": {"cancelled_before_edit", "rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
               "concurrent_cli", "stale_refused", "revoked_write_refused", "forged_handle_refused",
               "crash_stage_committed", "snapshot_pinned_before_restart", "semantic_cold", "text_index", "descriptor_identity", "revision_states", "bsl_cancel_requested"},
-    "restart": {"revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "rust_delta", "edt_navigation", "edt_identity", "descriptor_reopened", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
+    "restart": {"bsl_update_preview", "bsl_update_conflict", "bsl_update_read_only", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "rust_delta", "edt_navigation", "edt_identity", "descriptor_reopened", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
                 "historical_draft_restored", "reconciled_unobserved_commit", "inspect_did_not_repeat_save",
                 "historical_bsl_bound", "bsl_unknown_reopened", "source_unchanged"},
 }
@@ -31,7 +31,7 @@ PHASE_CHECKPOINTS = {"environment", "activation", "initial-inventories", "final-
     "first.cancel-bsl", "restart.interrupted-bsl", "first.concurrent-edit", "first.revocation", "first.unobserved-commit", "first.advance-head",
     "first.persist-selection", "first.handoff", "restart.handoff", "restart.process", "restart.snapshot",
     "restart.selection", "restart.current-head", "restart.historical-draft", "restart.intent-recovery", "restart.compare",
-    "restart.receipt-replay", "restart.historical-bsl", "restart.source", "restart.edt", "first.semantic", "restart.semantic"}
+    "restart.receipt-replay", "restart.historical-bsl", "restart.source", "restart.edt", "first.update-drafts", "restart.bsl-updates", "first.semantic", "restart.semantic"}
 PHASE_ERROR_CODES = {"ERR_ASSERTION", "ETIMEDOUT", "PROJECT_FORBIDDEN", "DRAFT_CONFLICT",
     "WORKBENCH_STATE_INVALID", "WORKBENCH_PROFILE_MISMATCH", "UNKNOWN_VIEW_HANDLE",
     "TRUST_REQUIRED", "EDITOR_PROFILE_REQUIRED", "WINDOWS_PROFILE_REQUIRED"}
@@ -157,6 +157,7 @@ def reduce_phase(value):
                "checkpoint", "open_us", "cancelled_before_edit", "rust_delta", "rust_navigation", "rust_reused", "peer_overlap", "edt_navigation",
                "semantic_cold", "semantic_reopen", "semantic_delta", "source_batch_compare", "metadata_index", "text_index",
                "descriptor_identity", "descriptor_reopened", "edt_identity",
+               "bsl_update_preview", "bsl_update_conflict", "bsl_update_read_only",
                "revision_states", "revision_reopened", "bsl_cancel_requested", "bsl_unknown_reopened"}
     require(value.get("accepted") is True and value.get("runtime") == "actual_windows_electron_extension_host", "No positive real editor receipt")
     required = PHASE_FLAGS

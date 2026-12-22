@@ -107,7 +107,8 @@ jobs:
         run: |
           export PYO3_PYTHON="$(command -v python)"
           cargo +1.92.0 build --release --locked --manifest-path rust/semantic-core/Cargo.toml
-          cargo +1.92.0 build --release --locked --manifest-path rust/workbench-runtime/Cargo.toml --example paired_sources
+          cargo +1.92.0 build --release --locked --manifest-path rust/workbench-runtime/Cargo.toml --example paired_sources --example block_preview
+          export RENTGEN_TEST_BLOCK_PREVIEW="$CARGO_TARGET_DIR/release/examples/block_preview"
           # Cargo may share an inode between the hashed and public example.
           # The installed verifier accepts only independent single-link files.
           built="$CARGO_TARGET_DIR/release/examples/paired_sources"

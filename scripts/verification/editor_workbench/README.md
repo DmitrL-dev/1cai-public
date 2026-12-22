@@ -74,10 +74,28 @@ the same relative paths in separate layers. The editor compares the module
 and descriptors for the original selection, a saved draft, both snapshots
 after restart and the embedded EDT form. The acceptance gate requires
 `descriptor_identity`, `descriptor_reopened` and `edt_identity`. The installed
-SDK also reopens the editor's last snapshot and verifies both declarations.
+SDK also reopens the second snapshot and verifies both declarations.
 The packaging gate requires `installed_mcp_identity_matched` in addition to
 the earlier comparison records. These synthetic declarations never establish
 native platform identity or grant access to a database.
+
+## BSL update preview after restart
+
+The first host saves two distinct revisions of an owned common module through
+the installed CLI. The previous single-file benchmark still uses the first
+two snapshots. After the original restart checks, the harness changes only
+the common module and takes a third capture. The editor opens each exact
+revision from history and runs `rentgen.previewBslUpdate` in the installed VSIX.
+
+The first revision changes a different body from the incoming version.
+The test verifies the actual text document on the right, the candidate digest,
+the expected diff on both sides and both named actions. The second revision
+conflicts with the same incoming body. Its right document must contain the
+unmodified incoming version and the receipt must contain no candidate.
+The test compares both source files, draft history, pinned selection and
+project head across the two commands. Packaging requires `bsl_update_preview`,
+`bsl_update_conflict` and `bsl_update_read_only`. The setup writes only
+owned synthetic inputs. No native 1C or vendor update is executed.
 
 ## Fixed public inputs and licenses
 

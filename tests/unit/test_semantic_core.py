@@ -454,6 +454,84 @@ def test_installed_host_sources_have_matching_descriptors_in_real_scoped_sdk(
 
 
 @native
+@pytest.mark.skipif(not os.environ.get("RENTGEN_TEST_BLOCK_PREVIEW"), reason="Rust block preview example required")
+def test_saved_cli_draft_and_two_retained_module_identities_replay_in_rust(tmp_path, monkeypatch, make_generation):
+    """Use fresh private CLI processes and the same Rust fixture as the separate timing control."""
+    from shutil import copytree
+    from uuid import uuid4
+    from project_access_test_support import grant_membership
+    from rentgen_core.snapshots import SnapshotLayer
+
+    engine = os.environ["RENTGEN_TEST_BLOCK_PREVIEW"]
+    folder = tmp_path / "preview"
+    subprocess.run([engine, "fixture", folder], check=True, capture_output=True, timeout=20)
+    module = "CommonModules/Склад/Ext/Module.bsl"
+    descriptor = ('<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">'
+                  '<CommonModule uuid="1779fb0b-402b-4da9-ae35-b3d5c5d22fff">'
+                  '<Properties><Name>Склад</Name></Properties></CommonModule></MetaDataObject>').encode()
+    objects = {"CommonModules/Склад.xml": descriptor, module: (folder / "base").read_bytes()}
+    fmt = "designer_xml"
+    first, runtime, (lib, digest, cache) = owned_installation(tmp_path, monkeypatch, make_generation, (fmt, objects))
+    with first.state.transaction(first.owner, write=True) as tx:
+        grant_membership(tx, first.principal, {"project:read", "source:edit"})
+    launcher = private_launcher(tmp_path)
+
+    def invoke(*args):
+        p = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", launcher, *args,
+                            "--registry", str(runtime.registry_path), "--project", PROJECT],
+                           cwd=tmp_path, capture_output=True, timeout=60)
+        response = json.loads(p.stdout)
+        assert p.returncode == 0 and not p.stderr, response.get("error", {}).get("code")
+        return response["result"]
+
+    def observed(g):
+        pin = g.snapshot.snapshot_id
+        data = invoke("source-read", "--snapshot", pin, "--layer", "base", "--path", module, "--base64")
+        page = invoke("semantic-query", "--snapshot", pin, "--query", "identity", "--path", "base/" + module,
+                      "--semantic-module", str(lib), "--semantic-sha256", digest, "--semantic-cache", str(cache))
+        identity = page["semantic"]["identity"]
+        assert identity["object"]["sha256"] == hashlib.sha256(descriptor).hexdigest()
+        return data["ref"], identity, base64.b64decode(data["data"], validate=True)
+
+    ref, original, before = observed(first)
+    ref_file = folder / "ref.json"
+    ref_file.write_text(json.dumps(ref), "utf-8")
+    proposal = invoke("proposal-create", "--snapshot", first.snapshot.snapshot_id, "--source-ref-json", ref_file,
+                      "--replacement-file", folder / "current")["proposal"]
+    proposal_file = folder / "proposal.json"
+    proposal_file.write_text(json.dumps(proposal), "utf-8")
+    draft_id, operation_id = str(uuid4()), str(uuid4())
+    receipt = invoke("draft-save", "--draft-id", draft_id, "--operation-id", operation_id,
+                     "--snapshot", first.snapshot.snapshot_id, "--expected-revision", "0",
+                     "--proposal-json", proposal_file, "--title", "Два изменения")
+    second = make_generation(extra=objects | {module: (folder / "upstream").read_bytes()}, source_format=fmt)
+    copytree(second.path, first.root / second.catalog.generation_relpath)
+    with first.state.transaction(first.owner, write=True) as tx:
+        tx.commit_publication(expected_head=tx.get_project_head(), catalog=second.catalog,
+                              layers=(SnapshotLayer("base", 0, "base", None, "unresolved", fmt),),
+                              operation_id=str(uuid4()))
+    head = invoke("project-head")
+    assert head["snapshot"] == asdict(second.snapshot)
+    assert observed(first) == (ref, original, before)
+    new_ref, incoming, latest = observed(second)
+    saved = invoke("draft-get", "--draft-id", draft_id, "--revision", "1")
+    assert saved["receipt"] == receipt and receipt["source_ref"] == ref
+    replacement = saved["proposal"]["replacement"]
+    local = base64.b64decode(replacement["base64"], validate=True)
+    header = dict(base=original, upstream=incoming, source_ref=ref, upstream_ref=new_ref, head=head,
+                  proposal_content_id=receipt["proposal_content_id"],
+                  draft=dict(draft_id=draft_id, revision=receipt["revision"], operation_id=receipt["operation_id"],
+                             sha256=replacement["raw_sha256"]), sizes=list(map(len, (before, local, latest))))
+    for name, raw in (("base", before), ("current", local), ("upstream", latest)):
+        assert (folder / name).read_bytes() == raw
+    (folder / "header.json").write_text(json.dumps(header), "utf-8")
+    result = subprocess.run([engine, "measure", folder], check=True, capture_output=True, timeout=20)
+    assert json.loads(result.stdout)["sha256"] == hashlib.sha256((folder / "expected").read_bytes()).hexdigest()
+    assert invoke("project-head") == head
+    assert invoke("draft-history", "--draft-id", draft_id)["items"] == [receipt]
+
+
+@native
 @pytest.mark.parametrize("installed", [{"Documents/Order.xml": DOC}], indirect=True)
 def test_real_sdk_uses_project_scoped_stdio_and_reopens_cli_pages(installed, monkeypatch, tmp_path):
     """Run the same SDK probe as on Windows using the private POSIX fixture."""

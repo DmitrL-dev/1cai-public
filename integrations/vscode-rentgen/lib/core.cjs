@@ -439,6 +439,14 @@ function createClient(config, { execute, trusted = () => true }) {
       const value = await call('source-read', ['--snapshot', ref.snapshot.snapshot_id, '--layer='+ref.layer_id, '--path='+ref.relative_path, '--base64']);
       return sourceText(value, ref, onVerified);
     },
+    async sourceAtSnapshot(original, selected) {
+      const {layer_id, relative_path} = sourceRef(original, config.project_id);
+      const pin = snapshot(selected, config.project_id);
+      const value = await call('source-read', ['--snapshot',pin.snapshot_id,'--layer='+layer_id,
+        '--path='+relative_path,'--base64']);
+      const ref = sourceRef({snapshot:pin,layer_id,relative_path,raw_sha256:value?.raw_sha256},config.project_id);
+      return Object.freeze({ref,text:sourceText(value,ref)});
+    },
     async metadataSummary(selected, {layer = null} = {}) {
       selected = snapshot(selected, config.project_id);
       requireValue(layer === null || typeof layer === 'string' && /^[a-z][a-z0-9_-]{0,63}$/.test(layer), 'INVALID_SEARCH');

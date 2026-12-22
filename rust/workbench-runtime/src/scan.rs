@@ -4,6 +4,7 @@ use rentgen_workbench_index::{
     Call, Declaration, Dispatch, DispatchKind, Key, Module, Receiver, Target,
 };
 use std::collections::HashMap;
+pub(crate) mod blocks;
 mod dynamic;
 
 struct Token<'a> {
@@ -40,6 +41,10 @@ fn ident_part(c: char) -> bool {
 }
 
 fn lex(source: &str) -> Result<Vec<Token<'_>>, Error> {
+    tokenize::<false>(source)
+}
+
+fn tokenize<const STRICT: bool>(source: &str) -> Result<Vec<Token<'_>>, Error> {
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let mut base = 0;
     let mut chars = source.char_indices().peekable();
@@ -82,6 +87,7 @@ fn lex(source: &str) -> Result<Vec<Token<'_>>, Error> {
                 continue;
             }
             '"' | '\'' => {
+                let mut closed = false;
                 while let Some((_, ch)) = chars.next() {
                     col += 1;
                     if ch == '\r' || ch == '\n' {
@@ -93,10 +99,14 @@ fn lex(source: &str) -> Result<Vec<Token<'_>>, Error> {
                     }
                     if ch == c {
                         if chars.next_if(|x| x.1 == c).is_none() {
+                            closed = true;
                             break;
                         }
                         col += 1;
                     }
+                }
+                if STRICT && !closed {
+                    return Err(Error::BadDelta);
                 }
             }
             _ if t.ident() => {
@@ -116,7 +126,7 @@ fn lex(source: &str) -> Result<Vec<Token<'_>>, Error> {
             }
             _ => {}
         }
-        if tokens.len() >= 1_000_000 {
+        if tokens.len() >= if STRICT { 100_000 } else { 1_000_000 } {
             return Err(Error::Capacity);
         }
         t.end = line;

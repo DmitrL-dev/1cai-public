@@ -32,14 +32,15 @@ function detail(result) {
     .filter(Boolean).join('\n');
 }
 
+// VS Code can remove a BOM and normalize line endings for display. Build
+// identity always uses the hash over exact bytes verified by Core.
+function sameDisplay(text, document) {
+  const visible = s => s.replace(/\r\n?/g,'\n');
+  const actual = visible(document.getText()), expected = visible(text);
+  return actual === expected || (expected.startsWith('\ufeff') && actual === expected.slice(1));
+}
+
 function createRevisionUI(vscode, context, {config, views, edit, client, rustIndex}) {
-  // VS Code can remove a BOM and normalize line endings for display. Build
-  // identity always uses the hash over exact bytes verified by Core.
-  const sameDisplay = (text, document) => {
-    const visible = s => s.replace(/\r\n?/g,'\n');
-    const actual = visible(document.getText()), expected = visible(text);
-    return actual === expected || (expected.startsWith('\ufeff') && actual === expected.slice(1));
-  };
   async function inspect() {
     if (!vscode.workspace.isTrusted) throw new Error('TRUST_REQUIRED');
     if (!rustIndex?.compareRevision) throw new Error('WORKBENCH_RUNTIME_REQUIRED');
@@ -101,4 +102,4 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
   }));
   return inspect;
 }
-module.exports = {createRevisionUI};
+module.exports = {createRevisionUI,sameDisplay};

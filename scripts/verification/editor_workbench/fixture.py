@@ -13,6 +13,9 @@ MODULE = "Documents/Order/Forms/Item/Ext/Form/Module.bsl"
 ORIGINAL = '// Owned form event\r\nProcedure Probe() Export\r\n    Value = 1;\r\nEndProcedure\r\n'
 EDITED = 'Procedure Probe() Export\r\n    Message("saved revision");\r\nEndProcedure\r\n'
 LATER = 'Procedure Probe() Export\r\n    Value = 2;\r\nEndProcedure\r\n'
+UPDATE_PATH = "CommonModules/WorkbenchProbe/Ext/Module.bsl"
+UPDATE_BASE = ("Procedure Shared() Export\r\n    Value = 10;\r\nEndProcedure\r\n"
+               "Function Amount() Export\r\n    Return 20;\r\nEndFunction\r\n")
 
 
 def write(path, value):
@@ -97,8 +100,7 @@ def write_sources(source):
         b'<CommonModule uuid="e907b315-5664-4ac4-b783-83cb92ddb542"><Properties><Name>WorkbenchProbe</Name>'
         b'</Properties></CommonModule></MetaDataObject>')
     (common / "WorkbenchProbe/Ext").mkdir(parents=True)
-    (common / "WorkbenchProbe/Ext/Module.bsl").write_bytes(
-        b"Procedure Shared() Export\r\nEndProcedure\r\n")
+    (source / "base" / UPDATE_PATH).write_bytes(UPDATE_BASE.encode("utf-8"))
     # Explicit EDT source layer. The event type, unrelated field name and
     # actual handler differ, so a textual or positional guess cannot pass.
     edt = source / "edt"
@@ -149,6 +151,9 @@ def prepare(args):
     rows = cli(registry, project, "source-list", "--snapshot", head["snapshot"]["snapshot_id"], "--kind", "module")
     ref = next(row["ref"] for row in rows["entries"] if row["ref"]["relative_path"] == MODULE and row["ref"]["layer_id"] == "base")
     other = next(row["ref"] for row in rows["entries"] if row["ref"]["relative_path"] == MODULE and row["ref"]["layer_id"] == "addon")
+    update = next(row["ref"] for row in rows["entries"] if row["ref"]["relative_path"] == UPDATE_PATH and row["ref"]["layer_id"] == "base")
+    if update["raw_sha256"] != hashlib.sha256(UPDATE_BASE.encode()).hexdigest():
+        raise RuntimeError("Fixture common module bytes differ")
     if other["raw_sha256"] != hashlib.sha256(ORIGINAL.replace("Probe", "Other").encode()).hexdigest():
         raise RuntimeError("Fixture extension bytes differ")
     if ref["raw_sha256"] != hashlib.sha256(ORIGINAL.encode()).hexdigest():
@@ -181,6 +186,7 @@ def prepare(args):
                 "module": MODULE, "source": str(source / "base"), "original_sha256": ref["raw_sha256"],
                 "scanner": str(args.scanner.resolve(strict=True)),
                 "edited": EDITED, "later": LATER, "runtime": runtime,
+                "update_ref": update, "update_base": UPDATE_BASE,
                 "local_app_data": str(local), "workspace": str(workspace)}
     write(root / "scenario.json", scenario)
     return {"prepared": True, "project_id": project, "snapshot_id": ref["snapshot"]["snapshot_id"], "runtime": runtime}

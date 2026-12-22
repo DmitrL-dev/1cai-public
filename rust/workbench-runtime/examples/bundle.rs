@@ -7,10 +7,13 @@ mod measurements;
 #[path = "support/portable.rs"]
 mod portable;
 
-fn identities_checked(receipt: &Value) -> bool {
+fn editor_queries_checked(receipt: &Value) -> bool {
     receipt["phases"]["first"]["descriptor_identity"] == true
         && receipt["phases"]["restart"]["descriptor_reopened"] == true
         && receipt["phases"]["restart"]["edt_identity"] == true
+        && receipt["phases"]["restart"]["bsl_update_preview"] == true
+        && receipt["phases"]["restart"]["bsl_update_conflict"] == true
+        && receipt["phases"]["restart"]["bsl_update_read_only"] == true
 }
 
 fn accepted(receipt: &Value, commit: &str, bytes: &[u8]) -> bool {
@@ -21,7 +24,7 @@ fn accepted(receipt: &Value, commit: &str, bytes: &[u8]) -> bool {
         && receipt["accepted"] == true
         && receipt["exact_source_and_installed_bytes_verified"] == true
         && receipt["all_editor_process_trees_closed"] == true
-        && identities_checked(receipt)
+        && editor_queries_checked(receipt)
         && receipt["phases"]["first"]["revision_states"] == true
         && receipt["phases"]["first"]["bsl_cancel_requested"] == true
         && receipt["phases"]["restart"]["bsl_unknown_reopened"] == true
@@ -38,7 +41,7 @@ fn native_verified(editor: &Value, bench: &Value, commit: &str, bytes: &[u8]) ->
         && editor["accepted"] == true
         && editor["exact_source_and_installed_bytes_verified"] == true
         && editor["all_editor_process_trees_closed"] == true
-        && identities_checked(editor)
+        && editor_queries_checked(editor)
         && bench["installed_mcp_identity_matched"] == true
         && editor["phases"]["first"]["semantic_cold"] == true
         && editor["phases"]["restart"]["semantic_reopen"] == true
@@ -168,7 +171,8 @@ fn reject_substitution_or_incomplete_acceptance() {
     let bytes = b"module";
     let mut receipt = json!({"accepted":true,"source_commit":commit,
         "phases":{"first":{"revision_states":true,"bsl_cancel_requested":true,"descriptor_identity":true},
-            "restart":{"revision_reopened":true,"bsl_unknown_reopened":true,"descriptor_reopened":true,"edt_identity":true}},
+            "restart":{"revision_reopened":true,"bsl_unknown_reopened":true,"descriptor_reopened":true,"edt_identity":true,
+            "bsl_update_preview":true,"bsl_update_conflict":true,"bsl_update_read_only":true}},
         "exact_source_and_installed_bytes_verified":true, "all_editor_process_trees_closed":true,
         "artifact_bindings":{"workbench_wasm_sha256":format!("{:x}",Sha256::digest(bytes))}});
     assert!(accepted(&receipt, &commit, bytes));
@@ -179,6 +183,9 @@ fn reject_substitution_or_incomplete_acceptance() {
         ("first", "descriptor_identity"),
         ("restart", "descriptor_reopened"),
         ("restart", "edt_identity"),
+        ("restart", "bsl_update_preview"),
+        ("restart", "bsl_update_conflict"),
+        ("restart", "bsl_update_read_only"),
         ("first", "bsl_cancel_requested"),
         ("restart", "bsl_unknown_reopened"),
         ("restart", "revision_reopened"),
@@ -211,7 +218,8 @@ fn native_bundle_needs_both_receipts_and_same_wheel() {
     let editor = json!({"accepted":true,"source_commit":commit,"exact_source_and_installed_bytes_verified":true,
         "all_editor_process_trees_closed":true,"phases":{"first":{"semantic_cold":true,"text_index":true,"descriptor_identity":true},
         "restart":{"semantic_reopen":true,"semantic_delta":true,"source_batch_compare":true,"metadata_index":true,"text_index":true,
-            "descriptor_reopened":true,"edt_identity":true}},
+            "descriptor_reopened":true,"edt_identity":true,
+            "bsl_update_preview":true,"bsl_update_conflict":true,"bsl_update_read_only":true}},
         "artifact_bindings":{"semantic_module_sha256":sha,"wheel_sha256":wheel}});
     let mut probe = measurements::fixture();
     let attestations = json!({"schema":2,"source_commit":commit,"semantic_module_sha256":sha,"wheel_sha256":wheel,

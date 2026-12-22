@@ -4,6 +4,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {createHash} = require('node:crypto');
+const {isDeepStrictEqual} = require('node:util');
 const {takeSource} = require('./core.cjs');
 
 async function pinned(root, name, expected, limit) {
@@ -37,20 +38,43 @@ async function loadIndex(root, expected, observationHash) {
   clear();
   if (observationHash && typeof wasm.compare_revision !== 'function') throw new Error('INVALID_WORKBENCH_RUNTIME');
   const observations = observationHash ? await pinned(root, 'workbench-observations.json', observationHash, 65536) : Buffer.alloc(0);
-  function exchange(operation, header, payload, limit) {
+  function exchange(operation, header, payload, limit, reserve=wasm.reserve) {
     const meta = Buffer.from(JSON.stringify(header));
     if (meta.length > 32768) throw new Error('WORKBENCH_STATE_INVALID');
     const size = meta.length + payload.length;
-    const ptr = wasm.reserve(size);
+    const ptr = reserve(size);
     if (!ptr) throw new Error('MODULE_INDEX_LIMIT');
     const dst = Buffer.from(wasm.memory.buffer, ptr, size);
     dst.set(meta);
     dst.set(payload, meta.length);
     const len = operation(meta.length);
     if (!len || len > limit) throw new Error('INVALID_WORKBENCH_REPLY');
-    const result = JSON.parse(Buffer.from(wasm.memory.buffer, wasm.result_ptr(), len).toString());
+    const buffer = Buffer.from(wasm.memory.buffer, wasm.result_ptr(), len);
+    let result;
+    try { result = JSON.parse(buffer.toString()); } finally { buffer.fill(0); }
     if (['WORKBENCH_STATE_INVALID','WORKBENCH_BINDING_MISMATCH',
       'RUN_RECOVERY_INVALID','RUN_RECOVERY_MISMATCH'].includes(result?.error)) throw new Error(result.error);
+    return result;
+  }
+  function previewBslUpdate(binding, base, current, upstream) {
+    const texts = [base,current,upstream];
+    if (texts.some(t=>typeof t!=='string' || Buffer.byteLength(t)>1048576)) throw new Error('BSL_UPDATE_LIMIT');
+    const header = {...binding,sizes:texts.map(t=>Buffer.byteLength(t))};
+    const bytes = Buffer.from(texts.join(''));
+    let result;
+    try { result = exchange(wasm.preview_bsl_update,header,bytes,7*1048576,wasm.reserve_update); }
+    finally { bytes.fill(0); }
+    if (/^BSL_UPDATE_(INVALID|MISMATCH|IDENTITY_CHANGED|LIMIT|FORMAT|LAYOUT)$/.test(result?.error))
+      throw new Error(result.error);
+    const {plan,candidate} = result ?? {};
+    const sha = text=>createHash('sha256').update(text).digest('hex');
+    const {plan_id,...body} = plan ?? {};
+    if (plan?.schema!==1 || plan.scope!=='bsl-body-preview-v1' || plan.write_allowed!==false ||
+        plan.live_verified!==false || plan.ancestry_verified!==false ||
+        !isDeepStrictEqual(plan.inputs,header) || sha(JSON.stringify(body))!==plan_id ||
+        !(plan.status==='conflict' ? candidate===undefined && plan.conflicts?.length>0 :
+          plan.status==='preview' && Array.isArray(plan.changes) && typeof candidate==='string' &&
+          sha(candidate)===plan.candidate_sha256)) throw new Error('INVALID_WORKBENCH_REPLY');
     return result;
   }
   function compareRevision(selection) {
@@ -88,6 +112,8 @@ async function loadIndex(root, expected, observationHash) {
     storage: typeof wasm.workbench_storage !== 'function' ? undefined : (op, workspace, payload) =>
       exchange(wasm.workbench_storage, {op, workspace}, payload, 40*1024),
     compareRevision: typeof wasm.compare_revision === 'function' ? compareRevision : undefined,
+    previewBslUpdate: typeof wasm.preview_bsl_update === 'function' && typeof wasm.reserve_update === 'function'
+      ? previewBslUpdate : undefined,
     edtHandlers: typeof wasm.run_edt !== 'function' ? undefined : (owner, form, module, input) => {
       const {bytes} = takeSource(input, form);
       const result = send(Buffer.from(JSON.stringify({owner, form, module})), bytes, undefined, true);

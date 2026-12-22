@@ -7,6 +7,7 @@ const { createClient, profileConfig } = require('./lib/core.cjs');
 const { createRunner } = require('./lib/process.cjs');
 const {loadIndex} = require('./lib/rust-index.cjs');
 const {createRevisionUI} = require('./lib/revision-ui.cjs');
+const {createBslUpdate} = require('./lib/bsl-update.cjs');
 const { createViews } = require('./lib/views.cjs');
 const { createRepairService } = require('./lib/repair.cjs');
 const { createRepairUI } = require('./lib/repair-ui.cjs');
@@ -35,6 +36,7 @@ exports.activate = async context => {
   await vscode.commands.executeCommand('setContext', 'rentgen.semanticAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.sourceBatchAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.revisionAvailable', false);
+  await vscode.commands.executeCommand('setContext', 'rentgen.bslUpdateAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.repairAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.repairRunning', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.platformAvailable', false);
@@ -106,6 +108,7 @@ exports.activate = async context => {
     const editService=createEditService({root,config,client,trusted:()=>vscode.workspace.isTrusted});
     const edit=createEditUI(vscode,editService,views,context,repairAvailable);
     const revisionStatus=createRevisionUI(vscode,context,{config,views,edit:editService,client,rustIndex});
+    const bslUpdateAvailable=createBslUpdate(vscode,context,{config,views,client,rustIndex});
     let bslRunner;
     const bslClient=createClient(config,{trusted:()=>vscode.workspace.isTrusted,execute:async(command,args)=>{
       const owned=createRunner({timeout:args[3]==='proposal-check'?180000:30000});bslRunner=owned;
@@ -136,6 +139,7 @@ exports.activate = async context => {
     await vscode.commands.executeCommand('setContext','rentgen.semanticAvailable',client.semanticAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.sourceBatchAvailable',client.sourceBatchAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.revisionAvailable',!!rustIndex?.compareRevision);
+    await vscode.commands.executeCommand('setContext','rentgen.bslUpdateAvailable',bslUpdateAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.repairAvailable',repairAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.platformAvailable',nativeAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.editAvailable',repairAvailable);

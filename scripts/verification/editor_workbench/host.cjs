@@ -210,6 +210,88 @@ async function proposal(cli, root, ref, text, label) {
     '--source-ref-json', refFile, '--replacement-file', replacement)).proposal;
 }
 
+async function prepareUpdates(cli, root, scenario) {
+  const id = randomUUID(), receipts = [];
+  for (const [index,text] of [
+    scenario.update_base.replace('Value = 10;', 'Value = 11;'),
+    scenario.update_base.replace('Return 20;', 'Return 90;'),
+  ].entries()) {
+    const label = 'update-'+index;
+    const item = await proposal(cli,root,scenario.update_ref,text,label);
+    const file = path.join(root,label+'-proposal.json');
+    await write(file,item);
+    const saved = await cli('draft-save','--draft-id',id,'--operation-id',randomUUID(),
+      '--expected-revision',index,'--snapshot',scenario.snapshot.snapshot_id,'--proposal-json',file,
+      '--title','Saved block changes');
+    assert.equal(saved.revision,index+1);
+    assert.deepEqual(saved.source_ref,scenario.update_ref);
+    receipts.push(saved);
+  }
+  return receipts;
+}
+
+async function checkUpdates(api,cli,scenario,expected,report) {
+  // A third owned capture keeps the first pair's single-file delta intact.
+  const file=path.join(scenario.source,scenario.update_ref.relative_path);
+  assert.equal(sha(await fs.readFile(file)),scenario.update_ref.raw_sha256);
+  const incoming=scenario.update_base.replace('Return 20;', 'Return 21;');
+  const merged=incoming.replace('Value = 10;', 'Value = 11;');
+  await fs.writeFile(file,incoming);
+  await cli('capture','--scanner',scenario.scanner);
+  const head=await cli('project-head');
+  assert.notEqual(head.snapshot.snapshot_id,expected.newer_head.snapshot.snapshot_id);
+  const history=()=>cli('draft-history','--draft-id',expected.updates[0].draft_id);
+  const previous=await history();
+  assert.equal(previous.items.length,2);
+  const selection=api.workbenchSnapshot();
+  assert.equal(expected.updates.length,2);
+  for (const [index,receipt] of expected.updates.entries()) {
+    const item=await api.draftDocument(receipt);
+    const left=await vscode.workspace.openTextDocument(item.uri);
+    assert.equal(left.getText(),item.text);
+    await vscode.window.showTextDocument(left,{preview:false});
+    const before=new Set(vscode.workspace.textDocuments.map(d=>d.uri.toString()));
+    const plan=await vscode.commands.executeCommand('rentgen.previewBslUpdate');
+    assert.equal(plan.scope,'bsl-body-preview-v1');
+    assert.equal(plan.write_allowed,false);
+    assert.equal(plan.live_verified,false);
+    assert.equal(plan.ancestry_verified,false);
+    assert.equal(plan.inputs.draft.operation_id,receipt.operation_id);
+    assert.equal(plan.inputs.draft.revision,index+1);
+    assert.equal(plan.inputs.draft.sha256,sha(Buffer.from(item.text)));
+    assert.deepEqual(plan.inputs.source_ref,scenario.update_ref);
+    assert.deepEqual(plan.inputs.head,head);
+    assert.equal(plan.inputs.upstream.sha256,sha(Buffer.from(incoming)));
+    assert.equal(plan.inputs.base.object.uuid,'e907b315-5664-4ac4-b783-83cb92ddb542');
+    assert.equal(plan.inputs.upstream.object.uuid,plan.inputs.base.object.uuid);
+    const docs=vscode.workspace.textDocuments.filter(d=>d.uri.scheme==='rentgen-bsl-update' && !before.has(d.uri.toString()));
+    assert.equal(docs.length,1);
+    assert.equal(docs[0].isDirty,false);
+    assert.equal(left.isDirty,false);
+    if (index===0) {
+      assert.equal(plan.status,'preview');
+      assert.equal(plan.candidate_sha256,sha(Buffer.from(merged)));
+      assert.equal(docs[0].getText(),merged);
+      assert.deepEqual(plan.expected_diff,{current:[1],upstream:[0]});
+      assert.deepEqual(plan.changes.map(c=>[c.name,c.action]),[['Shared','keep_current'],['Amount','take_upstream']]);
+      report.bsl_update_preview=true;
+    } else {
+      assert.equal(plan.status,'conflict');
+      assert.equal(plan.conflicts.length,1);
+      assert.equal(plan.conflicts[0].name,'Amount');
+      assert.equal(docs[0].getText(),incoming);
+      assert.ok(!['candidate','candidate_sha256','expected_diff'].some(key=>Object.hasOwn(plan,key)));
+      report.bsl_update_conflict=true;
+    }
+  }
+  assert.deepEqual(await history(),previous);
+  assert.deepEqual(await cli('project-head'),head);
+  assert.deepEqual(api.workbenchSnapshot(),selection);
+  assert.equal(await fs.readFile(file,'utf8'),incoming);
+  assert.equal(sha(await fs.readFile(path.join(scenario.source,scenario.module))),expected.current_source_sha256);
+  report.bsl_update_read_only=true;
+}
+
 async function semanticLookup(api, scenario, scanned) {
   const page = await api.semanticPage('references', {path:'base/'+scenario.module, name:'Probe'});
   assert.equal(page.snapshot, scenario.snapshot.snapshot_id);
@@ -394,6 +476,8 @@ async function phaseOne(api, config, scenario, root, report) {
   assert.equal(committed.operation_id, intent.operation_id); assert.equal(committed.revision, 1);
   assert.equal((await cli('draft-history', '--draft-id', crash.draft_id)).items.length, 1);
   report.crash_stage_committed = true;
+  checkpoint(report,'first.update-drafts');
+  const updates=await prepareUpdates(cli,root,scenario);
 
   // Advance actual Core HEAD without refreshing the explicitly selected snapshot.
   checkpoint(report, 'first.advance-head');
@@ -410,7 +494,7 @@ async function phaseOne(api, config, scenario, root, report) {
   report.snapshot_pinned_before_restart = true;
   checkpoint(report, 'first.handoff');
   await write(path.join(root, 'phase1-handoff.json'), {schema: 1, pid: process.pid, snapshot: scenario.snapshot,
-    selection: persisted.selection, manual, bsl_run_id: bsl.run_id, interrupted_bsl_id:interrupted,
+    selection: persisted.selection, manual, updates, bsl_run_id: bsl.run_id, interrupted_bsl_id:interrupted,
     newer_head: newer, crash: {id: crash.id, draft_id: crash.draft_id, operation_id: intent.operation_id,
       proposal_content_id: prepared.content_id}, current_source_sha256: sha(Buffer.from(scenario.later))});
 }
@@ -528,6 +612,8 @@ async function phaseTwo(api, config, scenario, root, report) {
   descriptor(await revision(api,'snapshot','read_only',item.ref.raw_sha256),item.ref);
   report.edt_identity = true;
   report.edt_navigation = true;
+  checkpoint(report,'restart.bsl-updates');
+  await checkUpdates(api,cli,scenario,expected,report);
 }
 
 exports.run = async () => {

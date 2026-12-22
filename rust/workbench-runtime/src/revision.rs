@@ -25,9 +25,9 @@ pub(crate) struct Source {
     relative_path: String,
     raw_sha256: String,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Draft {
+pub(crate) struct Draft {
     draft_id: String,
     revision: u64,
     operation_id: String,
@@ -237,14 +237,40 @@ impl Snapshot {
     pub(crate) fn valid(&self) -> bool {
         uuid(&self.project_id) && hash(&self.snapshot_id) && self.snapshot_id == self.manifest_hash
     }
+    pub(crate) fn matches(&self, project: &str, snapshot: &str) -> bool {
+        self.valid() && self.project_id == project && self.snapshot_id == snapshot
+    }
 }
 
 impl Source {
+    pub(crate) fn matches(&self, binding: &crate::module_identity::Binding) -> bool {
+        self.belongs_to(&self.snapshot)
+            && binding.valid()
+            && self
+                .snapshot
+                .matches(&binding.project_id, &binding.snapshot)
+            && binding.path == format!("{}/{}", self.layer_id, self.relative_path)
+            && binding.sha256 == self.raw_sha256
+    }
+
     pub(crate) fn belongs_to(&self, snapshot: &Snapshot) -> bool {
         self.snapshot == *snapshot
             && snapshot.valid()
             && location(&self.layer_id, &self.relative_path)
             && hash(&self.raw_sha256)
+    }
+}
+
+impl Draft {
+    pub(crate) fn digest(&self) -> Result<&str> {
+        if !uuid(&self.operation_id)
+            || !uuid(&self.draft_id)
+            || !(1..=9_007_199_254_740_991).contains(&self.revision)
+            || !hash(&self.sha256)
+        {
+            return Err(INVALID);
+        }
+        Ok(&self.sha256)
     }
 }
 
@@ -261,14 +287,7 @@ impl Selection {
             return Err(INVALID);
         }
         if let Some(d) = &self.draft {
-            if !uuid(&d.operation_id)
-                || !uuid(&d.draft_id)
-                || !(1..=9_007_199_254_740_991).contains(&d.revision)
-                || !hash(&d.sha256)
-            {
-                return Err(INVALID);
-            }
-            Ok(&d.sha256)
+            d.digest()
         } else {
             Ok(&s.raw_sha256)
         }
@@ -306,12 +325,7 @@ fn assessment(input: &Selection, evidence: Option<&Observations>) -> Result<Valu
     // Unsaved work does not rewrite the receipt for a saved revision.
     let editor_reasons = reasons.len();
     if let Some(binding) = &input.identity {
-        if !binding.valid()
-            || binding.project_id != s.snapshot.project_id
-            || binding.snapshot != s.snapshot.snapshot_id
-            || binding.path != format!("{}/{}", s.layer_id, s.relative_path)
-            || binding.sha256 != s.raw_sha256
-        {
+        if !s.matches(binding) {
             return Err(MISMATCH);
         }
         report["identity"] = json!(binding);

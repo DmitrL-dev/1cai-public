@@ -19,6 +19,24 @@ when using that older scanner as a reference. Ambiguous names never choose
 a target. The installed Core remains responsible for access, capture and its
 persistent SQLite graph.
 
+## Comparing a draft with a new head
+
+The optional exports `reserve_update` and `preview_bsl_update` accept a
+header and three adjacent byte slices. Rust checks the reference, draft,
+head, descriptor bindings, exact content and lexical boundaries. The
+[saved draft contract](../../docs/product/BSL-THREE-WAY.md#saved-draft-preview)
+describes the inputs, limits, conflict report and replayable diff.
+The editor command requires the descriptor profile. Existing index clients
+still have the original 2 MiB reservation limit.
+
+Run `cargo +1.92.0 test --locked --manifest-path rust/workbench-runtime/Cargo.toml --test bsl_update`
+from the repository root. For an offline [benchmark](examples/block_preview.rs)
+build `--release --example block_preview` with the same manifest. Run
+`block_preview fixture NEW_DIRECTORY` once and `block_preview measure NEW_DIRECTORY`
+in fresh processes. `block_preview corpus DATA` separately counts modules
+whose body layout is recognized, including those with only one method.
+Only synthetic inputs have fixtures for all three revisions.
+
 ## Comparing a saved revision
 
 The optional WASM export `compare_revision` accepts two adjacent frames.
