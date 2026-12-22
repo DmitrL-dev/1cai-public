@@ -1,12 +1,14 @@
 //! Native read model over an authorized, complete Core inventory. Rebind
 //! cached lexical facts against the selected snapshot, never the previous one.
 #![forbid(unsafe_code)]
+mod batch;
 mod codec;
 mod forms;
 mod query;
 mod store;
 
 use crate::{digest, module, path_key};
+pub use batch::{read_batch, BatchOutput};
 pub use query::{Query, Reply};
 use rentgen_workbench_index::{Changes, Digest, Index, Key, Limits};
 use serde::Serialize;
@@ -28,6 +30,8 @@ pub enum Failure {
     InvalidForm,
     InvalidSource,
     InvalidQuery,
+    RefMismatch,
+    SourceNotFound,
     Limit,
     Storage,
 }

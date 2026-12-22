@@ -107,6 +107,8 @@ jobs:
         run: |
           export PYO3_PYTHON="$(command -v python)"
           cargo +1.92.0 build --release --locked --manifest-path rust/semantic-core/Cargo.toml
+          cargo +1.92.0 build --release --locked --manifest-path rust/workbench-runtime/Cargo.toml --example paired_sources
+          echo "RENTGEN_PAIRED_SOURCES=$CARGO_TARGET_DIR/release/examples/paired_sources" >> "$GITHUB_ENV"
           export RENTGEN_SEMANTIC_MODULE="$RUNNER_TEMP/_rentgen_semantic.so"
           cp "$CARGO_TARGET_DIR/release/lib_rentgen_semantic.so" "$RENTGEN_SEMANTIC_MODULE"
           python -m pytest -q --tb=short tests/unit/test_semantic_core.py --junitxml=output/semantic-core.xml
@@ -143,7 +145,7 @@ jobs:
           cmp "output/direct-wheel/rentgen_core-$version-py3-none-any.whl" "dist/rentgen_core-$version-py3-none-any.whl"
           sha256sum "dist/rentgen_core-$version-py3-none-any.whl" > output/wheel-reproducibility.sha256
           python scripts/verification/verify_portable_delivery.py --wheel "dist/rentgen_core-$version-py3-none-any.whl" --binary "$RENTGEN_INPUT_CORE_TEST_BINARY" --output output/installed-portable --expected-version "$version"
-          python scripts/verification/verify_linux_capture_delivery.py --wheel "dist/rentgen_core-$version-py3-none-any.whl" --scanner "$RENTGEN_TEST_LINUX_SCANNER" --scanner-sha256 "$RENTGEN_TEST_LINUX_SCANNER_SHA256" --output output/installed-linux-capture --expected-version "$version" --source-commit "$(git rev-parse HEAD)" --semantic-module "$RENTGEN_SEMANTIC_MODULE"
+          python scripts/verification/verify_linux_capture_delivery.py --wheel "dist/rentgen_core-$version-py3-none-any.whl" --scanner "$RENTGEN_TEST_LINUX_SCANNER" --scanner-sha256 "$RENTGEN_TEST_LINUX_SCANNER_SHA256" --output output/installed-linux-capture --expected-version "$version" --source-commit "$(git rev-parse HEAD)" --semantic-module "$RENTGEN_SEMANTIC_MODULE" --paired-sources "$RENTGEN_PAIRED_SOURCES"
           mkdir -p output/experimental-linux
           cp "$RENTGEN_INPUT_CORE_TEST_BINARY" output/experimental-linux/rentgen-input-core
           cp "$RENTGEN_TEST_LINUX_SCANNER" output/experimental-linux/bsl-scan-owned-linux
@@ -410,6 +412,7 @@ jobs:
             output/workbench-graph.json
             output/semantic-core.xml
             output/installed-linux-capture/semantic.json
+            output/installed-linux-capture/source-pairs.json
             output/workbench-scale.csv
             output/linux-draft-contracts.xml
             output/gui-contracts.xml

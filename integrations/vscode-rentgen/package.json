@@ -26,6 +26,7 @@
     ],
     "commands": [
       {"command":"rentgen.semanticSearch","title":"Рентген: найти объявление, вызовы и обработчики","icon":"$(references)","enablement":"rentgen.ready && rentgen.semanticAvailable"},
+      {"command":"rentgen.compareModules","title":"Рентген: сравнить с последним открытым модулем снимка","icon":"$(git-compare)","enablement":"rentgen.ready && rentgen.sourceBatchAvailable"},
       {"command":"rentgen.refreshMetadata","title":"Рентген: обновить метаданные выбранного снимка","icon":"$(refresh)","enablement":"rentgen.ready && rentgen.metadataAvailable"},
       {"command":"rentgen.searchMetadata","title":"Рентген: найти объект метаданных","icon":"$(search)","enablement":"rentgen.ready && rentgen.metadataAvailable"},
       {"command":"rentgen.selectSnapshot","title":"Рентген: открыть точный снимок","icon":"$(history)","enablement":"rentgen.profileLoaded"},
@@ -53,6 +54,7 @@
       {"command":"rentgen.testDraft","when":"false"},
       {"command":"rentgen.bslCheck","when":"false"},
       {"command":"rentgen.editSource","when":"false"},
+      {"command":"rentgen.compareModules","when":"false"},
       {"command":"rentgen.editDraft","when":"false"},
       {"command": "rentgen.repairSource", "when": "false"},
       {"command": "rentgen.platformCheck", "when": "false"}
@@ -73,6 +75,7 @@
       {"command": "rentgen.cancelRepair", "when": "view == rentgen.sources && rentgen.repairRunning", "group": "navigation@3"},
       {"command": "rentgen.platformResult", "when": "view == rentgen.drafts && rentgen.platformAvailable", "group": "navigation@4"}
     ], "view/item/context": [
+      {"command":"rentgen.compareModules","when":"view == rentgen.sources && viewItem == rentgen.source && rentgen.ready && rentgen.sourceBatchAvailable","group":"navigation@2"},
       {"command":"rentgen.editSource","when":"view == rentgen.metadata && viewItem == rentgen.source && rentgen.editAvailable","group":"inline@2"},
       {"command":"rentgen.testDraft","when":"view == rentgen.drafts && (viewItem == draft || viewItem == version) && rentgen.testsAvailable","group":"inline@4"},
       {"command":"rentgen.bslCheck","when":"view == rentgen.drafts && (viewItem == draft || viewItem == version) && rentgen.bslAvailable","group":"inline@3"},

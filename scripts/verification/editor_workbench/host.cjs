@@ -361,6 +361,18 @@ async function phaseTwo(api, config, scenario, root, report) {
     else report.semantic_reopen = true;
     for (const layer of ['base','addon']) {
       const mod = await moduleRow(api, current, layer);
+      if (layer === 'addon') {
+        checkpoint(report, 'restart.compare');
+        const uris = await vscode.commands.executeCommand('rentgen.compareModules', mod);
+        assert.equal(uris.length, 2);
+        for (const [index,expected] of [current.ref, mod.ref].entries()) {
+          const document = vscode.workspace.textDocuments.find(doc => doc.uri.toString() === uris[index].toString());
+          assert.equal(document.uri.scheme, 'rentgen-view');
+          assert.equal(document.isDirty, false);
+          assert.equal(sha(Buffer.from(document.getText())), expected.raw_sha256);
+        }
+        assert.deepEqual(api.workbenchSnapshot().selection.ref, current.ref);
+      }
       await vscode.commands.executeCommand('rentgen.openSelection', mod.token);
       assert.equal(vscode.window.activeTextEditor.selection.active.line, i && layer === 'base' ? 0 : 1);
       assert.equal(sha(Buffer.from(vscode.window.activeTextEditor.document.getText())), mod.ref.raw_sha256);
@@ -368,6 +380,7 @@ async function phaseTwo(api, config, scenario, root, report) {
     assert.equal(api.workbenchIndexStats().scans, 2 + i);
   }
   assert.ok(api.workbenchIndexStats().hits >= 1);
+  report.source_batch_compare = true;
   report.rust_delta = true;
   checkpoint(report,'restart.edt');
   const groups = await api.metadataSearch('EdtProducts');

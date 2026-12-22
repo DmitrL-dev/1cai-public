@@ -141,6 +141,9 @@ def prepare(args):
     head = cli(registry, project, "project-head")
     rows = cli(registry, project, "source-list", "--snapshot", head["snapshot"]["snapshot_id"], "--kind", "module")
     ref = next(row["ref"] for row in rows["entries"] if row["ref"]["relative_path"] == MODULE and row["ref"]["layer_id"] == "base")
+    other = next(row["ref"] for row in rows["entries"] if row["ref"]["relative_path"] == MODULE and row["ref"]["layer_id"] == "addon")
+    if other["raw_sha256"] != hashlib.sha256(ORIGINAL.replace("Probe", "Other").encode()).hexdigest():
+        raise RuntimeError("Fixture extension bytes differ")
     if ref["raw_sha256"] != hashlib.sha256(ORIGINAL.encode()).hexdigest():
         raise RuntimeError("Fixture retained bytes differ")
     local = root / "local-app-data"
@@ -157,13 +160,14 @@ def prepare(args):
         lib, cache = root / "_rentgen_semantic.pyd", root / "semantic-cache"
         shutil.copyfile(args.semantic, lib)
         cache.mkdir()
-        profile["semantic"] = dict(module=str(lib), sha256=hashlib.sha256(lib.read_bytes()).hexdigest(), cache=str(cache))
+        profile["semantic"] = dict(module=str(lib), sha256=hashlib.sha256(lib.read_bytes()).hexdigest(),
+                                   cache=str(cache), source_batch=True)
     write(root / "profile.json", profile)
     write(root / "principal.json", asdict(current_local_principal()))
     from rentgen_core.authorization import OWNER_PERMISSIONS
     write(root / "owner-permissions.json", sorted(OWNER_PERMISSIONS))
     write(root / "read-admin-permissions.json", ["project:admin", "project:read"])
-    scenario = {"schema": 1, "head": head, "snapshot": head["snapshot"], "ref": ref,
+    scenario = {"schema": 1, "head": head, "snapshot": head["snapshot"], "ref": ref, "addon_ref": other,
                 "module": MODULE, "source": str(source / "base"), "original_sha256": ref["raw_sha256"],
                 "scanner": str(args.scanner.resolve(strict=True)),
                 "edited": EDITED, "later": LATER, "runtime": runtime,

@@ -119,8 +119,10 @@ function profileConfig(value) {
       !controls.test(path) && win32.normalize(path) === path;
     requireValue(SEMANTIC_CORE_VERSIONS.includes(value.core_version) && local(pin?.module) &&
       win32.basename(pin.module) === '_rentgen_semantic.pyd' && local(pin.cache) &&
+      (!Object.hasOwn(pin,'source_batch') || typeof pin.source_batch === 'boolean') &&
       typeof pin.sha256 === 'string' && hash.test(pin.sha256), 'INVALID_EDITOR_PROFILE');
-    runtime.semantic = Object.freeze({module:pin.module, sha256:pin.sha256, cache:pin.cache});
+    runtime.semantic = Object.freeze({module:pin.module, sha256:pin.sha256, cache:pin.cache,
+      ...(pin.source_batch === true ? {source_batch:true} : {})});
   }
   return Object.freeze({ ...runtime, schema: 1, core_version: value.core_version, python: value.python, registry: value.registry, project_id: value.project_id, context_tokens });
 }
@@ -227,6 +229,32 @@ function createClient(config, { execute, trusted = () => true }) {
   return Object.freeze({
     dispose() { disposed = true; },
     semanticAvailable: !!config.semantic,
+    sourceBatchAvailable: config.semantic?.source_batch === true,
+    async sourceBatch(refs) {
+      const pin = config.semantic;
+      requireValue(pin?.source_batch === true, 'SOURCE_BATCH_UNAVAILABLE');
+      requireValue(Array.isArray(refs) && refs.length > 0 && refs.length <= 32, 'INVALID_SOURCE_BATCH');
+      refs = refs.map(ref => sourceRef(ref, config.project_id));
+      const selected = refs[0].snapshot;
+      const seen = new Set();
+      for (const ref of refs) {
+        const key = JSON.stringify([ref.layer_id,ref.relative_path]);
+        requireValue(ref.snapshot.snapshot_id === selected.snapshot_id && !seen.has(key), 'SOURCE_REF_MISMATCH');
+        seen.add(key);
+      }
+      const json = JSON.stringify(refs);
+      // Leave room for the interpreter, registry and quoting on Windows.
+      requireValue(json.length <= 24576 && Buffer.byteLength(json) <= 65536, 'INVALID_SOURCE_BATCH');
+      const {source_batch:page} = await call('source-batch', ['--snapshot',selected.snapshot_id,
+        '--semantic-module',pin.module,'--semantic-sha256',pin.sha256,'--refs='+json]);
+      const scope = createHash('sha256').update('semantic-v1\0'+config.registry+'\0'+config.project_id).digest('hex');
+      requireValue(page?.scope === scope && page.snapshot === selected.snapshot_id, 'SOURCE_REF_MISMATCH');
+      requireValue(Array.isArray(page.sources) && page.sources.length === refs.length &&
+        Number.isSafeInteger(page.total_bytes) && page.total_bytes >= 0 && page.total_bytes <= MAX_BYTES);
+      const texts = page.sources.map((row,i) => sourceText(row, refs[i]));
+      requireValue(page.sources.reduce((n,row) => n+row.size_bytes,0) === page.total_bytes);
+      return Object.freeze(texts);
+    },
     async semantic(selected, query, {name, path, offset = 0} = {}) {
       const pin = config.semantic;
       requireValue(pin, 'SEMANTIC_MODULE_UNAVAILABLE');

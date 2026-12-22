@@ -176,7 +176,15 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
       const record = documents.get(uri.authority);
       if (uri.query || uri.fragment || uri.path !== '/' + record.basename) throw new Error('UNKNOWN_VIEW_HANDLE');
       if (record.kind === 'source') {
-        const text = await client.source(record.ref, record.onSource);
+        const pending = record.pending;
+        if (pending && pending.text !== undefined) {
+          if (pending.generation !== contextGeneration) throw new Error('SOURCE_REF_MISMATCH');
+          const text = pending.text;
+          delete pending.text;
+          return text;
+        }
+        const text = record.position && client.sourceBatchAvailable ?
+          (await client.sourceBatch([record.ref]))[0] : await client.source(record.ref, record.onSource);
         check();
         return text;
       }
@@ -281,6 +289,41 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     }
     return [original, candidate];
   }
+  async function compareModules(node) {
+    check();
+    if (!client.sourceBatchAvailable) throw new Error('SOURCE_BATCH_UNAVAILABLE');
+    const other = sourceHandles.get(node?.token);
+    if (selection?.kind !== 'source') throw new Error('Откройте первый модуль в дереве снимка.');
+    const refs = [selection.ref, other.ref];
+    if (refs.some(ref => !sameSnapshot(selected, ref.snapshot))) throw new Error('SOURCE_REF_MISMATCH');
+    if (refs[0].layer_id === refs[1].layer_id && refs[0].relative_path === refs[1].relative_path)
+      throw new Error('Выберите другой модуль этого снимка.');
+    const generation = contextGeneration;
+    const current = () => {check(); return generation === contextGeneration;};
+    const texts = await client.sourceBatch(refs);
+    if (!current()) return null;
+    const uris = [], buffers = [];
+    let displayed = false;
+    try {
+      for (const [i,ref] of refs.entries()) {
+        const basename = '[' + ref.layer_id + ' · ' + selected.snapshot_id.slice(0,12) + '] ' + posix.basename(ref.relative_path);
+        const pending = {generation, text:texts[i]};
+        buffers.push(pending);
+        const uri = document({kind:'source', ref, basename, pending}, basename);
+        uris.push(uri);
+        await vscode.workspace.openTextDocument(uri);
+        if (!current()) return null;
+      }
+      const title = refs.map(ref => ref.layer_id + '/' + ref.relative_path).join(' ↔ ');
+      await vscode.commands.executeCommand('vscode.diff', uris[0], uris[1], title, {preview:false});
+      displayed = true;
+      check();
+      return uris;
+    } finally {
+      for (const pending of buffers) delete pending.text;
+      if (!displayed) for (const uri of uris) documents.delete(uri.authority);
+    }
+  }
   function register(name, callback) {
     subscribe(vscode.commands.registerCommand(name, async (...args) => {
       try { return await callback(...args); }
@@ -288,6 +331,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     }));
   }
   register('rentgen.openSelection', token => openSelection(token));
+  register('rentgen.compareModules', compareModules);
   const semantic = semanticView(vscode, client, () => {
     check();
     return {snapshot:selected, generation:contextGeneration, source:selection?.kind === 'source' ? selection.ref : null};

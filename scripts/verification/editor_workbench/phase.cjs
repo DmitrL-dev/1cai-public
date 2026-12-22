@@ -7,7 +7,7 @@ const CHECKPOINTS = Object.freeze(['environment', 'activation', 'initial-invento
   'first.bsl', 'first.concurrent-edit', 'first.revocation', 'first.unobserved-commit',
   'first.advance-head', 'first.persist-selection', 'first.handoff',
   'restart.handoff', 'restart.process', 'restart.snapshot', 'restart.selection',
-  'restart.current-head', 'restart.historical-draft', 'restart.intent-recovery',
+  'restart.current-head', 'restart.historical-draft', 'restart.intent-recovery', 'restart.compare',
   'restart.receipt-replay', 'restart.historical-bsl', 'restart.source', 'restart.edt',
   'final-inventories', 'complete']);
 const CODES = new Set(['ERR_ASSERTION', 'ETIMEDOUT', 'PROJECT_FORBIDDEN', 'DRAFT_CONFLICT',

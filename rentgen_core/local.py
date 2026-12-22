@@ -63,6 +63,14 @@ class LocalRuntime:
             return tx.get_project_head()
 
     def semantic_query(self, ctx, snapshot, config, args, *, cancelled=lambda: False):
+        return self._native_read(ctx, snapshot, config, "semantic-query", args,
+                                 cancelled=cancelled)
+
+    def source_batch(self, ctx, snapshot, config, refs, *, mcp=False, cli_id=None, cancelled=lambda: False):
+        return self._native_read(ctx, snapshot, config, "source-batch", refs,
+                                 mcp=mcp, cli_id=cli_id, cancelled=cancelled)
+
+    def _native_read(self, ctx, snapshot, config, operation, args, *, mcp=False, cli_id=None, cancelled):
         """Own the existing Core session. Rust closes it before any cache commit."""
         from contextlib import ExitStack
         import json
@@ -71,7 +79,7 @@ class LocalRuntime:
         from .context import SnapshotRef
         from rentgen_graph.snapshot_adapter import RentgenGraphReaderFactory
 
-        require_operation("semantic-query")
+        require_operation(operation)
         library, sha256, cache = config
         pin = SnapshotRef(ctx.project_id, snapshot, snapshot)
 
@@ -93,20 +101,31 @@ class LocalRuntime:
         project = self.registry.get(ctx.project_id)
         if catalog.snapshot != pin or project.state_root != ctx.state.path.parent:
             raise CoreError("SOURCE_REF_MISMATCH", "Snapshot binding changed")
-        if (not self.registry_path.is_absolute() or not cache.is_absolute()
+        if not self.registry_path.is_absolute():
+            raise CoreError("SOURCE_REF_MISMATCH", "Expected an absolute registry")
+        if operation == "semantic-query" and (cache is None or not cache.is_absolute()
                 or cache.is_symlink() or not cache.is_dir()
                 or any(cache.resolve(strict=True).is_relative_to(root)
                        for root in (project.source_root, project.state_root))):
             raise CoreError("SEMANTIC_CACHE_UNAVAILABLE", "Expected an external private cache")
         module = _semantic_module(library, sha256)
+        if operation == "source-batch" and not callable(getattr(module, "sources", None)):
+            raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Source batches require a compatible module")
         factory = self.graph_reader_factory or RentgenGraphReaderFactory()
         with ExitStack() as stack:
             session = stack.enter_context(_catalog_session(ctx, catalog, factory, checkpoint))
-            raw = module.query(
-                (str(self.registry_path), str(cache)), (ctx.project_id, snapshot),
-                (args["query"], args.get("path"), args.get("name"), args.get("offset", 0)),
-                session, (stack.close, authorize, cancelled))
-        return {"semantic": json.loads(raw)}
+            hooks = stack.close, authorize, cancelled
+            identity = ctx.project_id, snapshot
+            if operation == "source-batch":
+                raw = module.sources(str(self.registry_path), identity, args, (mcp, cli_id), session, hooks)
+            else:
+                raw = module.query(
+                    (str(self.registry_path), str(cache)), identity,
+                    (args["query"], args.get("path"), args.get("name"), args.get("offset", 0)),
+                    session, hooks)
+        if operation == "source-batch" and cli_id is not None:
+            return raw
+        return {"source_batch" if operation == "source-batch" else "semantic": json.loads(raw)}
 
     def resolve(
         self,

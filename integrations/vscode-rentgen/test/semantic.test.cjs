@@ -14,9 +14,41 @@ const valid = {
   rows:[{kind:'definition',path:'base/a.bsl',sha256:'d'.repeat(64),line:3,name:'work'}],
 };
 
+test('source batch binds every row, order, bytes, scope and selected snapshot before returning text', async()=>{
+  const contents = [Buffer.from('\ufeffПроцедура Регистр()\r\n'),Buffer.from('x'.repeat(640*1024))];
+  const refs = contents.map((data,i)=>({snapshot:selected,layer_id:i?'addon':'base',relative_path:'Модуль.bsl',
+    raw_sha256:createHash('sha256').update(data).digest('hex')}));
+  const sources = refs.map((ref,i)=>({ref,raw_sha256:ref.raw_sha256,encoding:'base64',
+    size_bytes:contents[i].length,data:contents[i].toString('base64')}));
+  const page = {scope:valid.scope,snapshot:valid.snapshot,total_bytes:contents[0].length+contents[1].length,sources};
+  let answer = page, calls = 0;
+  const client = createClient({...config,semantic:{...pin,source_batch:true}},{execute:async(exe,args)=>{
+    calls++;
+    assert.equal(exe,config.python);
+    assert.deepEqual(args,['-I','-m','rentgen_core','source-batch','--registry',config.registry,'--project',project_id,
+      '--snapshot',selected.snapshot_id,'--semantic-module',pin.module,'--semantic-sha256',pin.sha256,'--refs='+JSON.stringify(refs)]);
+    return {code:0,stdout:Buffer.from(JSON.stringify({result:{source_batch:answer}}))};
+  }});
+  for (const invalid of [[],Array(33).fill(refs[0]),[refs[0],refs[0]],
+    [refs[0],{...refs[1],snapshot:{...selected,snapshot_id:'b'.repeat(64),manifest_hash:'b'.repeat(64)}}]]) {
+    await assert.rejects(client.sourceBatch(invalid),/INVALID_SOURCE_BATCH|SOURCE_REF_MISMATCH/);
+  }
+  assert.equal(calls,0);
+  assert.deepEqual(await client.sourceBatch(refs),contents.map(c=>c.toString()));
+  for (const change of [{scope:'0'.repeat(64)},{snapshot:'0'.repeat(64)},{sources:sources.slice(1)},
+      {sources:[...sources].reverse()},{total_bytes:0},{sources:[sources[0],{...sources[1],data:'Zg==',size_bytes:1}]}]) {
+    answer = {...page,...change};
+    await assert.rejects(client.sourceBatch(refs),/SOURCE_REF_MISMATCH|INVALID_CORE_RESPONSE|CONTENT_HASH_MISMATCH/);
+  }
+});
+
 test('semantic profile is optional and cannot enable an unqualified Core or relative path', async()=>{
   const client = createClient(config, {execute:()=>assert.fail()});
   assert.equal(client.semanticAvailable,false);
+  const old = createClient({...config,semantic:pin}, {execute:()=>assert.fail()});
+  assert.equal(old.sourceBatchAvailable,false);
+  await assert.rejects(old.sourceBatch([]), /SOURCE_BATCH_UNAVAILABLE/);
+  assert.throws(()=>profileConfig({...config,semantic:{...pin,source_batch:'yes'}}),/INVALID_EDITOR_PROFILE/);
   await assert.rejects(client.semantic(selected,'summary'), /SEMANTIC_MODULE_UNAVAILABLE/);
   for (const semantic of [null,{}, {...pin,cache:'cache'}, {...pin,module:'C:\\x\\a.pyd'}, {...pin,sha256:'abc'}]) {
     assert.throws(()=>profileConfig({...config,semantic}),/INVALID_EDITOR_PROFILE/);

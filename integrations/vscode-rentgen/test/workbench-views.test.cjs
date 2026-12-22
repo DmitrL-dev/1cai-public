@@ -38,6 +38,54 @@ function fixture(storage=memory()) {
     read:uri=>provider.provideTextDocumentContent(uri),close:uri=>closed({uri}),
     trust:value=>{trusted=value;},dispose:()=>context.subscriptions.slice().reverse().forEach(item=>item.dispose())};
 }
+test('compare reads two authorized modules once, discards temporary bytes and preserves the selection', async()=>{
+  const f=fixture();await f.views.initialize();
+  const compare=f.commands.get('rentgen.compareModules');
+  const left=ref(snapshot('a')),right={...left,layer_id:'addon',raw_sha256:'d'.repeat(64)};
+  f.client.sourceBatchAvailable=true;
+  const other=f.views.registerSource(right);
+  await assert.rejects(compare(other),/Откройте/);
+  await f.views.openSourceRef(left);
+  await assert.rejects(compare({ref:right}),/UNKNOWN_VIEW_HANDLE/);
+  await assert.rejects(compare(f.views.registerSource(left)),/другой модуль/);
+  const open=f.vscode.workspace.openTextDocument, contents=[];
+  f.vscode.workspace.openTextDocument=async uri=>{const doc=await open(uri);contents.push(doc.text);return doc;};
+  let requests=0;
+  f.client.sourceBatch=async refs=>{requests++;assert.deepEqual(refs,[left,right]);return ['base','extension'];};
+  f.client.source=async()=>{throw new Error('REAUTH_REQUIRED');};
+  const uris=await compare({...other,ref:left});
+  assert.deepEqual(contents,['base','extension']);
+  assert.equal(requests,1);
+  assert.deepEqual(f.comparisons[0].slice(0,3),['vscode.diff',...uris]);
+  assert.deepEqual(f.views.workbenchSnapshot().selection.ref,left);
+  for (const uri of uris) {
+    await assert.rejects(f.read(uri),/REAUTH_REQUIRED/);
+    f.close(uri);
+    await assert.rejects(f.read(uri),/UNKNOWN_VIEW_HANDLE/);
+  }
+  f.dispose();
+});
+test('compare cannot display a stale response after selection change, failed open or trust loss',async()=>{
+  for(const race of ['context','trust','second']) {
+    const f=fixture();await f.views.initialize();
+    const left=ref(snapshot('a')),right={...left,layer_id:'addon'};
+    await f.views.openSourceRef(left);
+    f.client.sourceBatchAvailable=true;
+    f.client.sourceBatch=async()=>{
+      if (race==='context') {await f.views.selectSnapshot(snapshot('b'));await f.views.selectSnapshot(snapshot('a'));}
+      if (race==='trust') f.trust(false);
+      return ['one','two'];
+    };
+    const open=f.vscode.workspace.openTextDocument,opened=[];
+    f.vscode.workspace.openTextDocument=async uri=>{opened.push(uri);if(opened.length===2)throw new Error('STOP');return open(uri);};
+    const compare=f.commands.get('rentgen.compareModules')(f.views.registerSource(right));
+    if (race==='context') assert.equal(await compare,null);
+    else await assert.rejects(compare,race==='trust'?/TRUST_REQUIRED/:/STOP/);
+    assert.equal(f.comparisons.length,0);
+    for(const uri of opened) await assert.rejects(f.read(uri),/UNKNOWN_VIEW_HANDLE/);
+    f.dispose();
+  }
+});
 test('semantic navigation mints a single-snapshot result and maps Unicode scalars to UTF-16', async()=>{
   const f=fixture();await f.views.initialize();
   const row={kind:'site',path:'base/Call.bsl',sha256:'f'.repeat(64),line:2,column:3};

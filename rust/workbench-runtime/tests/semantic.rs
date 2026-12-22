@@ -95,6 +95,146 @@ impl Capture for Source {
 const API: &str = "base/CommonModules/Api/Ext/Module.bsl";
 const MAIN: &str = "base/a.bsl";
 const PRIVATE: &str = "private comment must not be retained";
+fn source_ref(src: &Source, path: &str) -> serde_json::Value {
+    let (layer, relative) = path.split_once('/').unwrap();
+    serde_json::json!({"snapshot":{"project_id":"p","snapshot_id":hex([2;32]),"manifest_hash":hex([2;32])},
+        "layer_id":layer,"relative_path":relative,"raw_sha256":hex(digest(src.files[path].as_bytes()))})
+}
+fn batch(src: &mut Source, refs: &serde_json::Value) -> Result<serde_json::Value> {
+    read_batch(
+        src,
+        "reg",
+        "p",
+        &hex([2; 32]),
+        &refs.to_string(),
+        BatchOutput::Page,
+    )
+    .map(|v| serde_json::from_slice(&v).unwrap())
+}
+#[test]
+fn exact_sources_preserve_order_and_authorize_only_complete_results() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let mut src = sources();
+    let refs = serde_json::json!([source_ref(&src, MAIN), source_ref(&src, API)]);
+    let out = batch(&mut src, &refs).unwrap();
+    assert_eq!((src.reads, src.closed, src.checks), (2, 1, 2));
+    assert_eq!(out["scope"], hex(scope("reg", "p")));
+    let id = "00000000-0000-4000-8000-000000000001";
+    let wire = read_batch(
+        &mut src,
+        "reg",
+        "p",
+        &hex([2; 32]),
+        &refs.to_string(),
+        BatchOutput::Cli(id),
+    )
+    .unwrap();
+    assert_eq!(wire.iter().filter(|b| **b == b'\n').count(), 1);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&wire).unwrap(),
+        serde_json::json!({"result":{"source_batch":out},"request_id":id})
+    );
+    assert_eq!(
+        out["total_bytes"],
+        src.files[MAIN].len() + src.files[API].len()
+    );
+    for (i, p) in [MAIN, API].iter().enumerate() {
+        let row = &out["sources"][i];
+        assert_eq!(row["ref"], refs[i]);
+        assert_eq!(row["data"], STANDARD.encode(&src.files[*p]));
+    }
+    for (src, why) in [
+        (
+            Source {
+                bad: true,
+                ..sources()
+            },
+            Failure::InvalidSource,
+        ),
+        (
+            Source {
+                exit_error: true,
+                ..sources()
+            },
+            Failure::Access,
+        ),
+        (
+            Source {
+                refuse: 2,
+                ..sources()
+            },
+            Failure::Access,
+        ),
+        (
+            Source {
+                cancel: true,
+                ..sources()
+            },
+            Failure::Cancelled,
+        ),
+    ] {
+        let mut src = src;
+        assert_eq!(batch(&mut src, &refs), Err(why));
+    }
+}
+#[test]
+fn exact_sources_preflight_the_last_ref_and_total_before_first_read() {
+    use serde_json::json;
+    let mut src = sources();
+    let main = source_ref(&src, MAIN);
+    let api = source_ref(&src, API);
+    for (pointer, value, why) in [
+        ("/snapshot/snapshot_id", hex([1; 32]), Failure::RefMismatch),
+        (
+            "/snapshot/manifest_hash",
+            hex([3; 32]),
+            Failure::RefMismatch,
+        ),
+        (
+            "/snapshot/project_id",
+            "another".to_owned(),
+            Failure::RefMismatch,
+        ),
+        ("/raw_sha256", hex([4; 32]), Failure::RefMismatch),
+        (
+            "/relative_path",
+            "a.BSL".to_owned(),
+            Failure::SourceNotFound,
+        ),
+        ("/layer_id", "base/x".to_owned(), Failure::InvalidQuery),
+        (
+            "/relative_path",
+            "../file".to_owned(),
+            Failure::InvalidQuery,
+        ),
+    ] {
+        let mut wrong = api.clone();
+        *wrong.pointer_mut(pointer).unwrap() = json!(value);
+        assert_eq!(batch(&mut src, &json!([main, wrong])), Err(why));
+    }
+    for bad in [json!([]), json!([main, main]), json!(vec![api; 33])] {
+        assert_eq!(batch(&mut src, &bad), Err(Failure::InvalidQuery));
+    }
+    src.files.insert(API.into(), "x".repeat(1024 * 1024));
+    let large = source_ref(&src, API);
+    assert_eq!(batch(&mut src, &json!([main, large])), Err(Failure::Limit));
+    assert_eq!(
+        read_batch(
+            &mut src,
+            "reg",
+            "p",
+            &hex([2; 32]),
+            &json!([large]).to_string(),
+            BatchOutput::Mcp
+        ),
+        Err(Failure::Limit)
+    );
+    assert_eq!(src.reads, 0);
+    assert_eq!(
+        batch(&mut src, &json!([large])).unwrap()["total_bytes"],
+        1024 * 1024
+    );
+}
 fn sources() -> Source {
     let mut src = Source::default();
     src.files.insert(

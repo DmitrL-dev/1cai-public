@@ -3,7 +3,9 @@
 use pyo3::{prelude::*, types::PyBytes};
 use rentgen_workbench_runtime::{
     path_key,
-    semantic::{hash, scope, Capture, Entry, Failure, Query, Request, Result},
+    semantic::{
+        hash, read_batch, scope, BatchOutput, Capture, Entry, Failure, Query, Request, Result,
+    },
 };
 use std::{
     collections::HashMap,
@@ -40,6 +42,11 @@ fn invalid(py: Python<'_>, error: Failure) -> PyErr {
         ),
         Failure::Cancelled => ("OPERATION_INTERRUPTED", "Semantic query cancelled"),
         Failure::Access => ("PROJECT_ACCESS_UNAVAILABLE", "Snapshot read unavailable"),
+        Failure::RefMismatch => (
+            "SOURCE_REF_MISMATCH",
+            "Reference does not match the selected snapshot",
+        ),
+        Failure::SourceNotFound => ("SOURCE_NOT_FOUND", "Source is absent from this snapshot"),
         Failure::Busy => ("SEMANTIC_BUSY", "Semantic cache is busy"),
         Failure::Limit => ("SEMANTIC_LIMIT_EXCEEDED", "Semantic query limit exceeded"),
         Failure::Corrupt | Failure::Storage => {
@@ -54,6 +61,22 @@ fn invalid(py: Python<'_>, error: Failure) -> PyErr {
 }
 
 impl Batch {
+    fn new(pin: (String, String), session: Py<PyAny>, hooks: Hooks) -> Self {
+        let (project, snapshot) = pin;
+        let (exit, authorize, cancelled) = hooks;
+        Self {
+            project,
+            snapshot,
+            session,
+            exit,
+            authorize,
+            cancelled,
+            refs: HashMap::new(),
+            error: None,
+            deadline: Instant::now() + Duration::from_secs(90),
+        }
+    }
+
     fn core<T>(
         &mut self,
         operation: impl FnOnce(&mut Self, Python<'_>) -> PyResult<T>,
@@ -190,7 +213,6 @@ fn query(
 ) -> PyResult<String> {
     let (registry, cache) = paths;
     let (project, snapshot) = pin;
-    let (exit, authorize, cancelled) = hooks;
     if !Path::new(&registry).is_absolute() || !Path::new(&cache).is_absolute() {
         return Err(invalid(py, Failure::InvalidQuery));
     }
@@ -201,17 +223,7 @@ fn query(
         query: selection(&args).map_err(|e| invalid(py, e))?,
         offset: args.3,
     };
-    let mut batch = Batch {
-        project,
-        snapshot,
-        session,
-        exit,
-        authorize,
-        cancelled,
-        refs: HashMap::new(),
-        error: None,
-        deadline: Instant::now() + Duration::from_secs(90),
-    };
+    let mut batch = Batch::new((project, snapshot), session, hooks);
     // Stay on Core's owner thread. Other MCP calls can handle cancellation
     // and permission changes while Rust parses, binds and serializes.
     py.detach(|| {
@@ -221,8 +233,32 @@ fn query(
     .map_err(|e| batch.error.unwrap_or_else(|| invalid(py, e)))
 }
 
+#[pyfunction]
+fn sources(
+    py: Python<'_>,
+    registry: String,
+    pin: (String, String),
+    refs: String,
+    route: (bool, Option<String>),
+    session: Py<PyAny>,
+    hooks: Hooks,
+) -> PyResult<Py<PyBytes>> {
+    let mut batch = Batch::new(pin.clone(), session, hooks);
+    let output = match (route.0, route.1.as_deref()) {
+        (true, None) => BatchOutput::Mcp,
+        (false, None) => BatchOutput::Page,
+        (false, Some(id)) => BatchOutput::Cli(id),
+        (true, Some(_)) => return Err(invalid(py, Failure::InvalidQuery)),
+    };
+    let bytes = py
+        .detach(|| read_batch(&mut batch, &registry, &pin.0, &pin.1, &refs, output))
+        .map_err(|e| batch.error.unwrap_or_else(|| invalid(py, e)))?;
+    Ok(PyBytes::new(py, &bytes).unbind())
+}
+
 #[pymodule]
 fn _rentgen_semantic(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ABI", 1_u32)?;
+    m.add_function(wrap_pyfunction!(sources, m)?)?;
     m.add_function(wrap_pyfunction!(query, m)?)
 }

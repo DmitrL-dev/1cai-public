@@ -118,6 +118,7 @@ def _parser():
         "capture",
         "source-list",
         "semantic-query",
+        "source-batch",
         "metadata-summary",
         "metadata-search",
         "metadata-object",
@@ -180,10 +181,13 @@ def _parser():
         command.add_argument("--identity-profile", type=Path, action=_Once)
         if name not in ("registry-init", "project-register", "project-list"):
             command.add_argument("--project", required=True, action=_Once)
-        if name == "semantic-query":
+        if name in {"semantic-query", "source-batch"}:
             command.add_argument("--snapshot", required=True, action=_Once)
             command.add_argument("--semantic-module", type=Path, required=True, action=_Once)
             command.add_argument("--semantic-sha256", required=True, action=_Once)
+        if name == "source-batch":
+            command.add_argument("--refs", required=True, action=_Once)
+        elif name == "semantic-query":
             command.add_argument("--semantic-cache", type=Path, required=True, action=_Once)
             command.add_argument("--query", required=True, action=_Once)
             command.add_argument("--path", action=_Once)
@@ -725,6 +729,13 @@ class _ProposalScope:
     diff_runtime: object = None
     diff_principal: object = None
     diff_project_id: str | None = None
+    request_id: str | None = None
+
+
+@dataclass(frozen=True)
+class _BatchCommandResult:
+    wire: bytes
+    context: object
 
 
 @dataclass(frozen=True)
@@ -1325,6 +1336,7 @@ def _execute(args, *, proposal_scope=None):
             "metadata-search",
             "metadata-object",
             "semantic-query",
+            "source-batch",
         }
         else {"project:admin"}
         if args.command
@@ -1391,10 +1403,17 @@ def _execute(args, *, proposal_scope=None):
         else set()
     )
     ctx = runtime.state_context(principal, args.project, permissions=permissions)
-    if args.command == "semantic-query":
+    if args.command in {"semantic-query", "source-batch"}:
         if proposal_scope is not None:
             proposal_scope.context = ctx
             proposal_scope.permissions = frozenset(permissions)
+        if args.command == "source-batch":
+            cli_id = proposal_scope.request_id if proposal_scope is not None else None
+            value = runtime.source_batch(ctx, args.snapshot,
+                (args.semantic_module, args.semantic_sha256, None), args.refs, cli_id=cli_id)
+            if cli_id is not None:
+                return _BatchCommandResult(value, ctx)
+            return _ProposalCommandResult(value, ctx, frozenset(permissions))
         if not 0 <= args.offset <= 3_000_000:
             raise CoreError("INVALID_QUERY_OPTIONS", "Invalid semantic offset")
         value = runtime.semantic_query(ctx, args.snapshot,
@@ -1942,7 +1961,7 @@ def _emit_error(payload, scope, request_id):
 def main(argv=None) -> int:
     """Run a trusted local command; return zero on success, two on failure."""
     request_id = str(uuid4())
-    scope = _ProposalScope()
+    scope = _ProposalScope(request_id=request_id)
     try:
         args = _parser().parse_args(argv)
         result = _execute(args, proposal_scope=scope)
@@ -1961,6 +1980,17 @@ def main(argv=None) -> int:
                 raise
             authorize_diff_output(result.runtime, result.principal, operation.output_scope)
             _write_diff_output(encoded)
+        elif isinstance(result, _BatchCommandResult):
+            # Only the pinned Rust producer can construct this frame. Keep
+            # the last access check and the same output bound as other reads.
+            wire = result.wire
+            if (type(wire) is not bytes or len(wire) > 2 * 1024**2
+                    or not wire.startswith(b'{"result":{"source_batch":{')
+                    or not wire.endswith(b'},"request_id":"' + request_id.encode("ascii") + b'"}\n')
+                    or wire.count(b"\n") != 1 or b"\r" in wire):
+                raise CoreError("INVALID_SOURCE_BATCH", "Invalid source batch response")
+            _proposal_permissions(result.context, frozenset({"project:read"}))
+            _write_diff_output(wire)
         elif isinstance(result, _ProposalCommandResult):
             try:
                 envelope = {"result": result.value, "request_id": request_id}

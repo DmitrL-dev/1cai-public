@@ -14,6 +14,25 @@ import pytest
 HERE = Path(__file__).resolve().parents[2] / "scripts/verification/editor_workbench"
 
 
+def test_windows_benchmark_waits_for_accounting_and_never_prints_child_messages(monkeypatch):
+    monkeypatch.syspath_prepend(str(HERE))
+    from semantic_probe import wait_drained, failure_label
+    from types import SimpleNamespace
+
+    assert failure_label(b'{"error":{"code":"SOURCE_REF_MISMATCH","message":"secret"}}',
+                         b"private") == "SOURCE_REF_MISMATCH"
+    assert failure_label(b'{"error":{"code":"PRIVATE_PATH"}}', b"private") == "cli_refused"
+    assert failure_label(b"secret", b"rentgen-semantic: InvalidSource\r\n") == "baseline_InvalidSource"
+    assert failure_label(b"secret", b"rentgen-semantic: PRIVATE\r\n") == "child_failed"
+    ticks = iter([0, 1, 2, 6])
+    delays = []
+    assert not wait_drained(SimpleNamespace(active=lambda: 1), clock=lambda: next(ticks), delay=delays.append)
+    assert len(delays) == 2
+    active = iter([1, 0])
+    assert wait_drained(SimpleNamespace(active=lambda: next(active)), delay=delays.append)
+    assert len(delays) == 3
+
+
 @pytest.fixture
 def modules(monkeypatch):
     monkeypatch.syspath_prepend(str(HERE))
@@ -31,7 +50,7 @@ def phase(which="first"):
         "first": ["cancelled_before_edit", "rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
                   "concurrent_cli", "stale_refused", "revoked_write_refused", "forged_handle_refused",
                   "crash_stage_committed", "snapshot_pinned_before_restart", "semantic_cold"],
-        "restart": ["semantic_reopen", "semantic_delta", "rust_delta", "edt_navigation", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
+        "restart": ["source_batch_compare", "semantic_reopen", "semantic_delta", "rust_delta", "edt_navigation", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
                     "historical_draft_restored", "reconciled_unobserved_commit", "inspect_did_not_repeat_save",
                     "historical_bsl_bound", "source_unchanged"],
     }
@@ -292,7 +311,7 @@ def test_incomplete_or_mislabelled_runtime_not_accepted(modules, changed):
         runner.reduce_phase(phase() | changed)
 
 
-@pytest.mark.parametrize("flag", ["semantic_reopen", "semantic_delta"])
+@pytest.mark.parametrize("flag", ["source_batch_compare", "semantic_reopen", "semantic_delta"])
 def test_restart_requires_warm_read_and_real_delta(modules, flag):
     _, runner = modules
     with pytest.raises(RuntimeError):

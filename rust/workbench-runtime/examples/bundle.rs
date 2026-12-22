@@ -26,6 +26,8 @@ fn native_verified(editor: &Value, bench: &Value, commit: &str, bytes: &[u8]) ->
         && editor["phases"]["first"]["semantic_cold"] == true
         && editor["phases"]["restart"]["semantic_reopen"] == true
         && editor["phases"]["restart"]["semantic_delta"] == true
+        && editor["phases"]["restart"]["source_batch_compare"] == true
+        && bench["installed_mcp_batch_matched"] == true
         && editor["artifact_bindings"]["semantic_module_sha256"] == sha
         && bench["semantic_module_sha256"] == sha
         && bench["wheel_sha256"]
@@ -161,11 +163,14 @@ fn native_bundle_needs_both_receipts_and_same_wheel() {
     let sha = format!("{:x}", Sha256::digest(b"module"));
     let editor = json!({"accepted":true,"source_commit":commit,"exact_source_and_installed_bytes_verified":true,
         "all_editor_process_trees_closed":true,"phases":{"first":{"semantic_cold":true},
-        "restart":{"semantic_reopen":true,"semantic_delta":true}},
+        "restart":{"semantic_reopen":true,"semantic_delta":true,"source_batch_compare":true}},
         "artifact_bindings":{"semantic_module_sha256":sha,"wheel_sha256":wheel}});
     let mut probe = json!({"source_commit":commit,"semantic_module_sha256":sha,"wheel_sha256":wheel,
-        "identical_results_and_images":true,"installed_mcp_reopened_editor_index":true});
+        "identical_results_and_images":true,"installed_mcp_reopened_editor_index":true,"installed_mcp_batch_matched":true});
     assert!(native_verified(&editor, &probe, &commit, b"module"));
+    probe["installed_mcp_batch_matched"] = json!(false);
+    assert!(!native_verified(&editor, &probe, &commit, b"module"));
+    probe["installed_mcp_batch_matched"] = json!(true);
     assert!(!native_verified(&editor, &probe, &commit, b"replacement"));
     probe["installed_mcp_reopened_editor_index"] = json!(false);
     assert!(!native_verified(&editor, &probe, &commit, b"module"));
