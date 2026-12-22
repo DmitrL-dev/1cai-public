@@ -104,8 +104,12 @@ installed from the exact VSIX, not loaded as a development extension. No mock
 ## Receipts and limits
 
 The attempt must be a new direct child `RUNNER_TEMP/rg-editor-<12 hex>`.
-Only reduced `evidence/acceptance.json`, `runtime-binding.json` and supervisor
-receipts are uploaded. Raw editor logs, source fixtures, full inventories and
+The evidence archive contains only reduced `evidence/acceptance.json`,
+`runtime-binding.json` and supervisor receipts. A separate development
+artifact `verified-workbench-wasm-development` contains the exact compiled
+module and notices. Its producer checks the accepted source commit, the
+installed bytes and cleanup flags, and the module digest before copying
+from Cargo output. Do not substitute a build made on a different host. Raw editor logs, source fixtures, full inventories and
 private per-profile state stay in the disposable attempt. Receipts contain
 reduced metadata and bounded Companion filenames; `full_product_ready` remains false.
 

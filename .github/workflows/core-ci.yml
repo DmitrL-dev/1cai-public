@@ -385,6 +385,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/verification/editor_workbench/run.py --checkout . --kit $kits[0].FullName --build-receipt output/editor-input/core-kit/acceptance.json --vsix $vsix[0].FullName --expected-commit $commit --trigger-head $env:CI_TRIGGER_HEAD --output $env:EDITOR_WORKDIR
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Bind the development WebAssembly module to the installed editor receipt
+        shell: pwsh
+        env:
+          EDITOR_WORKDIR: ${{ steps.editor_paths.outputs.work }}
+        run: |
+          cargo +1.92.0 test --locked --manifest-path rust/workbench-runtime/Cargo.toml --example bundle
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.92.0 run --locked --manifest-path rust/workbench-runtime/Cargo.toml --example bundle -- (Join-Path $env:EDITOR_WORKDIR 'evidence/acceptance.json') $env:GITHUB_SHA rust/workbench-runtime/target/wasm32-unknown-unknown/release/rentgen_workbench_runtime.wasm (Join-Path $env:EDITOR_WORKDIR 'verified-module')
+      - name: Keep the exact verified development module and notices
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: verified-workbench-wasm-development
+          path: ${{ steps.editor_paths.outputs.work }}/verified-module/
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload reduced real editor workbench evidence
         if: always() && steps.editor_paths.outputs.work != ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
