@@ -531,3 +531,62 @@ def test_proposal_diff_and_raw_draft_save_revalidate_retained_source_on_posix(ge
                           expected_revision=1, operation_id=str(uuid4()))
     assert [row["revision"] for row in drafts.draft_history(ctx, draft)["items"]] == [1]
     assert not (generation.root / "live").exists()
+
+
+def test_read_path_validates_once_and_discards_bytes_on_revocation(generation, monkeypatch):
+    src = sources_for(generation)
+    opened = []
+    original = facade.open_posix_snapshot_session
+    def tracked(**kwargs):
+        session = original(**kwargs)
+        opened.append(session)
+        return session
+    monkeypatch.setattr(facade, "open_posix_snapshot_session", tracked)
+    ref, data = src.read_path("base", MODULE)
+    assert len(opened) == 1 and opened[0]._phase == "closed"
+    assert ref.raw_sha256 == sha256(data) and data == generation.contents[MODULE]
+    with pytest.raises(CoreError) as error:
+        src.read_path("other", MODULE)
+    assert error.value.code == "SOURCE_NOT_FOUND"
+    read = backend._PosixSnapshotSession.read_source
+    def revoke(session, ref):
+        raw = read(session, ref)
+        with generation.state.transaction(generation.owner, write=True) as tx:
+            revoke_membership(tx, generation.principal)
+        return raw
+    monkeypatch.setattr(backend._PosixSnapshotSession, "read_source", revoke)
+    with pytest.raises(CoreError) as error:
+        src.read_path("base", MODULE)
+    assert error.value.code == "PROJECT_FORBIDDEN"
+    assert opened[-1]._phase == "closed" and not opened[-1]._buffers
+
+
+def test_workbench_fixture_field_to_event_and_pinned_draft(tmp_path, make_generation):
+    from scripts.verification.editor_workbench.fixture import write_sources, MODULE as form_module
+    from rentgen_core import project_navigation as nav, draft_editing, drafts
+    from uuid import uuid4
+
+    root = tmp_path / "control"
+    write_sources(root)
+    for layer, handler in (("base", "Probe"), ("addon", "Other")):
+        folder = root / layer
+        extra = {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+        g = make_generation(extra=extra, source_format="designer_xml")
+        src = sources_for(g, _principal=g.owner)
+        ctx = ProjectContext(g.snapshot.project_id, g.owner, "test", g.state, g.root / "live",
+                             g.snapshot, src, facade.PosixSnapshotGraph(g.snapshot, src))
+        for term in ("сРОК ПОСТАВКИ", "duedate"):
+            obj, = nav.search(ctx, query=term)["objects"]
+            assert obj["matched_field"]["name"] == "DueDate"
+        detail = nav.object_details(ctx, layer_id="base", relative_path=obj["source_ref"]["relative_path"])
+        form, = detail["object"]["form_documents"]["items"]
+        assert form["events"]["items"] == [handler]
+        ref, raw = src.read_path("base", form_module)
+        assert asdict(ref) == detail["object"]["modules"]["items"][0]["source_ref"]
+        assert handler.encode() in raw
+        draft = str(uuid4())
+        draft_editing.start_draft(ctx, ref, draft_id=draft, title="Event", operation_id=str(uuid4()))
+        saved = draft_editing.edit_draft(ctx, draft, expected_revision=1, operation_id=str(uuid4()),
+            edits=[{"old_text": "Value = 1", "new_text": "Value = 2"}])
+        assert drafts.get_draft(ctx, draft, revision=2)["receipt"] == saved
+        assert src.read_source(ref) == raw

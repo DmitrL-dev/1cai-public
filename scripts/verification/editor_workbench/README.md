@@ -142,3 +142,10 @@ the normal-window correction requires its own exact-source Windows run before
 restart acceptance can be claimed.
 Real kill/reconnect, complete permission revocation, human UI/accessibility,
 licensed1C/EDT/YAxUnit and the other IDE scenarios remain separate release gates.
+
+The development fixture includes a base and extension with the same document,
+attribute synonym and form paths. Searching by the field synonym must yield
+both owners. The base event must open its own verified BSL declaration on the
+second line. The subsequent manual edit, diagnostics, conflict and restart
+operate on that exact module. These are synthetic Designer sources. No database
+or running form is needed or qualified.

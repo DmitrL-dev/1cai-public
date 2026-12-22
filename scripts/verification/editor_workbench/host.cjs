@@ -42,13 +42,15 @@ async function replace(document, text) {
 }
 
 async function moduleRow(api, scenario) {
-  const groups = await api.metadataSearch('WorkbenchProbe');
+  const groups = await api.metadataSearch('Срок поставки');
   assert.ok(groups.length > 0 && groups.every(row => row.kind === 'metadata-type'));
   const rows = (await Promise.all(groups.map(group => api.metadataChildren(group.token)))).flat();
-  const object = rows.find(row => row.kind === 'metadata-object' && row.object.name === 'WorkbenchProbe');
+  assert.deepEqual(rows.map(row => row.object.source_ref.layer_id).sort(), ['addon', 'base']);
+  assert.ok(rows.every(row => row.object.name === 'Order' && row.object.matched_field.name === 'DueDate'));
+  const object = rows.find(row => row.object.source_ref.layer_id === 'base');
   assert.ok(object, 'Real metadata search did not find the owned descriptor');
   const children = await api.metadataChildren(object.token);
-  const module = children.find(row => row.kind === 'source' && row.ref.relative_path === scenario.module);
+  const module = children.find(row => row.kind === 'source' && row.ref.relative_path === scenario.module && row.handler === 'Probe');
   assert.ok(module, 'Metadata object did not mint the expected module handle');
   assert.deepEqual(module.ref, scenario.ref);
   return module;
@@ -102,6 +104,7 @@ async function phaseOne(api, config, scenario, root, report) {
   report.forged_handle_refused = true;
   checkpoint(report, 'first.manual-draft');
   await vscode.commands.executeCommand('rentgen.openSelection', module.token);
+  assert.equal(vscode.window.activeTextEditor.selection.active.line, 1);
   assert.equal(sha(Buffer.from(vscode.window.activeTextEditor.document.getText(), 'utf8')), scenario.original_sha256);
   const sourceBefore = await fs.readFile(path.join(scenario.source, scenario.module));
   const session = await vscode.commands.executeCommand('rentgen.editSource', module.token, {title: 'Owned manual workbench draft'});

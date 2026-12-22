@@ -12,7 +12,7 @@ function fixture(options={}){
  class EventEmitter{constructor(){this.listeners=new Set();this.event=fn=>{this.listeners.add(fn);return {dispose:()=>this.listeners.delete(fn)};};}fire(){for(const fn of this.listeners)fn();}dispose(){}}
  const changed=new EventEmitter();
  const views={selectedSnapshot:()=>selected,onDidChangeContext:changed.event,
-  registerSource:reference=>{assert.deepEqual(reference.snapshot,selected);const node={kind:'source',ref:reference,token:'source-'+(++counter)};minted.set(node.token,node.ref);return node;},
+  registerSource:(reference,handler)=>{assert.deepEqual(reference.snapshot,selected);const node={kind:'source',ref:reference,handler,token:'source-'+(++counter)};minted.set(node.token,node.ref);return node;},
   selectedSource:token=>{if(!minted.has(token))throw new Error('UNKNOWN_VIEW_HANDLE');return minted.get(token);}};
  const client={metadataSearch:async(s,{query})=>{
   requests.push(['search',s,query]);return {snapshot:s,objects:[{type:'Catalog',name:'Одинаковое имя',source_ref:ref(s,'Catalogs/Первый.xml')},
@@ -91,4 +91,19 @@ test('trust loss or disposal during a request prevents publishing metadata rows'
   waiting.resolve({objects:[],returned:0,total_matches:0,truncated:false,completeness:'supported_layer_inventory'});
   await assert.rejects(pending,/TRUST_REQUIRED/);assert.equal(f.minted.size,0);
  }
+});
+
+test('form events link only to their own module and layer, with one entry per handler', async () => {
+ const f=fixture(), group=(await f.metadata.roots())[0], object=(await f.metadata.children(group.token))[0];
+ const path='Catalogs/Первый/Forms/Item/Ext/Form';
+ const file=ref(snapshot('a'),path+'.xml'), module=ref(snapshot('a'),path+'/Module.bsl');
+ f.client.metadataObject=async()=>({object:{modules:{items:[{source_ref:module}],truncated:false},
+   form_documents:{items:[{source_ref:file,events:{items:['Probe','Probe']}},
+    {source_ref:{...file,layer_id:'addon'},events:{items:['Wrong']}}]}}});
+ const children=await f.metadata.children(object.token);
+ assert.equal(children.length,2);
+ assert.equal(children[1].handler,'Probe');
+ assert.deepEqual(children[1].ref,module);
+ const item=f.panels.get('rentgen.metadata').treeDataProvider.getTreeItem(children[1]);
+ assert.match(item.label,/Probe/);
 });

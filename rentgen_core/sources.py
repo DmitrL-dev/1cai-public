@@ -458,7 +458,9 @@ class SnapshotSources:
         raise CoreError("SOURCE_NOT_FOUND", "Source is absent from this snapshot")
 
     def resolve(self, layer_id, relative_path):
-        document = self._document()
+        return self._resolve(self._document(), layer_id, relative_path)
+
+    def _resolve(self, document, layer_id, relative_path):
         validate_source_path(relative_path)
         for entry in document["source"]["entries"]:
             if (entry["layer_id"], entry["relative_path"]) == (layer_id, relative_path):
@@ -467,8 +469,16 @@ class SnapshotSources:
                 )
         raise CoreError("SOURCE_NOT_FOUND", "Source is absent from this snapshot")
 
+    def read_path(self, layer_id, relative_path):
+        document = self._document()
+        ref = self._resolve(document, layer_id, relative_path)
+        return ref, self._read_source(ref, document)
+
     def read_source(self, ref):
-        entry = self._entry(ref, self._document())
+        return self._read_source(ref, self._document())
+
+    def _read_source(self, ref, document):
+        entry = self._entry(ref, document)
         raw = _read(
             self._path / "sources" / ref.layer_id / ref.relative_path,
             entry["size_bytes"],

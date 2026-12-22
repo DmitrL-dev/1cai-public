@@ -118,10 +118,34 @@ function metadataEnvelope(value, selected, {objectRef = null, limit = 100, layer
       value.returned === value.objects.length && Number.isSafeInteger(value.total_matches) &&
       value.total_matches >= value.returned && value.total_matches <= 20000 &&
       value.truncated === (value.total_matches > value.returned));
-    value.objects.forEach(preview);
+    value.objects.forEach(item => {
+      preview(item);
+      if (Object.hasOwn(item, 'matched_field')) {
+        valid(item.matched_field && typeof item.matched_field === 'object');
+        text(item.matched_field.name, 1024, true);
+        text(item.matched_field.synonym, 4096, true);
+      }
+    });
   }
   if (objectRef) {
     preview(value.object); sameRef(value.object.source_ref, objectRef, selected.project_id);
+    if (value.object.form_documents !== undefined) {
+      const forms = value.object.form_documents;
+      valid(Array.isArray(forms?.items) && forms.items.length <= 200);
+      for (const form of forms.items) {
+        reference(form.source_ref);
+        valid(form.source_ref.layer_id === objectRef.layer_id && form.root === 'Form');
+        if (form.events === undefined) continue; // Earlier Core
+        const events = form.events;
+        valid(Array.isArray(events?.items) && events.items.length <= 200 &&
+          Number.isSafeInteger(events.total) && events.total >= events.items.length &&
+          events.truncated === (events.total > events.items.length));
+        for (const name of events.items) {
+          text(name, 256);
+          valid(/^[\p{L}_][\p{L}\p{N}_]*$/u.test(name));
+        }
+      }
+    }
     const modules = value.object.modules;
     valid(Array.isArray(modules?.items) && modules.items.length <= 200 &&
       Number.isSafeInteger(modules.total) && modules.total >= modules.items.length &&

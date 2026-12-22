@@ -17,7 +17,7 @@ function createMetadataView(vscode, client, views, context, {enabled = true, rea
     panel.description = views.selectedSnapshot().snapshot_id.slice(0, 12) + (query ? ' · ' + query : '');
     panel.message = `Показано ${result.returned} из ${result.total_matches} совпадений.` +
       (incomplete ? ' Результат неполный: сузьте поиск и проверьте поддержанные слои.' : ' Проверены поддержанные слои снимка.') +
-      ' Это поиск имён, синонимов и путей; семантический индекс не строится.';
+      ' Поиск по именам, синонимам, путям и реквизитам. Связи проверяйте в исходнике.';
   }
   async function roots() {
     check();
@@ -59,6 +59,20 @@ function createMetadataView(vscode, client, views, context, {enabled = true, rea
       // Register the very same verified SourceRefs with the existing source and
       // edit commands; display names can never select an executable or object.
       const rows = result.object.modules.items.map(item => views.registerSource(item.source_ref));
+      const modules = new Map(result.object.modules.items.map(item => [item.source_ref.relative_path, item.source_ref]));
+      let remaining = 200;
+      for (const form of result.object.form_documents?.items || []) {
+        const path = form.source_ref.relative_path;
+        if (!path.endsWith('/Ext/Form.xml')) continue;
+        const ref = modules.get(path.slice(0, -4) + '/Module.bsl');
+        if (!ref || ref.layer_id !== form.source_ref.layer_id) continue;
+        for (const handler of new Set(form.events?.items || [])) {
+          if (!remaining) break;
+          rows.push(views.registerSource(ref, handler));
+          remaining--;
+        }
+      }
+      if (!remaining || result.truncated) panel.message = 'Список связей может быть неполным. Проверьте исходники формы.';
       if (result.object.modules.truncated) panel.message = 'Список модулей объекта неполный. Показаны первые ' + rows.length + ' из ' + result.object.modules.total + '.';
       return rows;
     } catch (error) {if (ticket === generation) fail(error); throw error;}
@@ -73,12 +87,15 @@ function createMetadataView(vscode, client, views, context, {enabled = true, rea
     item.id = record.kind + ':' + node.token;
     item.contextValue = record.kind === 'source' ? 'rentgen.source' : record.kind;
     if (record.kind === 'source') {
+      if (node.handler) item.label = 'Событие → ' + node.handler;
       item.description = record.ref.relative_path;
       item.tooltip = `Снимок ${record.ref.snapshot.snapshot_id}\nSHA256 ${record.ref.raw_sha256}`;
       item.command = {command:'rentgen.openSelection', title:'Открыть сохранённый модуль', arguments:[node.token]};
       item.iconPath = new vscode.ThemeIcon('file-code');
     } else if (record.kind === 'metadata-object') {
-      item.description = record.object.source_ref.layer_id + (record.object.synonym ? ' · ' + record.object.synonym : '');
+      const field = record.object.matched_field;
+      item.description = [record.object.source_ref.layer_id, record.object.synonym,
+        field && ('Реквизит · ' + [field.name, field.synonym].filter(Boolean).join(' / '))].filter(Boolean).join(' · ');
       item.tooltip = record.object.source_ref.relative_path + '\nUUID наблюдался в исходнике и не подтверждён платформой.';
       item.iconPath = new vscode.ThemeIcon('symbol-class');
     } else {item.description = String(record.objects.length); item.iconPath = new vscode.ThemeIcon('symbol-namespace');}
@@ -93,7 +110,7 @@ function createMetadataView(vscode, client, views, context, {enabled = true, rea
   async function search(value) {
     check();
     if (value === undefined) value = await vscode.window.showInputBox({title:'Найти объект в выбранном снимке',
-      prompt:'Имя, синоним, тип или часть пути. До 100 объектов; сузьте неполный результат.', value:query});
+      prompt:'Имя, синоним, реквизит, тип или часть пути. До 100 объектов; сузьте неполный результат.', value:query});
     if (value === undefined) return null;
     if (typeof value !== 'string' || [...value].length > 256 || Buffer.byteLength(value, 'utf8') > 1024 || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(value)) throw new Error('INVALID_SEARCH');
     query = value; return refresh();

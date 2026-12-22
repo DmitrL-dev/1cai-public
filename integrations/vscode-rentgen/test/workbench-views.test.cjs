@@ -184,3 +184,43 @@ test('mutating a pending pin argument cannot substitute a snapshot that Core did
   assert.deepEqual(verified,snapshot('b'));assert.deepEqual(f.views.selectedSnapshot(),snapshot('b'));
   assert.deepEqual(f.storage.value().snapshot,snapshot('b'));
 });
+
+test('verified form event selects its exact declaration and rechecks read access', async () => {
+  const f = fixture();
+  await f.views.initialize();
+  f.vscode.Range = class {constructor(line) {this.line = line;}};
+  let line = null;
+  f.vscode.window.showTextDocument = async (_, opts) => {line = opts.selection.line;};
+  f.vscode.workspace.openTextDocument = async uri => {
+    const text = await f.read(uri);
+    return {uri, getText: () => text};
+  };
+  f.client.source = async () => '// Процедура Открыть()\r\n&НаКлиенте\r\nПроцедура Открыть()';
+  const row = f.views.registerSource(ref(snapshot('a')), 'Открыть');
+  await f.commands.get('rentgen.openSelection')(row.token);
+  assert.equal(line, 2);
+  f.client.source = async () => {throw new Error('PROJECT_FORBIDDEN');};
+  await assert.rejects(f.commands.get('rentgen.openSelection')(row.token), /PROJECT_FORBIDDEN/);
+});
+
+test('incremental declarations match full rebuild across edits, layers and renamed modules', () => {
+  const {ModuleIndex, declarations} = require('../lib/module-index.cjs');
+  const {createHash} = require('node:crypto');
+  const index = new ModuleIndex();
+  function check(text, layer='base', path='A.bsl') {
+    const source = {...ref(snapshot('a')),layer_id:layer,relative_path:path,
+      raw_sha256:createHash('sha256').update(text).digest('hex')};
+    const full = declarations(text);
+    for (const handler of ['Probe', 'Changed']) {
+      const line = full.get(handler.toLowerCase());
+      if (Number.isInteger(line)) assert.equal(index.locate(source,text,handler),line);
+      else assert.throws(()=>index.locate(source,text,handler), line === null ? /AMBIGUOUS/ : /NOT_FOUND/);
+    }
+  }
+  check('Procedure Probe() Export');
+  check('Function Changed()','addon');
+  check('// edit\nProcedure Probe()');
+  check('Procedure Changed()', 'base', 'B.bsl');
+  check('Procedure Probe()\nProcedure PROBE()');
+  check('');
+});

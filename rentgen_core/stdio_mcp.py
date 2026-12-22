@@ -1006,12 +1006,12 @@ def _dispatch(runtime, principal, name, args, *, cancelled=lambda: False):
             kind=args.get("kind", "all"),
             layer=args.get("layer"),
         )
-    ref = ctx.sources.resolve(args["layer_id"], args["relative_path"])
-    if name == "rentgen_graph_resolve":
-        return ctx.graph.resolve_module(ref)
-    if name == "rentgen_impact":
+    if name in {"rentgen_graph_resolve", "rentgen_impact"}:
+        ref = ctx.sources.resolve(args["layer_id"], args["relative_path"])
+        if name == "rentgen_graph_resolve":
+            return ctx.graph.resolve_module(ref)
         return ctx.graph.impact(ref, depth=args.get("depth", 1))
-    raw = ctx.sources.read_source(ref)
+    ref, raw = ctx.sources.read_path(args["layer_id"], args["relative_path"])
     if len(raw) > MAX_SOURCE_BYTES:
         raise CoreError(
             "SOURCE_OUTPUT_LIMIT_EXCEEDED",

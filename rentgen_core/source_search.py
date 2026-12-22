@@ -1,7 +1,8 @@
 """Bounded, literal first-match-per-file search over Rust-verified module bytes.
 
-No regex, semantic analysis, extraction, or live-source authority is involved.
+Queries stay literal. A fixed character class checks control characters only.
 """
+import re
 import time
 
 from .errors import CoreError
@@ -11,6 +12,7 @@ from .submitted_export import GUI_PAGE_LIMIT, _authorize, validate_gui_offset
 SOURCE_FILE_LIMIT = 256 * 1024
 SCAN_BYTE_LIMIT = 32 * 1024**2
 SCAN_CHARS = 32768
+_DISALLOWED_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 SNIPPET_CHARS = 512
 CPU_SECONDS = 10
 WALL_SECONDS = 45
@@ -45,14 +47,13 @@ def _first_match(text, query, checkpoint):
     """Bound each Python search/control scan, retaining no occurrence list."""
     for offset in range(0, len(text), SCAN_CHARS):
         checkpoint()
-        if any(ord(char) < 32 and char not in "\r\n\t" for char in text[offset:offset + SCAN_CHARS]):
+        if _DISALLOWED_CONTROL.search(text, offset, offset + SCAN_CHARS):
             return None, "controls"
     for offset in range(0, len(text), SCAN_CHARS):
         checkpoint()
-        chunk = text[offset:offset + SCAN_CHARS + len(query) - 1]
-        found = chunk.find(query)
+        found = text.find(query, offset, offset + SCAN_CHARS + len(query) - 1)
         if found >= 0:
-            return offset + found, None
+            return found, None
     return None, None
 
 

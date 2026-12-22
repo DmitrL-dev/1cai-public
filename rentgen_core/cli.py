@@ -684,13 +684,16 @@ def _snapshot_command(args, runtime, principal):
             cursor=args.cursor,
             **filters,
         )
-    if ref is None:
-        ref = ctx.sources.resolve(args.layer, args.path)
-    if args.command == "graph-resolve":
-        return ctx.graph.resolve_module(ref)
-    if args.command == "impact":
+    if args.command in {"graph-resolve", "impact"}:
+        if ref is None:
+            ref = ctx.sources.resolve(args.layer, args.path)
+        if args.command == "graph-resolve":
+            return ctx.graph.resolve_module(ref)
         return ctx.graph.impact(ref, depth=1 if args.depth is None else args.depth)
-    raw = ctx.sources.read_source(ref)
+    if ref is None:
+        ref, raw = ctx.sources.read_path(args.layer, args.path)
+    else:
+        raw = ctx.sources.read_source(ref)
     result = {"ref": ref, "raw_sha256": ref.raw_sha256, "size_bytes": len(raw)}
     if args.base64:
         return {

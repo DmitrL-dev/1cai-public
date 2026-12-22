@@ -263,13 +263,27 @@ def _build(ctx, ref, replacement_bytes, limits, *, authorize=None):
     if len(replacement_bytes) > limits.max_replacement_bytes:
         raise _limit()
     original = _original(ctx, ref, limits, authorize=authorize)
+    return _from_verified_bytes(ref, original, replacement_bytes, limits), original
+
+
+def _from_verified_bytes(ref, original, replacement_bytes, limits):
+    if len(replacement_bytes) > limits.max_replacement_bytes:
+        raise _limit()
     proposal = Proposal(
         ref, len(original), replacement_bytes, _policy(original, replacement_bytes), ""
     )
     proposal = replace(proposal, content_id=_hash(_canonical(_unsigned(proposal))))
     if len(_canonical(_document(proposal))) > limits.max_canonical_bytes:
         raise _limit()
-    return proposal, original
+    return proposal
+
+
+def _manual_candidate(ctx, ref, replacement, limits):
+    """A new manual draft copies the retained bytes. No external proposal is admitted."""
+    with _authorized(ctx):
+        original = _original(ctx, ref, limits)
+        candidate = original if replacement is None else replacement
+        return _from_verified_bytes(ref, original, candidate, limits)
 
 
 def validate_proposal(ctx, proposal, *, limits, authorize=None):

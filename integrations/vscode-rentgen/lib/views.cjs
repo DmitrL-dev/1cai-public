@@ -4,8 +4,10 @@ const {createHash} = require('node:crypto');
 const {isDeepStrictEqual} = require('node:util');
 const { Page, Handles } = require('./state.cjs');
 const {sourceRef} = require('./core.cjs');
+const {ModuleIndex} = require('./module-index.cjs');
 
 function createViews(vscode, client, context, {workbench = null, trusted = () => true, projectId = null} = {}) {
+  const modules = new ModuleIndex();
   const sources = new Page(), drafts = new Page(1000);
   const sourceHandles = new Handles(), draftHandles = new Handles();
   const documents = new Handles(128), histories = new Map(), draftDocuments = new Map();
@@ -18,6 +20,7 @@ function createViews(vscode, client, context, {workbench = null, trusted = () =>
   const sameSnapshot = (left, right) => isDeepStrictEqual(left, right);
   function changed() {contextGeneration++; contextEvents.fire();}
   function unavailable(error) {
+    modules.clear();
     selected = null; selection = null; sourceHandles.clear(); draftHandles.clear();
     sources.reset(); drafts.reset(); histories.clear(); sourceDescription();
     sourceView.message = 'Рабочий контекст недоступен: ' + error.message + '. Повторите открытие или явно выберите последний снимок.';
@@ -196,7 +199,12 @@ function createViews(vscode, client, context, {workbench = null, trusted = () =>
       try {
         const document = await vscode.workspace.openTextDocument(uri); check();
         if (!current()) {documents.delete(uri.authority); return null;}
-        await vscode.window.showTextDocument(document, {preview: false}); check();
+        const options = {preview:false};
+        if (record.handler) {
+          const line = modules.locate(record.ref, document.getText(), record.handler);
+          options.selection = new vscode.Range(line, 0, line, 0);
+        }
+        await vscode.window.showTextDocument(document, options); check();
         if (current([uri]) && sameSnapshot(selected, record.ref.snapshot)) {
           selection = {kind:'source', ref:record.ref}; await persist();
         }
@@ -298,7 +306,7 @@ function createViews(vscode, client, context, {workbench = null, trusted = () =>
     await refreshSources(); await vscode.commands.executeCommand('setContext','rentgen.ready',true);
     return selected;
   });
-  subscribe({dispose() { disposed = true; selectionGeneration++; sourceHandles.clear(); draftHandles.clear(); documents.clear(); draftDocuments.clear(); histories.clear(); sources.reset(); drafts.reset(); }});
+  subscribe({dispose() { disposed = true; modules.clear(); selectionGeneration++; sourceHandles.clear(); draftHandles.clear(); documents.clear(); draftDocuments.clear(); histories.clear(); sources.reset(); drafts.reset(); }});
   refreshDrafts(); sourceDescription();
   // Read-only automation API uses the same providers and minted command handles.
   const api = Object.freeze({initialize, refreshSources, selectSnapshot, refreshDrafts, search, sources: loadSources, drafts: loadDrafts, history: loadHistory,
@@ -312,11 +320,11 @@ function createViews(vscode, client, context, {workbench = null, trusted = () =>
       return Object.freeze({snapshot:api.selectedSnapshot(), query, selection:savedSelection});
     },
     onDidChangeContext:contextEvents.event,
-    registerSource(ref) {
+    registerSource(ref, handler = null) {
       check(); if (!selected) throw new Error('SNAPSHOT_REQUIRED');
       ref = sourceRef(ref, selected.project_id);
       if (!sameSnapshot(selected, ref.snapshot)) throw new Error('SOURCE_REF_MISMATCH');
-      return row('source', {ref}, sourceHandles);
+      return row('source', handler ? {ref, handler} : {ref}, sourceHandles);
     },
     async openSourceRef(ref) {const value = api.registerSource(ref); return openSelection(value.token);},
     async draftDocument(receipt) {

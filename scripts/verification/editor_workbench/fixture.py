@@ -9,8 +9,8 @@ import shutil
 import subprocess
 import sys
 
-MODULE = "CommonModules/WorkbenchProbe/Ext/Module.bsl"
-ORIGINAL = 'Procedure Probe() Export\r\n    Value = 1;\r\nEndProcedure\r\n'
+MODULE = "Documents/Order/Forms/Item/Ext/Form/Module.bsl"
+ORIGINAL = '// Owned form event\r\nProcedure Probe() Export\r\n    Value = 1;\r\nEndProcedure\r\n'
 EDITED = 'Procedure Probe() Export\r\n    Message("saved revision");\r\nEndProcedure\r\n'
 LATER = 'Procedure Probe() Export\r\n    Value = 2;\r\nEndProcedure\r\n'
 
@@ -69,6 +69,31 @@ def install_bsl(java_home, jar, local_app_data):
             "java_version": descriptor["java"]["version"], "bsl_version": descriptor["bsl"]["version"]}
 
 
+def write_sources(source):
+    """Same relative paths and field synonym in two layers, distinct targets."""
+    for layer, handler, suffix in (("base", "Probe", "1"), ("addon", "Other", "2")):
+        root = source / layer
+        module = root / MODULE
+        module.parent.mkdir(parents=True)
+        module.write_bytes(ORIGINAL.replace("Probe", handler).encode("utf-8"))
+        (module.parent.parent / "Form.xml").write_bytes(
+            f'<Form><Events><Event name="OnOpen">{handler}</Event></Events></Form>'.encode())
+        (root / "Documents/Order.xml").write_bytes((
+            '<MetaDataObject><Document uuid="6d493a08-e8f2-4c4b-a94b-0e5ef9e6133' + suffix + '">'
+            '<Properties><Name>Order</Name></Properties><ChildObjects><Attribute>'
+            '<Properties><Name>DueDate</Name><Synonym><item><lang>ru</lang>'
+            '<content>Срок поставки</content></item></Synonym></Properties>'
+            '</Attribute></ChildObjects></Document></MetaDataObject>').encode("utf-8"))
+    common = source / "base/CommonModules"
+    common.mkdir()
+    (common / "WorkbenchProbe.xml").write_bytes(
+        b'<MetaDataObject><CommonModule><Properties><Name>WorkbenchProbe</Name>'
+        b'</Properties></CommonModule></MetaDataObject>')
+    (common / "WorkbenchProbe/Ext").mkdir(parents=True)
+    (common / "WorkbenchProbe/Ext/Module.bsl").write_bytes(
+        b"Procedure Shared() Export\r\nEndProcedure\r\n")
+
+
 def prepare(args):
     import rentgen_core
     from rentgen_core.local_identity import current_local_principal
@@ -81,25 +106,20 @@ def prepare(args):
     root = args.root.resolve(strict=True)
     source = root / "source"
     source.mkdir()
-    module = source / MODULE
-    module.parent.mkdir(parents=True)
-    module.write_bytes(ORIGINAL.encode("utf-8"))
-    descriptor = source / "CommonModules/WorkbenchProbe.xml"
-    descriptor.write_text('<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.20">'
-        '<CommonModule uuid="6d493a08-e8f2-4c4b-a94b-0e5ef9e61333"><Properties>'
-        '<Name>WorkbenchProbe</Name><Synonym/></Properties></CommonModule></MetaDataObject>\n', "utf-8")
+    write_sources(source)
     registry = root / "registry.sqlite3"
     cli(registry, None, "registry-init")
     project = cli(registry, None, "project-register", "--source-root", source,
                   "--state-root", root / "state", "--name", "Owned editor workbench acceptance")["project_id"]
     layers = write(root / "layers.json", [{"layer_id": "base", "ordinal": 0,
-        "kind": "base", "root_relative_path": ".", "source_format": "designer_xml"}])
+        "kind": "base", "root_relative_path": "base", "source_format": "designer_xml"},
+        {"layer_id": "addon", "ordinal": 1, "kind": "extension",
+         "root_relative_path": "addon", "source_format": "designer_xml"}])
     cli(registry, project, "layers-set", "--expected-revision", 1, "--layers-json", layers)
     cli(registry, project, "capture", "--scanner", args.scanner.resolve(strict=True))
     head = cli(registry, project, "project-head")
     rows = cli(registry, project, "source-list", "--snapshot", head["snapshot"]["snapshot_id"], "--kind", "module")
-    ref = next(row["ref"] for row in rows["entries"] if row["ref"]["relative_path"] == MODULE)
+    ref = next(row["ref"] for row in rows["entries"] if row["ref"]["relative_path"] == MODULE and row["ref"]["layer_id"] == "base")
     if ref["raw_sha256"] != hashlib.sha256(ORIGINAL.encode()).hexdigest():
         raise RuntimeError("Fixture retained bytes differ")
     local = root / "local-app-data"
@@ -116,7 +136,7 @@ def prepare(args):
     write(root / "owner-permissions.json", sorted(OWNER_PERMISSIONS))
     write(root / "read-admin-permissions.json", ["project:admin", "project:read"])
     scenario = {"schema": 1, "head": head, "snapshot": head["snapshot"], "ref": ref,
-                "module": MODULE, "source": str(source), "original_sha256": ref["raw_sha256"],
+                "module": MODULE, "source": str(source / "base"), "original_sha256": ref["raw_sha256"],
                 "scanner": str(args.scanner.resolve(strict=True)),
                 "edited": EDITED, "later": LATER, "runtime": runtime,
                 "local_app_data": str(local), "workspace": str(workspace)}

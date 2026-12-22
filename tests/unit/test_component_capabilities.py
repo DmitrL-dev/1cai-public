@@ -37,3 +37,13 @@ def test_local_gui_refuses_before_reading_inputs(monkeypatch, tmp_path, platform
         ])
     assert error.value.code == 2
     assert not missing.exists()
+
+
+def test_operations_do_not_depend_on_group_order():
+    reverse = dict(reversed(list(capabilities._GROUPS.items())))
+    assert capabilities._command_capabilities(reverse) == capabilities.COMMAND_CAPABILITIES
+    with pytest.raises(ValueError, match="Ambiguous"):
+        capabilities._command_capabilities({**reverse, "another": ("draft-edit",)})
+    reverse.pop("snapshot.source.read")
+    with pytest.raises(ValueError, match="Missing explicit"):
+        capabilities._command_capabilities(reverse)

@@ -4,6 +4,10 @@
 
 База реестра — `main` **`f287412502e1af514bf00e8f894779048c18c675`**. Ниже сохранены **127 устойчивых ID** и точные источники на этой базе, включая все **24 сквозных IDE-сценария**. ID не меняются при переносе требования в другой блок. Краткая строка не отменяет полных критериев исходного документа.
 
+[Порядок разработки](../../ROADMAP.md#порядок-разработки) ·
+[Целевая архитектура](../../ARCHITECTURE.md#целевая-архитектура-ide) ·
+[Распределение требований](#требования-по-этапам) · [Зависимости](BACKLOG.md)
+
 ## Что подтверждено и что открыто
 
 - Принятый Core dev19 связан с source `5eee97ea050c9f4c06eaceb4d191f16868fb0141`; Companion 0.1.20 — с release-record commit `d5c4022dfaf413581614875c87df7ab679d87102`. [Квалификация](../../releases/core/0.1.0.dev19/qualification.json), [tag receipt](evidence/companion-0.1.20-tag-20261015.json) и [публичные downloads](evidence/release-dev19-publication-20261015.json) сохраняют свой точный scope. Новый HEAD не подменяет эти байты.
@@ -14,6 +18,21 @@
 - Source-facts #84 сохраняет отдельные lifecycle/full176/whole-process/source-cohort/installed gates. Этот план не разрешает их обход и не объявляет draft частью принятой поставки.
 
 ## Текущий блок разработки
+
+Приоритет — этап 1. Зафиксировать время открытия проекта и поиска, сократить
+повторное чтение снимка, затем связать выбор объекта с редактируемой ревизией.
+Отдельно подтвердить корректность после перезапуска, отзыва прав и конфликта.
+Для этапов 2–3 готовить профили базы и хранилища, пример с расширением,
+отрицательные случаи сборки и сопоставление исходника с процессом.
+
+Сверка разработки на [main 11d2e59](https://github.com/DmitrL-dev/1cai-public/commit/11d2e594400f7464ee22822b3f83d779267cc312).
+Учитываем [проверку опубликованного поколения снимка](SNAPSHOT-PUBLICATION-ADR.md),
+[пробелы наблюдения](OBSERVER.md), [актуальность отчёта](OWNER-REPORT-STORE.md)
+и [восстановление получателя уведомлений](NOTIFICATION-RECEIVER.md).
+Это части реализации. Для перехода к полной IDE нужны также привязка фоновых
+операций к проекту, проверка на выбранных версиях 1С и установленный комплект.
+
+### Ранее проверенные части
 
 [PR #103 `c9cb31e`](evidence/development-ci-c9cb31e-20261016.json) и независимо
 [fresh main `8e7346e`](evidence/development-ci-8e7346e-20261016.json) приняты в
@@ -56,6 +75,11 @@ Manifest кандидата сохраняет `accepted:false` / `published:fal
 
 ## Очередь до полного результата
 
+B01–B10 обозначают состав продукта. В [дорожной карте](../../ROADMAP.md#порядок-разработки)
+этапы 1–8 задают порядок совместной проверки этих частей. Например, B04 начинается
+с поиска на этапе 1, специальные редакторы демонстрируются на этапе 5, а полный
+набор форматов входит в итоговую проверку на этапе 8.
+
 | Блок | Состояние | Законченный результат и оставшаяся область |
 | --- | --- | --- |
 | B01 — проектное рабочее место | В работе | Авторизованный snapshot/metadata/source context → ручной draft → точная диагностика → restart/conflict/recovery в настоящем редакторе. Полные IDE01/06/07/09/24 этим автоматически не закрываются |
@@ -74,6 +98,35 @@ Manifest кандидата сохраняет `accepted:false` / `published:fal
 [Backlog](BACKLOG.md) классифицирует каждую из 127 строк ровно один раз:
 `stand`, `model`, `human`, `platform`, `decision`, `gated`, `dev` или `pr84`.
 Классификация не меняет статусы ниже и не закрывает критерии.
+
+## Требования по этапам
+
+У каждого ID ниже одно основное место проверки. Работу начинаем, как только
+доступны входы. Права и восстановление проверяем с первой операции, отладку
+расширения — до готовности всех редакторов, переносимость и производительность —
+на каждом изменённом маршруте. Проверку командной работы начинаем на этапе 4,
+на этапе 7 повторяем с агентом. Пять исторических результатов сохраняют
+прежнюю область действия. Полные критерии и статусы остаются в реестре ниже.
+
+| Этап и результат | ID из реестра |
+| --- | --- |
+| 1 · Рабочее место | `IDE-SC-06`, `IDE-SC-07`, `IDE-SC-09`, `IDE-SC-24`, `IDE-STATE-01`, `IDE-SHELL-01`, `IDE-INDEX-01`, `EDITOR-CURRENT-01`, `ANALYZER-01`, `GUI-IDE-BOUNDARY-01` |
+| 1 · Чтение и первая задача | `SNAP-READ-01`, `SNAP-PUB-01`, `SNAP-DIFF-01`, `ROADMAP-01`, `FINAL-ONBOARD-01` |
+| 2 · Проект и исполнители | `IDE-SC-01`, `IDE-SC-02`, `IDE-SC-03`, `IDE-SC-10`, `IDE-VERSION-01`, `IDE-BACKEND-01`, `NATIVE-FIXTURE-01`, `EDT-PLAN-01`, `EDT-PLAN-02`, `EDT-PROFILE-01`, `EDT-COMMAND-01` |
+| 2 · Запись и восстановление операции | `WORKFLOW-DURABLE-01`, `WORKFLOW-APPLY-01`, `WORKFLOW-MIGRATION-01`, `META-WORKSPACE-01`, `META-GATE-01`, `META-LIVE-01`, `IDE-PERMISSION-01` |
+| 3 · Отладка и тесты | `IDE-SC-11`, `IDE-SC-12`, `IDE-STATE-02`, `IDE-SC-20`, `TEST-PROFILE-01`, `TEST-YAXUNIT-01` |
+| 4 · Слияние изменений | `IDE-SC-04`, `UPDATE-3WAY-01`, `UPDATE-SEMANTICS-01`, `UPDATE-BSL-01`, `EDT-IDENTITY-01` |
+| 5 · Редакторы и форматы | `IDE-SC-08`, `IDE-SC-13`, `IDE-SC-14`, `IDE-SC-15`, `IDE-SC-16`, `IDE-SC-17`, `IDE-SC-18`, `IDE-SC-19`, `CONFIG-MATRIX-01`, `EDT-DESIGN-01` |
+| 6 · Обновление и данные | `IDE-SC-05`, `IDE-SC-21`, `ROADMAP-06`, `NATIVE-EXTEND-01`, `META-BUSINESS-01`, `FINAL-UPDATES-01` |
+| 7 · Диагностика, начало на этапе 1 | `ROADMAP-02`, `DIAG-CONTEXT-01`, `DIAG-RECEIVER-01`, `DIAG-SOURCE-RUNTIME-01`, `DIAG-HOST-01`, `DIAG-PROTOCOL-01`, `DIAG-REVISION-01`, `DIAG-CHECK-01` |
+| 7 · Независимое сравнение и доставка диагностики | `IDE-AI-01`, `DIAG-INDEPENDENT-01`, `DIAG-CONTROLS-01`, `DIAG-FAIRNESS-01`, `DIAG-NATIVE-01`, `DIAG-DELIVERY-01`, `FINAL-DIAG-01` |
+| 7 · Человек и агент | `IDE-SC-23`, `REPAIR-CONTRACT-01`, `EDITOR-REPAIR-01`, `DAILY-FROZEN-01`, `DAILY-RED-01`, `DAILY-SEMANTIC-01`, `DAILY-NATIVE-01`, `PERF-LOCAL-01`, `FINAL-AI-01`, `FINAL-SPECTORN-01` |
+| 7 · Источники и службы, начало на этапе 1 | `ROADMAP-07`, `SNAP-OBS-01`, `SNAP-OBS-02`, `OBSERVER-SERVICE-01`, `GIT-WATCH-01`, `GIT-TRUST-01`, `GIT-PRODUCTION-01`, `SERVICE-NATIVE-01`, `SERVICE-INSTALL-01`, `FINAL-SOURCE-01` |
+| 7 · Отчёт и уведомления | `OWNER-REPORT-01`, `OWNER-STORE-01`, `OWNER-RUNTIME-01`, `OWNER-NOTIFY-01` |
+| 8 · ОС и поставка компонентов, начало на этапе 1 | `IDE-SC-22`, `IDE-OS-01`, `ROADMAP-03`, `PORT-RETAINED-01`, `PORT-IDENTITY-01`, `PORT-GATE-01`, `RUST-DELIVERY-01`, `FINAL-PORTABLE-01`, `FINAL-GUI-01`, `FINAL-DELIVERY-MATRIX-01` |
+| 8 · Приёмка всего цикла | `IDE-GATE-01`, `IDE-COVERAGE-01`, `PLATFORM-FINAL-01`, `FINAL-NATIVE-01`, `FINAL-EDT-01`, `FINAL-IDE-01`, `ROADMAP-04`, `FINAL-PERF-01` |
+| 8 · Выпуск | `ROADMAP-05`, `RELEASE-POLICY-01`, `RELEASE-MILESTONE-01`, `RELEASE-DOC-SWEEP-01`, `FINAL-STABLE-CHANNEL-01` |
+| История · сохраняем отдельно | `COMPONENT-CI-19`, `COMPONENT-WIN-19`, `COMPONENT-LINUX-19`, `COMPONENT-PUBLIC-19`, `HIST-NATIVE-20260915` |
 
 ## Как читать и обновлять реестр
 

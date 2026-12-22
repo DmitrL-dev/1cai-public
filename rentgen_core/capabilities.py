@@ -38,7 +38,7 @@ _GROUPS = {
         "metadata-summary", "metadata-search", "metadata-object",
     ),
     # Additive v1 alias: existing Windows consumers retain the broad group;
-    # command admission uses this later, narrowly reviewed read-only group.
+    # command admission uses the specific groups, regardless of declaration order.
     "snapshot.source.read": (
         "source-list", "source-read", "graph-resolve", "impact",
     ),
@@ -75,11 +75,26 @@ _GROUPS = {
         "owner-report-list",
     ),
 }
-COMMAND_CAPABILITIES = {
-    command: capability
-    for capability, commands in _GROUPS.items()
-    for command in commands
-}
+
+def _command_capabilities(groups):
+    # The broad v1 group is still advertised to installed Windows clients.
+    # Only these two operations still use it directly.
+    legacy = "snapshot.retained.read"
+    direct = {"edt-inventory", "metadata-plan"}
+    result = {}
+    for group, commands in groups.items():
+        for command in commands:
+            if group == legacy and command not in direct:
+                continue
+            if command in result:
+                raise ValueError(f"Ambiguous operation capability: {command}")
+            result[command] = group
+    if not set(groups[legacy]) <= result.keys():
+        raise ValueError("Missing explicit retained operation capability")
+    return result
+
+
+COMMAND_CAPABILITIES = _command_capabilities(_GROUPS)
 _PORTABLE = frozenset({
     "identity.local", "registry.bootstrap", "project.state.read",
     "draft.history.read", "analysis.bytes.plan",
