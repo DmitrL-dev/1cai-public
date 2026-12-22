@@ -147,6 +147,8 @@ fn empty_module(path: &str, sha: Digest) -> Module {
 }
 
 pub mod navigation;
+pub mod persistence;
+pub mod revision;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod semantic;
 #[cfg(target_arch = "wasm32")]

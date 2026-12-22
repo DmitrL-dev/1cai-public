@@ -1,0 +1,132 @@
+//! Bounded editor descriptors, with no buffer contents or executable paths.
+//! The checksum detects damaged records. Only Core can authorize a reopen.
+use crate::revision::{hash, uuid, Snapshot, Source};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+const INVALID: &str = "WORKBENCH_STATE_INVALID";
+const MAX_STATE: usize = 16 * 1024;
+const MAX_RECORD: usize = MAX_STATE + 512;
+type Result<T> = std::result::Result<T, &'static str>;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Command {
+    op: Action,
+    workspace: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Action {
+    Save,
+    Clear,
+    Load,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct State {
+    schema: u8,
+    profile_hash: String,
+    snapshot: Option<Snapshot>,
+    query: String,
+    selection: Option<Selection>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum Selection {
+    Source {
+        #[serde(rename = "ref")]
+        source: Source,
+    },
+    Draft {
+        draft_id: String,
+        revision: u64,
+    },
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    schema: u8,
+    workspace: String,
+    state: Option<State>,
+    checksum: String,
+}
+
+impl State {
+    fn valid(&self) -> bool {
+        self.schema == 1
+            && hash(&self.profile_hash)
+            && self.query.len() <= 1024
+            && self.query.chars().count() <= 256
+            && !self.query.chars().any(char::is_control)
+            && self.snapshot.as_ref().is_none_or(Snapshot::valid)
+            && match (&self.snapshot, &self.selection) {
+                (_, None) => true,
+                (None, Some(_)) => false,
+                (Some(s), Some(Selection::Source { source })) => source.belongs_to(s),
+                (Some(_), Some(Selection::Draft { draft_id, revision })) => {
+                    uuid(draft_id) && (1..=9_007_199_254_740_991).contains(revision)
+                }
+            }
+    }
+}
+
+impl Record {
+    fn encode(workspace: String, state: Option<State>) -> Result<String> {
+        let bytes = serde_json::to_vec(&state).map_err(|_| INVALID)?;
+        if bytes.len() > MAX_STATE || state.as_ref().is_some_and(|s| !s.valid()) {
+            return Err(INVALID);
+        }
+        let mut h = Sha256::new();
+        h.update(b"rentgen-workbench-v1\0");
+        h.update(workspace.as_bytes());
+        h.update(bytes);
+        serde_json::to_string(&Self {
+            schema: 1,
+            workspace,
+            state,
+            checksum: format!("{:x}", h.finalize()),
+        })
+        .map_err(|_| INVALID)
+    }
+}
+
+/// A durable clear writes a tombstone, so an old host memento cannot
+/// silently reintroduce a selection after an explicit reset.
+pub fn process(command: &[u8], payload: &[u8]) -> Result<Value> {
+    if command.len() > 128 || payload.len() > MAX_RECORD {
+        return Err(INVALID);
+    }
+    let c: Command = serde_json::from_slice(command).map_err(|_| INVALID)?;
+    if !hash(&c.workspace) {
+        return Err(INVALID);
+    }
+    match c.op {
+        Action::Load => {
+            let r: Record = serde_json::from_slice(payload).map_err(|_| INVALID)?;
+            if r.schema != 1 || c.workspace != r.workspace {
+                return Err(INVALID);
+            }
+            let state = json!(r.state);
+            // Compare the complete wire format. Whitespace, missing nulls,
+            // duplicate or extra fields and a different digest cannot pass.
+            if Record::encode(c.workspace, r.state)?.as_bytes() != payload {
+                return Err(INVALID);
+            }
+            Ok(json!({"state":state}))
+        }
+        Action::Save if payload.len() <= MAX_STATE => {
+            let s: State = serde_json::from_slice(payload).map_err(|_| INVALID)?;
+            Ok(json!({"record": Record::encode(c.workspace, Some(s))?}))
+        }
+        Action::Clear if payload.is_empty() => {
+            Ok(json!({"record":Record::encode(c.workspace,None)?}))
+        }
+        _ => Err(INVALID),
+    }
+}

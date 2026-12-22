@@ -85,9 +85,13 @@ function createEditService({root,config,client,trusted=()=>true}){
   requireValue(saved.operation_id===intent.operation_id&&saved.draft_id===base.draft_id&&saved.revision===base.revision+1&&
     saved.proposal_content_id===intent.content_id&&same(saved.source_ref,base.source_ref),'EDIT_RESULT_MISMATCH');return saved;
  }
- async function current(s){
+ async function current(s,priorTo){
   const attempts=path.join(s.folder,'attempts'),names=(await entries(attempts,64)).sort();
   names.forEach((n,i)=>requireValue(n===String(i).padStart(4,'0'),'EDIT_JOURNAL_INVALID'));
+  if(priorTo!==undefined){
+   requireValue(names.length===priorTo&&priorTo>0,'EDIT_JOURNAL_INVALID');
+   names.pop();
+  }
   if(!names.length)return editing(initialBase(s),s.initial_sha256,0);
   const folder=path.join(attempts,names.at(-1));await directory(folder);let intent;
   try{intent=await json(path.join(folder,'intent.json'));}catch(e){
@@ -137,6 +141,18 @@ function createEditService({root,config,client,trusted=()=>true}){
   }finally{busy=false;}
  }
  return {start,open,list,save,inspect,get running(){return busy;},
+  async revision(file){
+   const selected=await this.forFile(file),result=await current(selected);
+   // A later unresolved save must not rewind a long-lived edit session to
+   // the snapshot or the revision that was open when it started.
+   const confirmed=result.status==='unresolved'?await current(selected,result.count):result;
+   requireValue(confirmed.status!=='unresolved','EDIT_JOURNAL_INVALID');
+   const receipt=confirmed.receipt??null;
+   const ref=receipt?.source_ref??selected.source_ref;
+   const raw=await read(selected.file,1048576);check();
+   return {ref,receipt,working:{disk_sha256:digest(raw),save_unresolved:result.status==='unresolved'},
+    text:new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(raw)};
+  },
   async forFile(file){check();requireValue(typeof file==='string'&&path.isAbsolute(file),'UNKNOWN_EDIT_DOCUMENT');
    const stat=await fs.lstat(file);requireValue(stat.isFile()&&!stat.isSymbolicLink(),'UNKNOWN_EDIT_DOCUMENT');
    const canonical=await fs.realpath(file);let selected;

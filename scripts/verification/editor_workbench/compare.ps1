@@ -28,13 +28,16 @@ if ($payloads.Count -ne 1) { throw 'Expected one x64 payload' }
 7z x -y "-o$Work/theia/application" $payloads[0].FullName | Out-Null
 $apps = @(Get-ChildItem "$Work/theia/application" -File -Filter '*Theia*.exe')
 if ($apps.Count -ne 1) { throw 'Expected one Theia IDE' }
-foreach ($trial in @('codium','theia','theia-delayed')) {
+foreach ($trial in @('codium','theia','theia-delayed','codium-durable','theia-durable')) {
     $delayed = $trial -eq 'theia-delayed'
-    $shell = if ($delayed) { 'theia' } else { $trial }
+    $durable = $trial.EndsWith('-durable')
+    $shell = $trial.Split('-')[0]
     $base = "$Work/$trial"
     $project = "$base/profile"
     New-Item -ItemType Directory -Path $project,"$base/evidence","$base/config" | Out-Null
-    & $python -I -B "$PSScriptRoot/fixture.py" --root $project --scanner $scanner --wasm $wasm --java-home $java[0].FullName --jar "$Work/downloads/bsl.jar" | Out-Null
+    $options = @()
+    if ($durable) { $options += '--durable-navigation' }
+    & $python -I -B "$PSScriptRoot/fixture.py" --root $project --scanner $scanner --wasm $wasm --java-home $java[0].FullName --jar "$Work/downloads/bsl.jar" @options | Out-Null
     $settings = Get-Content -Raw "$Work/editor-user/User/settings.json" | ConvertFrom-Json
     $settings | ConvertTo-Json | Set-Content "$base/config/settings.json" -Encoding utf8NoBOM
     $exe = $apps[0].FullName
@@ -44,7 +47,7 @@ foreach ($trial in @('codium','theia','theia-delayed')) {
         New-Item -ItemType Directory -Path "$base/trial-user/User" | Out-Null
         $settings | ConvertTo-Json | Set-Content "$base/trial-user/User/settings.json" -Encoding utf8NoBOM
     } else {
-        if ($delayed) {
+        if ($delayed -or $durable) {
             # A different workspace, Core, user-data and plugin store. Keep the
             # immediate restart result even if the delayed restart succeeds.
             Copy-Item -LiteralPath "$Work/theia/application" -Destination "$base/application" -Recurse
@@ -58,7 +61,7 @@ foreach ($trial in @('codium','theia','theia-delayed')) {
         }
     }
     $spec = @{editor=$exe; editor_exe_sha256=(Get-FileHash $exe).Hash.ToLowerInvariant(); shell=$shell;
-              extensions="$Work/extensions"; harness=$PSScriptRoot; version=$launch.companion_version; delayed=$delayed}
+              extensions="$Work/extensions"; harness=$PSScriptRoot; version=$launch.companion_version; delayed=$delayed; durable=$durable}
     $spec | ConvertTo-Json | Set-Content "$project/trial.json" -Encoding utf8NoBOM
     $spec | ConvertTo-Json | Set-Content "$base/launch.json" -Encoding utf8NoBOM
     foreach ($phase in @('start','resume')) {
@@ -70,6 +73,10 @@ foreach ($trial in @('codium','theia','theia-delayed')) {
         $receipt | Add-Member peak_job_bytes $owner.peak_job_bytes
         $receipt | Add-Member normal_exit ($owner.exit_code -eq 0)
         $receipt | ConvertTo-Json -Depth 5 -Compress | Write-Host
+        if ($durable -and (!$receipt.passed -or $receipt.navigation_storage -ne 'durable-v1' -or
+            ($phase -eq 'resume' -and (!$receipt.draft_verified -or !$receipt.selection_restored)))) {
+            throw "Immediate durable navigation trial failed in $shell during $phase"
+        }
         if (!$receipt.passed) {
             if ($shell -eq 'codium') { throw 'Reference scenario failed' }
             Write-Host 'Theia did not complete this scenario. This is a negative comparison, not acceptance.'

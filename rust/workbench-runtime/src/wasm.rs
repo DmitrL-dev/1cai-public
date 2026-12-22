@@ -58,6 +58,26 @@ fn dispatch(offset: usize, transport_hash: bool) -> usize {
 }
 
 #[no_mangle]
+pub extern "C" fn workbench_storage(offset: usize) -> usize {
+    reply(|b| {
+        let Some((command, payload)) = b.split_at_checked(offset) else {
+            return json!({"error":"WORKBENCH_STATE_INVALID"});
+        };
+        crate::persistence::process(command, payload).unwrap_or_else(|e| json!({"error":e}))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn compare_revision(offset: usize) -> usize {
+    reply(|b| {
+        let Some((selection, observations)) = b.split_at_checked(offset) else {
+            return json!({"error":"WORKBENCH_STATE_INVALID"});
+        };
+        crate::revision::compare(selection, observations).unwrap_or_else(|e| json!({"error":e}))
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn run_edt(offset: usize) -> usize {
     reply(|b| {
         let Some((meta, [0, bytes @ ..])) = b.split_at_checked(offset) else {

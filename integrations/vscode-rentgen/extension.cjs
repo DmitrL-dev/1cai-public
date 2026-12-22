@@ -6,6 +6,7 @@ const path = require('node:path');
 const { createClient, profileConfig } = require('./lib/core.cjs');
 const { createRunner } = require('./lib/process.cjs');
 const {loadIndex} = require('./lib/rust-index.cjs');
+const {createRevisionUI} = require('./lib/revision-ui.cjs');
 const { createViews } = require('./lib/views.cjs');
 const { createRepairService } = require('./lib/repair.cjs');
 const { createRepairUI } = require('./lib/repair-ui.cjs');
@@ -19,6 +20,7 @@ const {createTestService}=require('./lib/testing.cjs');
 const {createTestsUI}=require('./lib/tests-ui.cjs');
 const {createOwnerBootstrap}=require('./lib/owner-bootstrap.cjs');
 const {createWorkbenchState}=require('./lib/workbench-state.cjs');
+const {navigationStorage}=require('./lib/navigation-storage.cjs');
 const {createMetadataView}=require('./lib/metadata-view.cjs');
 const {createBslProblems}=require('./lib/bsl-problems.cjs');
 // Captured at module load: an explicit D10 selection cannot downgrade to local spawn.
@@ -32,6 +34,7 @@ exports.activate = async context => {
   await vscode.commands.executeCommand('setContext', 'rentgen.metadataAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.semanticAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.sourceBatchAvailable', false);
+  await vscode.commands.executeCommand('setContext', 'rentgen.revisionAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.repairAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.repairRunning', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.platformAvailable', false);
@@ -69,8 +72,11 @@ exports.activate = async context => {
     runner = createRunner(); context.subscriptions.push(runner);
     const client = createClient(config, {execute: runner.execute, trusted: () => vscode.workspace.isTrusted});
     context.subscriptions.push(client);
-    const workbench = createWorkbenchState(context.workspaceState, config);
-    const rustIndex = config.workbench_wasm_sha256 ? await loadIndex(root, config.workbench_wasm_sha256) : null;
+    const rustIndex = config.workbench_wasm_sha256 ?
+      await loadIndex(root, config.workbench_wasm_sha256, config.workbench_observations_sha256) : null;
+    const storage = config.workbench_navigation ?
+      navigationStorage(vscode, root, rustIndex, context.workspaceState) : context.workspaceState;
+    const workbench = createWorkbenchState(storage, config);
     const views = createViews(vscode, client, context, {workbench, rustIndex, trusted:()=>vscode.workspace.isTrusted, projectId:config.project_id});
     await vscode.commands.executeCommand('setContext','rentgen.profileLoaded',true);
     // A damaged or unavailable restored pin never silently falls back to HEAD.
@@ -97,7 +103,9 @@ exports.activate = async context => {
     const repairAvailable = REPAIR_CORE_VERSIONS.includes(config.core_version);
     const nativeAvailable = NATIVE_CORE_VERSIONS.includes(config.core_version);
     const repair = createRepairUI(vscode, createRepairService({root,extensionRoot:context.extensionPath,config,client,trusted:()=>vscode.workspace.isTrusted}),views,context,repairAvailable);
-    const edit=createEditUI(vscode,createEditService({root,config,client,trusted:()=>vscode.workspace.isTrusted}),views,context,repairAvailable);
+    const editService=createEditService({root,config,client,trusted:()=>vscode.workspace.isTrusted});
+    const edit=createEditUI(vscode,editService,views,context,repairAvailable);
+    const revisionStatus=createRevisionUI(vscode,context,{config,views,edit:editService,client,rustIndex});
     let bslRunner;
     const bslClient=createClient(config,{trusted:()=>vscode.workspace.isTrusted,execute:async(command,args)=>{
       const owned=createRunner({timeout:args[3]==='proposal-check'?180000:30000});bslRunner=owned;
@@ -127,6 +135,7 @@ exports.activate = async context => {
     await vscode.commands.executeCommand('setContext','rentgen.metadataAvailable',navigation.supported);
     await vscode.commands.executeCommand('setContext','rentgen.semanticAvailable',client.semanticAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.sourceBatchAvailable',client.sourceBatchAvailable);
+    await vscode.commands.executeCommand('setContext','rentgen.revisionAvailable',!!rustIndex?.compareRevision);
     await vscode.commands.executeCommand('setContext','rentgen.repairAvailable',repairAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.platformAvailable',nativeAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.editAvailable',repairAvailable);
@@ -134,7 +143,8 @@ exports.activate = async context => {
     await vscode.commands.executeCommand('setContext','rentgen.testsAvailable',nativeAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.testQualifyAvailable',qualifyAvailable);
     return Object.freeze({ready: restorationError === null, ...(restorationError ? {error:restorationError} : {}),
-      workbenchIndexStats: () => rustIndex?.stats(),
+      workbenchIndexStats: () => rustIndex?.stats(), revisionStatus,
+      navigationStorage:config.workbench_navigation ?? 'workspaceState',
       projectId: config.project_id, ...views, navigationAvailable:navigation.supported,
       metadataRoots:metadata.roots, metadataChildren:metadata.children, metadataSearch:metadata.search,
       metadataIndexStats:metadata.indexStats,

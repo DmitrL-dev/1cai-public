@@ -170,11 +170,16 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     const uri = document({kind:'draft', receipt, basename}, basename);
     draftDocuments.set(key, uri); return uri;
   }
+  function boundDocument(uri) {
+    check();
+    const record = documents.get(uri.authority);
+    if (uri.scheme !== 'rentgen-view' || uri.query || uri.fragment || uri.path !== '/' + record.basename)
+      throw new Error('UNKNOWN_VIEW_HANDLE');
+    return record;
+  }
   subscribe(vscode.workspace.registerTextDocumentContentProvider('rentgen-view', {
     async provideTextDocumentContent(uri) {
-      check();
-      const record = documents.get(uri.authority);
-      if (uri.query || uri.fragment || uri.path !== '/' + record.basename) throw new Error('UNKNOWN_VIEW_HANDLE');
+      const record = boundDocument(uri);
       if (record.kind === 'source') {
         const pending = record.pending;
         if (pending && pending.text !== undefined) {
@@ -398,6 +403,11 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     semanticPage:semantic.semanticPage, openSemantic:semantic.openSemantic,
     selectedSnapshot() {check(); return selected ? Object.freeze({...selected}) : null;},
     contextVersion() {check(); return contextGeneration;},
+    revisionBinding(uri) {
+      const record = boundDocument(uri);
+      const receipt = record.kind === 'source' ? null : record.receipt;
+      return {ref:sourceRef(receipt?.source_ref ?? record.ref,projectId),receipt:receipt && structuredClone(receipt)};
+    },
     workbenchSnapshot() {
       check();
       const savedSelection = !selection ? null : selection.kind === 'source' ?

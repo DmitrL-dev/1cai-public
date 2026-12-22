@@ -1,5 +1,7 @@
 """The three workbench states stay distinct: source, artifact, applied database."""
-from dataclasses import replace
+from dataclasses import asdict, replace
+import json
+from pathlib import Path
 
 import pytest
 
@@ -46,6 +48,21 @@ def applied(artifact_value):
         running_revision=artifact_value["source_sha256"],
         operation_id=APPLY_OP,
     )
+
+
+def test_shared_revision_fixture_matches_core_receipts():
+    fixture = Path(__file__).resolve().parents[2] / "rust/workbench-runtime/tests/fixtures/revision-observations.json"
+    observations = json.loads(fixture.read_text(encoding="utf-8"))
+    state = wb.source_state(project_id=PROJECT, snapshot_id=SNAPSHOT, layer="main",
+        relative_path="CommonModules/Пример/Ext/Module.bsl", object_uuid=OBJECT,
+        saved_bytes="Процедура Тест()\r\nКонецПроцедуры\r\n".encode("utf-8-sig"))
+    import hashlib
+    built = artifact(state, artifact_sha256=hashlib.sha256(b"test artifact").hexdigest())
+    record = wb.apply_database(built, database_id="Учебная", confirmed_artifact_id=built["artifact_id"],
+        observed_artifact_sha256=built["artifact_sha256"], running_revision=state.saved_sha256, operation_id=APPLY_OP)
+    assert observations == dict(schema=1, source_format="designer_xml", source=asdict(state),
+                                artifact=built, applied=record)
+    assert wb.current(record, built, state, expected_database_id="Учебная")["current"] is True
 
 
 def test_source_binds_saved_bytes_without_claiming_build_or_apply():

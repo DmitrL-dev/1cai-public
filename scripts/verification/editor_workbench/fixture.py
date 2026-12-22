@@ -156,6 +156,8 @@ def prepare(args):
     shutil.copyfile(args.wasm, wasm)
     profile = {"workbench_wasm_sha256": hashlib.sha256(wasm.read_bytes()).hexdigest(), "schema": 1, "core_version": importlib.metadata.version("rentgen-core"),
                "python": sys.executable, "registry": str(registry), "project_id": project}
+    if args.durable_navigation:
+        profile["workbench_navigation"] = "durable-v1"
     if args.semantic:
         lib, cache = root / "_rentgen_semantic.pyd", root / "semantic-cache"
         shutil.copyfile(args.semantic, lib)
@@ -181,6 +183,7 @@ if __name__ == "__main__":
     for name in ("root", "scanner", "java-home", "jar", "wasm"):
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--semantic", type=Path)
+    parser.add_argument("--durable-navigation", action="store_true")
     try:
         result = prepare(parser.parse_args())
     except Exception as error:

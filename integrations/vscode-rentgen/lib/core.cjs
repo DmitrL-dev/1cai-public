@@ -113,6 +113,21 @@ function profileConfig(value) {
     requireValue(typeof value.workbench_wasm_sha256 === 'string' && hash.test(value.workbench_wasm_sha256), 'INVALID_EDITOR_PROFILE');
     runtime.workbench_wasm_sha256 = value.workbench_wasm_sha256;
   }
+  if (Object.hasOwn(value, 'workbench_navigation')) {
+    requireValue(runtime.workbench_wasm_sha256 && value.workbench_navigation === 'durable-v1', 'INVALID_EDITOR_PROFILE');
+    runtime.workbench_navigation = value.workbench_navigation;
+  }
+  if (Object.hasOwn(value, 'workbench_observations_sha256')) {
+    requireValue(runtime.workbench_wasm_sha256 && typeof value.workbench_observations_sha256 === 'string' &&
+      hash.test(value.workbench_observations_sha256), 'INVALID_EDITOR_PROFILE');
+    runtime.workbench_observations_sha256 = value.workbench_observations_sha256;
+  }
+  if (Object.hasOwn(value, 'workbench_database_id')) {
+    const name = value.workbench_database_id;
+    requireValue(runtime.workbench_observations_sha256 && typeof name === 'string' &&
+      name.trim() && [...name].length <= 1024 && !controls.test(name), 'INVALID_EDITOR_PROFILE');
+    runtime.workbench_database_id = name;
+  }
   if (Object.hasOwn(value, 'semantic')) {
     const pin = value.semantic;
     const local = path => typeof path === 'string' && /^[A-Za-z]:\\/.test(path) &&

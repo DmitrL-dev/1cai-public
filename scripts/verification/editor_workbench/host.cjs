@@ -38,14 +38,27 @@ function cliFor(config) {
   };
 }
 
-async function replace(document, text) {
+async function replace(document, text, beforeSave) {
   assert.equal(document.uri.scheme, 'file');
   const edit = new vscode.WorkspaceEdit();
   edit.replace(document.uri, new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)), text);
   assert.equal(await vscode.workspace.applyEdit(edit), true);
   assert.equal(document.getText(), text);
+  if (beforeSave) await beforeSave();
   assert.equal(await document.save(), true);
   assert.equal(document.isDirty, false);
+}
+
+async function revision(api, origin, editor, saved) {
+  const result = await api.revisionStatus();
+  assert.equal(result.origin, origin);
+  assert.equal(result.editor, editor);
+  assert.equal(result.saved_sha256, saved);
+  assert.equal(result.build, 'unobserved');
+  assert.equal(result.database, 'unobserved');
+  assert.equal(result.receipts_match, false);
+  assert.equal(result.live_verified, false);
+  return result;
 }
 
 // Each barrier is an atomic directory creation in the new private CI profile.
@@ -205,6 +218,7 @@ async function phaseOne(api, config, scenario, root, report) {
   assert.equal(api.workbenchIndexStats().scans, 1);
   assert.ok(api.workbenchIndexStats().hits >= 4);
   report.rust_navigation = true;
+  await revision(api, 'snapshot', 'read_only', scenario.original_sha256);
   checkpoint(report, 'first.cancel');
   const sessionsBefore = await api.editSessions();
   const cancelled = vscode.commands.executeCommand('rentgen.editSource', module.token);
@@ -223,7 +237,11 @@ async function phaseOne(api, config, scenario, root, report) {
   const sourceBefore = await fs.readFile(path.join(scenario.source, scenario.module));
   const session = await vscode.commands.executeCommand('rentgen.editSource', module.token, {title: 'Owned manual workbench draft'});
   assert.ok(session.id && session.file);
-  await replace(vscode.window.activeTextEditor.document, scenario.edited);
+  await replace(vscode.window.activeTextEditor.document, scenario.edited, async () => {
+    const dirty = await revision(api, 'snapshot', 'dirty', scenario.original_sha256);
+    assert.deepEqual(dirty.reasons, ['editor_buffer_unsaved']);
+  });
+  await revision(api, 'snapshot', 'modified', scenario.original_sha256);
   const saved = await vscode.commands.executeCommand('rentgen.saveDraftEdit');
   assert.equal(saved.status, 'saved'); assert.equal(saved.receipt.revision, 1);
   assert.equal(saved.receipt.source_ref.snapshot.snapshot_id, scenario.snapshot.snapshot_id);
@@ -242,6 +260,9 @@ async function phaseOne(api, config, scenario, root, report) {
   checkpoint(report, 'first.concurrent-edit');
   const stale = await vscode.commands.executeCommand('rentgen.editDraft', row.token);
   const staleDocument = vscode.window.activeTextEditor.document;
+  const clean = await revision(api, 'draft', 'clean', sha(Buffer.from(scenario.edited)));
+  assert.equal(clean.revision, 1);
+  assert.equal(clean.save_operation_id, manual.operation_id);
   await replace(staleDocument, scenario.edited + '// stale local edit\r\n');
   await fs.mkdir(path.join(root, 'first-editing'));
   await barrier(root, 'peer-editing', 'peer');
@@ -256,6 +277,9 @@ async function phaseOne(api, config, scenario, root, report) {
   assert.equal(staleResult.status, 'unresolved'); assert.equal(staleResult.error, 'DRAFT_CONFLICT');
   assert.equal((await cli('draft-history', '--draft-id', manual.draft_id)).items.length, 2);
   assert.equal(staleDocument.getText(), scenario.edited + '// stale local edit\r\n');
+  const unresolved = await revision(api, 'draft', 'modified', sha(Buffer.from(scenario.edited)));
+  assert.ok(unresolved.reasons.includes('save_outcome_unknown'));
+  report.revision_states = true;
   assert.equal((await vscode.commands.executeCommand('rentgen.editResult', stale.id)).status, 'unresolved');
   report.concurrent_cli = true; report.stale_refused = true;
 
@@ -266,9 +290,9 @@ async function phaseOne(api, config, scenario, root, report) {
   const revokedDocument = vscode.window.activeTextEditor.document;
   const revokedText = scenario.later + '// revoked write must remain local\r\n';
   await replace(revokedDocument, revokedText);
-  const revision = (await cli('membership-list')).revision;
+  const membershipRevision = (await cli('membership-list')).revision;
   const access = await cli('membership-set', '--principal-json', path.join(root, 'principal.json'),
-    '--permissions-json', path.join(root, 'read-admin-permissions.json'), '--operation-id', randomUUID(), '--expected-revision', revision);
+    '--permissions-json', path.join(root, 'read-admin-permissions.json'), '--operation-id', randomUUID(), '--expected-revision', membershipRevision);
   try {
     await assert.rejects(vscode.commands.executeCommand('rentgen.saveDraftEdit'), /PROJECT_FORBIDDEN/);
     assert.equal(revokedDocument.getText(), revokedText);
@@ -348,7 +372,13 @@ async function phaseTwo(api, config, scenario, root, report) {
   report.persisted_context_restored = true; report.pinned_snapshot_restored = true;
   checkpoint(report, 'restart.historical-draft');
   const historical = await api.draftDocument(expected.manual);
-  assert.equal((await vscode.workspace.openTextDocument(historical.uri)).getText(), scenario.edited);
+  const historicalDocument = await vscode.workspace.openTextDocument(historical.uri);
+  assert.equal(historicalDocument.getText(), scenario.edited);
+  await vscode.window.showTextDocument(historicalDocument, {preview:false});
+  const previous = await revision(api, 'draft', 'read_only', sha(Buffer.from(scenario.edited)));
+  assert.equal(previous.revision, expected.manual.revision);
+  assert.equal(previous.save_operation_id, expected.manual.operation_id);
+  report.revision_reopened = true;
   report.historical_draft_restored = true;
   checkpoint(report, 'restart.intent-recovery');
   const historyBefore = await cli('draft-history', '--draft-id', expected.crash.draft_id);

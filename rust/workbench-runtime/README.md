@@ -19,6 +19,45 @@ when using that older scanner as a reference. Ambiguous names never choose
 a target. The installed Core remains responsible for access, capture and its
 persistent SQLite graph.
 
+## Comparing a saved revision
+
+The optional WASM export `compare_revision` accepts two adjacent frames.
+The first is the freshly authorized selection (32 KiB maximum). The second
+is either empty or the original UTF-8 bytes of the pinned
+[observations file](tests/fixtures/revision-observations.json) (64 KiB maximum).
+The companion loads these bytes once per activation. The caller supplies
+the expected database ID independently. A missing observation yields
+`unobserved`. An unconfirmed save or a dirty editor disqualifies the overall
+match even if the receipts for the saved version agree.
+
+[Rust](src/revision.rs) checks the Core receipt identifiers against compact,
+sorted UTF-8 JSON and compares the actual project, snapshot, layer, path
+and saved bytes with the observation. Object UUID and source format are
+claims from the profile. The command cannot verify their live provenance.
+`live_verified` is always false. There is no execution or retry.
+Run `cargo test --locked --test revision`, then run
+`tests/unit/test_workbench_state.py` from the root for Core interoperability.
+Set `RENTGEN_TEST_WORKBENCH_WASM` to the built binary when running
+`node --test integrations/vscode-rentgen/test/revision.test.cjs`.
+
+## Durable navigation
+
+`workbench_storage` encodes and validates a bounded selection record for
+the optional `durable-v1` mode. The adapter supplies a workspace hash,
+handles private file I/O and synchronizes each replacement before rename.
+The [Rust codec](src/persistence.rs) accepts only the schema 1 profile binding,
+snapshot, query and selection. It checks that a source belongs to that
+snapshot. A historical draft retains its own identity and revision.
+A checksum covers the workspace and complete canonical state. A reset
+writes a tombstone to prevent restoring a stale host memento. The checksum
+detects accidental changes and grants no access. File sync is not a claim
+of survival after a power loss or of isolation between simultaneous writers.
+
+Run `cargo test --locked --test persistence` and the WASM tests above.
+The Windows [comparison](../../scripts/verification/editor_workbench/compare.ps1)
+retains the previous host-storage trials including the delayed control.
+Two additional trials require immediate reopen with fresh editor processes.
+
 ## Updating a working copy
 
 Use a fresh Runtime scope for each project, working copy, source format and

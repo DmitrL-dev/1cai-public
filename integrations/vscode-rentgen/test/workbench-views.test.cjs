@@ -38,6 +38,23 @@ function fixture(storage=memory()) {
     read:uri=>provider.provideTextDocumentContent(uri),close:uri=>closed({uri}),
     trust:value=>{trusted=value;},dispose:()=>context.subscriptions.slice().reverse().forEach(item=>item.dispose())};
 }
+test('revision binding accepts only a retained URI with an exact immutable source or draft',async()=>{
+  const f=fixture();await f.views.initialize();
+  const source=ref(snapshot('a'));
+  const [uri]=await f.views.openSourceRef(source);
+  assert.deepEqual(f.views.revisionBinding(uri),{ref:source,receipt:null});
+  for(const change of [{scheme:'file'},{query:'q'},{fragment:'x'},{path:'/other'}])
+    assert.throws(()=>f.views.revisionBinding({...uri,...change}),/UNKNOWN_VIEW_HANDLE/);
+  f.close(uri);
+  assert.throws(()=>f.views.revisionBinding(uri),/UNKNOWN_VIEW_HANDLE/);
+  const saved=await f.views.draftDocument(receipt(3));
+  const binding=f.views.revisionBinding(saved.uri);
+  assert.deepEqual(binding,{ref:source,receipt:receipt(3)});
+  binding.receipt.revision=9;
+  assert.equal(f.views.revisionBinding(saved.uri).receipt.revision,3);
+  f.trust(false);
+  assert.throws(()=>f.views.revisionBinding(saved.uri),/TRUST_REQUIRED/);
+});
 test('compare reads two authorized modules once, discards temporary bytes and preserves the selection', async()=>{
   const f=fixture();await f.views.initialize();
   const compare=f.commands.get('rentgen.compareModules');

@@ -360,6 +360,10 @@ jobs:
           cargo +1.92.0 build --locked --release --lib --target wasm32-unknown-unknown --manifest-path rust/workbench-runtime/Cargo.toml
       - name: Check Rust WebAssembly transport and compare editor lookups
         run: node scripts/verification/benchmark_rust_editor.cjs rust/workbench-runtime/target/wasm32-unknown-unknown/release/rentgen_workbench_runtime.wasm
+      - name: Compare saved versions and receipts with the exact workbench module
+        env:
+          RENTGEN_TEST_WORKBENCH_WASM: rust/workbench-runtime/target/wasm32-unknown-unknown/release/rentgen_workbench_runtime.wasm
+        run: node --test integrations/vscode-rentgen/test/revision.test.cjs
       - name: Build optional Rust Core module for CPython 3.11
         env:
           PYO3_BUILD_EXTENSION_MODULE: '1'

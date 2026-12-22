@@ -21,8 +21,8 @@ PHASE_FLAGS = {
     "peer": {"rust_navigation", "peer_overlap", "stale_refused"},
     "first": {"cancelled_before_edit", "rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
               "concurrent_cli", "stale_refused", "revoked_write_refused", "forged_handle_refused",
-              "crash_stage_committed", "snapshot_pinned_before_restart", "semantic_cold", "text_index"},
-    "restart": {"text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "rust_delta", "edt_navigation", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
+              "crash_stage_committed", "snapshot_pinned_before_restart", "semantic_cold", "text_index", "revision_states"},
+    "restart": {"revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "rust_delta", "edt_navigation", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
                 "historical_draft_restored", "reconciled_unobserved_commit", "inspect_did_not_repeat_save",
                 "historical_bsl_bound", "source_unchanged"},
 }
@@ -155,7 +155,8 @@ def reduce_phase(value):
                "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored", "historical_draft_restored",
                "reconciled_unobserved_commit", "inspect_did_not_repeat_save", "historical_bsl_bound", "source_unchanged",
                "checkpoint", "open_us", "cancelled_before_edit", "rust_delta", "rust_navigation", "rust_reused", "peer_overlap", "edt_navigation",
-               "semantic_cold", "semantic_reopen", "semantic_delta", "source_batch_compare", "metadata_index", "text_index"}
+               "semantic_cold", "semantic_reopen", "semantic_delta", "source_batch_compare", "metadata_index", "text_index",
+               "revision_states", "revision_reopened"}
     require(value.get("accepted") is True and value.get("runtime") == "actual_windows_electron_extension_host", "No positive real editor receipt")
     required = PHASE_FLAGS
     require(value.get("phase") in required and all(value.get(key) is True for key in required[value["phase"]]), "Incomplete real editor phase receipt")

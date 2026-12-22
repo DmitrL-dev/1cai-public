@@ -64,6 +64,8 @@ exports.run = async ({moduleRow,replace,problems}) => {
       throw new Error('NOT_READY');
     }
     assert.equal(api.projectId, scenario.snapshot.project_id);
+    assert.equal(api.navigationStorage,trial.durable?'durable-v1':'workspaceState');
+    report.navigation_storage=api.navigationStorage;
     assert.deepEqual(api.selectedSnapshot(),scenario.snapshot);
     report.ready_ms = Date.now()-Number(process.env.RENTGEN_START_MS);
     if (phase === 'resume') {
@@ -78,6 +80,7 @@ exports.run = async ({moduleRow,replace,problems}) => {
       assert.equal((await vscode.workspace.openTextDocument(draft.uri)).getText(),scenario.edited);
       report.draft_verified = true;
       assert.deepEqual(restored,prior.selection);
+      report.selection_restored = true;
     } else {
       assert.equal(phase,'start');
       const item = await mark('search',()=>moduleRow(api,scenario));

@@ -6,18 +6,25 @@ const path = require('node:path');
 const {createHash} = require('node:crypto');
 const {takeSource} = require('./core.cjs');
 
-async function loadIndex(root, expected) {
-  const file = await fs.open(path.join(root, 'workbench.wasm'), 'r');
+async function pinned(root, name, expected, limit) {
+  const target = path.join(root, name);
+  if (!(await fs.lstat(target)).isFile()) throw new Error('INVALID_WORKBENCH_RUNTIME');
+  const file = await fs.open(target, 'r');
   let bytes;
   try {
     const stat = await file.stat();
-    if (!stat.isFile() || stat.size > 4 * 1024 * 1024) throw new Error('INVALID_WORKBENCH_RUNTIME');
+    if (!stat.isFile() || !stat.size || stat.size > limit) throw new Error('INVALID_WORKBENCH_RUNTIME');
     bytes = Buffer.alloc(stat.size + 1);
     const read = await file.read(bytes, 0, bytes.length, 0);
     if (read.bytesRead !== stat.size) throw new Error('INVALID_WORKBENCH_RUNTIME');
     bytes = bytes.subarray(0, stat.size);
   } finally { await file.close(); }
   if (createHash('sha256').update(bytes).digest('hex') !== expected) throw new Error('WORKBENCH_HASH_MISMATCH');
+  return bytes;
+}
+
+async function loadIndex(root, expected, observationHash) {
+  const bytes = await pinned(root, 'workbench.wasm', expected, 4 * 1024 * 1024);
   const module = await WebAssembly.compile(bytes);
   if (WebAssembly.Module.imports(module).length) throw new Error('INVALID_WORKBENCH_RUNTIME');
   let wasm, replies, scans = 0, hits = 0;
@@ -28,6 +35,31 @@ async function loadIndex(root, expected) {
         !['reserve','run','result_ptr'].every(k => typeof wasm[k] === 'function')) throw new Error('INVALID_WORKBENCH_RUNTIME');
   }
   clear();
+  if (observationHash && typeof wasm.compare_revision !== 'function') throw new Error('INVALID_WORKBENCH_RUNTIME');
+  const observations = observationHash ? await pinned(root, 'workbench-observations.json', observationHash, 65536) : Buffer.alloc(0);
+  function exchange(operation, header, payload, limit) {
+    const meta = Buffer.from(JSON.stringify(header));
+    if (meta.length > 32768) throw new Error('WORKBENCH_STATE_INVALID');
+    const size = meta.length + payload.length;
+    const ptr = wasm.reserve(size);
+    if (!ptr) throw new Error('MODULE_INDEX_LIMIT');
+    const dst = Buffer.from(wasm.memory.buffer, ptr, size);
+    dst.set(meta);
+    dst.set(payload, meta.length);
+    const len = operation(meta.length);
+    if (!len || len > limit) throw new Error('INVALID_WORKBENCH_REPLY');
+    const result = JSON.parse(Buffer.from(wasm.memory.buffer, wasm.result_ptr(), len).toString());
+    if (['WORKBENCH_STATE_INVALID','WORKBENCH_BINDING_MISMATCH'].includes(result?.error)) throw new Error(result.error);
+    return result;
+  }
+  function compareRevision(selection) {
+    const result = exchange(wasm.compare_revision, selection, observations, 4096);
+    if (result?.schema !== 1 || result.live_verified !== false || typeof result.receipts_match !== 'boolean' ||
+        !Array.isArray(result.reasons) || result.saved_sha256 !== (selection.draft?.sha256 ?? selection.source_ref.raw_sha256))
+      throw new Error('INVALID_WORKBENCH_REPLY');
+    Object.freeze(result.reasons);
+    return Object.freeze(result);
+  }
   function send(meta, text, digest, form = false) {
     const hashed = digest !== undefined && typeof wasm.run_hashed === 'function';
     const offset = meta.length + (hashed ? 32 : 1);
@@ -50,6 +82,9 @@ async function loadIndex(root, expected) {
   }
   return Object.freeze({
     clear,
+    storage: typeof wasm.workbench_storage !== 'function' ? undefined : (op, workspace, payload) =>
+      exchange(wasm.workbench_storage, {op, workspace}, payload, 40*1024),
+    compareRevision: typeof wasm.compare_revision === 'function' ? compareRevision : undefined,
     edtHandlers: typeof wasm.run_edt !== 'function' ? undefined : (owner, form, module, input) => {
       const {bytes} = takeSource(input, form);
       const result = send(Buffer.from(JSON.stringify({owner, form, module})), bytes, undefined, true);
