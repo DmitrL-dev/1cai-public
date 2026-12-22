@@ -24,11 +24,16 @@ exports.run = async ({moduleRow,replace,problems}) => {
   };
   try {
     const scenario = await read('scenario');
+    report.checkpoint = 'workspace';
+    for (let i=0;i<100 && !vscode.workspace.workspaceFolders?.length;i++) {
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
     report.trusted = vscode.workspace.isTrusted;
     assert.equal(report.trusted,true);
     assert.equal(vscode.workspace.workspaceFolders?.length,1);
     assert.equal(path.resolve(vscode.workspace.workspaceFolders[0].uri.fsPath).toLowerCase(),
       path.resolve(scenario.workspace).toLowerCase());
+    report.checkpoint = 'extension';
     const ext = vscode.extensions.getExtension('rentgen.project-companion');
     assert.equal(ext?.packageJSON?.version, (await read('trial')).version);
     const api = await mark('activate',()=>ext.activate());
@@ -54,6 +59,7 @@ exports.run = async ({moduleRow,replace,problems}) => {
       const run = vscode.commands.executeCommand.bind(vscode.commands);
       for (let n=0;n<5;n++) {
         await mark('open'+n,()=>run('rentgen.openSelection',item.token));
+        report.checkpoint = 'selection'+n;
         const editor = vscode.window.activeTextEditor;
         assert.equal(editor.selection.active.line,1);
         assert.equal(createHash('sha256').update(editor.document.getText()).digest('hex'),scenario.original_sha256);
@@ -61,6 +67,7 @@ exports.run = async ({moduleRow,replace,problems}) => {
       assert.equal(api.workbenchIndexStats().scans,1);
       assert.ok(api.workbenchIndexStats().hits>=4);
       await mark('edit',()=>run('rentgen.editSource',item.token,{title:'Shell comparison'}));
+      report.checkpoint = 'replace';
       await replace(vscode.window.activeTextEditor.document,scenario.edited);
       const saved = await mark('save',()=>run('rentgen.saveDraftEdit'));
       assert.equal(saved.status,'saved');

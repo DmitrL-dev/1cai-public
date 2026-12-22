@@ -182,6 +182,24 @@ def test_editor_install_still_uses_exact_vsix_and_unknown_launch_mode_refuses(mo
         supervisor.editor_command(launch, tmp_path, "unknown")
 
 
+@pytest.mark.parametrize("phase", ["start", "resume"])
+def test_shell_trial_preserves_the_workspace_argument(modules, tmp_path, phase):
+    inputs, _ = modules
+    supervisor = inputs.load(HERE / "supervisor.py", "editor_workbench_trial_controls")
+    launch = {"shell": "theia", "editor": "Theia.exe"}
+    root = tmp_path / "private profile"
+    workspace = str(root / "profile/workspace")
+    command = supervisor.editor_command(launch, root, phase)
+    assert command[1] == workspace
+    assert "--electronUserData=" + str(root / "trial-user") in command
+    launch.update(shell="codium", editor="VSCodium.exe", extensions="installed", harness="probe")
+    command = supervisor.editor_command(launch, root, phase)
+    assert command[-1] == workspace
+    assert "--extensions-dir=installed" in command
+    with pytest.raises(ValueError):
+        supervisor.editor_command(dict(launch, shell="unknown"), root, phase)
+
+
 @pytest.mark.parametrize("primary_failure", [False, True])
 def test_final_receipt_io_failure_refuses_success_and_preserves_primary_error(modules, tmp_path, monkeypatch, primary_failure):
     _, runner = modules

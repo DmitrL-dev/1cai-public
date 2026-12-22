@@ -11,11 +11,17 @@ import time
 
 def editor_command(launch, base, mode):
     if mode in {"start", "resume"}:
-        args = [launch["editor"], "--user-data-dir=" + str(base / "trial-user"), "--disable-gpu"]
-        if launch["shell"] == "codium":
-            args.extend(["--extensions-dir=" + launch["extensions"], "--extensionDevelopmentPath=" + launch["harness"],
-                         "--disable-workspace-trust", "--skip-welcome", "--skip-release-notes", "--new-window"])
-        return [*args, str(base / "profile/workspace")]
+        workspace = str(base / "profile/workspace")
+        user = str(base / "trial-user")
+        if launch["shell"] == "theia":
+            # Theia parses its first positional argument with yargs. An
+            # unknown Chromium switch can consume the workspace as its value.
+            return [launch["editor"], workspace, "--electronUserData=" + user, "--disable-gpu"]
+        if launch["shell"] != "codium":
+            raise ValueError("Unknown comparison shell")
+        return [launch["editor"], "--user-data-dir=" + user, "--disable-gpu",
+                "--extensions-dir=" + launch["extensions"], "--extensionDevelopmentPath=" + launch["harness"],
+                "--disable-workspace-trust", "--skip-welcome", "--skip-release-notes", "--new-window", workspace]
     if mode not in {"install", "first", "peer", "restart"}:
         raise ValueError("Unknown editor mode")
     editor = Path(launch["editor"])
