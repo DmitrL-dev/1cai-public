@@ -7,6 +7,8 @@ $accepted = Get-Content -Raw "$Work/evidence/acceptance.json" | ConvertFrom-Json
 if (!$accepted.accepted -or $accepted.source_commit -ne $env:GITHUB_SHA) { throw 'Wrong input build' }
 $launch = Get-Content -Raw "$Work/launch.json" | ConvertFrom-Json
 $python = "$Work/python/python.exe"
+$scanner = (Get-Content -Raw "$Work/profile/scenario.json" | ConvertFrom-Json).scanner
+if ((Get-FileHash -LiteralPath $scanner).Hash -ne $accepted.artifact_bindings.scanner_sha256) { throw 'Scanner changed' }
 $java = @(Get-ChildItem "$Work/java" -Directory)
 $wasm = "$Work/verified-module/workbench.wasm"
 if ($java.Count -ne 1 -or (Get-FileHash $wasm).Hash -ne $accepted.artifact_bindings.workbench_wasm_sha256) { throw 'Unexpected runtime' }
@@ -30,13 +32,13 @@ foreach ($shell in @('codium','theia')) {
     $base = "$Work/$shell"
     $project = "$base/profile"
     New-Item -ItemType Directory -Path $project,"$base/evidence","$base/config" | Out-Null
-    & $python -I -B "$PSScriptRoot/fixture.py" --root $project --scanner "$Work/kit/bsl-scan.exe" --wasm $wasm --java-home $java[0].FullName --jar "$Work/downloads/bsl.jar" | Out-Null
+    & $python -I -B "$PSScriptRoot/fixture.py" --root $project --scanner $scanner --wasm $wasm --java-home $java[0].FullName --jar "$Work/downloads/bsl.jar" | Out-Null
     $settings = Get-Content -Raw "$Work/editor-user/User/settings.json" | ConvertFrom-Json
     $settings | ConvertTo-Json | Set-Content "$base/config/settings.json" -Encoding utf8NoBOM
     $exe = $apps[0].FullName
     if ($shell -eq 'codium') {
         $exe = "$base/editor/VSCodium.exe"
-        Move-Item -LiteralPath "$Work/editor" -Destination "$base/editor"
+        Copy-Item -LiteralPath "$Work/editor" -Destination "$base/editor" -Recurse
         New-Item -ItemType Directory -Path "$base/trial-user/User" | Out-Null
         $settings | ConvertTo-Json | Set-Content "$base/trial-user/User/settings.json" -Encoding utf8NoBOM
     } else {
