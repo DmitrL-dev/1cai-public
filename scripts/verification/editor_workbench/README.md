@@ -179,8 +179,12 @@ and extracts Theia IDE 1.78.100 without running its installer. VSCodium and
 Theia each open a new instance of the same synthetic fixture. Both use the
 same installed Companion payload, Core, BSL runtime, WebAssembly bytes and
 probe. Theia loads the installed extension directory as a local plugin.
-The probe measures startup, search, five opens, edit, save, diff, diagnostics
-and restart. The supervisor records peak committed memory for the job tree
+The probe measures startup, search, five opens, edit, save, reopening the
+draft, diagnostics and restart. It also tests adding and removing a source
+breakpoint in the editor, and counts exposed accessibility command IDs.
+These separate observations do not establish DAP or screen reader support.
+BSL Language Server runs in analysis mode, without an interactive LSP session.
+The supervisor records peak committed memory for the job tree
 and guarantees closure even without a VS Code quit command. A negative Theia
 checkpoint is a comparison result only. Missing probe evidence or a failed
 reference run fails the experiment. This does not qualify another supported

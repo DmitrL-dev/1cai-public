@@ -16,7 +16,7 @@ def editor_command(launch, base, mode):
         if launch["shell"] == "theia":
             # Theia parses its first positional argument with yargs. An
             # unknown Chromium switch can consume the workspace as its value.
-            return [launch["editor"], workspace, "--electronUserData=" + user, "--disable-gpu"]
+            return [launch["editor"], workspace, "--disable-gpu", "--user-data-dir=" + user]
         if launch["shell"] != "codium":
             raise ValueError("Unknown comparison shell")
         return [launch["editor"], "--user-data-dir=" + user, "--disable-gpu",
@@ -91,6 +91,13 @@ def main():
                         end = time.monotonic() + 155
                         while not (profile / ("result-" + args.mode + ".json")).exists():
                             if child.poll() is not None or time.monotonic() >= end:
+                                with Path(log.name).open("rb") as reader:
+                                    output = reader.read(1024 * 1024).lower()
+                                # Publish only fixed labels. Exceptions and paths
+                                # from a third-party editor stay in the private log.
+                                labels = ["unknown argument", "backend", "workspace", "enoent",
+                                          "eacces", "plugin", "extension host", "uncaught", "error"]
+                                print("No probe", child.poll(), [s for s in labels if s.encode() in output])
                                 raise RuntimeError("Missing editor comparison receipt")
                             time.sleep(0.25)
                         # A shell without workbench.action.quit is still closed

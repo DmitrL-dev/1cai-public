@@ -8,6 +8,22 @@ const assert = require('node:assert/strict');
 const {createHash} = require('node:crypto');
 const {failure} = require('./phase.cjs');
 
+// Verify the editor-side breakpoint lifecycle on a real local BSL document.
+// No debug adapter or simulated debug session is started.
+function breakpointProbe(uri) {
+  const point = new vscode.SourceBreakpoint(new vscode.Location(uri, new vscode.Position(1,0)));
+  const present = () => vscode.debug.breakpoints.some(p =>
+    p.location?.uri.toString() === uri.toString() && p.location.range.start.line === 1);
+  assert.ok(!present());
+  try {
+    vscode.debug.addBreakpoints([point]);
+    assert.ok(present());
+  } finally {
+    vscode.debug.removeBreakpoints([point]);
+  }
+  assert.ok(!present());
+}
+
 exports.run = async ({moduleRow,replace,problems}) => {
   const phase = process.env.RENTGEN_SHELL_TRIAL;
   const root = process.env.RENTGEN_EDITOR_PROFILE;
@@ -24,6 +40,9 @@ exports.run = async ({moduleRow,replace,problems}) => {
   };
   try {
     const scenario = await read('scenario');
+    report.breakpoints = 'untested';
+    report.accessibility_commands = (await vscode.commands.getCommands(true))
+      .filter(id=>/accessibilityHelp|accessibleView/i.test(id)).length;
     report.checkpoint = 'workspace';
     for (let i=0;i<100 && !vscode.workspace.workspaceFolders?.length;i++) {
       await new Promise(resolve=>setTimeout(resolve,100));
@@ -69,6 +88,12 @@ exports.run = async ({moduleRow,replace,problems}) => {
       await mark('edit',()=>run('rentgen.editSource',item.token,{title:'Shell comparison'}));
       report.checkpoint = 'replace';
       await replace(vscode.window.activeTextEditor.document,scenario.edited);
+      try {
+        breakpointProbe(vscode.window.activeTextEditor.document.uri);
+        report.breakpoints = 'added-removed';
+      } catch (error) {
+        report.breakpoints = failure(error);
+      }
       const saved = await mark('save',()=>run('rentgen.saveDraftEdit'));
       assert.equal(saved.status,'saved');
       assert.equal(saved.receipt.revision,1);

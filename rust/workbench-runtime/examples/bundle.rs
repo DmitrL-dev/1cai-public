@@ -101,6 +101,7 @@ fn reject_substitution_or_incomplete_acceptance() {
 fn notice_inventory_uses_locked_dependencies() {
     let text = notices();
     assert!(text.contains("--- sha2 0.10.9 ---"));
+    assert!(text.contains("--- simdutf8 0.1.5 ---"));
     assert!(text.contains("--- unicode-normalization 0.1.25 ---"));
     assert!(!text.contains(env!("CARGO_MANIFEST_DIR")));
 }

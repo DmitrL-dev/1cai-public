@@ -26,14 +26,14 @@ fn locate(raw: &[u8], offset: usize, transport_hash: bool) -> Result<(u32, bool)
             .split_first_chunk::<32>()
             .ok_or("INVALID_FORM_BINDING")?;
         Some((
-            std::str::from_utf8(bytes).map_err(|_| "DOCUMENT_NOT_UTF8")?,
+            simdutf8::basic::from_utf8(bytes).map_err(|_| "DOCUMENT_NOT_UTF8")?,
             Some(*hash),
         ))
     } else if data.is_empty() {
         None
     } else {
         Some((
-            std::str::from_utf8(&data[1..]).map_err(|_| "DOCUMENT_NOT_UTF8")?,
+            simdutf8::basic::from_utf8(&data[1..]).map_err(|_| "DOCUMENT_NOT_UTF8")?,
             None,
         ))
     };

@@ -69,6 +69,26 @@ pub fn line(module: &Module, handler: &str) -> Result<u32> {
         None => Err("FORM_HANDLER_NOT_FOUND"),
     }
 }
+
+/// Offline differential check. Compare every local name, row and duplicate
+/// against a full scan. The editor does not expose export flags or call sites.
+pub fn agrees_with_graph(graph: &Module, text: &str) -> Result<bool> {
+    let mut local = Module {
+        digest: graph.digest,
+        common: None,
+        definitions: BTreeMap::new(),
+        sites: vec![],
+    };
+    scan::declarations(&mut local, text).map_err(|_| "MODULE_INDEX_LIMIT")?;
+    let rows = |(k, d): (&Key, &Option<rentgen_workbench_index::Declaration>)| {
+        (k.clone(), d.as_ref().map(|d| d.line))
+    };
+    Ok(local
+        .definitions
+        .iter()
+        .map(rows)
+        .eq(graph.definitions.iter().map(rows)))
+}
 impl Request {
     fn validate(&self) -> Result<(Key, Digest)> {
         let m = &self.module;

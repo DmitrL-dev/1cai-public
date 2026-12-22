@@ -16,6 +16,72 @@ fn sha2_hash(text: &str) -> impl std::fmt::LowerHex {
 fn parse(v: Value) -> Request {
     serde_json::from_value(v).unwrap()
 }
+
+#[test]
+fn folding_preserves_full_unicode_rules() {
+    use caseless::Caseless;
+    use rentgen_workbench_runtime::key;
+    use unicode_normalization::UnicodeNormalization;
+    for name in [
+        "Ascii_9",
+        "СкладЁж",
+        "АБВЯабвя",
+        "Склад/Е\u{308}ж",
+        "Straße",
+        "İ",
+        "Σς",
+    ] {
+        assert_eq!(
+            &*key(name),
+            name.nfc().default_case_fold().collect::<String>()
+        );
+    }
+}
+
+#[test]
+fn local_index_and_graph_agree_on_multiline_and_damaged_input() {
+    use rentgen_workbench_index::Limits;
+    use rentgen_workbench_runtime::{digest, path_key, Edit, Runtime};
+    let path = "base/common.bsl";
+    for eol in ["\r", "\n", "\r\n"] {
+        for sample in [
+            "Async Procedure\n CrossLine\n(Arg) Export",
+            "Асинх фУнКцИя Ёж(Знач Я = \")\"\"(\") Экспорт",
+            "Procedure A(\n Name=Foo(1,2),\n // )\n B='20201225')",
+            "Procedure A(\nProcedure B()\nEndProcedure",
+            "Procedure Пример() Export\nПроцедура ПРИМЕР()",
+            "x=\"one\nProcedure Ghost()\n|\";\n\u{a0}Function _Real()",
+            "X=1/2; // \"\nX='2012';\nProcedure Y()",
+            "Procedure foo( Bad ] )\nFunction B()",
+            "Async Async Function Nope()\nProcedure(",
+            "Асинх\nПроцедура ПриОткрытии()\nКонецПроцедуры",
+        ] {
+            let text = sample.replace('\n', eol);
+            let mut runtime = Runtime::new(
+                [1; 32],
+                Limits {
+                    modules: 1,
+                    facts: 100,
+                },
+            );
+            let edit = Edit {
+                path,
+                content: Some((digest(text.as_bytes()), Some(&text))),
+            };
+            let rev = runtime
+                .apply(runtime.index().revision(), [edit], || true)
+                .unwrap()
+                .update
+                .revision;
+            let (m, _) = runtime
+                .index()
+                .lookup(rev, &path_key(path).unwrap())
+                .unwrap()
+                .unwrap();
+            assert!(agrees_with_graph(m, &text).unwrap(), "{text:?}");
+        }
+    }
+}
 #[test]
 fn snapshot_and_digest_are_mandatory() {
     let mut s = Session::default();

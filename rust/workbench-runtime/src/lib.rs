@@ -11,7 +11,19 @@ pub fn key(input: &str) -> Key {
     if input.is_ascii() {
         return input.to_ascii_lowercase().into();
     }
-    input.nfc().default_case_fold().collect::<String>().into()
+    // No combining marks, special folds or decomposed sequences in this
+    // alphabet. Anything else goes through the complete NFC/casefold path.
+    let mut lower = String::with_capacity(input.len());
+    for ch in input.chars() {
+        lower.push(match ch {
+            'А'..='Я' => char::from_u32(ch as u32 + 32).unwrap(),
+            'Ё' => 'ё',
+            'а'..='я' | 'ё' => ch,
+            c if c.is_ascii() => c.to_ascii_lowercase(),
+            _ => return input.nfc().default_case_fold().collect::<String>().into(),
+        });
+    }
+    lower.into()
 }
 pub fn digest(raw: &[u8]) -> Digest {
     Sha256::digest(raw).into()

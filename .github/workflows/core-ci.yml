@@ -350,6 +350,10 @@ jobs:
           python-version: '3.11.9'
       - name: Build the pinned Rust editor index
         shell: pwsh
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS: '-C target-feature=+simd128'
+          CARGO_PROFILE_RELEASE_LTO: thin
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
         run: |
           rustup toolchain install 1.92.0 --profile minimal --target wasm32-unknown-unknown
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -390,7 +394,7 @@ jobs:
         env:
           EDITOR_WORKDIR: ${{ steps.editor_paths.outputs.work }}
         run: |
-          cargo +1.92.0 test --locked --manifest-path rust/workbench-runtime/Cargo.toml --example bundle
+          cargo +1.92.0 test --locked --manifest-path rust/workbench-runtime/Cargo.toml --all-targets
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +1.92.0 run --locked --manifest-path rust/workbench-runtime/Cargo.toml --example bundle -- (Join-Path $env:EDITOR_WORKDIR 'evidence/acceptance.json') $env:GITHUB_SHA rust/workbench-runtime/target/wasm32-unknown-unknown/release/rentgen_workbench_runtime.wasm (Join-Path $env:EDITOR_WORKDIR 'verified-module')
       - name: Keep the exact verified development module and notices

@@ -28,8 +28,13 @@ list. For a new handle the decoder hands the original UTF-8 buffer and its
 computed SHA-256 to the pinned WASM module before document normalization.
 A single-use handle is valid only inside that synchronous callback. The digest
 does not come from request JSON. Rust compares it to the selected reference.
-The string ABI still hashes unverified bytes in Rust. Both use the same lexer
-and declaration rules. Editor lookups omit call sites and graph binding.
+The string ABI still hashes unverified bytes in Rust. For local editor lookups
+Rust reads declaration lines, tracks comments, quotes and parameter lists,
+and falls back to the full lexer on split names, nested or incomplete
+signatures, or input of at least 1,000,000 bytes. The installed build uses
+WebAssembly SIMD for line boundaries and UTF-8 validation. A scalar build
+remains available without the SIMD flag. Editor lookups omit export flags,
+call sites and graph binding.
 The complete graph is available via Runtime::apply for analysis and updates.
 The Rust session holds a bounded active index and the preceding snapshot of
 the same project. A fresh authorized reference for the same normalized path
@@ -48,12 +53,14 @@ from CI. The Go scanner and fixture are independent reference paths.
 export CARGO_TARGET_DIR="$(mktemp -d)"
 manifest=rust/workbench-runtime/Cargo.toml
 go -C go build -o "$CARGO_TARGET_DIR/bsl-scan" ./cmd/bsl-scan
-cargo +1.92.0 test --locked --manifest-path "$manifest"
+cargo +1.92.0 test --locked --all-targets --manifest-path "$manifest"
 cargo +1.92.0 build --locked --release --examples --manifest-path "$manifest"
 cargo +1.92.0 build --locked --release --example fixture --manifest-path rust/workbench-index/Cargo.toml
 examples="$CARGO_TARGET_DIR/release/examples"
 python rust/workbench-index/verify.py "$CARGO_TARGET_DIR/bsl-scan" "$examples/fixture" "$examples/oracle"
 rustup target add --toolchain 1.92.0 wasm32-unknown-unknown
+CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-C target-feature=+simd128" \
+CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
 cargo +1.92.0 build --locked --release --lib --target wasm32-unknown-unknown --manifest-path "$manifest"
 node scripts/verification/benchmark_rust_editor.cjs "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/rentgen_workbench_runtime.wasm"
 ~~~
@@ -70,6 +77,9 @@ The reference dataset is [BlizD/Tasks, src/cf](https://github.com/BlizD/Tasks/tr
 Run <code>"$examples/project" "$DATA"</code>. The example reads local files,
 counts XML events, chooses the common module with the most incoming bound
 cross-module calls, and alternates a one-line edit and restoration in memory.
+Before timing edits it compares local names, rows and duplicate markers
+with the complete graph in every module. It also groups unresolved event
+names by textual evidence. A comment or a substring is never a target.
 Eight paired samples alternate execution order. Timings include hashing,
 scanning and binding. File loading, XML projection, index destruction and
 the comparison of every module and binding are outside the timed updates.

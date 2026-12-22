@@ -191,7 +191,7 @@ def test_shell_trial_preserves_the_workspace_argument(modules, tmp_path, phase):
     workspace = str(root / "profile/workspace")
     command = supervisor.editor_command(launch, root, phase)
     assert command[1] == workspace
-    assert "--electronUserData=" + str(root / "trial-user") in command
+    assert "--user-data-dir=" + str(root / "trial-user") in command
     launch.update(shell="codium", editor="VSCodium.exe", extensions="installed", harness="probe")
     command = supervisor.editor_command(launch, root, phase)
     assert command[-1] == workspace

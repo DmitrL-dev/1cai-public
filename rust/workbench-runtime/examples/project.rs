@@ -1,8 +1,8 @@
 //! Offline timing on an owned Designer export. Never executes the project.
 use rentgen_workbench_index::{Key, Limits};
 use rentgen_workbench_runtime::{
-    digest,
-    navigation::{line, linked},
+    digest, key,
+    navigation::{agrees_with_graph, line, linked},
     path_key, Edit, Runtime,
 };
 use serde_json::json;
@@ -66,6 +66,44 @@ fn event_names(xml: &str) -> Vec<String> {
     }
     events
 }
+// Textual evidence only. No inference about runtime handlers or preprocessing.
+fn missing_evidence(text: &str, name: &str) -> &'static str {
+    let name = key(name);
+    let mut result = "absent";
+    let ident = |c: char| c == '_' || c.is_alphanumeric();
+    for row in text.trim_start_matches('\u{feff}').split(['\r', '\n']) {
+        let row = key(row.trim_start());
+        for (offset, _) in row.match_indices(&*name) {
+            if row.starts_with("//") {
+                if result == "absent" {
+                    result = "only_comment_lines";
+                }
+            } else if row[..offset].ends_with(ident)
+                || row[offset + name.len()..].starts_with(ident)
+            {
+                result = "inside_identifier";
+            } else {
+                return "other_occurrence";
+            }
+        }
+    }
+    result
+}
+
+#[test]
+fn classify_missing_without_guessing_a_target() {
+    assert_eq!(
+        missing_evidence(" // Пример()", "пример"),
+        "only_comment_lines"
+    );
+    assert_eq!(missing_evidence("Пример2()", "пример"), "inside_identifier");
+    assert_eq!(
+        missing_evidence("НеПример();\rПример();", "пример"),
+        "other_occurrence"
+    );
+    assert_eq!(missing_evidence("Другой()", "пример"), "absent");
+}
+
 fn main() {
     let root = std::path::PathBuf::from(env::args_os().nth(1).expect("directory containing base/"));
     let mut files = Files::new();
@@ -102,7 +140,23 @@ fn main() {
         .apply(rt.index().revision(), edits(&files), || true)
         .unwrap();
     let initial_ms = start.elapsed().as_secs_f64() * 1000.;
+    let sources: BTreeMap<_, _> = files
+        .iter()
+        .map(|(path, text)| (path_key(path).unwrap(), text))
+        .collect();
+    assert_eq!(sources.len(), files.len());
+    let mut names = 0;
+    for (id, text) in &sources {
+        let (graph, _) = rt
+            .index()
+            .lookup(first.update.revision, id)
+            .unwrap()
+            .unwrap();
+        assert!(agrees_with_graph(graph, text).unwrap());
+        names += graph.definitions.len();
+    }
     let mut counts = [0usize; 4];
+    let mut evidence = BTreeMap::new();
     for (id, events) in &forms {
         let module = rt.index().lookup(first.update.revision, id).unwrap();
         for name in events {
@@ -110,14 +164,19 @@ fn main() {
                 None => 3,
                 Some((m, _)) => match line(m, name) {
                     Ok(_) => 0,
-                    Err("FORM_HANDLER_NOT_FOUND") => 1,
+                    Err("FORM_HANDLER_NOT_FOUND") => {
+                        *evidence
+                            .entry(missing_evidence(sources[id], name))
+                            .or_insert(0usize) += 1;
+                        1
+                    }
                     Err("AMBIGUOUS_FORM_HANDLER") => 2,
                     _ => unreachable!(),
                 },
             }] += 1;
         }
     }
-    let keys: Vec<_> = files.keys().map(|p| path_key(p).unwrap()).collect();
+    let keys: Vec<_> = sources.into_keys().collect();
     let calls: usize = keys
         .iter()
         .map(|p| {
@@ -159,6 +218,7 @@ fn main() {
         "{}",
         json!({"modules":files.len(),"bytes":files.values().map(String::len).sum::<usize>(),"sites":calls,
        "forms":forms.len(),"resolved":counts[0],"missing":counts[1],"ambiguous":counts[2],"without_module":counts[3],
+       "matched_module_names":names,"matched_modules":keys.len(),"missing_evidence":evidence,
        "load_xml_ms":load_ms,"initial_ms":initial_ms,"incoming_sites":fan_in,"edited_bytes":original.len()})
     );
     for i in 0..8 {

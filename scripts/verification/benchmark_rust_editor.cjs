@@ -58,7 +58,7 @@ async function main() {
     // legacy = old string ABI, verified = installed byte transport. Compare both
     // projections after decoding AND with the same real source-read envelope.
     const timings = {js_full:[],js_cached:[],rust_full:[],rust_cached:[],
-      verified_full:[],verified_cached:[],js_decode:[],verified_decode:[]};
+      verified_full:[],verified_cached:[],js_decode:[],rust_decode:[],verified_decode:[]};
     const js = new ModuleIndex();
     for (let i=0;i<33;i++) {
       for (const name of i%2?['js','rust','verified']:['verified','rust','js']) {
@@ -80,13 +80,28 @@ async function main() {
             const text = sourceText(value,ref,name === 'verified' ? locate : undefined);
             if (name !== 'verified') locate(text);
           }
-          if (i && name !== 'rust' && mode === 'full') timings[name+'_decode'].push(performance.now()-total);
+          if (i && mode === 'full') timings[name+'_decode'].push(performance.now()-total);
           if (i) timings[name+'_'+mode].push(elapsed);
           assert.deepEqual(lines,Array(48).fill(1000));
         }
       }
     }
     assert.deepEqual(runtime.stats(),{scans:1+48*66,hits:2+48*66});
+    // Exercise every possible vector boundary with quotes, a line comment
+    // and a false declaration in a multiline string. Include a lone CR.
+    for (const eol of ['\r\n','\r','\n']) {
+      for (let padding=0;padding<16;padding++) {
+        const source = [' '.repeat(padding)+'// "',
+          'X = "literal ""', 'Procedure Probe()', '|"',
+          'Асинх Процедура Probe(Знач Дата = \'20270101\')', 'КонецПроцедуры'].join(eol);
+        const bytes = Buffer.from(source);
+        const module = Object.freeze({...ref,raw_sha256:sha(bytes)});
+        const value = {...envelope, ref:module, data:bytes.toString('base64'),
+          size_bytes:bytes.length, raw_sha256:module.raw_sha256};
+        runtime.clear();
+        sourceText(value,module,t=>assert.equal(runtime.locate(module,t,handler,binding),4));
+      }
+    }
     const medians = {};
     for (const [key,values] of Object.entries(timings)) {
       const sorted = [...values].sort((a,b)=>a-b);

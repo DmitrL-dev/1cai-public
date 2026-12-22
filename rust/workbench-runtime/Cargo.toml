@@ -20,3 +20,6 @@ sha2 = "=0.10.9"
 
 [dev-dependencies]
 xml-rs = "=0.8.28"
+
+[target.wasm32-unknown-unknown.dependencies]
+simdutf8 = "=0.1.5"

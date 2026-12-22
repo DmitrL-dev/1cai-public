@@ -10,6 +10,19 @@ struct Token<'a> {
     end: u32,
     pair: Option<usize>,
 }
+
+// Avoid repeated Unicode table lookups for each byte pair in Russian BSL.
+// Keep the same Unicode rules in the graph and the local name projection.
+#[inline]
+fn ident_start(c: char) -> bool {
+    matches!(c, '_' | 'А'..='я' | 'Ё' | 'ё') || c.is_alphabetic()
+}
+
+#[inline]
+fn ident_part(c: char) -> bool {
+    matches!(c, '_' | 'А'..='я' | 'Ё' | 'ё') || c.is_alphanumeric()
+}
+
 fn lex(source: &str) -> Result<Vec<Token<'_>>, Error> {
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let mut base = 0;
@@ -21,7 +34,7 @@ fn lex(source: &str) -> Result<Vec<Token<'_>>, Error> {
         let offset = base + offset;
         let mut t = Token {
             text: "",
-            ident: c == '_' || c.is_alphabetic(),
+            ident: ident_start(c),
             line,
             column: col,
             end: line,
@@ -68,10 +81,7 @@ fn lex(source: &str) -> Result<Vec<Token<'_>>, Error> {
                 }
             }
             _ if t.ident => {
-                while chars
-                    .next_if(|x| x.1 == '_' || x.1.is_alphanumeric())
-                    .is_some()
-                {
+                while chars.next_if(|x| ident_part(x.1)).is_some() {
                     col += 1
                 }
             }
@@ -182,8 +192,14 @@ pub fn populate(module: &mut Module, source: &str) -> Result<(), Error> {
 }
 
 // Navigation has no consumers for call sites or postfix expression stacks.
-// Use the same lexer, parameter matching and declaration rules in both modes.
+// The fast projection is local only. Never use its export flags for binding.
 pub(crate) fn declarations(module: &mut Module, source: &str) -> Result<(), Error> {
+    if source.len() < 1_000_000 {
+        if outline(module, source).is_some() {
+            return Ok(());
+        }
+        module.definitions.clear();
+    }
     scan::<false>(module, source)
 }
 
@@ -290,4 +306,194 @@ fn scan<const CALLS: bool>(module: &mut Module, source: &str) -> Result<(), Erro
         i += 1;
     }
     Ok(())
+}
+
+// The editor needs local names and rows only. Walk statement lines without
+// allocating tokens. A signature is published only after the matching ')'
+// outside strings and comments. Defer split names and unusual syntax to the
+// full lexer, including malformed input that could hide another declaration.
+fn outline(module: &mut Module, source: &str) -> Option<()> {
+    let mut quote = None;
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let mut signature = None;
+    let mut row = 0;
+    rows(source, |line, special| {
+        row += 1;
+        let mut bytes = line.as_bytes();
+        if quote.is_none() && signature.is_none() {
+            let mut trimmed = line;
+            while matches!(trimmed.as_bytes().first(), Some(b' ' | b'\t')) {
+                trimmed = &trimmed[1..];
+            }
+            // Look at the leading bytes first. Non-ASCII whitespace and
+            // unusual indentation must still follow the full lexer's rules.
+            let after = match trimmed.as_bytes() {
+                [] | [b'/', b'/', ..] => return Some(()),
+                [b'a' | b'A' | b'p' | b'P' | b'f' | b'F', ..]
+                // UTF-8 first letters of Асинх, Процедура, Функция in both cases.
+                | [0xd0, 0x90 | 0xb0 | 0x9f | 0xbf | 0xa4, ..]
+                | [0xd1, 0x84, ..] => declaration_prefix(trimmed),
+                [0xd0 | 0xd1 | 0x21..=0x7e, ..] => None,
+                _ => declaration_prefix(trimmed.trim_start()),
+            };
+            if let Some(after) = after {
+                let (name, params) = after.split_once('(')?;
+                let name = name.trim();
+                let mut chars = name.chars();
+                let first = chars.next()?;
+                if !ident_start(first) || !chars.all(ident_part) {
+                    return None;
+                }
+                signature = Some((name, row));
+                bytes = params.as_bytes();
+            }
+        }
+        if !special && signature.is_none() {
+            return Some(());
+        }
+        // Opening and closing on adjacent doubled quotes leaves the state
+        // unchanged across the line boundary.
+        while !bytes.is_empty() {
+            if let Some(q) = quote {
+                let Some(i) = memchr::memchr(q, bytes) else {
+                    break;
+                };
+                bytes = &bytes[i + 1..];
+                quote = None;
+                continue;
+            }
+            let i = memchr::memchr3(b'/', b'\'', b'"', bytes).unwrap_or(bytes.len());
+            if let Some((name, line)) = signature {
+                for ch in &bytes[..i] {
+                    match ch {
+                        b')' => {
+                            module.declare(
+                                key(name),
+                                Declaration {
+                                    line,
+                                    exported: false,
+                                },
+                            );
+                            signature = None;
+                            break;
+                        }
+                        b'(' | b'[' | b']' => return None,
+                        _ => (),
+                    }
+                }
+            }
+            if i == bytes.len() {
+                break;
+            }
+            match bytes[i] {
+                b'/' if bytes.get(i + 1) == Some(&b'/') => break,
+                b'/' => (),
+                q => quote = Some(q),
+            }
+            bytes = &bytes[i + 1..];
+        }
+        Some(())
+    })?;
+    signature.is_none().then_some(())
+}
+
+#[inline]
+fn declaration_prefix(line: &str) -> Option<&str> {
+    let first = line.chars().next()?;
+    let word = match first {
+        'p' | 'P' => "procedure",
+        'f' | 'F' => "function",
+        'a' | 'A' => "async",
+        'п' | 'П' => "процедура",
+        'ф' | 'Ф' => "функция",
+        'а' | 'А' => "асинх",
+        _ => return None,
+    };
+    let (prefix, tail) = line.split_at_checked(word.len())?;
+    if !prefix
+        .chars()
+        .map(|c| match c {
+            'А'..='Я' => char::from_u32(c as u32 + 32).unwrap(),
+            _ => c.to_ascii_lowercase(),
+        })
+        .eq(word.chars())
+    {
+        return None;
+    }
+    if tail.starts_with(ident_part) {
+        return None;
+    }
+    if matches!(word, "async" | "асинх") {
+        let rest = tail.trim_start();
+        // Do not recurse into a chain of invalid async prefixes.
+        if rest.starts_with(['a', 'A', 'а', 'А']) {
+            return None;
+        }
+        return declaration_prefix(rest);
+    }
+    Some(tail)
+}
+
+// Return each original line and whether it may contain a comment or a
+// string delimiter. The scalar build conservatively examines every line.
+#[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+fn rows<'a>(text: &'a str, mut row: impl FnMut(&'a str, bool) -> Option<()>) -> Option<()> {
+    let mut rest = text;
+    while !rest.is_empty() {
+        let end = memchr::memchr2(b'\r', b'\n', rest.as_bytes()).unwrap_or(rest.len());
+        row(&rest[..end], true)?;
+        rest = &rest[end..];
+        rest = rest.strip_prefix('\r').unwrap_or(rest);
+        rest = rest.strip_prefix('\n').unwrap_or(rest);
+    }
+    Some(())
+}
+
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+fn rows<'a>(text: &'a str, mut row: impl FnMut(&'a str, bool) -> Option<()>) -> Option<()> {
+    use std::arch::wasm32::*;
+    let bytes = text.as_bytes();
+    let mut start = 0;
+    let mut special = false;
+    let (chunks, tail) = bytes.as_chunks::<16>();
+    let mut last_cr = 0;
+    for (n, b) in chunks.iter().enumerate() {
+        let v = i64x2(
+            i64::from_le_bytes(b[..8].try_into().unwrap()),
+            i64::from_le_bytes(b[8..].try_into().unwrap()),
+        );
+        let eq = |x| u8x16_eq(v, u8x16_splat(x));
+        // Collapse CRLF in the mask, including a pair split across vectors.
+        let cr = u8x16_bitmask(eq(b'\r'));
+        let lf = u8x16_bitmask(eq(b'\n'));
+        let mut ends = cr | (lf & !((cr << 1) | last_cr));
+        last_cr = cr >> 15;
+        let mut quotes = u8x16_bitmask(v128_or(eq(b'/'), v128_or(eq(b'\''), eq(b'"'))));
+        while ends != 0 {
+            let bit = ends.trailing_zeros() as usize;
+            let end = n * 16 + bit;
+            let before = (1 << bit) - 1;
+            row(&text[start..end], special || quotes & before != 0)?;
+            start =
+                end + 1 + usize::from(bytes[end] == b'\r' && bytes.get(end + 1) == Some(&b'\n'));
+            special = false;
+            quotes &= !before;
+            ends &= ends - 1;
+        }
+        special |= quotes != 0;
+    }
+    let base = bytes.len() - tail.len();
+    for (offset, b) in tail.iter().enumerate() {
+        if matches!(b, b'\r' | b'\n') {
+            let end = base + offset;
+            if *b != b'\n' || end == 0 || bytes[end - 1] != b'\r' {
+                row(&text[start..end], true)?;
+            }
+            start = end + 1;
+        }
+    }
+    if start < bytes.len() {
+        row(&text[start..], true)?;
+    }
+    Some(())
 }
