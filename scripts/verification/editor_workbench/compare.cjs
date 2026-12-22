@@ -54,7 +54,8 @@ exports.run = async ({moduleRow,replace,problems}) => {
       path.resolve(scenario.workspace).toLowerCase());
     report.checkpoint = 'extension';
     const ext = vscode.extensions.getExtension('rentgen.project-companion');
-    assert.equal(ext?.packageJSON?.version, (await read('trial')).version);
+    const trial = await read('trial');
+    assert.equal(ext?.packageJSON?.version, trial.version);
     const api = await mark('activate',()=>ext.activate());
     report.checkpoint = 'profile';
     if (!api?.ready) {
@@ -69,9 +70,14 @@ exports.run = async ({moduleRow,replace,problems}) => {
       const prior = await read('expected');
       report.checkpoint = 'restore';
       assert.notEqual(process.pid,prior.pid);
-      assert.deepEqual(api.workbenchSnapshot().selection,prior.selection);
+      // Observe automatic restoration before independently checking that
+      // Core can still return the exact saved bytes. Never select on its behalf.
+      const restored = api.workbenchSnapshot().selection;
       const draft = await api.draftDocument(prior.receipt);
+      assert.deepEqual(draft.receipt,prior.receipt);
       assert.equal((await vscode.workspace.openTextDocument(draft.uri)).getText(),scenario.edited);
+      report.draft_verified = true;
+      assert.deepEqual(restored,prior.selection);
     } else {
       assert.equal(phase,'start');
       const item = await mark('search',()=>moduleRow(api,scenario));
@@ -111,6 +117,12 @@ exports.run = async ({moduleRow,replace,problems}) => {
         const verified = await problems(api,row.receipt,result);
         report.diagnostics_count = verified.diagnostics;
       });
+      if (trial.delayed) {
+        // An additional observation across Theia's periodic storage flush.
+        // This wait is outside the measured commands and the product.
+        await mark('idle',()=>new Promise(resolve=>setTimeout(resolve,75000)));
+        assert.deepEqual(api.workbenchSnapshot().selection,selection);
+      }
     }
     report.checkpoint='complete';
     report.passed=true;

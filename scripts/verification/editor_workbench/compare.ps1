@@ -28,8 +28,10 @@ if ($payloads.Count -ne 1) { throw 'Expected one x64 payload' }
 7z x -y "-o$Work/theia/application" $payloads[0].FullName | Out-Null
 $apps = @(Get-ChildItem "$Work/theia/application" -File -Filter '*Theia*.exe')
 if ($apps.Count -ne 1) { throw 'Expected one Theia IDE' }
-foreach ($shell in @('codium','theia')) {
-    $base = "$Work/$shell"
+foreach ($trial in @('codium','theia','theia-delayed')) {
+    $delayed = $trial -eq 'theia-delayed'
+    $shell = if ($delayed) { 'theia' } else { $trial }
+    $base = "$Work/$trial"
     $project = "$base/profile"
     New-Item -ItemType Directory -Path $project,"$base/evidence","$base/config" | Out-Null
     & $python -I -B "$PSScriptRoot/fixture.py" --root $project --scanner $scanner --wasm $wasm --java-home $java[0].FullName --jar "$Work/downloads/bsl.jar" | Out-Null
@@ -42,6 +44,13 @@ foreach ($shell in @('codium','theia')) {
         New-Item -ItemType Directory -Path "$base/trial-user/User" | Out-Null
         $settings | ConvertTo-Json | Set-Content "$base/trial-user/User/settings.json" -Encoding utf8NoBOM
     } else {
+        if ($delayed) {
+            # A different workspace, Core, user-data and plugin store. Keep the
+            # immediate restart result even if the delayed restart succeeds.
+            Copy-Item -LiteralPath "$Work/theia/application" -Destination "$base/application" -Recurse
+            $exe = Join-Path "$base/application" $apps[0].Name
+            if ((Get-FileHash $exe).Hash -ne (Get-FileHash $apps[0].FullName).Hash) { throw 'Different Theia executable' }
+        }
         New-Item -ItemType Directory -Path "$base/plugins/probe" | Out-Null
         Copy-Item -LiteralPath $launch.extension_path -Destination "$base/plugins/companion" -Recurse
         foreach ($file in @('package.json','activation.cjs','host.cjs','compare.cjs','phase.cjs')) {
@@ -49,11 +58,11 @@ foreach ($shell in @('codium','theia')) {
         }
     }
     $spec = @{editor=$exe; editor_exe_sha256=(Get-FileHash $exe).Hash.ToLowerInvariant(); shell=$shell;
-              extensions="$Work/extensions"; harness=$PSScriptRoot; version=$launch.companion_version}
+              extensions="$Work/extensions"; harness=$PSScriptRoot; version=$launch.companion_version; delayed=$delayed}
     $spec | ConvertTo-Json | Set-Content "$project/trial.json" -Encoding utf8NoBOM
     $spec | ConvertTo-Json | Set-Content "$base/launch.json" -Encoding utf8NoBOM
     foreach ($phase in @('start','resume')) {
-        Write-Host "Comparing $shell $phase"
+        Write-Host "Comparing $trial $phase"
         & $python -I -B "$PSScriptRoot/supervisor.py" --launch "$base/launch.json" --mode $phase
         $receipt = Get-Content -Raw "$project/result-$phase.json" | ConvertFrom-Json
         $owner = Get-Content -Raw "$base/evidence/supervisor-$phase.json" | ConvertFrom-Json

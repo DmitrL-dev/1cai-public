@@ -193,3 +193,11 @@ and guarantees closure even without a VS Code quit command. A negative Theia
 checkpoint is a comparison result only. Missing probe evidence or a failed
 reference run fails the experiment. This does not qualify another supported
 shell, a native debugger or human interaction. No editor binary is redistributed.
+
+The immediate restart is always measured first. A second, isolated Theia
+profile repeats the task and stays open for another 75 seconds after
+diagnostics. This crosses the 60–70 second timer in
+[Theia's plugin state implementation](https://github.com/eclipse-theia/theia/blob/v1.78.0/packages/plugin-ext/src/main/node/plugins-key-value-storage.ts).
+The delay belongs only to this experiment. The probe captures the selection
+before reading the saved draft and reports the two checks separately.
+The delayed result cannot qualify immediate recovery.
