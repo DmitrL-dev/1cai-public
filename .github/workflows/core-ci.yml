@@ -510,6 +510,15 @@ jobs:
             ($graphs[0].dispatcher_sites == (($c.dispatch_kinds.Eval // 0) + ($c.dispatch_kinds.IdleHandler // 0))) and
             all($graphs[]; .sites - .dispatcher_sites == $c.sites and .matched_module_names == $c.definitions)
           ' measurements/cold.json measurements/before*.jsonl measurements/after*.jsonl
+          for pass in descriptors-cold descriptors-warm1 descriptors-warm2 descriptors-warm3; do
+            scans=0
+            if [[ $pass == descriptors-cold ]]; then scans=1938; fi
+            /usr/bin/time -f '%M' -o "measurements/$pass.kib" "$new/persistent" data cache "$scans" Пользователь > "measurements/$pass.json"
+            cat "measurements/$pass.json" "measurements/$pass.kib"
+          done
+          jq -e -s 'length == 4 and (map(.result_sha256) | unique | length) == 1 and
+            all(.[]; .matches == 55 and .objects == 1937 and .fields == 3505 and .scanned + .reused == 1938)
+          ' measurements/descriptors-*.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: semantic-corpus-measurements

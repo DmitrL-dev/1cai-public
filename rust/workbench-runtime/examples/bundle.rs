@@ -2,6 +2,8 @@
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{env, fs, path::Path, process::Command};
+#[path = "support/measurements.rs"]
+mod measurements;
 
 fn accepted(receipt: &Value, commit: &str, bytes: &[u8]) -> bool {
     let sha = format!("{:x}", Sha256::digest(bytes));
@@ -27,6 +29,15 @@ fn native_verified(editor: &Value, bench: &Value, commit: &str, bytes: &[u8]) ->
         && editor["phases"]["restart"]["semantic_reopen"] == true
         && editor["phases"]["restart"]["semantic_delta"] == true
         && editor["phases"]["restart"]["source_batch_compare"] == true
+        && editor["phases"]["restart"]["metadata_index"] == true
+        && bench["schema"] == 2
+        && bench["baseline_commit"] == measurements::BASE
+        && bench["installed_mcp_metadata_matched"] == true
+        && measurements::session_counts_valid(&bench["session_counts"])
+        && bench["samples"]
+            .as_array()
+            .and_then(|s| measurements::medians(s))
+            .is_some_and(|m| m == bench["medians"])
         && bench["installed_mcp_batch_matched"] == true
         && editor["artifact_bindings"]["semantic_module_sha256"] == sha
         && bench["semantic_module_sha256"] == sha
@@ -163,11 +174,31 @@ fn native_bundle_needs_both_receipts_and_same_wheel() {
     let sha = format!("{:x}", Sha256::digest(b"module"));
     let editor = json!({"accepted":true,"source_commit":commit,"exact_source_and_installed_bytes_verified":true,
         "all_editor_process_trees_closed":true,"phases":{"first":{"semantic_cold":true},
-        "restart":{"semantic_reopen":true,"semantic_delta":true,"source_batch_compare":true}},
+        "restart":{"semantic_reopen":true,"semantic_delta":true,"source_batch_compare":true,"metadata_index":true}},
         "artifact_bindings":{"semantic_module_sha256":sha,"wheel_sha256":wheel}});
-    let mut probe = json!({"source_commit":commit,"semantic_module_sha256":sha,"wheel_sha256":wheel,
+    let mut probe = measurements::fixture();
+    let attestations = json!({"schema":2,"source_commit":commit,"semantic_module_sha256":sha,"wheel_sha256":wheel,
+        "installed_mcp_metadata_matched":true,
         "identical_results_and_images":true,"installed_mcp_reopened_editor_index":true,"installed_mcp_batch_matched":true});
+    probe
+        .as_object_mut()
+        .unwrap()
+        .extend(attestations.as_object().unwrap().clone());
     assert!(native_verified(&editor, &probe, &commit, b"module"));
+    for field in [
+        "installed_mcp_metadata_matched",
+        "medians",
+        "samples",
+        "session_counts",
+        "baseline_commit",
+    ] {
+        let mut missing = probe.clone();
+        missing.as_object_mut().unwrap().remove(field);
+        assert!(!native_verified(&editor, &missing, &commit, b"module"));
+    }
+    let mut wrong = probe.clone();
+    wrong["medians"]["cold"]["after"]["processes"] = json!(1);
+    assert!(!native_verified(&editor, &wrong, &commit, b"module"));
     probe["installed_mcp_batch_matched"] = json!(false);
     assert!(!native_verified(&editor, &probe, &commit, b"module"));
     probe["installed_mcp_batch_matched"] = json!(true);

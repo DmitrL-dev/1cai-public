@@ -137,6 +137,7 @@ exports.activate = async context => {
       workbenchIndexStats: () => rustIndex?.stats(),
       projectId: config.project_id, ...views, navigationAvailable:navigation.supported,
       metadataRoots:metadata.roots, metadataChildren:metadata.children, metadataSearch:metadata.search,
+      metadataIndexStats:metadata.indexStats,
       repairRuns:repair.runs,platformRuns:platform.runs,editSessions:edit.sessions,bslRuns:bsl.runs,testRuns:tests.runs,testQualifyAvailable:qualifyAvailable});
   } catch (error) {
     for (const subscription of context.subscriptions.splice(initialSubscriptions).reverse()) subscription.dispose();

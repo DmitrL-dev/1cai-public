@@ -26,7 +26,7 @@ pub struct Reply {
     pub next_offset: Option<usize>,
 }
 
-struct Page {
+pub(super) struct Page {
     skip: usize,
     bytes: usize,
     limit: usize,
@@ -34,7 +34,23 @@ struct Page {
     more: bool,
 }
 impl Page {
-    fn push(&mut self, row: impl FnOnce() -> Value) -> Result<()> {
+    pub(super) fn new(skip: usize, limit: usize) -> Self {
+        Self {
+            skip,
+            bytes: 0,
+            limit: limit.min(1024 * 1024),
+            rows: vec![],
+            more: false,
+        }
+    }
+    pub(super) fn finish(self, offset: usize) -> Result<(Vec<Value>, Option<usize>)> {
+        if self.skip > 0 {
+            return Err(Failure::InvalidQuery);
+        }
+        let next = self.more.then_some(offset + self.rows.len());
+        Ok((self.rows, next))
+    }
+    pub(super) fn push(&mut self, row: impl FnOnce() -> Value) -> Result<()> {
         if self.skip > 0 {
             self.skip -= 1;
             return Ok(());
@@ -75,13 +91,7 @@ pub(super) fn collect(
 ) -> Result<Reply> {
     let active = || source.active();
     let rev = index.revision();
-    let mut page = Page {
-        skip: request.offset,
-        bytes: 0,
-        limit: source.page_bytes().min(1024 * 1024),
-        rows: vec![],
-        more: false,
-    };
+    let mut page = Page::new(request.offset, source.page_bytes());
     let mut selected = None;
     let mut definition = None;
     let mut references = None;
@@ -196,9 +206,7 @@ pub(super) fn collect(
             }
         }
     }
-    if page.skip > 0 {
-        return Err(Failure::InvalidQuery);
-    }
+    let (rows, next_offset) = page.finish(request.offset)?;
     Ok(Reply {
         scope: hex(request.scope),
         snapshot: hex(request.snapshot),
@@ -206,7 +214,7 @@ pub(super) fn collect(
         counts,
         scanned: 0,
         reused: 0,
-        next_offset: page.more.then_some(request.offset + page.rows.len()),
-        rows: page.rows,
+        next_offset,
+        rows,
     })
 }

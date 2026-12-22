@@ -73,14 +73,39 @@ def measure(args):
                 payload=json.loads(raw))
 
 
-async def sdk(args, *, batch=False):
+def count_session_calls(run, args, session_type):
+    """Count calls in a separate invocation. Leave measured Jobs uninstrumented."""
+    from contextlib import redirect_stdout
+    import io
+
+    targets = {getattr(session_type, name).__code__: name for name in ("__enter__", "read_source", "__exit__")}
+    counts = dict.fromkeys(targets.values(), 0)
+
+    def observe(frame, event, _arg):
+        if event == "call" and frame.f_code in targets:
+            counts[targets[frame.f_code]] += 1
+
+    previous = sys.getprofile()
+    captured = io.StringIO()
+    try:
+        with redirect_stdout(captured):
+            sys.setprofile(observe)
+            code = run(args)
+    finally:
+        sys.setprofile(previous)
+    if code or captured.tell() > 2 * 1024**2 + 1:
+        raise RuntimeError("Counted call refused")
+    return dict(counts=counts, result=json.loads(captured.getvalue())["result"])
+
+
+async def sdk(args, *, batch=False, metadata=False, entrypoint=("-m", "rentgen_core.stdio_mcp")):
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
     tool = "rentgen_source_batch" if batch else "rentgen_semantic_query"
     project, snapshot, target, *options = args
     server = StdioServerParameters(command=sys.executable, args=[
-        "-I", "-B", "-X", "utf8", "-m", "rentgen_core.stdio_mcp",
+        "-I", "-B", "-X", "utf8", *entrypoint,
         "--project", project, "--allow-tool", tool, *options])
     async with stdio_client(server) as (read, write), ClientSession(read, write) as session:
         await session.initialize()
@@ -90,6 +115,8 @@ async def sdk(args, *, batch=False):
         query = dict(project_id=project, snapshot_id=snapshot)
         if batch:
             query.update(refs=json.loads(target))
+        elif metadata:
+            query.update(query="metadata", name=target)
         else:
             query.update(query="references", path=target, name="Probe")
         for change, code in [({"project_id": "00000000-0000-4000-8000-000000000000"}, "MCP_PROJECT_FORBIDDEN"),
@@ -117,14 +144,18 @@ if __name__ == "__main__":
             del os.environ[key]
     action, *args = sys.argv[1:]
     try:
-        if action in {"sdk", "batch-sdk"}:
+        if action in {"sdk", "batch-sdk", "metadata-sdk"}:
             import asyncio
             async def run():
                 async with asyncio.timeout(90):
-                    return await sdk(args, batch=action == "batch-sdk")
+                    return await sdk(args, batch=action == "batch-sdk", metadata=action == "metadata-sdk")
             value = asyncio.run(run())
         elif action == "measure":
             value = measure(args)
+        elif action == "count" and args[0] in {"source-batch", "semantic-query"}:
+            from rentgen_core import cli
+            from rentgen_core.sources import SnapshotReadSession
+            value = count_session_calls(cli.main, args, SnapshotReadSession)
         else:
             raise ValueError("Unknown probe")
     except Exception as exc:

@@ -192,6 +192,8 @@ def _parser():
             command.add_argument("--query", required=True, action=_Once)
             command.add_argument("--path", action=_Once)
             command.add_argument("--name", action=_Once)
+            command.add_argument("--layer", action=_Once)
+            command.add_argument("--type", dest="metadata_type", action=_Once)
             command.add_argument("--offset", type=int, default=0, action=_Once)
         elif name == "export-analyze":
             command.add_argument("--archive", type=Path, required=True, action=_Once)

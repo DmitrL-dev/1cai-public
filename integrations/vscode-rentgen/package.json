@@ -29,6 +29,7 @@
       {"command":"rentgen.compareModules","title":"Рентген: сравнить с последним открытым модулем снимка","icon":"$(git-compare)","enablement":"rentgen.ready && rentgen.sourceBatchAvailable"},
       {"command":"rentgen.refreshMetadata","title":"Рентген: обновить метаданные выбранного снимка","icon":"$(refresh)","enablement":"rentgen.ready && rentgen.metadataAvailable"},
       {"command":"rentgen.searchMetadata","title":"Рентген: найти объект метаданных","icon":"$(search)","enablement":"rentgen.ready && rentgen.metadataAvailable"},
+      {"command":"rentgen.metadataPage","title":"Рентген: перелистнуть результаты поиска метаданных","enablement":"rentgen.ready && rentgen.metadataAvailable"},
       {"command":"rentgen.selectSnapshot","title":"Рентген: открыть точный снимок","icon":"$(history)","enablement":"rentgen.profileLoaded"},
       {"command":"rentgen.resetWorkbench","title":"Рентген: сбросить рабочий контекст и открыть последний снимок","enablement":"rentgen.profileLoaded"},
       {"command":"rentgen.testDraft","title":"Рентген: выполнить тесты версии","icon":"$(testing-run-icon)","enablement":"rentgen.ready && rentgen.testsAvailable && !rentgen.testsRunning"},
@@ -55,6 +56,7 @@
       {"command":"rentgen.bslCheck","when":"false"},
       {"command":"rentgen.editSource","when":"false"},
       {"command":"rentgen.compareModules","when":"false"},
+      {"command":"rentgen.metadataPage","when":"false"},
       {"command":"rentgen.editDraft","when":"false"},
       {"command": "rentgen.repairSource", "when": "false"},
       {"command": "rentgen.platformCheck", "when": "false"}

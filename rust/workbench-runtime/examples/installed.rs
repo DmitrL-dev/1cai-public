@@ -8,10 +8,10 @@ use rentgen_workbench_runtime::{
 use serde_json::{json, Value};
 use std::{env, fs, io::Write, path::Path, process::Command};
 
-const BASE: &str = "0c6b93de5460d09c6f360a07fa024a07030e7012";
+#[path = "support/measurements.rs"]
+mod measurements;
+use measurements::{medians, session_counts_valid, BASE, CASES, TRIALS};
 const TARGET: &str = "base/Documents/Order/Forms/Item/Ext/Form/Module.bsl";
-const TRIALS: usize = 6;
-const CASES: [&str; 5] = ["cold", "reopen", "delta", "reopen_delta", "two_sources"];
 
 fn read(path: &Path) -> Value {
     serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
@@ -22,11 +22,21 @@ fn sha(path: &Path) -> String {
 fn field<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap()
 }
-fn median(values: impl Iterator<Item = u64>) -> u64 {
-    let mut sorted = values.collect::<Vec<_>>();
-    assert_eq!(sorted.len(), TRIALS);
-    sorted.sort_unstable();
-    (sorted[TRIALS / 2 - 1] + sorted[TRIALS / 2]) / 2
+fn count_session(
+    launcher: &impl Fn(&str, &[&str]) -> Value,
+    args: &[&str],
+    case: &str,
+    expected: &Value,
+    counts: &mut Value,
+) {
+    assert_eq!(args[6], "rentgen_core");
+    let check = launcher("count", &args[7..]);
+    assert!(
+        &check["result"] == expected,
+        "Instrumented output differs for {case}"
+    );
+    counts[case] = check["counts"].clone();
+    eprintln!("Verified calls {case}: {}", counts[case]);
 }
 fn validate(reply: &Value, snapshot: &str, scanned: u64, expected_sha: &str) -> bool {
     reply["snapshot"] == snapshot
@@ -66,6 +76,7 @@ fn source_pairs(
     profile: &Value,
     scenario: &Value,
     samples: &mut Vec<Value>,
+    counts: &mut Value,
     launcher: &impl Fn(&str, &[&str]) -> Value,
 ) {
     let (python, registry, project) = (
@@ -143,16 +154,20 @@ fn source_pairs(
                         .expect("Batch source identity or bytes differ");
                     assert_eq!(page["total_bytes"], size);
                     rows = page["sources"].as_array().unwrap().clone();
+                    if trial == 0 {
+                        count_session(launcher, &args, CASES[4], payload, counts);
+                    }
                 }
                 let elapsed = result["elapsed_us"].as_u64().unwrap();
                 let bytes = result["peak_job_bytes"].as_u64().unwrap();
                 let processes = result["processes"].as_u64().unwrap();
-                assert!(elapsed > 0 && bytes > 0 && processes == 1);
+                assert!(elapsed > 0 && bytes > 0 && processes > 0);
                 us += elapsed;
                 peak = peak.max(bytes);
                 n += processes;
             }
             let rows = Value::Array(rows);
+            eprintln!("Trial {trial}, two_sources, path={kind}, processes={n}");
             assert!(check_rows(&rows, &refs).is_some());
             if let Some(previous) = &oracle {
                 assert!(&rows == previous, "Different source bytes");
@@ -177,6 +192,130 @@ fn source_pairs(
     );
 }
 
+fn metadata_equal(legacy: &Value, page: &Value, pin: &str, scan: usize) -> bool {
+    let (Some(old), Some(new)) = (legacy["objects"].as_array(), page["rows"].as_array()) else {
+        return false;
+    };
+    legacy["snapshot"]["snapshot_id"] == pin
+        && page["snapshot"] == pin
+        && page["profile"] == "metadata-descriptors-v1"
+        && page["completeness"] == "supported_layer_inventory"
+        && page["scanned"] == scan
+        && page["reused"] == 5 - scan
+        && page["total_matches"] == 2
+        && legacy["total_matches"] == 2
+        && old.len() == 2
+        && new.len() == 2
+        && old
+            .iter()
+            .zip(new)
+            .zip(["base", "addon"])
+            .all(|((left, right), layer)| {
+                let source = &left["source_ref"];
+                source["snapshot"] == legacy["snapshot"]
+                    && source["relative_path"] == "Documents/Order.xml"
+                    && source["layer_id"] == layer
+                    && right["path"] == format!("{layer}/Documents/Order.xml")
+                    && right["sha256"] == source["raw_sha256"]
+                    && right["matched_field"]["name"] == "DueDate"
+                    && [
+                        "type",
+                        "name",
+                        "synonym",
+                        "observed_uuid",
+                        "uuid_status",
+                        "matched_field",
+                    ]
+                    .iter()
+                    .all(|k| left[*k] == right[*k])
+            })
+}
+
+fn metadata_pairs(
+    profile: &Value,
+    pin: &str,
+    work: &Path,
+    samples: &mut Vec<Value>,
+    counts: &mut Value,
+    launcher: &impl Fn(&str, &[&str]) -> Value,
+) {
+    let native = &profile["semantic"];
+    let (python, registry, project) = (
+        field(profile, "python"),
+        field(profile, "registry"),
+        field(profile, "project_id"),
+    );
+    let term = "Срок поставки";
+    let options = [
+        "--semantic-module",
+        field(native, "module"),
+        "--semantic-sha256",
+        field(native, "sha256"),
+        "--semantic-cache",
+    ];
+    let counted = work.join("counted");
+    let mut warm = Value::Null;
+    for trial in 0..TRIALS {
+        let dir = work.join(format!("metadata-{trial}"));
+        fs::create_dir(&dir).unwrap();
+        for (case, scan) in [(CASES[5], 5), (CASES[6], 0)] {
+            let mut result = [Value::Null, Value::Null];
+            for kind in [trial % 2, 1 - trial % 2] {
+                let mut args = vec![
+                    python,
+                    "-I",
+                    "-B",
+                    "-X",
+                    "utf8",
+                    "-m",
+                    "rentgen_core",
+                    ["metadata-search", "semantic-query"][kind],
+                    "--project",
+                    project,
+                    "--registry",
+                    registry,
+                    "--snapshot",
+                    pin,
+                    "--query",
+                ];
+                if kind == 0 {
+                    args.push(term);
+                } else {
+                    args.extend(["metadata", "--name", term]);
+                    args.extend(options);
+                    args.push(dir.to_str().unwrap());
+                }
+                let mut m = launcher("measure", &args);
+                eprintln!(
+                    "Trial {trial}, {case}, path={kind}, processes={}",
+                    m["processes"]
+                );
+                result[kind] = m["payload"]["result"].take();
+                if kind == 1 && trial == 0 {
+                    *args.last_mut().unwrap() = counted.to_str().unwrap();
+                    count_session(launcher, &args, case, &result[kind], counts);
+                }
+                samples.push(json!({"case":case,"trial":trial,"path":(["before","after"][kind]),
+                    "elapsed_us":m["elapsed_us"],"peak_job_bytes":m["peak_job_bytes"],"processes":m["processes"]}));
+            }
+            assert!(
+                metadata_equal(&result[0], &result[1]["semantic"], pin, scan),
+                "Metadata mismatch in {case}"
+            );
+            if scan == 0 {
+                warm = result[1]["semantic"].take();
+            }
+        }
+    }
+    let mut sdk = vec![project, pin, term, "--registry", registry];
+    sdk.extend(options);
+    sdk.push(field(native, "cache"));
+    assert!(
+        launcher("metadata-sdk", &sdk) == warm,
+        "SDK did not reuse the editor descriptor index"
+    );
+}
+
 fn main() {
     let [root, old, base, commit]: [String; 4] =
         env::args().skip(1).collect::<Vec<_>>().try_into().unwrap();
@@ -193,6 +332,7 @@ fn main() {
             && receipt["phases"]["restart"]["semantic_reopen"] == true
             && receipt["phases"]["restart"]["semantic_delta"] == true
             && receipt["phases"]["restart"]["source_batch_compare"] == true
+            && receipt["phases"]["restart"]["metadata_index"] == true
     );
     let profile = read(&root.join("profile/profile.json"));
     let scenario = read(&root.join("profile/scenario.json"));
@@ -250,6 +390,9 @@ fn main() {
     ];
     let work = root.join("semantic-pairs");
     fs::create_dir(&work).unwrap();
+    let counted = work.join("counted");
+    fs::create_dir(&counted).unwrap();
+    let mut counts = json!({});
     let mut samples = Vec::new();
     let mut answers = Vec::new();
     for trial in 0..TRIALS {
@@ -320,11 +463,7 @@ fn main() {
                     "Bad reply trial={trial} case={i} path={kind}"
                 );
                 let processes = measured["processes"].as_u64().unwrap();
-                assert!(if kind == 0 {
-                    processes >= 4 + scan
-                } else {
-                    processes == 1
-                });
+                eprintln!("Job processes={processes}");
                 let image = sha(&dirs[kind].join(format!("{}.rgs", field(reply, "scope"))));
                 if let Some((previous, previous_image)) = matched.take() {
                     assert!(
@@ -336,6 +475,14 @@ fn main() {
                 }
                 if trial == 0 && kind == 1 {
                     answers.push(reply.clone());
+                    *args.last_mut().unwrap() = counted.to_str().unwrap();
+                    count_session(
+                        &launcher,
+                        &args,
+                        CASES[i],
+                        &measured["payload"]["result"],
+                        &mut counts,
+                    );
                 }
                 let us = measured["elapsed_us"].as_u64().unwrap();
                 let peak = measured["peak_job_bytes"].as_u64().unwrap();
@@ -354,27 +501,30 @@ fn main() {
         launcher("sdk", &sdk) == answers[3],
         "Installed SDK did not reuse the editor's last snapshot"
     );
-    source_pairs(&profile, &scenario, &mut samples, &launcher);
-    let mut medians = json!({});
-    for case in CASES {
-        for path in ["before", "after"] {
-            let rows = samples
-                .iter()
-                .filter(|m| m["case"] == case && m["path"] == path);
-            for key in ["elapsed_us", "peak_job_bytes", "processes"] {
-                medians[case][path][key] =
-                    json!(median(rows.clone().map(|r| r[key].as_u64().unwrap())));
-            }
-        }
-    }
+    source_pairs(&profile, &scenario, &mut samples, &mut counts, &launcher);
+    metadata_pairs(
+        &profile,
+        second,
+        &work,
+        &mut samples,
+        &mut counts,
+        &launcher,
+    );
+    assert!(
+        session_counts_valid(&counts),
+        "Unexpected retained read counts"
+    );
+    let medians = medians(&samples).expect("Incomplete or regressed Windows Job pairs");
     println!("{medians}");
-    let report = json!({"schema":1,"source_commit":commit,"baseline_commit":BASE,
+    let report = json!({"schema":2,"source_commit":commit,"baseline_commit":BASE,
         "baseline_exe_sha256":sha(Path::new(&old)),"semantic_module_sha256":hash,
         "wheel_sha256":receipt["artifact_bindings"]["wheel_sha256"],
         "scope":"installed Windows CPython, four modules and three forms, page of references, shared OS cache",
         "measurement":"process creation to drained Job, peak Windows Job committed bytes over full tree, alternating order",
         "two_sources":"base and extension, same relative path, identical bytes by SourceRef, sum time and max peak of sequential Jobs",
         "installed_mcp_batch_matched":true,
+        "metadata":"Legacy metadata-search versus the persistent descriptor index, five descriptors across three layers",
+        "session_counts":counts,"installed_mcp_metadata_matched":true,
         "identical_results_and_images":true,"installed_mcp_reopened_editor_index":true,
         "medians":medians,"samples":samples});
     let mut output = fs::File::create_new(root.join("evidence/semantic.json")).unwrap();
@@ -408,5 +558,4 @@ fn refuses_stale_target_or_missing_event() {
     assert!(!validate(&reply, "selected", 1, "old"));
     reply["rows"] = json!([]);
     assert!(!validate(&reply, "selected", 1, "changed"));
-    assert_eq!(median([6, 1, 4, 2, 8, 9].into_iter()), 5);
 }

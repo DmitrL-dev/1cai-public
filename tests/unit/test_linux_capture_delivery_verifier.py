@@ -36,6 +36,18 @@ def test_input_labels_refuse_ambiguous_source_or_scanner_identity(version, commi
         subject.labels(version, commit, digest)
 
 
+@posix
+def test_benchmark_must_be_staged_independently_of_linked_build_output(tmp_path):
+    source, alias, staged = (tmp_path / name for name in ("example-hash", "example", "staged"))
+    source.write_bytes(b"owned fixture")
+    alias.hardlink_to(source)
+    with pytest.raises(subject.VerificationError, match="single-link"):
+        subject.read_regular(alias, 32 * 1024**2)
+    subject.copy_owned(staged, alias.read_bytes(), 0o700)
+    assert staged.stat().st_nlink == 1 and not staged.samefile(source)
+    assert subject.read_regular(staged, 32 * 1024**2) == source.read_bytes()
+
+
 def elf():
     raw = bytearray(120)
     raw[:8] = b"\x7fELF\x02\x01\x01\x00"

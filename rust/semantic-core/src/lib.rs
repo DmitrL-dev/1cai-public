@@ -14,6 +14,7 @@ use std::{
 };
 
 type Selection = (String, Option<String>, Option<String>, usize);
+type MetadataSelection = (Option<String>, Option<String>, Option<String>, usize);
 type Hooks = (Py<PyAny>, Py<PyAny>, Py<PyAny>);
 
 /// The original, typed SourceRefs live exactly as long as this request. No
@@ -234,6 +235,39 @@ fn query(
 }
 
 #[pyfunction]
+fn metadata(
+    py: Python<'_>,
+    paths: (String, String),
+    pin: (String, String),
+    args: MetadataSelection,
+    layers: Vec<(String, String)>,
+    session: Py<PyAny>,
+    hooks: Hooks,
+) -> PyResult<String> {
+    use rentgen_workbench_runtime::semantic::metadata::Request;
+    let (registry, cache) = paths;
+    if !Path::new(&registry).is_absolute() || !Path::new(&cache).is_absolute() {
+        return Err(invalid(py, Failure::InvalidQuery));
+    }
+    let request = Request {
+        cache: Path::new(&cache),
+        scope: scope(&registry, &pin.0),
+        snapshot: hash(&pin.1).map_err(|e| invalid(py, e))?,
+        layers: &layers,
+        name: args.0.as_deref().unwrap_or(""),
+        layer: args.1.as_deref(),
+        kind: args.2.as_deref(),
+        offset: args.3,
+    };
+    let mut batch = Batch::new(pin, session, hooks);
+    py.detach(|| {
+        let page = request.run(&mut batch)?;
+        serde_json::to_string(&page).map_err(|_| Failure::Limit)
+    })
+    .map_err(|e| batch.error.unwrap_or_else(|| invalid(py, e)))
+}
+
+#[pyfunction]
 fn sources(
     py: Python<'_>,
     registry: String,
@@ -259,6 +293,7 @@ fn sources(
 #[pymodule]
 fn _rentgen_semantic(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ABI", 1_u32)?;
+    m.add_function(wrap_pyfunction!(metadata, m)?)?;
     m.add_function(wrap_pyfunction!(sources, m)?)?;
     m.add_function(wrap_pyfunction!(query, m)?)
 }

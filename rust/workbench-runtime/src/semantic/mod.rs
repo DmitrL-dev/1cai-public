@@ -3,7 +3,9 @@
 #![forbid(unsafe_code)]
 mod batch;
 mod codec;
+mod descriptors;
 mod forms;
+pub mod metadata;
 mod query;
 mod store;
 

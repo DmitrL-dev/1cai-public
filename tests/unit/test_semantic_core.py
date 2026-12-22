@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 
 from mcp import types
 import pytest
@@ -67,10 +68,18 @@ def test_explicit_semantic_scope_only(tmp_path, monkeypatch, platform, enabled):
 
 @pytest.fixture
 def installed(tmp_path, monkeypatch, make_generation, request):
+    return owned_installation(tmp_path, monkeypatch, make_generation, getattr(request, "param", None))
+
+
+def owned_installation(tmp_path, monkeypatch, make_generation, extra):
     # The same internal POSIX storage contract runs on Darwin. Public
     # operations there remain closed and are tested separately above.
     monkeypatch.setattr(capabilities, "_platform", "linux")
-    generation = make_generation(extra=getattr(request, "param", None))
+    if isinstance(extra, tuple):
+        fmt, extra = extra
+    else:
+        fmt = "unknown"
+    generation = make_generation(extra=extra, source_format=fmt)
     lib = Path(os.environ["RENTGEN_SEMANTIC_MODULE"])
     config = (lib, hashlib.sha256(lib.read_bytes()).hexdigest(), tmp_path / "private")
     config[2].mkdir(mode=0o700)
@@ -107,9 +116,182 @@ def write(installation, frame):
     return value["structuredContent"]
 
 
+DOC = b"""<MetaDataObject><Document uuid="441eef26-f717-4189-a7f8-9aadfa29515a">
+<Properties><Name>Order</Name></Properties><ChildObjects>
+<Attribute><Properties><Name>DueDate</Name><Synonym><item><lang>ru</lang>
+<content>Delivery Date</content></item></Synonym></Properties></Attribute>
+</ChildObjects></Document></MetaDataObject>"""
+EDT = b"""<md:Catalog xmlns:md="http://g5.1c.ru/v8/dt/metadata/mdclass" uuid="7623fd04-b2a2-47d6-bd32-3f6ceff6a284">
+<name>Products</name><synonym><key>ru</key><value>Inventory</value></synonym>
+<attributes><name>PartNo</name></attributes></md:Catalog>"""
+
+
+@native
+@pytest.mark.parametrize("installed,term,kind", [
+    (("designer_xml", {"Documents/Order.xml": DOC}), "delivery date", "Document"),
+    (("edt", {"Catalogs/Products/Products.mdo": EDT}), "partno", "Catalog"),
+], indirect=["installed"])
+def test_metadata_search_matches_existing_contract_and_mcp_reopens(installed, term, kind, monkeypatch, capsys):
+    from rentgen_core import resolver
+    g, runtime, (lib, digest, cache) = installed
+    if sys.platform == "darwin":
+        monkeypatch.setattr(resolver, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(cli, "current_local_principal", lambda: g.principal)
+    common = ["--registry", str(runtime.registry_path), "--project", PROJECT,
+              "--snapshot", g.snapshot.snapshot_id, "--layer", "base", "--type", kind]
+    assert cli.main(["metadata-search", *common, "--query", term]) == 0
+    old = json.loads(capsys.readouterr().out)["result"]
+    assert old["total_matches"] == 1
+    args = ["semantic-query", *common, "--semantic-module", str(lib), "--semantic-sha256", digest,
+            "--semantic-cache", str(cache), "--query", "metadata", "--name", term]
+    from rentgen_core._posix_snapshot_session import _PosixSnapshotSession
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "scripts/verification/editor_workbench"))
+    from semantic_probe import count_session_calls
+    before = sys.getprofile()
+    counted = count_session_calls(cli.main, args, _PosixSnapshotSession)
+    assert sys.getprofile() is before
+    assert counted["counts"] == {"__enter__": 1, "__exit__": 1, "read_source": 1}
+    page = counted["result"]["semantic"]
+    assert page["profile"] == "metadata-descriptors-v1" and page["scanned"] == 1 and page["reused"] == 0
+    assert page["total_matches"] == 1 and page["fields"] == 1
+    row, expected = page["rows"][0], old["objects"][0]
+    assert row["path"] == "base/" + expected["source_ref"]["relative_path"]
+    assert row["sha256"] == expected["source_ref"]["raw_sha256"]
+    for key in ["type", "name", "synonym", "observed_uuid", "uuid_status", "matched_field"]:
+        assert row.get(key) == expected.get(key)
+    frame = sdk(installed, query="metadata", name=term, layer="base", metadata_type=kind)
+    assert write(installed, frame)["result"]["semantic"] == page | {"scanned": 0, "reused": 1}
+    for bad in [dict(query="metadata", path="base/a.xml"), dict(query="metadata", layer="other"),
+                dict(query="summary", layer="base"), dict(query="handlers", metadata_type="Document")]:
+        assert "error" in write(installed, sdk(installed, **bad))
+    with g.state.transaction(g.owner, write=True) as tx:
+        revoke_membership(tx, g.principal)
+    assert "error" in write(installed, frame)
+
+
+@native
+@pytest.mark.parametrize("installed", [{"Catalogs/Products/Products.mdo": EDT}], indirect=True)
+def test_metadata_requires_an_explicit_edt_declaration(installed):
+    page = write(installed, sdk(installed, query="metadata"))["result"]["semantic"]
+    assert page["total_matches"] == 0 and page["completeness"] == "partial"
+    assert page["layers"][0]["reason"] == "edt_not_declared"
+
+
+@native
+@pytest.mark.parametrize("installed", [{"Documents/Order.xml": DOC}], indirect=True)
+def test_removed_descriptor_cannot_survive_a_snapshot_switch(monkeypatch, installed, make_generation):
+    first, runtime, config = installed
+    second = make_generation()
+    original = posix._PosixSnapshotSession.read_source
+    reads = []
+
+    def count(self, ref):
+        reads.append(ref.relative_path)
+        return original(self, ref)
+
+    monkeypatch.setattr(posix._PosixSnapshotSession, "read_source", count)
+    # Both fixtures use the same project identifier and cache scope. Only the
+    # selected registered catalog is eligible to supply retained descriptors.
+    for g, matches, scans in [(first, 1, 1), (first, 1, 0), (second, 0, 0), (first, 1, 1)]:
+        with _sqlite.transaction(runtime.registry_path, write=True) as db:
+            db.execute("UPDATE projects SET state_root = ? WHERE project_id = ?", (str(g.root), PROJECT))
+        item = g, runtime, config
+        page = write(item, sdk(item, query="metadata", name="DueDate"))["result"]["semantic"]
+        assert page["snapshot"] == g.snapshot.snapshot_id
+        assert page["total_matches"] == matches and page["scanned"] == scans
+        assert page["reused"] == matches - scans
+        assert page["completeness"] == ("supported_layer_inventory" if matches else "partial")
+    assert reads == ["Documents/Order.xml"] * 2
+
+
 def batch_refs(g):
     return [{"snapshot": asdict(g.snapshot), "layer_id": "base", "relative_path": path,
              "raw_sha256": hashlib.sha256(raw).hexdigest()} for path, raw in reversed(list(g.contents.items()))]
+
+
+def private_launcher(tmp_path, *, server=False):
+    root = Path(__file__).resolve().parents[2]
+    launcher = tmp_path / ("fixture_mcp.py" if server else "fixture_cli.py")
+    launcher.write_text(f"""import sys
+from types import SimpleNamespace
+sys.path.insert(0, {str(root)!r})
+from rentgen_core import capabilities, resolver, {"stdio_mcp" if server else "cli"} as entry
+from rentgen_core.context import Principal
+capabilities._platform = "linux"
+resolver.sys = SimpleNamespace(platform="linux")
+entry.current_local_principal = lambda **kwargs: Principal("reader","local_os")
+raise SystemExit(entry.main(sys.argv[1:]))
+""", encoding="utf-8")
+    return launcher
+
+
+@native
+@pytest.mark.parametrize("installed", [{"Documents/Order.xml": DOC}], indirect=True)
+def test_real_sdk_uses_project_scoped_stdio_and_reopens_cli_pages(installed, monkeypatch, tmp_path):
+    """Run the same SDK probe as on Windows using the private POSIX fixture."""
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "scripts/verification/editor_workbench"))
+    from semantic_probe import sdk as through_stdio
+
+    g, runtime, (lib, digest, cache) = installed
+    opts = ["--registry", str(runtime.registry_path), "--semantic-module", str(lib),
+            "--semantic-sha256", digest]
+    pin = g.snapshot.snapshot_id
+    cli_args = ["semantic-query", "--project", PROJECT, "--snapshot", pin, "--query", "metadata",
+                "--name", "delivery", *opts, "--semantic-cache", str(cache)]
+    proc = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", private_launcher(tmp_path), *cli_args],
+                          cwd=tmp_path, capture_output=True, check=True, timeout=60)
+    assert not proc.stderr
+    expected = json.loads(proc.stdout)["result"]["semantic"]
+    assert expected["scanned"] == expected["total_matches"] == 1
+    entrypoint = [str(private_launcher(tmp_path, server=True))]
+
+    async def run():
+        async with asyncio.timeout(90):
+            page = await through_stdio([PROJECT, pin, "delivery", *opts, "--semantic-cache", str(cache)],
+                                       metadata=True, entrypoint=entrypoint)
+            assert page == expected | {"scanned": 0, "reused": 1}
+            refs = batch_refs(g)
+            batch = await through_stdio([PROJECT, pin, json.dumps(refs), *opts], batch=True, entrypoint=entrypoint)
+            assert [r["ref"] for r in batch["sources"]] == refs
+            assert [base64.b64decode(r["data"], validate=True) for r in batch["sources"]] == [
+                g.contents[ref["relative_path"]] for ref in refs]
+
+    asyncio.run(run())
+
+
+@pytest.mark.skipif(sys.platform != "darwin" or not os.environ.get("RENTGEN_TEST_PAIRED_SOURCES")
+                    or not os.environ.get("RENTGEN_TEST_METADATA_ZIP"), reason="Opt-in pinned descriptor benchmark")
+@native
+def test_private_metadata_process_pairs(tmp_path, monkeypatch, make_generation):
+    """Only a private POSIX storage fixture and fresh CLI dispatch, no installed host claim."""
+    import zipfile
+    from rentgen_core import metadata
+
+    prefix = "Tasks-8c2a054484eb243989825f74d56b6855c3618dfb/src/cf/"
+    descriptors = {}
+    with Path(os.environ["RENTGEN_TEST_METADATA_ZIP"]).open("rb") as image:
+        assert hashlib.file_digest(image, "sha256").hexdigest() == (
+            "a73c99ceda45f5f21156d3f3d73431324da715bcc382a9b0cb8380f351930df7")
+        with zipfile.ZipFile(image) as z:
+            for member in z.infolist():
+                relative = member.filename.removeprefix(prefix)
+                if relative == member.filename or not metadata._candidate(relative):
+                    continue
+                assert member.file_size <= 4 * 1024**2 and relative not in descriptors
+                assert "\\" not in relative and all(p not in {"", ".", ".."} for p in relative.split("/"))
+                descriptors[relative] = z.read(member)
+    assert len(descriptors) == 1938 and sum(map(len, descriptors.values())) == 12788190
+    g, runtime, (lib, digest, cache) = owned_installation(
+        tmp_path, monkeypatch, make_generation, ("designer_xml", descriptors))
+    request = dict(snapshot=asdict(g.snapshot), term="Пользователь", candidates=1938, matches=55, cache=str(cache))
+    result = subprocess.run([os.environ["RENTGEN_TEST_PAIRED_SOURCES"], "--metadata", sys.executable,
+        private_launcher(tmp_path), runtime.registry_path, "fixture", lib, digest, json.dumps(request)],
+        check=True, capture_output=True, timeout=720, cwd=tmp_path)
+    data = json.loads(result.stdout)
+    assert data["installed"] is False and data["identical_rows"] is True and not result.stderr
+    assert data["matches"] == 55 and data["candidates"] == 1938 and len(data["samples"]) == 18
+    (tmp_path / "measurements.json").write_bytes(result.stdout)
+    print(data["medians"])
 
 
 @pytest.mark.skipif(sys.platform != "darwin" or not os.environ.get("RENTGEN_TEST_PAIRED_SOURCES"),
@@ -120,18 +302,7 @@ def batch_refs(g):
 def test_internal_posix_fresh_process_pairs(installed, tmp_path):
     """Exercise the same private POSIX fixture in fresh processes; no macOS adapter or installation."""
     g, runtime, (lib, digest, _) = installed
-    root = Path(__file__).resolve().parents[2]
-    launcher = tmp_path / "fixture_cli.py"
-    launcher.write_text(f"""import sys
-from types import SimpleNamespace
-sys.path.insert(0, {str(root)!r})
-from rentgen_core import capabilities, cli, resolver
-from rentgen_core.context import Principal
-capabilities._platform = "linux"
-resolver.sys = SimpleNamespace(platform="linux")
-cli.current_local_principal = lambda: Principal("reader","local_os")
-raise SystemExit(cli.main(sys.argv[1:]))
-""", encoding="utf-8")
+    launcher = private_launcher(tmp_path)
     suffix = ".bin" if len(g.contents) > 3 else ".bsl"
     refs = [r for r in batch_refs(g) if r["relative_path"].endswith(suffix)]
     result = subprocess.run([os.environ["RENTGEN_TEST_PAIRED_SOURCES"], sys.executable, launcher,

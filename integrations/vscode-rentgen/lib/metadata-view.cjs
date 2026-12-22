@@ -6,15 +6,26 @@ const {Handles} = require('./state.cjs');
 function createMetadataView(vscode, client, views, context, {enabled = true, reason = '', trusted = () => true, rustIndex} = {}) {
   const handles = new Handles(2000), events = new vscode.EventEmitter(), childrenByGroup = new Map();
   let query = '', generation = 0, loaded = false, groups = [], loading = null, disposed = false, loadError = null;
+  let offsets = [0], indexStats = null;
   const subscribe = value => {context.subscriptions.push(value); return value;};
   const check = () => {if (disposed || !trusted()) throw new Error('TRUST_REQUIRED');};
-  function invalidate() {generation++; handles.clear(); childrenByGroup.clear(); groups = []; loaded = false; loading = null; loadError = null;}
+  function invalidate(pages = [0]) {generation++; handles.clear(); childrenByGroup.clear(); groups = []; loaded = false; loading = null; loadError = null; offsets = pages; indexStats = null;}
   function fail(error) {invalidate(); loadError = error; panel.message = 'Метаданные недоступны: ' + error.message; events.fire();}
   function current(selected, ticket) {return !disposed && trusted() && generation === ticket && isDeepStrictEqual(views.selectedSnapshot(), selected);}
   function row(kind, data) {const token = handles.add({kind, ...data}); return Object.freeze({kind, ...data, token});}
   function notice(result) {
     const incomplete = result.truncated || result.completeness !== 'supported_layer_inventory';
     panel.description = views.selectedSnapshot().snapshot_id.slice(0, 12) + (query ? ' · ' + query : '');
+    if (indexStats) {
+      const offset = offsets.at(-1);
+      const range = result.returned ? (offset+1)+'–'+(offset+result.returned) : '0';
+      const {partial,duplicateOwners,scanned,reused,elapsedMs} = indexStats;
+      panel.message = 'Показано ' + range + ' из ' + result.total_matches + ' за ' + elapsedMs + ' мс. ' +
+        'Разобрано описаний ' + scanned + ', повторно использовано ' + reused + '.' +
+        (partial.length ? ' Результат неполный. Проверьте слои ' + partial.join(', ') + '.' : '') +
+        (duplicateOwners ? ' Повторяющийся UUID у объектов внутри слоя. Затронуто ' + duplicateOwners + '.' : '');
+      return;
+    }
     panel.message = `Показано ${result.returned} из ${result.total_matches} совпадений.` +
       (incomplete ? ' Результат неполный: сузьте поиск и проверьте поддержанные слои.' : ' Проверены поддержанные слои снимка.') +
       ' Поиск по именам, синонимам, путям и реквизитам. Связи проверяйте в исходнике.';
@@ -27,15 +38,21 @@ function createMetadataView(vscode, client, views, context, {enabled = true, rea
     if (!selected) {panel.message = 'Откройте сохранённый снимок проекта. ZIP-просмотр не заменяет снимок.'; return [];}
     if (loaded) return groups;
     if (loading) return loading;
-    const ticket = generation, filter = query;
-    const pending = Promise.resolve().then(() => client.metadataSearch(selected, {query:filter})).then(result => {
+    const ticket = generation, filter = query, offset = offsets.at(-1), started = performance.now();
+    const pending = Promise.resolve().then(() => client.metadataSearch(selected, {query:filter, offset})).then(result => {
       check(); if (!current(selected, ticket)) return [];
       const byType = new Map();
       for (const object of result.objects) {
         if (!byType.has(object.type)) byType.set(object.type, []);
         byType.get(object.type).push(object);
       }
-      groups = Object.freeze([...byType].sort(([a],[b]) => a.localeCompare(b)).map(([type, objects]) => row('metadata-type', {type, objects:Object.freeze(objects)})));
+      const page = [...byType].sort(([a],[b]) => a.localeCompare(b)).map(([type, objects]) => row('metadata-type', {type, objects:Object.freeze(objects)}));
+      if (result.index) {
+        indexStats = Object.freeze({...result.index,offset,elapsedMs:Math.round(performance.now()-started)});
+        if (offsets.length>1) page.unshift(row('metadata-page',{next:null}));
+        if (result.next_offset !== null) page.push(row('metadata-page',{next:result.next_offset}));
+      }
+      groups = Object.freeze(page);
       loaded = true; notice(result); return groups;
     }).catch(error => {if (ticket === generation) fail(error); throw error;})
       .finally(() => {if (loading === pending) loading = null;});
@@ -105,6 +122,16 @@ function createMetadataView(vscode, client, views, context, {enabled = true, rea
     } catch (error) {if (ticket === generation) fail(error); throw error;}
   }
   function treeItem(node) {
+    if (node.kind === 'metadata-page') {
+      const page = handles.get(node.token);
+      if (page.kind !== 'metadata-page') throw new Error('UNKNOWN_VIEW_HANDLE');
+      const title = page.next === null ? 'Предыдущая страница' : 'Следующая страница';
+      const item = new vscode.TreeItem(title,vscode.TreeItemCollapsibleState.None);
+      item.id = 'metadata-page:'+node.token;
+      item.iconPath = new vscode.ThemeIcon(page.next === null ? 'arrow-left' : 'arrow-right');
+      item.command = {command:'rentgen.metadataPage',title,arguments:[node.token]};
+      return item;
+    }
     check();
     const record = node.kind === 'source' ? {kind:'source', ref:views.selectedSource(node.token)} : handles.get(node.token);
     const expandable = record.kind !== 'source';
@@ -127,8 +154,10 @@ function createMetadataView(vscode, client, views, context, {enabled = true, rea
     } else if (record.kind === 'metadata-object') {
       const field = record.object.matched_field;
       item.description = [record.object.source_ref.layer_id, record.object.synonym,
-        field && ('Реквизит · ' + [field.name, field.synonym].filter(Boolean).join(' / '))].filter(Boolean).join(' · ');
-      item.tooltip = record.object.source_ref.relative_path + '\nUUID наблюдался в исходнике и не подтверждён платформой.';
+        field && ('Реквизит · ' + [field.name, field.synonym].filter(Boolean).join(' / ')),
+        record.object.matched_synonym].filter(Boolean).join(' · ');
+      item.tooltip = record.object.source_ref.relative_path + (record.object.duplicate_uuid ?
+        '\nUUID повторяется в этом слое. Объекты разделены по путям.' : '\nИдентификация по пути. UUID не подтверждён платформой.');
       item.iconPath = new vscode.ThemeIcon('symbol-class');
     } else {item.description = String(record.objects.length); item.iconPath = new vscode.ThemeIcon('symbol-namespace');}
     return item;
@@ -136,24 +165,32 @@ function createMetadataView(vscode, client, views, context, {enabled = true, rea
   subscribe(events);
   const panel = subscribe(vscode.window.createTreeView('rentgen.metadata', {treeDataProvider:{
     onDidChangeTreeData:events.event, getTreeItem:treeItem,
-    getChildren:node => !node ? roots() : node.kind === 'source' ? [] : children(node.token),
+    getChildren:node => !node ? roots() : ['source','metadata-page'].includes(node.kind) ? [] : children(node.token),
   }}));
   const refresh = async () => {check(); invalidate(); events.fire(); return roots();};
   async function search(value) {
     check();
     if (value === undefined) value = await vscode.window.showInputBox({title:'Найти объект в выбранном снимке',
-      prompt:'Имя, синоним, реквизит, тип или часть пути. До 100 объектов; сузьте неполный результат.', value:query});
+      prompt:'Имя, синоним, реквизит, тип или часть пути.', value:query});
     if (value === undefined) return null;
     if (typeof value !== 'string' || [...value].length > 256 || Buffer.byteLength(value, 'utf8') > 1024 || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(value)) throw new Error('INVALID_SEARCH');
     query = value; return refresh();
   }
-  for (const [name, fn] of [['rentgen.refreshMetadata', refresh], ['rentgen.searchMetadata', search]]) {
+  async function move(token) {
+    check();
+    const page=handles.get(token);
+    if (page.kind!=='metadata-page') throw new Error('UNKNOWN_VIEW_HANDLE');
+    invalidate(page.next===null ? offsets.slice(0,-1) : [...offsets,page.next]);
+    events.fire();
+    return roots();
+  }
+  for (const [name, fn] of [['rentgen.refreshMetadata', refresh], ['rentgen.searchMetadata', search], ['rentgen.metadataPage',move]]) {
     subscribe(vscode.commands.registerCommand(name, async (...args) => {
       try {return await fn(...args);} catch (error) {void vscode.window.showErrorMessage('Рентген: ' + error.message); throw error;}
     }));
   }
   subscribe(views.onDidChangeContext(() => {invalidate(); events.fire();}));
   subscribe({dispose() {disposed = true; invalidate();}});
-  return Object.freeze({roots, children, search, refresh});
+  return Object.freeze({roots, children, search, refresh, indexStats:()=>{check();return indexStats;}});
 }
 module.exports = {createMetadataView};

@@ -161,7 +161,7 @@ def prepare(args):
         shutil.copyfile(args.semantic, lib)
         cache.mkdir()
         profile["semantic"] = dict(module=str(lib), sha256=hashlib.sha256(lib.read_bytes()).hexdigest(),
-                                   cache=str(cache), source_batch=True)
+                                   cache=str(cache), source_batch=True, metadata_search=True)
     write(root / "profile.json", profile)
     write(root / "principal.json", asdict(current_local_principal()))
     from rentgen_core.authorization import OWNER_PERMISSIONS

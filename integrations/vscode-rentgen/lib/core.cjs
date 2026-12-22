@@ -120,11 +120,62 @@ function profileConfig(value) {
     requireValue(SEMANTIC_CORE_VERSIONS.includes(value.core_version) && local(pin?.module) &&
       win32.basename(pin.module) === '_rentgen_semantic.pyd' && local(pin.cache) &&
       (!Object.hasOwn(pin,'source_batch') || typeof pin.source_batch === 'boolean') &&
+      (!Object.hasOwn(pin,'metadata_search') || typeof pin.metadata_search === 'boolean') &&
       typeof pin.sha256 === 'string' && hash.test(pin.sha256), 'INVALID_EDITOR_PROFILE');
     runtime.semantic = Object.freeze({module:pin.module, sha256:pin.sha256, cache:pin.cache,
+      ...(pin.metadata_search === true ? {metadata_search:true} : {}),
       ...(pin.source_batch === true ? {source_batch:true} : {})});
   }
   return Object.freeze({ ...runtime, schema: 1, core_version: value.core_version, python: value.python, registry: value.registry, project_id: value.project_id, context_tokens });
+}
+function indexedMetadata(page, config, selected, offset, layer, type) {
+  const valid = condition => requireValue(condition, 'INVALID_METADATA_RESPONSE');
+  const count = n => Number.isSafeInteger(n) && n >= 0;
+  const text = (s,max) => typeof s === 'string' && s.length <= max && !controls.test(s);
+  const scope = createHash('sha256').update('semantic-v1\0'+config.registry+'\0'+config.project_id).digest('hex');
+  valid(page?.profile === 'metadata-descriptors-v1' && page.scope === scope && page.snapshot === selected.snapshot_id);
+  valid(Array.isArray(page.layers) && page.layers.length > 0 && page.layers.length <= 64);
+  const known = new Set(), partial = [];
+  for (const item of page.layers) {
+    valid(/^[a-z][a-z0-9_-]{0,63}$/.test(item?.layer_id) && !known.has(item.layer_id) &&
+      (layer === null || item.layer_id === layer) && ['unknown','designer_xml','edt'].includes(item.declared));
+    valid(count(item.candidates) && count(item.invalid) && count(item.objects) &&
+      item.invalid + item.objects <= item.candidates);
+    known.add(item.layer_id);
+    if (item.reason !== null) {
+      valid(['invalid_descriptor','edt_not_declared','format_mismatch','no_descriptors'].includes(item.reason));
+      partial.push(item.layer_id);
+    } else valid(item.invalid === 0 && item.candidates > 0);
+  }
+  valid(page.completeness === (partial.length ? 'partial' : 'supported_layer_inventory'));
+  valid([page.total_matches,page.fields,page.duplicate_uuid_owners,page.scanned,page.reused].every(count));
+  valid(page.total_matches <= page.layers.reduce((n,l)=>n+l.objects,0));
+  valid(Array.isArray(page.rows) && page.rows.length <= 200 && offset+page.rows.length <= page.total_matches);
+  valid(page.next_offset === null ? offset+page.rows.length === page.total_matches :
+    page.rows.length > 0 && page.next_offset === offset+page.rows.length && page.next_offset < page.total_matches);
+  const seen = new Set();
+  const objects = page.rows.map(row=>{
+    valid(row?.kind === 'metadata' && text(row.path,4353) && !seen.has(row.path) &&
+      text(row.type,128) && text(row.name,1024) && row.name && (row.synonym===null || text(row.synonym,4096)) &&
+      row.uuid_status === 'unverified' && typeof row.duplicate_uuid === 'boolean' &&
+      (row.observed_uuid === null || text(row.observed_uuid,256)));
+    if (type !== null) valid(row.type.toLowerCase() === type.toLowerCase());
+    valid(['name','type','synonym','path','inventory','field','field_synonym'].includes(row.match) &&
+      ['field','field_synonym'].includes(row.match) === (row.matched_field !== undefined));
+    if (row.matched_synonym !== undefined) valid(['synonym','field_synonym'].includes(row.match) &&
+      text(row.matched_synonym,4096) && row.matched_synonym);
+    if (row.matched_field !== undefined) valid(text(row.matched_field?.name,1024) &&
+      (row.matched_field.synonym===null || text(row.matched_field.synonym,4096)));
+    const [layer_id,...parts] = row.path.split('/');
+    valid(known.has(layer_id) && !partial.includes(layer_id) && /\.(xml|mdo)$/.test(row.path) &&
+      typeof row.sha256 === 'string' && hash.test(row.sha256));
+    seen.add(row.path);
+    const ref = sourceRef({snapshot:selected,layer_id,relative_path:parts.join('/'),raw_sha256:row.sha256},config.project_id);
+    return {...row,source_ref:ref};
+  });
+  return freeze({snapshot:selected,objects,returned:objects.length,total_matches:page.total_matches,
+    completeness:page.completeness,truncated:page.next_offset !== null, next_offset:page.next_offset,
+    index:{scanned:page.scanned,reused:page.reused,partial,duplicateOwners:page.duplicate_uuid_owners}});
 }
 function metadataEnvelope(value, selected, {objectRef = null, limit = 100, layer = null} = {}) {
   const valid = condition => requireValue(condition, 'INVALID_METADATA_RESPONSE');
@@ -334,11 +385,23 @@ function createClient(config, { execute, trusted = () => true }) {
       if (layer !== null) args.push('--layer='+layer);
       return metadataEnvelope(await call('metadata-summary', args), selected, {layer});
     },
-    async metadataSearch(selected, {query = '', type = null, layer = null} = {}) {
+    async metadataSearch(selected, {query = '', type = null, layer = null, offset = 0} = {}) {
       selected = snapshot(selected, config.project_id);
       for (const value of [query, ...(type === null ? [] : [type])]) requireValue(
         typeof value === 'string' && [...value].length <= 256 && Buffer.byteLength(value) <= 1024 && !controls.test(value), 'INVALID_SEARCH');
       requireValue(layer === null || typeof layer === 'string' && /^[a-z][a-z0-9_-]{0,63}$/.test(layer), 'INVALID_SEARCH');
+      requireValue(Number.isSafeInteger(offset) && offset >= 0 && offset <= 20000, 'INVALID_SEARCH');
+      const pin = config.semantic;
+      if (pin?.metadata_search === true) {
+        const args = ['--snapshot',selected.snapshot_id,'--semantic-module',pin.module,
+          '--semantic-sha256',pin.sha256,'--semantic-cache',pin.cache,'--query','metadata','--offset',String(offset)];
+        if (query) args.push('--name='+query);
+        if (type !== null) args.push('--type='+type);
+        if (layer !== null) args.push('--layer='+layer);
+        const {semantic} = await call('semantic-query',args);
+        return indexedMetadata(semantic,config,selected,offset,layer,type);
+      }
+      requireValue(offset === 0, 'INVALID_SEARCH');
       const args = ['--snapshot', selected.snapshot_id, '--query='+query, '--limit', '100'];
       if (type !== null) args.push('--type='+type);
       if (layer !== null) args.push('--layer='+layer);

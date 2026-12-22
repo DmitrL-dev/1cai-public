@@ -82,6 +82,11 @@ class LocalRuntime:
         require_operation(operation)
         library, sha256, cache = config
         pin = SnapshotRef(ctx.project_id, snapshot, snapshot)
+        metadata = operation == "semantic-query" and args["query"] == "metadata"
+        if operation == "semantic-query" and (
+                metadata and args.get("path") is not None or not metadata and (
+                    args.get("layer") is not None or args.get("metadata_type") is not None)):
+            raise CoreError("INVALID_QUERY_OPTIONS", "Invalid filters for this query")
 
         def checkpoint():
             if cancelled():
@@ -91,13 +96,13 @@ class LocalRuntime:
             checkpoint()
             with ctx.state.transaction(ctx.principal) as tx:
                 tx.require_all({"project:read"})
-                return tx.get_snapshot(snapshot)
+                return tx.get_snapshot(snapshot), tx.get_snapshot_layers(snapshot) if metadata else ()
 
         def authorize():
-            if binding() != catalog:
+            if binding() != (catalog, layers):
                 raise CoreError("SNAPSHOT_CORRUPT", "Snapshot catalog binding changed")
 
-        catalog = binding()
+        catalog, layers = binding()
         project = self.registry.get(ctx.project_id)
         if catalog.snapshot != pin or project.state_root != ctx.state.path.parent:
             raise CoreError("SOURCE_REF_MISMATCH", "Snapshot binding changed")
@@ -111,6 +116,8 @@ class LocalRuntime:
         module = _semantic_module(library, sha256)
         if operation == "source-batch" and not callable(getattr(module, "sources", None)):
             raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Source batches require a compatible module")
+        if metadata and not callable(getattr(module, "metadata", None)):
+            raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Metadata search requires a compatible module")
         factory = self.graph_reader_factory or RentgenGraphReaderFactory()
         with ExitStack() as stack:
             session = stack.enter_context(_catalog_session(ctx, catalog, factory, checkpoint))
@@ -118,6 +125,11 @@ class LocalRuntime:
             identity = ctx.project_id, snapshot
             if operation == "source-batch":
                 raw = module.sources(str(self.registry_path), identity, args, (mcp, cli_id), session, hooks)
+            elif metadata:
+                raw = module.metadata(
+                    (str(self.registry_path), str(cache)), identity,
+                    (args.get("name"), args.get("layer"), args.get("metadata_type"), args.get("offset", 0)),
+                    [(layer.layer_id, layer.source_format) for layer in layers], session, hooks)
             else:
                 raw = module.query(
                     (str(self.registry_path), str(cache)), identity,

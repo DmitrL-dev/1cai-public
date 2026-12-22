@@ -7,6 +7,7 @@ filesystem-wide snapshot or protection against a malicious same-UID process.
 """
 
 from contextlib import contextmanager
+from functools import cache
 import ctypes
 import errno
 import os
@@ -100,19 +101,28 @@ def _local_filesystem(fd):
         raise CoreError("CAPTURE_PLATFORM_UNSUPPORTED", "Unsupported retained filesystem")
 
 
+@cache
+def _darwin_acl_api():
+    """Bind process-local ABI symbols once. No descriptor or ACL is cached."""
+    library = _libc()
+    get_acl = library.acl_get_fd_np
+    get_acl.argtypes = [ctypes.c_int, ctypes.c_int]
+    get_acl.restype = ctypes.c_void_p
+    get_entry = library.acl_get_entry
+    get_entry.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)]
+    get_entry.restype = ctypes.c_int
+    free = library.acl_free
+    free.argtypes, free.restype = [ctypes.c_void_p], ctypes.c_int
+    valid = library.acl_valid
+    valid.argtypes, valid.restype = [ctypes.c_void_p], ctypes.c_int
+    return get_acl, get_entry, free, valid
+
+
 def _private(fd, info, *, directory):
     if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != (0o700 if directory else 0o600):
         raise _unsafe("Private retained object ownership or permissions differ")
     if sys.platform == "darwin":
-        library = _libc()
-        get_acl = library.acl_get_fd_np
-        get_acl.argtypes = [ctypes.c_int, ctypes.c_int]
-        get_acl.restype = ctypes.c_void_p
-        get_entry = library.acl_get_entry
-        get_entry.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)]
-        get_entry.restype = ctypes.c_int
-        free = library.acl_free
-        free.argtypes, free.restype = [ctypes.c_void_p], ctypes.c_int
+        get_acl, get_entry, free, valid = _darwin_acl_api()
         ctypes.set_errno(0)
         acl = get_acl(fd, 0x100)  # ACL_TYPE_EXTENDED, never path based.
         if not acl:
@@ -121,8 +131,6 @@ def _private(fd, info, *, directory):
                 return
             raise _unsafe("Cannot inspect private retained ACL")
         try:
-            valid = library.acl_valid
-            valid.argtypes, valid.restype = [ctypes.c_void_p], ctypes.c_int
             if valid(acl) != 0:
                 raise _unsafe("Invalid private retained ACL")
             entry = ctypes.c_void_p()

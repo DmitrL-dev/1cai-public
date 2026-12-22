@@ -55,6 +55,37 @@ test('semantic profile is optional and cannot enable an unqualified Core or rela
   }
   assert.throws(()=>profileConfig({...config,core_version:'0.1.0.dev19',semantic:pin}), /INVALID_EDITOR_PROFILE/);
 });
+test('indexed metadata pins path and layer and rejects inconsistent or replayed responses',async()=>{
+  const row={kind:'metadata',type:'Catalog',path:'edt/Catalogs/Parts/Parts.mdo',sha256:'1'.repeat(64),name:'Parts',
+    synonym:'Запчасти',uuid_status:'unverified',observed_uuid:null,duplicate_uuid:false,match:'field',
+    matched_field:{name:'Code',synonym:null}};
+  const layer={layer_id:'edt',declared:'edt',candidates:3,invalid:0,objects:3,reason:null};
+  const page={profile:'metadata-descriptors-v1',scope:valid.scope,snapshot:selected.snapshot_id,layers:[layer],
+    scanned:1,reused:2,fields:4,duplicate_uuid_owners:0,total_matches:3,rows:[row],next_offset:2,
+    completeness:'supported_layer_inventory'};
+  let answer=page;
+  const client=createClient({...config,semantic:{...pin,metadata_search:true}},{execute:async(exe,args)=>{
+    assert.equal(exe,config.python);
+    assert.deepEqual(args,['-I','-m','rentgen_core','semantic-query','--registry',config.registry,'--project',project_id,
+      '--snapshot',selected.snapshot_id,'--semantic-module',pin.module,'--semantic-sha256',pin.sha256,'--semantic-cache',pin.cache,
+      '--query','metadata','--offset','1','--name=code','--type=Catalog','--layer=edt']);
+    return {code:0,stdout:Buffer.from(JSON.stringify({result:{semantic:answer}}))};
+  }});
+  const call=()=>client.metadataSearch(selected,{query:'code',type:'Catalog',layer:'edt',offset:1});
+  const first=await call();
+  assert.deepEqual(first.objects[0].source_ref,{snapshot:selected,layer_id:'edt',relative_path:'Catalogs/Parts/Parts.mdo',
+    raw_sha256:row.sha256});
+  assert.deepEqual(first.index,{scanned:1,reused:2,partial:[],duplicateOwners:0});
+  assert.equal(first.next_offset,2);
+  for (const change of [{scope:'0'.repeat(64)},{snapshot:'0'.repeat(64)},{next_offset:1},{next_offset:null},
+      {layers:[layer,layer]},{layers:[{...layer,reason:'invalid_descriptor'}]}, {total_matches:8},
+      ...[{sha256:'abc'},{path:'base/Parts.xml'},{path:'edt/x.bsl'},{uuid_status:'verified'},
+        {type:'Document'},{match:'unknown'},{match:'path'},{matched_synonym:'stray'},
+        {match:'field_synonym',matched_synonym:'bad\0label'}].map(p=>({rows:[{...row,...p}]}))]) {
+    answer={...page,...change};
+    await assert.rejects(call(),/INVALID_METADATA_RESPONSE/);
+  }
+});
 test('semantic CLI uses the pinned interpreter and library, and checks both project and snapshot',async()=>{
   let result=valid;
   const client=createClient({...config,semantic:pin},{execute:async(exe,args)=>{

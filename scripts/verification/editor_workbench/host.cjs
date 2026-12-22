@@ -385,6 +385,11 @@ async function phaseTwo(api, config, scenario, root, report) {
   checkpoint(report,'restart.edt');
   const groups = await api.metadataSearch('EdtProducts');
   assert.equal(groups.length,1);
+  const index = api.metadataIndexStats();
+  assert.equal(index.scanned, 0);
+  assert.equal(index.reused, 5);
+  assert.deepEqual(index.partial, []);
+  report.metadata_index = true;
   const objects = await api.metadataChildren(groups[0].token);
   assert.equal(objects.length,1);
   assert.equal(objects[0].object.source_ref.layer_id,'edt');

@@ -6,6 +6,32 @@ const project='00000000-0000-4000-8000-000000000001';
 const snapshot=char=>({project_id:project,snapshot_id:char.repeat(64),manifest_hash:char.repeat(64)});
 const ref=(selected,path)=>({snapshot:selected,layer_id:'base',relative_path:path,raw_sha256:'b'.repeat(64)});
 function deferred(){let resolve;const promise=new Promise(done=>{resolve=done;});return {promise,resolve};}
+
+test('metadata pages disclose partial layers and invalidate old page controls on navigation and snapshot change',async()=>{
+  const f=fixture(),seen=[];
+  const panel=f.panels.get('rentgen.metadata'), move=f.commands.get('rentgen.metadataPage');
+  f.client.metadataSearch=async(selected,{query,offset})=>{
+    seen.push([query,offset]);
+    return {objects:[{type:'Document',name:'Doc',source_ref:ref(selected,'Documents/Doc.xml')}],
+      index:{scanned:0,reused:2,partial:['extension'],duplicateOwners:1},
+      returned:1,total_matches:2,next_offset:offset?null:1,completeness:'partial'};
+  };
+  const [group,next]=await f.metadata.search('Doc');
+  assert.match(panel.message,/1–1 из 2.*мс.*использовано 2.*неполный.*extension.*UUID/);
+  assert.equal(f.metadata.indexStats().reused,2);
+  const item=panel.treeDataProvider.getTreeItem(next);
+  assert.equal(item.command.command,'rentgen.metadataPage');
+  await assert.rejects(move(group.token),/UNKNOWN_VIEW_HANDLE/);
+  const [prev]=await move(...item.command.arguments);
+  assert.match(panel.message,/2–2 из 2/);
+  await assert.rejects(move(next.token),/UNKNOWN_VIEW_HANDLE/);
+  const [,again]=await move(prev.token);
+  assert.deepEqual(seen,[['Doc',0],['Doc',1],['Doc',0]]);
+  f.select(snapshot('b'));
+  await assert.rejects(move(again.token),/UNKNOWN_VIEW_HANDLE/);
+  assert.equal(f.metadata.indexStats(),null);
+  f.dispose();
+});
 function fixture(options={}){
  const commands=new Map(),panels=new Map(),minted=new Map(),requests=[],events=[],context={subscriptions:[]};
  let selected=snapshot('a'),trusted=true,counter=0;
@@ -28,6 +54,17 @@ function fixture(options={}){
   select:value=>{selected=value;minted.clear();changed.fire();},trust:value=>{trusted=value;},
   dispose:()=>context.subscriptions.slice().reverse().forEach(item=>item.dispose())};
 }
+test('a secondary language match is visible alongside the primary synonym',async()=>{
+  const f=fixture();
+  f.client.metadataSearch=async s=>({objects:[{name:'Doc',type:'Document',synonym:'Документ',
+    matched_field:{name:'DueDate',synonym:'Срок поставки'},matched_synonym:'Delivery date',
+    source_ref:ref(s,'Documents/Doc.xml')}],returned:1,total_matches:1,completeness:'supported_layer_inventory'});
+  const [group]=await f.metadata.search('Delivery');
+  const [node]=await f.metadata.children(group.token);
+  const provider=f.panels.get('rentgen.metadata').treeDataProvider;
+  assert.match(provider.getTreeItem(node).description,/Срок поставки.*Delivery date/);
+  f.dispose();
+});
 test('real object grouping leads to exact module source handles, never equal display labels',async()=>{
  const f=fixture(),groups=await f.metadata.roots();assert.deepEqual(groups.map(g=>g.type),['Catalog','Document']);
  const object=(await f.metadata.children(groups[0].token))[0];

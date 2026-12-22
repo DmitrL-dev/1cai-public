@@ -42,7 +42,9 @@ CALLEE = "CommonModules/Callee/Ext/Module.bsl"
 IMAGES = {
     CALLER: b"Procedure Caller() Export\nCallee.Target();\nEndProcedure\n",
     CALLEE: b"Procedure Target() Export\nReturn;\nEndProcedure\n",
-    "data.xml": b"<fixture>owned Linux CLI capture</fixture>\n",
+    "Documents/Order.xml": (b"<MetaDataObject><Document><Properties><Name>Order</Name></Properties>"
+                            b"<ChildObjects><Attribute><Properties><Name>DueDate</Name></Properties>"
+                            b"</Attribute></ChildObjects></Document></MetaDataObject>"),
     "binary.bin": b"\x00\xff\x80owned-fixture\x00",
 }
 CAPTURE_DIAGNOSTICS = (
@@ -496,7 +498,7 @@ print(json.dumps({'version':importlib.metadata.version('rentgen-core'),
     first_graph = graph(first["snapshot"], first_refs)
     changed = dict(IMAGES)
     changed[CALLER] = b"// second owned capture\n" + IMAGES[CALLER]
-    for name in ("data.xml", "binary.bin"):
+    for name in ("Documents/Order.xml", "binary.bin"):
         del changed[name]; (source / name).unlink()
     (source / CALLER).write_bytes(changed[CALLER])
     require(read_snapshot(first["snapshot"], IMAGES) == first_refs
@@ -550,7 +552,10 @@ print(json.dumps({'version':importlib.metadata.version('rentgen-core'),
             # Measure the same installed CLI, using all four historical files
             # after both live input and scanner have been made unavailable.
             helper = output / "paired_sources"
-            helper_bytes = read_regular(paired_sources.absolute(), 32 * 1024**2)
+            try:
+                helper_bytes = read_regular(paired_sources.absolute(), 32 * 1024**2)
+            except (OSError, VerificationError):
+                raise VerificationError("Expected a separate bounded single-link benchmark binary") from None
             copy_owned(helper, helper_bytes, 0o700)
             code, raw, err = run([helper, python, "installed", registry, profile, library, sha(image),
                                   json.dumps(list(first_refs.values()))], cwd=workspace, timeout=240)
@@ -563,6 +568,26 @@ print(json.dumps({'version':importlib.metadata.version('rentgen-core'),
                     "Installed source pair evidence differs")
             save(output / "source-pairs.json", dict(source_commit=source_commit, wheel_sha256=sha(wheel_raw),
                  helper_sha256=sha(helper_bytes), measurement=timing))
+            request = dict(snapshot=first["snapshot"], term="DueDate", candidates=1, matches=1, cache=str(cache))
+            code, raw, err = run([helper, "--metadata", python, "installed", registry, profile, library, sha(image),
+                                  json.dumps(request)], cwd=workspace, timeout=240)
+            require(code == 0 and not err, "Installed metadata pair benchmark failed")
+            timing = json.loads(raw)
+            require(timing["installed"] is True and timing["identical_rows"] is True
+                    and timing["module_sha256"] == sha(image) and timing["candidates"] == timing["matches"] == 1
+                    and timing["snapshot"] == first["snapshot"]["snapshot_id"] and len(timing["samples"]) == 18,
+                    "Installed metadata pair evidence differs")
+            save(output / "metadata-pairs.json", dict(source_commit=source_commit, wheel_sha256=sha(wheel_raw),
+                 helper_sha256=sha(helper_bytes), measurement=timing))
+        for publication, matches, scanned in [(first, 1, 1), (first, 1, 0), (second, 0, 0), (first, 1, 1)]:
+            page = cli("semantic-query", *native_args, "--snapshot", publication["snapshot"]["snapshot_id"],
+                       "--semantic-cache", cache, "--query", "metadata", "--name", "DueDate")["semantic"]
+            require(page["total_matches"] == len(page["rows"]) == matches and page["scanned"] == scanned
+                    and page["reused"] == matches - scanned
+                    and page["completeness"] == ("supported_layer_inventory" if matches else "partial")
+                    and (not matches or (page["rows"][0]["matched_field"]["name"] == "DueDate"
+                         and page["rows"][0]["sha256"] == sha(IMAGES["Documents/Order.xml"]))),
+                    "Historical metadata was lost or returned after descriptor deletion")
         pages = []
         for publication, scans, line, images in [(first, 2, 2, IMAGES), (first, 0, 2, IMAGES),
                                                   (second, 1, 3, changed), (second, 0, 3, changed)]:

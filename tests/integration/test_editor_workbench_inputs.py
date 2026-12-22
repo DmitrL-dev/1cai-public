@@ -33,6 +33,36 @@ def test_windows_benchmark_waits_for_accounting_and_never_prints_child_messages(
     assert len(delays) == 3
 
 
+def test_installed_counter_observes_duplicates_and_restores_profiler_after_failure(monkeypatch):
+    monkeypatch.syspath_prepend(str(HERE))
+    from semantic_probe import count_session_calls
+
+    class Session:
+        def __enter__(self):
+            return self
+        def read_source(self):
+            pass
+        def __exit__(self, *args):
+            pass
+
+    def cli(args):
+        for _ in range(2):
+            with Session() as session:
+                session.read_source()
+        if args:
+            raise RuntimeError("interrupted")
+        print('{"result":{"ok":true}}')
+        return 0
+
+    prior = sys.getprofile()
+    result = count_session_calls(cli, [], Session)
+    assert result == {"counts": {"__enter__": 2, "__exit__": 2, "read_source": 2}, "result": {"ok": True}}
+    assert sys.getprofile() is prior
+    with pytest.raises(RuntimeError, match="interrupted"):
+        count_session_calls(cli, ["interrupt"], Session)
+    assert sys.getprofile() is prior
+
+
 @pytest.fixture
 def modules(monkeypatch):
     monkeypatch.syspath_prepend(str(HERE))
@@ -50,7 +80,7 @@ def phase(which="first"):
         "first": ["cancelled_before_edit", "rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
                   "concurrent_cli", "stale_refused", "revoked_write_refused", "forged_handle_refused",
                   "crash_stage_committed", "snapshot_pinned_before_restart", "semantic_cold"],
-        "restart": ["source_batch_compare", "semantic_reopen", "semantic_delta", "rust_delta", "edt_navigation", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
+        "restart": ["metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "rust_delta", "edt_navigation", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
                     "historical_draft_restored", "reconciled_unobserved_commit", "inspect_did_not_repeat_save",
                     "historical_bsl_bound", "source_unchanged"],
     }
@@ -311,7 +341,7 @@ def test_incomplete_or_mislabelled_runtime_not_accepted(modules, changed):
         runner.reduce_phase(phase() | changed)
 
 
-@pytest.mark.parametrize("flag", ["source_batch_compare", "semantic_reopen", "semantic_delta"])
+@pytest.mark.parametrize("flag", ["metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta"])
 def test_restart_requires_warm_read_and_real_delta(modules, flag):
     _, runner = modules
     with pytest.raises(RuntimeError):

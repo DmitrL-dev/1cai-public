@@ -257,6 +257,185 @@ EndProcedure"#
     );
     src
 }
+
+fn designer(owner: &str, uuid: &str) -> String {
+    format!(
+        r#"<MetaDataObject><Document uuid="{uuid}"><Properties><Name>{owner}</Name></Properties>
+      <ChildObjects><Attribute><Properties><Name>DueDate</Name><Synonym><item><lang>ru</lang>
+      <content>Срок поставки</content></item><item><lang>en</lang><content>Delivery date</content>
+      </item></Synonym></Properties></Attribute></ChildObjects>
+      </Document></MetaDataObject>"#
+    )
+}
+const DOC: &str = "base/Documents/Order.xml";
+const ADDON: &str = "addon/Documents/Order.xml";
+const MDO: &str = "edt/Catalogs/Test/Test.mdo";
+fn descriptors() -> Source {
+    let mut src = sources();
+    src.files.insert(DOC.into(), designer("Order", "shared"));
+    src.files.insert(ADDON.into(), designer("Order", "shared"));
+    src.files.insert(MDO.into(),r#"<md:Catalog xmlns:md="http://g5.1c.ru/v8/dt/metadata/mdclass" uuid="shared">
+        <name>Test</name><synonym><key>en</key><value>Parts</value></synonym>
+        <synonym><key>ru</key><value>Детали</value></synonym>
+        <tabularSections><attributes><name>Артикул</name></attributes></tabularSections></md:Catalog>"#.into());
+    src
+}
+fn layers() -> Vec<(String, String)> {
+    [
+        ("base", "designer_xml"),
+        ("addon", "designer_xml"),
+        ("edt", "edt"),
+    ]
+    .into_iter()
+    .map(|(a, b)| (a.into(), b.into()))
+    .collect()
+}
+fn metadata<'a>(
+    dir: &'a Temp,
+    layers: &'a [(String, String)],
+    name: &'a str,
+) -> metadata::Request<'a> {
+    metadata::Request {
+        cache: &dir.0,
+        scope: [1; 32],
+        snapshot: [2; 32],
+        layers,
+        name,
+        layer: None,
+        kind: None,
+        offset: 0,
+    }
+}
+#[test]
+fn metadata_keeps_layers_distinct_rebinds_on_changes_and_does_not_replace_bsl() {
+    let dir = Temp::new();
+    let mut src = descriptors();
+    let formats = layers();
+    dir.request(Query::Summary).run(&mut src).unwrap();
+    let bsl = fs::read(dir.image()).unwrap();
+    let result = metadata(&dir, &formats, "СРОК поставки")
+        .run(&mut src)
+        .unwrap();
+    assert_eq!(
+        (
+            result.scanned,
+            result.reused,
+            result.total_matches,
+            result.fields,
+            result.duplicate_uuid_owners
+        ),
+        (3, 0, 2, 3, 0)
+    );
+    assert_eq!(result.completeness, "supported_layer_inventory");
+    assert_eq!(result.rows[0]["path"], DOC);
+    assert_eq!(result.rows[1]["path"], ADDON);
+    assert_eq!(result.rows[1]["matched_field"]["name"], "DueDate");
+    assert_eq!(result.rows[1]["match"], "field_synonym");
+    src.offline = true;
+    let english = metadata(&dir, &formats, "delivery").run(&mut src).unwrap();
+    assert_eq!(english.rows[0]["matched_field"]["synonym"], "Срок поставки");
+    assert_eq!(english.rows[0]["matched_synonym"], "Delivery date");
+    for q in ["ДеТаЛи", "parts", "Артикул", "Catalogs/Test/"] {
+        let page = metadata(&dir, &formats, q).run(&mut src).unwrap();
+        assert_eq!((page.scanned, page.reused, page.total_matches), (0, 3, 1));
+        assert_eq!(page.rows[0]["path"], MDO);
+        assert_eq!(page.rows[0]["synonym"], "Детали");
+        if q == "parts" {
+            assert_eq!(page.rows[0]["matched_synonym"], "Parts");
+        } else {
+            assert!(page.rows[0].get("matched_synonym").is_none());
+        }
+    }
+    let mut req = metadata(&dir, &formats, "");
+    req.layer = Some("base");
+    req.kind = Some("document");
+    assert_eq!(req.run(&mut src).unwrap().rows.len(), 1);
+    src.offline = false;
+    src.files.remove(ADDON);
+    src.files.insert(DOC.into(), designer("Changed", "a"));
+    src.files
+        .insert("base/Documents/Twin.xml".into(), designer("Twin", "A"));
+    req.snapshot = [3; 32];
+    req.layer = None;
+    let page = req.run(&mut src).unwrap();
+    assert_eq!(
+        (
+            page.scanned,
+            page.reused,
+            page.total_matches,
+            page.duplicate_uuid_owners
+        ),
+        (2, 1, 2, 2)
+    );
+    assert!(page
+        .rows
+        .iter()
+        .all(|r| r["duplicate_uuid"] == true && r["uuid_status"] == "unverified"));
+    assert_eq!(page.rows[0]["name"], "Changed");
+    assert_eq!(fs::read(dir.image()).unwrap(), bsl);
+}
+#[test]
+fn metadata_unknown_formats_bad_roots_and_empty_layers_stay_visible() {
+    let dir = Temp::new();
+    let mut src = descriptors();
+    let mut formats = layers();
+    metadata(&dir, &formats, "").run(&mut src).unwrap();
+    formats[2].1 = "unknown".into();
+    formats.push(("new".into(), "unknown".into()));
+    src.offline = true;
+    let page = metadata(&dir, &formats, "").run(&mut src).unwrap();
+    assert_eq!(page.layers[2].reason, Some("edt_not_declared"));
+    assert_eq!(page.layers[3].reason, Some("no_descriptors"));
+    assert_eq!(page.total_matches, 2);
+    src.offline = false;
+    src.files
+        .insert("base/Documents/Wrong.xml".into(), "<Catalog/>".into());
+    let page = metadata(&dir, &formats, "").run(&mut src).unwrap();
+    assert_eq!(page.completeness, "partial");
+    assert_eq!(page.layers[0].reason, Some("invalid_descriptor"));
+    assert_eq!(page.total_matches, 1);
+    assert_eq!(page.rows[0]["path"], ADDON);
+}
+#[test]
+fn metadata_pages_and_exit_failures_never_leak_or_publish_a_partial_image() {
+    let dir = Temp::new();
+    let formats = layers();
+    let mut src = descriptors();
+    let mut req = metadata(&dir, &formats, "");
+    let all = req.run(&mut src).unwrap().rows;
+    let image = dir
+        .0
+        .join(format!("{}.rgs", hex(metadata::storage_scope(req.scope))));
+    let accepted = fs::read(&image).unwrap();
+    src.budget = all
+        .iter()
+        .map(|r| serde_json::to_vec(r).unwrap().len())
+        .max();
+    src.offline = true;
+    let mut rows = vec![];
+    loop {
+        let page = req.run(&mut src).unwrap();
+        rows.extend(page.rows);
+        if let Some(next) = page.next_offset {
+            req.offset = next;
+        } else {
+            break;
+        }
+    }
+    assert_eq!(all, rows);
+    req.offset = 20;
+    assert_eq!(req.run(&mut src).unwrap_err(), Failure::InvalidQuery);
+    req.offset = 0;
+    src.exit_error = true;
+    assert_eq!(req.run(&mut src).unwrap_err(), Failure::Access);
+    src.files.remove(DOC);
+    req.snapshot = [9; 32];
+    assert_eq!(req.run(&mut src).unwrap_err(), Failure::Access);
+    src.exit_error = false;
+    src.refuse = src.checks + 2;
+    assert_eq!(req.run(&mut src).unwrap_err(), Failure::Access);
+    assert_eq!(fs::read(image).unwrap(), accepted);
+}
 #[test]
 fn byte_limited_pages_resume_without_losing_a_row_or_returning_a_stuck_cursor() {
     let dir = Temp::new();
