@@ -21,14 +21,14 @@ PHASE_FLAGS = {
     "peer": {"rust_navigation", "peer_overlap", "stale_refused"},
     "first": {"cancelled_before_edit", "rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
               "concurrent_cli", "stale_refused", "revoked_write_refused", "forged_handle_refused",
-              "crash_stage_committed", "snapshot_pinned_before_restart", "semantic_cold", "text_index", "revision_states"},
+              "crash_stage_committed", "snapshot_pinned_before_restart", "semantic_cold", "text_index", "revision_states", "bsl_cancel_requested"},
     "restart": {"revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "rust_delta", "edt_navigation", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
                 "historical_draft_restored", "reconciled_unobserved_commit", "inspect_did_not_repeat_save",
-                "historical_bsl_bound", "source_unchanged"},
+                "historical_bsl_bound", "bsl_unknown_reopened", "source_unchanged"},
 }
 PHASE_CHECKPOINTS = {"environment", "activation", "initial-inventories", "final-inventories", "complete",
     "peer.open", "peer.conflict", "first.snapshot", "first.metadata", "first.forged-handle", "first.navigation", "first.cancel", "first.manual-draft", "first.bsl",
-    "first.concurrent-edit", "first.revocation", "first.unobserved-commit", "first.advance-head",
+    "first.cancel-bsl", "restart.interrupted-bsl", "first.concurrent-edit", "first.revocation", "first.unobserved-commit", "first.advance-head",
     "first.persist-selection", "first.handoff", "restart.handoff", "restart.process", "restart.snapshot",
     "restart.selection", "restart.current-head", "restart.historical-draft", "restart.intent-recovery", "restart.compare",
     "restart.receipt-replay", "restart.historical-bsl", "restart.source", "restart.edt", "first.semantic", "restart.semantic"}
@@ -156,7 +156,7 @@ def reduce_phase(value):
                "reconciled_unobserved_commit", "inspect_did_not_repeat_save", "historical_bsl_bound", "source_unchanged",
                "checkpoint", "open_us", "cancelled_before_edit", "rust_delta", "rust_navigation", "rust_reused", "peer_overlap", "edt_navigation",
                "semantic_cold", "semantic_reopen", "semantic_delta", "source_batch_compare", "metadata_index", "text_index",
-               "revision_states", "revision_reopened"}
+               "revision_states", "revision_reopened", "bsl_cancel_requested", "bsl_unknown_reopened"}
     require(value.get("accepted") is True and value.get("runtime") == "actual_windows_electron_extension_host", "No positive real editor receipt")
     required = PHASE_FLAGS
     require(value.get("phase") in required and all(value.get(key) is True for key in required[value["phase"]]), "Incomplete real editor phase receipt")

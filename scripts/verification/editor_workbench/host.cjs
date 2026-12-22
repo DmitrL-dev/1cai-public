@@ -118,6 +118,40 @@ async function moduleRow(api, scenario, layer = 'base') {
   return module;
 }
 
+async function interruptedBsl(api,id,receipt) {
+  const before=await api.bslRuns();
+  assert.ok(before.some(run=>run.id===id));
+  const recovered=await api.bslStatus(id);
+  assert.deepEqual(recovered.receipt,receipt);
+  assert.equal(recovered.run_id,id);
+  assert.equal(recovered.status,'incomplete');
+  assert.equal(recovered.report,undefined);
+  assert.deepEqual(recovered.recovery,{schema:1,state:'outcome_unknown',dispatch_attempted:true,
+    cancel_requested:true,automatic_retry:false,evidence:'local_unattested'});
+  assert.equal(api.activeBslRun(),null);
+  assert.deepEqual(await api.bslRuns(),before);
+}
+
+async function cancelSubmittedBsl(api,token,receipt) {
+  const run=vscode.commands.executeCommand.bind(vscode.commands);
+  const before=await api.bslRuns();
+  const pending=run('rentgen.bslCheck',token).then(value=>({value}),error=>({error}));
+  let id;
+  for(let i=0;i<600;i++){
+    id=api.activeBslRun();
+    if(id)break;
+    await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  assert.ok(id && !before.some(item=>item.id===id));
+  assert.equal(await run('rentgen.cancelBslCheck',randomUUID()),false);
+  assert.equal(await run('rentgen.cancelBslCheck',id),true);
+  const reply=await pending;
+  assert.ok(reply.error);
+  assert.equal((await api.bslRuns()).length,before.length+1);
+  await interruptedBsl(api,id,receipt);
+  return id;
+}
+
 async function problems(api, receipt, result) {
   assert.equal(result.status, 'completed');
   assert.deepEqual(result.receipt, receipt);
@@ -256,6 +290,9 @@ async function phaseOne(api, config, scenario, root, report) {
   const bsl = await vscode.commands.executeCommand('rentgen.bslCheck', row.token);
   report.bsl = await problems(api, manual, bsl);
   report.real_bsl = true; report.problems_exact_revision = true;
+  checkpoint(report, 'first.cancel-bsl');
+  const interrupted=await cancelSubmittedBsl(api,row.token,manual);
+  report.bsl_cancel_requested = true;
 
   checkpoint(report, 'first.concurrent-edit');
   const stale = await vscode.commands.executeCommand('rentgen.editDraft', row.token);
@@ -348,7 +385,7 @@ async function phaseOne(api, config, scenario, root, report) {
   report.snapshot_pinned_before_restart = true;
   checkpoint(report, 'first.handoff');
   await write(path.join(root, 'phase1-handoff.json'), {schema: 1, pid: process.pid, snapshot: scenario.snapshot,
-    selection: persisted.selection, manual, bsl_run_id: bsl.run_id,
+    selection: persisted.selection, manual, bsl_run_id: bsl.run_id, interrupted_bsl_id:interrupted,
     newer_head: newer, crash: {id: crash.id, draft_id: crash.draft_id, operation_id: intent.operation_id,
       proposal_content_id: prepared.content_id}, current_source_sha256: sha(Buffer.from(scenario.later))});
 }
@@ -394,6 +431,9 @@ async function phaseTwo(api, config, scenario, root, report) {
   assert.deepEqual(await cli('draft-history', '--draft-id', expected.crash.draft_id), historyBefore);
   assert.deepEqual(await cli('draft-receipt', '--operation-id', expected.crash.operation_id), recovered.receipt);
   report.reconciled_unobserved_commit = true; report.inspect_did_not_repeat_save = true;
+  checkpoint(report,'restart.interrupted-bsl');
+  await interruptedBsl(api,expected.interrupted_bsl_id,expected.manual);
+  report.bsl_unknown_reopened = true;
   checkpoint(report, 'restart.historical-bsl');
   const runsBefore = await api.bslRuns();
   const bsl = await vscode.commands.executeCommand('rentgen.bslResult', expected.bsl_run_id);

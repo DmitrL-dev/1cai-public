@@ -17,9 +17,29 @@ function pendingCheck(){
  const service={running:false,dispose(){},cancel(){},start:async selected=>{assert.deepEqual(selected,receipt);starts++;started.resolve();await completed.promise;return result;},
   inspect:async id=>{assert.equal(id,result.run_id);reads++;return result;}};
  createBslUI(vscode,service,{selectedDraft:selected=>handles.get(selected)},{subscriptions:[]},true);
- return {commands,vscode,handles,token,receipt,result,started,completed,messages,errors,opened,shown,
+ return {commands,vscode,handles,token,receipt,result,started,completed,messages,errors,opened,shown,service,
   counts:()=>({starts,reads})};
 }
+test('keyboard cancellation refuses stale run ids and cannot cancel an idle or untrusted host',async()=>{
+ const f=pendingCheck(),cancel=f.commands.get('rentgen.cancelBslCheck');
+ let stops=0;
+ f.service.cancel=()=>{stops++;};
+ f.service.activeRun=()=>f.result.run_id;
+ assert.equal(cancel(),false);
+ const pending=f.commands.get('rentgen.bslCheck')(f.token);
+ await f.started.promise;
+ f.service.running=true;
+ assert.equal(cancel('other-run'),false);
+ assert.equal(cancel(f.result.run_id),true);
+ assert.equal(stops,1);
+ f.vscode.workspace.isTrusted=false;
+ assert.throws(()=>cancel(),/TRUST_REQUIRED/);
+ assert.equal(stops,1);
+ f.vscode.workspace.isTrusted=true;
+ f.service.running=false;
+ f.completed.resolve();await pending;
+ assert.equal(cancel(),false);
+});
 test('BSL UI uses minted revision, states limitations, and recovery does not start analysis',async()=>{
  const commands=new Map(),messages=[];let starts=0,reads=0;
  const vscode={workspace:{isTrusted:true,openTextDocument:async value=>value},ProgressLocation:{Notification:15},

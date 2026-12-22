@@ -16,6 +16,8 @@ fn accepted(receipt: &Value, commit: &str, bytes: &[u8]) -> bool {
         && receipt["exact_source_and_installed_bytes_verified"] == true
         && receipt["all_editor_process_trees_closed"] == true
         && receipt["phases"]["first"]["revision_states"] == true
+        && receipt["phases"]["first"]["bsl_cancel_requested"] == true
+        && receipt["phases"]["restart"]["bsl_unknown_reopened"] == true
         && receipt["phases"]["restart"]["revision_reopened"] == true
         && receipt["artifact_bindings"]["workbench_wasm_sha256"] == sha
 }
@@ -156,7 +158,8 @@ fn reject_substitution_or_incomplete_acceptance() {
     let commit = "a".repeat(40);
     let bytes = b"module";
     let mut receipt = json!({"accepted":true,"source_commit":commit,
-        "phases":{"first":{"revision_states":true},"restart":{"revision_reopened":true}},
+        "phases":{"first":{"revision_states":true,"bsl_cancel_requested":true},
+            "restart":{"revision_reopened":true,"bsl_unknown_reopened":true}},
         "exact_source_and_installed_bytes_verified":true, "all_editor_process_trees_closed":true,
         "artifact_bindings":{"workbench_wasm_sha256":format!("{:x}",Sha256::digest(bytes))}});
     assert!(accepted(&receipt, &commit, bytes));
@@ -164,6 +167,8 @@ fn reject_substitution_or_incomplete_acceptance() {
     assert!(!accepted(&receipt, &"b".repeat(40), bytes));
     for (phase, flag) in [
         ("first", "revision_states"),
+        ("first", "bsl_cancel_requested"),
+        ("restart", "bsl_unknown_reopened"),
         ("restart", "revision_reopened"),
     ] {
         let mut missing = receipt.clone();

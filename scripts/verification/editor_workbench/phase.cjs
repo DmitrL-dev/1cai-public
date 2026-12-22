@@ -4,11 +4,11 @@ const assert = require('node:assert/strict');
 const {createHash} = require('node:crypto');
 const CHECKPOINTS = Object.freeze(['environment', 'activation', 'initial-inventories',
   'peer.open', 'peer.conflict', 'first.snapshot', 'first.semantic', 'restart.semantic', 'first.metadata', 'first.forged-handle', 'first.navigation', 'first.cancel', 'first.manual-draft',
-  'first.bsl', 'first.concurrent-edit', 'first.revocation', 'first.unobserved-commit',
+  'first.bsl', 'first.cancel-bsl', 'first.concurrent-edit', 'first.revocation', 'first.unobserved-commit',
   'first.advance-head', 'first.persist-selection', 'first.handoff',
   'restart.handoff', 'restart.process', 'restart.snapshot', 'restart.selection',
   'restart.current-head', 'restart.historical-draft', 'restart.intent-recovery', 'restart.compare',
-  'restart.receipt-replay', 'restart.historical-bsl', 'restart.source', 'restart.edt',
+  'restart.receipt-replay', 'restart.interrupted-bsl', 'restart.historical-bsl', 'restart.source', 'restart.edt',
   'final-inventories', 'complete']);
 const CODES = new Set(['ERR_ASSERTION', 'ETIMEDOUT', 'PROJECT_FORBIDDEN', 'DRAFT_CONFLICT',
   'WORKBENCH_STATE_INVALID', 'WORKBENCH_PROFILE_MISMATCH', 'UNKNOWN_VIEW_HANDLE',

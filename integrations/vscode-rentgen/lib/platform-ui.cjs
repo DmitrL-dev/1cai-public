@@ -1,4 +1,5 @@
 'use strict';
+const {interruptionMessage}=require('./run-lifecycle.cjs');
 const {isDeepStrictEqual} = require('node:util');
 function createPlatformUI(vscode, service, views, context, enabled) {
   let busy = false;
@@ -15,7 +16,7 @@ function createPlatformUI(vscode, service, views, context, enabled) {
         ? 'Компиляция исходника и черновика прошла. Функциональные тесты не запускались.'
         : 'Компиляция обнаружила замечания. Подробности — в отчёте; функциональные тесты не запускались.') :
       result.status === 'failed' ? 'Проверка завершилась технической ошибкой. Подробности — в отчёте.' :
-      'Завершение проверки не подтверждено. Состояние процесса неизвестно; автоматического повторения нет.';
+      interruptionMessage(result) ?? 'Завершение проверки не подтверждено. Состояние процесса неизвестно; автоматического повторения нет.';
     const document = await vscode.workspace.openTextDocument({language:'json',content:JSON.stringify(result,null,2)});
     check(); if (!current()) return result;
     await vscode.window.showTextDocument(document,{preview:false});

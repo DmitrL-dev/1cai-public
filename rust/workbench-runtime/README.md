@@ -58,6 +58,23 @@ The Windows [comparison](../../scripts/verification/editor_workbench/compare.ps1
 retains the previous host-storage trials including the delayed control.
 Two additional trials require immediate reopen with fresh editor processes.
 
+## Interrupted checks
+
+`run_operation` receives a bounded command plus the synchronized bytes of
+the original request. [Rust](src/operation.rs) binds each local interruption
+to the run ID, kind and SHA-256 of that request. It refuses a cancellation
+before dispatch if a backend request or terminal result is present. Once
+dispatch was attempted, recovery remains unknown until the host supplies
+a checked result. No path permits a retry or authorizes execution.
+The checksum detects accidental damage. A writer with control over the
+local profile can also replace the checksum.
+
+Run `cargo test --locked --test operation`. With `RENTGEN_TEST_WORKBENCH_WASM`
+set to the exact binary, run
+`node --test integrations/vscode-rentgen/test/run-lifecycle.test.cjs`.
+The tests cover the local journal and binding to recorded inputs. Exercise
+actual platform compilation and YAxUnit separately in a licensed environment.
+
 ## Updating a working copy
 
 Use a fresh Runtime scope for each project, working copy, source format and

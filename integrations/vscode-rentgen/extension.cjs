@@ -112,7 +112,7 @@ exports.activate = async context => {
       try{return await owned.execute(command,args);}finally{owned.dispose();if(bslRunner===owned)bslRunner=null;}
     }});
     context.subscriptions.push(bslClient);
-    const bsl=createBslUI(vscode,createBslService({root,config,client:bslClient,trusted:()=>vscode.workspace.isTrusted,cancel:()=>bslRunner?.dispose()}),views,context,nativeAvailable,{problems});
+    const bsl=createBslUI(vscode,createBslService({root,config,rustIndex,client:bslClient,trusted:()=>vscode.workspace.isTrusted,cancel:()=>bslRunner?.dispose()}),views,context,nativeAvailable,{problems});
     let testRunner;
     const testClient=createClient(config,{trusted:()=>vscode.workspace.isTrusted,execute:async(command,args)=>{
       const owned=createRunner({timeout:args[3]==='proposal-test'?1000000:30000});testRunner=owned;
@@ -121,7 +121,7 @@ exports.activate = async context => {
     context.subscriptions.push(testClient);
     let qualifyAvailable=false;
     try {qualifyAvailable=(await testClient.testQualifyCapability()).supported;} catch {qualifyAvailable=false;}
-    const tests=createTestsUI(vscode,createTestService({root,config,client:testClient,trusted:()=>vscode.workspace.isTrusted,cancel:()=>testRunner?.dispose()}),views,context,nativeAvailable,{qualifyAvailable});
+    const tests=createTestsUI(vscode,createTestService({root,config,rustIndex,client:testClient,trusted:()=>vscode.workspace.isTrusted,cancel:()=>testRunner?.dispose()}),views,context,nativeAvailable,{qualifyAvailable});
     let nativeRunner;
     const nativeClient = createClient(config,{trusted:()=>vscode.workspace.isTrusted,execute:async(command,args)=>{
       const owned = createRunner({timeout:args[3]==='proposal-platform-check'?660000:30000});
@@ -129,7 +129,7 @@ exports.activate = async context => {
       try {return await owned.execute(command,args);} finally {owned.dispose();if(nativeRunner===owned) nativeRunner=null;}
     }});
     context.subscriptions.push(nativeClient);
-    const platform = createPlatformUI(vscode,createPlatformService({root,config,client:nativeClient,
+    const platform = createPlatformUI(vscode,createPlatformService({root,config,rustIndex,client:nativeClient,
       trusted:()=>vscode.workspace.isTrusted,cancel:()=>nativeRunner?.dispose()}),views,context,nativeAvailable);
     await vscode.commands.executeCommand('setContext', 'rentgen.ready', restorationError === null);
     await vscode.commands.executeCommand('setContext','rentgen.metadataAvailable',navigation.supported);
@@ -148,7 +148,8 @@ exports.activate = async context => {
       projectId: config.project_id, ...views, navigationAvailable:navigation.supported,
       metadataRoots:metadata.roots, metadataChildren:metadata.children, metadataSearch:metadata.search,
       metadataIndexStats:metadata.indexStats,
-      repairRuns:repair.runs,platformRuns:platform.runs,editSessions:edit.sessions,bslRuns:bsl.runs,testRuns:tests.runs,testQualifyAvailable:qualifyAvailable});
+      repairRuns:repair.runs,platformRuns:platform.runs,editSessions:edit.sessions,bslRuns:bsl.runs,
+      activeBslRun:bsl.activeRun,bslStatus:bsl.status,testRuns:tests.runs,testQualifyAvailable:qualifyAvailable});
   } catch (error) {
     for (const subscription of context.subscriptions.splice(initialSubscriptions).reverse()) subscription.dispose();
     await vscode.commands.executeCommand('setContext','rentgen.profileLoaded',false);

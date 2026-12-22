@@ -79,10 +79,10 @@ def phase(which="first"):
         "peer": ["rust_navigation", "peer_overlap", "stale_refused"],
         "first": ["cancelled_before_edit", "rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
                   "concurrent_cli", "stale_refused", "revoked_write_refused", "forged_handle_refused",
-                  "crash_stage_committed", "snapshot_pinned_before_restart", "semantic_cold", "text_index", "revision_states"],
+                  "crash_stage_committed", "snapshot_pinned_before_restart", "semantic_cold", "text_index", "revision_states", "bsl_cancel_requested"],
         "restart": ["revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "rust_delta", "edt_navigation", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
                     "historical_draft_restored", "reconciled_unobserved_commit", "inspect_did_not_repeat_save",
-                    "historical_bsl_bound", "source_unchanged"],
+                    "historical_bsl_bound", "bsl_unknown_reopened", "source_unchanged"],
     }
     return {"schema": 1, "accepted": True, "runtime": "actual_windows_electron_extension_host", "phase": which,
             "process_id": 123, "model_calls": 0, "live_1c_apply": False,
@@ -329,7 +329,7 @@ def test_complete_receipt_reduced_without_private_body(modules, which):
 
 
 @pytest.mark.parametrize("changed", [
-    {"cancelled_before_edit": False}, {"open_us": [0] * 5}, {"open_us": [True] * 5},
+    {"cancelled_before_edit": False}, {"bsl_cancel_requested": False}, {"open_us": [0] * 5}, {"open_us": [True] * 5},
     {"rust_navigation": False}, {"rust_reused": False}, {"semantic_cold": False}, {"text_index": False}, {"revision_states": False},
     {"accepted": False}, {"runtime": "node_service_mock"}, {"phase": "other"},
     {"process_id": True}, {"process_id": 0}, {"model_calls": 1}, {"live_1c_apply": True},
@@ -341,7 +341,7 @@ def test_incomplete_or_mislabelled_runtime_not_accepted(modules, changed):
         runner.reduce_phase(phase() | changed)
 
 
-@pytest.mark.parametrize("flag", ["revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta"])
+@pytest.mark.parametrize("flag", ["bsl_unknown_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta"])
 def test_restart_requires_warm_read_and_real_delta(modules, flag):
     _, runner = modules
     with pytest.raises(RuntimeError):

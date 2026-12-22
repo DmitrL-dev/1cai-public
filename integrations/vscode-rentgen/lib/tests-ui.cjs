@@ -1,4 +1,5 @@
 'use strict';
+const {interruptionMessage}=require('./run-lifecycle.cjs');
 const {isDeepStrictEqual}=require('node:util');
 function createTestsUI(vscode,service,views,context,enabled,{qualifyAvailable=false}={}){
  let busy=false;
@@ -8,7 +9,7 @@ function createTestsUI(vscode,service,views,context,enabled,{qualifyAvailable=fa
   check();if(!current())return result;let message;
   if(result.status==='completed')message=`Тесты исходного кода: ${status[result.report.tests.baseline.status]}. Тесты предложенной версии: ${status[result.report.tests.candidate.status]}.`;
   else if(result.status==='failed')message=`Технический сбой проверки: ${result.failure.code}.`;
-  else message='Завершённый результат пока не сохранён. Повторного запуска не было.';
+  else message=interruptionMessage(result)??'Завершённый результат пока не сохранён. Повторного запуска не было.';
   const document=await vscode.workspace.openTextDocument({language:'json',content:JSON.stringify(result,null,2)});
   check();if(!current())return result;
   await vscode.window.showTextDocument(document,{preview:false});

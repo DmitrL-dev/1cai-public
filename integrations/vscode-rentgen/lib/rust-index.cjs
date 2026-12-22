@@ -49,7 +49,8 @@ async function loadIndex(root, expected, observationHash) {
     const len = operation(meta.length);
     if (!len || len > limit) throw new Error('INVALID_WORKBENCH_REPLY');
     const result = JSON.parse(Buffer.from(wasm.memory.buffer, wasm.result_ptr(), len).toString());
-    if (['WORKBENCH_STATE_INVALID','WORKBENCH_BINDING_MISMATCH'].includes(result?.error)) throw new Error(result.error);
+    if (['WORKBENCH_STATE_INVALID','WORKBENCH_BINDING_MISMATCH',
+      'RUN_RECOVERY_INVALID','RUN_RECOVERY_MISMATCH'].includes(result?.error)) throw new Error(result.error);
     return result;
   }
   function compareRevision(selection) {
@@ -82,6 +83,8 @@ async function loadIndex(root, expected, observationHash) {
   }
   return Object.freeze({
     clear,
+    operation: typeof wasm.run_operation !== 'function' ? undefined : (command, request) =>
+      exchange(wasm.run_operation, command, request, 2048),
     storage: typeof wasm.workbench_storage !== 'function' ? undefined : (op, workspace, payload) =>
       exchange(wasm.workbench_storage, {op, workspace}, payload, 40*1024),
     compareRevision: typeof wasm.compare_revision === 'function' ? compareRevision : undefined,

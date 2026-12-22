@@ -58,6 +58,16 @@ fn dispatch(offset: usize, transport_hash: bool) -> usize {
 }
 
 #[no_mangle]
+pub extern "C" fn run_operation(offset: usize) -> usize {
+    reply(|b| {
+        let Some((command, payload)) = b.split_at_checked(offset) else {
+            return json!({"error":"RUN_RECOVERY_INVALID"});
+        };
+        crate::operation::process(command, payload).unwrap_or_else(|e| json!({"error":e}))
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn workbench_storage(offset: usize) -> usize {
     reply(|b| {
         let Some((command, payload)) = b.split_at_checked(offset) else {
