@@ -1,0 +1,342 @@
+//! Incremental binding of admitted scanner facts. The caller supplies canonical
+//! source-path-v1 keys and a scope binding project, workspace and analyzer versions.
+//! This derived in-memory view cannot authorize access or publish a snapshot.
+#![forbid(unsafe_code)]
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+pub type Key = Arc<str>;
+pub type Digest = [u8; 32];
+pub type Changes = BTreeMap<Key, Option<Module>>;
+type Paths = BTreeSet<Key>;
+type Reverse = BTreeMap<Key, Paths>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Revision {
+    pub scope: Digest,
+    pub generation: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Declaration {
+    pub line: u32,
+    pub exported: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    Direct(Key),
+    Qualified { receiver: Key, name: Key },
+    Computed,
+    Unsupported,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Call {
+    pub line: u32,
+    pub column: u32,
+    pub target: Target,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Module {
+    pub digest: Digest,
+    pub common: Option<Key>,
+    // None means there were multiple declarations for this normalized name.
+    pub definitions: BTreeMap<Key, Option<Declaration>>,
+    pub sites: Vec<Call>,
+}
+impl Module {
+    pub fn declare(&mut self, name: Key, declaration: Declaration) {
+        self.definitions
+            .entry(name)
+            .and_modify(|x| *x = None)
+            .or_insert(Some(declaration));
+    }
+    fn receivers(&self) -> impl Iterator<Item = &Key> {
+        self.sites.iter().filter_map(|c| match &c.target {
+            Target::Qualified { receiver, .. } => Some(receiver),
+            _ => None,
+        })
+    }
+    fn cost(&self) -> usize {
+        self.sites.len() + self.definitions.len()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Symbol {
+    pub module: Key,
+    pub digest: Digest,
+    pub line: u32,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unresolved {
+    ComputedReceiver,
+    UnsupportedReceiver,
+    UnknownReceiver,
+    AmbiguousReceiver,
+    UnknownTarget,
+    AmbiguousTarget,
+    NotExported,
+}
+pub type Binding = Result<Symbol, Unresolved>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    Stale,
+    Cancelled,
+    Capacity,
+    BadDelta,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    pub modules: usize,
+    pub facts: usize,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub struct Update {
+    pub revision: Revision,
+    pub rebound: usize,
+    pub sites: usize,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub struct Index {
+    revision: Revision,
+    limits: Limits,
+    cost: usize,
+    modules: BTreeMap<Key, Module>,
+    common: Reverse,
+    // Includes all qualified calls, even for missing and ambiguous receivers.
+    readers: Reverse,
+    bindings: BTreeMap<Key, Vec<Binding>>,
+}
+
+fn check(active: &mut impl FnMut() -> bool) -> Result<(), Error> {
+    if active() {
+        Ok(())
+    } else {
+        Err(Error::Cancelled)
+    }
+}
+fn remove_reverse(map: &mut Reverse, name: &Key, path: &Key) {
+    if let Some(readers) = map.get_mut(name) {
+        readers.remove(path);
+        if readers.is_empty() {
+            map.remove(name);
+        }
+    }
+}
+
+impl Index {
+    pub fn new(scope: Digest, limits: Limits) -> Self {
+        Self {
+            revision: Revision {
+                scope,
+                generation: 0,
+            },
+            limits,
+            cost: 0,
+            modules: BTreeMap::new(),
+            common: Reverse::new(),
+            readers: Reverse::new(),
+            bindings: BTreeMap::new(),
+        }
+    }
+    pub fn revision(&self) -> Revision {
+        self.revision
+    }
+    fn guard(&self, rev: Revision) -> Result<(), Error> {
+        if rev == self.revision {
+            Ok(())
+        } else {
+            Err(Error::Stale)
+        }
+    }
+    pub fn lookup(
+        &self,
+        rev: Revision,
+        path: &str,
+    ) -> Result<Option<(&Module, &[Binding])>, Error> {
+        self.guard(rev)?;
+        Ok(self
+            .modules
+            .get(path)
+            .map(|m| (m, self.bindings[path].as_slice())))
+    }
+    fn bind(
+        &self,
+        path: &Key,
+        source: &Module,
+        site: &Call,
+        edits: &Changes,
+        common: &Reverse,
+    ) -> Binding {
+        use Unresolved::*;
+        let (id, target, name, export) = match &site.target {
+            Target::Computed => return Err(ComputedReceiver),
+            Target::Unsupported => return Err(UnsupportedReceiver),
+            Target::Direct(name) => (path, source, name, false),
+            Target::Qualified { receiver, name } => {
+                let paths = common
+                    .get(receiver)
+                    .or_else(|| self.common.get(receiver))
+                    .ok_or(UnknownReceiver)?;
+                let id = paths.first().ok_or(UnknownReceiver)?;
+                if paths.len() != 1 {
+                    return Err(AmbiguousReceiver);
+                }
+                let m = match edits.get(id) {
+                    Some(next) => next.as_ref(),
+                    None => self.modules.get(id),
+                }
+                .ok_or(UnknownReceiver)?;
+                (id, m, name, true)
+            }
+        };
+        let d = target
+            .definitions
+            .get(name)
+            .ok_or(UnknownTarget)?
+            .as_ref()
+            .ok_or(AmbiguousTarget)?;
+        if export && !d.exported {
+            return Err(NotExported);
+        }
+        Ok(Symbol {
+            module: id.clone(),
+            digest: target.digest,
+            line: d.line,
+        })
+    }
+
+    /// One writer. Resolve against an overlay before making any visible changes.
+    /// A rejected batch never changes the live maps or their revision.
+    pub fn apply(
+        &mut self,
+        expected: Revision,
+        mut edits: Changes,
+        mut active: impl FnMut() -> bool,
+    ) -> Result<Update, Error> {
+        self.guard(expected)?;
+        check(&mut active)?;
+        if edits.len() > self.limits.modules.saturating_mul(2) {
+            return Err(Error::Capacity);
+        }
+        let generation = expected.generation.checked_add(1).ok_or(Error::Capacity)?;
+        let mut cost = self.cost;
+        let mut modules = self.modules.len();
+        let mut dirty = Paths::new();
+        let mut common = Reverse::new();
+        for (path, next) in &edits {
+            check(&mut active)?;
+            let old = self.modules.get(path);
+            if path.is_empty() || (old.is_none() && next.is_none()) {
+                return Err(Error::BadDelta);
+            }
+            if let (Some(prior), Some(new)) = (old, next) {
+                if prior.digest == new.digest && prior != new {
+                    return Err(Error::BadDelta);
+                }
+            }
+            if old == next.as_ref() {
+                continue;
+            }
+            if let Some(prior) = old {
+                cost -= prior.cost();
+                modules -= 1;
+            }
+            if let Some(new) = next {
+                if new.cost() > self.limits.facts {
+                    return Err(Error::Capacity);
+                }
+                cost = cost.checked_add(new.cost()).ok_or(Error::Capacity)?;
+                modules += 1;
+                dirty.insert(path.clone());
+            }
+            for (module, insert) in [(old, false), (next.as_ref(), true)] {
+                if let Some(name) = module.and_then(|m| m.common.as_ref()) {
+                    let paths = common
+                        .entry(name.clone())
+                        .or_insert_with(|| self.common.get(name).cloned().unwrap_or_default());
+                    if insert {
+                        paths.insert(path.clone());
+                    } else {
+                        paths.remove(path);
+                    }
+                }
+            }
+        }
+        if cost > self.limits.facts || modules > self.limits.modules {
+            return Err(Error::Capacity);
+        }
+        edits.retain(|p, n| self.modules.get(p) != n.as_ref());
+        for name in common.keys() {
+            if let Some(paths) = self.readers.get(name) {
+                for p in paths {
+                    check(&mut active)?;
+                    if !matches!(edits.get(p), Some(None)) {
+                        dirty.insert(p.clone());
+                    }
+                }
+            }
+        }
+        let mut results = BTreeMap::new();
+        let mut sites = 0;
+        for path in dirty {
+            check(&mut active)?;
+            let source = match edits.get(&path) {
+                Some(next) => next.as_ref(),
+                None => self.modules.get(&path),
+            }
+            .ok_or(Error::BadDelta)?;
+            let mut bindings = Vec::with_capacity(source.sites.len());
+            for (ordinal, site) in source.sites.iter().enumerate() {
+                if ordinal % 256 == 0 {
+                    check(&mut active)?;
+                }
+                bindings.push(self.bind(&path, source, site, &edits, &common));
+            }
+            sites += bindings.len();
+            results.insert(path, bindings);
+        }
+        check(&mut active)?;
+        let rebound = results.len();
+        // All fallible validation and cancellation checks precede this exclusive commit.
+        for (path, next) in edits {
+            if let Some(old) = self.modules.remove(&path) {
+                for receiver in old.receivers() {
+                    remove_reverse(&mut self.readers, receiver, &path);
+                }
+            }
+            if let Some(m) = next {
+                for receiver in m.receivers() {
+                    self.readers
+                        .entry(receiver.clone())
+                        .or_default()
+                        .insert(path.clone());
+                }
+                self.modules.insert(path, m);
+            } else {
+                self.bindings.remove(&path);
+            }
+        }
+        for (k, paths) in common {
+            if paths.is_empty() {
+                self.common.remove(&k);
+            } else {
+                self.common.insert(k, paths);
+            }
+        }
+        for (k, v) in results {
+            self.bindings.insert(k, v);
+        }
+        self.cost = cost;
+        self.revision.generation = generation;
+        Ok(Update {
+            revision: self.revision,
+            rebound,
+            sites,
+        })
+    }
+}

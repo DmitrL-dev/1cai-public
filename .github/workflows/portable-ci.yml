@@ -90,6 +90,14 @@ jobs:
               stream.write(f"RENTGEN_TEST_LINUX_SCANNER={scanner}\n")
               stream.write(f"RENTGEN_TEST_LINUX_SCANNER_SHA256={digest}\n")
           PY
+      - name: Compare incremental Rust bindings with the complete Go and SQLite graph
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/workbench-index
+        run: |
+          cargo +1.92.0 test --offline --locked --manifest-path rust/workbench-index/Cargo.toml
+          cargo +1.92.0 build --offline --locked --release --examples --manifest-path rust/workbench-index/Cargo.toml
+          python rust/workbench-index/verify.py "$RENTGEN_TEST_LINUX_SCANNER" "$CARGO_TARGET_DIR/release/examples/fixture" > output/workbench-graph.json
+          "$CARGO_TARGET_DIR/release/examples/measure" > output/workbench-scale.csv
       - name: Linux manual draft CLI and SDK contracts
         run: python -m pytest -q --tb=short tests/unit/test_draft_cli_contract.py tests/unit/test_linux_mcp_capture.py -k 'DraftCliContractTests or manual_draft_cli_and_sdk' --junitxml=output/linux-draft-contracts.xml
       - name: Locked Rust native and process contracts
@@ -386,6 +394,8 @@ jobs:
           name: experimental-linux-python-${{ matrix.python }}
           path: |
             output/portable-contracts.xml
+            output/workbench-graph.json
+            output/workbench-scale.csv
             output/linux-draft-contracts.xml
             output/gui-contracts.xml
             output/gui-js-tests.log
