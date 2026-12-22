@@ -155,6 +155,27 @@ async function semanticLookup(api, scenario, scanned) {
   const editor = vscode.window.activeTextEditor;
   assert.equal(editor.selection.active.line, scanned === 1 ? 0 : 1);
   assert.equal(sha(Buffer.from(editor.document.getText())), scenario.ref.raw_sha256);
+  const text = await api.semanticPage('text', {name:'Probe'});
+  assert.equal(text.snapshot,scenario.snapshot.snapshot_id);
+  const expected = scanned === 7 ? 4 : scanned;
+  assert.equal(text.scanned,expected);
+  assert.equal(text.reused,4 - expected);
+  assert.equal(text.total_matches,1);
+  const [match] = text.rows;
+  assert.equal(match.kind,'text');
+  assert.equal(match.sha256,scenario.ref.raw_sha256);
+  assert.equal(match.line,scanned === 1 ? 1 : 2);
+  assert.equal(match.column,11);
+  await api.openSemantic(match);
+  const selected = vscode.window.activeTextEditor;
+  assert.equal(selected.document.getText(selected.selection),'Probe');
+  assert.equal(sha(Buffer.from(selected.document.getText())),scenario.ref.raw_sha256);
+  const comments = await api.semanticPage('text', {name:'Owned form event'});
+  assert.equal(comments.scanned,0);
+  assert.equal(comments.reused,4);
+  assert.equal(comments.total_matches,scanned === 1 ? 1 : 2);
+  assert.ok(comments.rows.every(r=>r.kind === 'text' && r.line === 1 && r.column === 4));
+  assert.ok(comments.rows.some(r=>r.path === 'addon/'+scenario.module));
 }
 
 async function phaseOne(api, config, scenario, root, report) {
@@ -165,6 +186,7 @@ async function phaseOne(api, config, scenario, root, report) {
   checkpoint(report, 'first.semantic');
   await semanticLookup(api, scenario, 7);
   report.semantic_cold = true;
+  report.text_index = true;
   checkpoint(report, 'first.metadata');
   const module = await moduleRow(api, scenario);
   report.opened_project = true; report.metadata_search = true;
@@ -381,6 +403,7 @@ async function phaseTwo(api, config, scenario, root, report) {
   }
   assert.ok(api.workbenchIndexStats().hits >= 1);
   report.source_batch_compare = true;
+  report.text_index = true;
   report.rust_delta = true;
   checkpoint(report,'restart.edt');
   const groups = await api.metadataSearch('EdtProducts');

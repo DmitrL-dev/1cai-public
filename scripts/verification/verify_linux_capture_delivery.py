@@ -601,7 +601,17 @@ print(json.dumps({'version':importlib.metadata.version('rentgen-core'),
                     and answer["rows"][0]["sha256"] == sha(images[CALLER])
                     and answer["rows"][0]["binding"]["sha256"] == sha(images[CALLEE]),
                     "Installed Rust semantic lookup differs")
-            pages.append(dict(snapshot_id=snapshot_id, scanned=scans, reused=2-scans, line=line))
+            literal = cli("semantic-query", *native_args, "--snapshot", snapshot_id, "--semantic-cache", cache,
+                          "--query", "text", "--name", "Target")["semantic"]
+            require(literal["snapshot"] == snapshot_id and literal["query_sha256"] == sha(b"Target")
+                    and literal["scanned"] == scans and literal["reused"] == 2 - scans
+                    and literal["total_matches"] == len(literal["rows"]) == 2
+                    and all(row["kind"] == "text" and row["length"] == 6 for row in literal["rows"])
+                    and [(row["path"], row["sha256"], row["line"], row["column"]) for row in literal["rows"]]
+                    == [("base/" + CALLEE, sha(images[CALLEE]), 1, 11), ("base/" + CALLER, sha(images[CALLER]), line, 8)],
+                    "Installed literal search confused declarations and call sites")
+            pages.append(dict(snapshot_id=snapshot_id, scanned=scans, reused=2-scans, line=line,
+                              text_hits=literal["total_matches"], text_read_modules=literal["read_modules"]))
         save(output / "semantic.json", dict(schema=1, source_commit=source_commit, wheel_sha256=sha(wheel_raw),
             module_sha256=sha(image), absent_live_and_scanner=True, refused_wrong_pin=True, pages=pages,
             batches=batches, refused_mixed_snapshots=True))

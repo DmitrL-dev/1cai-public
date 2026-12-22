@@ -121,9 +121,11 @@ function profileConfig(value) {
       win32.basename(pin.module) === '_rentgen_semantic.pyd' && local(pin.cache) &&
       (!Object.hasOwn(pin,'source_batch') || typeof pin.source_batch === 'boolean') &&
       (!Object.hasOwn(pin,'metadata_search') || typeof pin.metadata_search === 'boolean') &&
+      (!Object.hasOwn(pin,'text_search') || typeof pin.text_search === 'boolean') &&
       typeof pin.sha256 === 'string' && hash.test(pin.sha256), 'INVALID_EDITOR_PROFILE');
     runtime.semantic = Object.freeze({module:pin.module, sha256:pin.sha256, cache:pin.cache,
       ...(pin.metadata_search === true ? {metadata_search:true} : {}),
+      ...(pin.text_search === true ? {text_search:true} : {}),
       ...(pin.source_batch === true ? {source_batch:true} : {})});
   }
   return Object.freeze({ ...runtime, schema: 1, core_version: value.core_version, python: value.python, registry: value.registry, project_id: value.project_id, context_tokens });
@@ -280,6 +282,7 @@ function createClient(config, { execute, trusted = () => true }) {
   return Object.freeze({
     dispose() { disposed = true; },
     semanticAvailable: !!config.semantic,
+    textSearchAvailable: config.semantic?.text_search === true,
     sourceBatchAvailable: config.semantic?.source_batch === true,
     async sourceBatch(refs) {
       const pin = config.semantic;
@@ -310,7 +313,10 @@ function createClient(config, { execute, trusted = () => true }) {
       const pin = config.semantic;
       requireValue(pin, 'SEMANTIC_MODULE_UNAVAILABLE');
       selected = snapshot(selected, config.project_id);
-      requireValue(['summary','definitions','references','module','dynamic','handlers'].includes(query) &&
+      const literal = query === 'text';
+      if (literal) requireValue(pin.text_search === true && path === undefined && typeof name === 'string' &&
+        name.trim() && Buffer.byteLength(name) <= 256, 'INVALID_SEARCH');
+      requireValue(['summary','definitions','references','module','dynamic','handlers','text'].includes(query) &&
         Number.isSafeInteger(offset) && offset >= 0 && offset <= 3000000, 'INVALID_SEARCH');
       const args = ['--snapshot',selected.snapshot_id,'--semantic-module',pin.module,
         '--semantic-sha256',pin.sha256,'--semantic-cache',pin.cache,'--query',query,'--offset',String(offset)];
@@ -323,11 +329,27 @@ function createClient(config, { execute, trusted = () => true }) {
       const {semantic} = await call('semantic-query', args);
       const scope = createHash('sha256').update('semantic-v1\0'+config.registry+'\0'+config.project_id).digest('hex');
       requireValue(semantic?.scope === scope && semantic.snapshot === selected.snapshot_id &&
-        semantic.profile === 'bsl-lexical-forms-v1', 'SOURCE_REF_MISMATCH');
+        semantic.profile === (literal ? 'module-literal-v1' : 'bsl-lexical-forms-v1'), 'SOURCE_REF_MISMATCH');
       const count = n => Number.isSafeInteger(n) && n >= 0;
       requireValue(count(semantic.scanned) && count(semantic.reused) && Array.isArray(semantic.rows) &&
         semantic.rows.length <= 200 && (semantic.next_offset === null ||
           (semantic.rows.length > 0 && semantic.next_offset === offset + semantic.rows.length)));
+      if (literal) {
+        requireValue(semantic.query_sha256 === createHash('sha256').update(name).digest('hex'), 'SOURCE_REF_MISMATCH');
+        const end = offset + semantic.rows.length;
+        requireValue([semantic.modules,semantic.read_modules,semantic.read_bytes,semantic.total_matches].every(count) &&
+          semantic.scanned + semantic.reused === semantic.modules &&
+          semantic.scanned <= semantic.read_modules && semantic.read_modules <= semantic.modules &&
+          semantic.total_matches <= 3000000 && (semantic.next_offset === null ?
+            end === semantic.total_matches : end < semantic.total_matches));
+        for (const row of semantic.rows) {
+          requireValue(row?.kind === 'text' && typeof row.path === 'string' && !controls.test(row.path) &&
+            /\.(bsl|os|bsp)$/iu.test(row.path) && typeof row.sha256 === 'string' && hash.test(row.sha256) &&
+            count(row.line) && row.line > 0 && count(row.column) && row.column > 0 &&
+            row.length === [...name].length && ['binding','candidate','dispatch','name'].every(k => !Object.hasOwn(row,k)));
+        }
+        return freeze(semantic);
+      }
       for (const key of ['modules','definitions','sites','resolved','dynamic','forms','handlers','linked','unsupported','truncated_forms']) {
         requireValue(count(semantic.counts?.[key]));
       }

@@ -326,7 +326,7 @@ _SCHEMAS = {
     _SEMANTIC_TOOL: _object({
         **_PIN,
         "query": {"type": "string", "maxLength": 11,
-                  "pattern": r"^(summary|definitions|module|references|dynamic|handlers|metadata)$"},
+                  "pattern": r"^(summary|definitions|module|references|dynamic|handlers|metadata|text)$"},
         "layer": _SOURCE["layer_id"],
         "metadata_type": {"type":"string","minLength":1,"maxLength":256},
         "path": {"type": "string", "minLength": 1, "maxLength": 4353},
@@ -341,7 +341,8 @@ _DESCRIPTIONS[_BATCH_TOOL] = (
 _DESCRIPTIONS[_SEMANTIC_TOOL] = (
     "Read a pinned semantic page. definitions requires name, module requires "
     "layer/path, references requires both. Dynamic candidates are hypotheses. "
-    "metadata searches objects, synonyms and fields with optional name, layer and metadata_type."
+    "metadata searches objects, synonyms and fields with optional name, layer and metadata_type. "
+    "text requires a literal name and returns case-sensitive module locations, including comments and strings."
 )
 
 

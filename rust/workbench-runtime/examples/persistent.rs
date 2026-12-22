@@ -63,11 +63,11 @@ fn main() {
     let args: Vec<_> = env::args_os().skip(1).collect();
     assert!(
         matches!(args.len(), 3 | 4),
-        "DATA CACHE EXPECTED_SCANS [METADATA_NAME]"
+        "DATA CACHE EXPECTED_SCANS [METADATA_NAME] or DATA CACHE literal-{{full,index,audit}} NAME"
     );
     let root = PathBuf::from(&args[0]);
     let cache = Path::new(&args[1]);
-    let expected: usize = args[2].to_str().unwrap().parse().unwrap();
+    let mode = args[2].to_str().unwrap();
     let start = Instant::now();
     let mut corpus = Corpus {
         root: root.clone(),
@@ -83,6 +83,46 @@ fn main() {
     }
     let snapshot = h.finalize().into();
     let inventory_ms = start.elapsed().as_secs_f64() * 1000.;
+    if matches!(mode, "literal-full" | "literal-index" | "literal-audit") {
+        let name = args[3].to_str().unwrap();
+        let scope = [8; 32];
+        let req = text::Request {
+            scope,
+            snapshot,
+            cache,
+            name,
+            offset: 0,
+        };
+        if mode == "literal-audit" {
+            audit(req, &mut corpus);
+            return;
+        }
+        let start = Instant::now();
+        let reply = if mode == "literal-full" {
+            req.full_scan(&mut corpus)
+        } else {
+            req.run(&mut corpus)
+        }
+        .unwrap();
+        let elapsed_ms = start.elapsed().as_secs_f64() * 1000.;
+        let bytes = if mode == "literal-full" {
+            0
+        } else {
+            fs::metadata(cache.join(format!("{}.rgs", hex(text::storage_scope(scope)))))
+                .unwrap()
+                .len()
+        };
+        assert_eq!(reply.scanned + reply.reused, reply.modules);
+        println!(
+            "{}",
+            json!({"inventory_ms":inventory_ms,"operation_ms":elapsed_ms,"cache_bytes":bytes,
+            "scanned":reply.scanned,"reused":reply.reused,"read_modules":reply.read_modules,
+            "read_bytes":reply.read_bytes,"modules":reply.modules,"total_matches":reply.total_matches,
+            "next_offset":reply.next_offset,"result_sha256":hex(digest(&serde_json::to_vec(&reply.rows).unwrap()))})
+        );
+        return;
+    }
+    let expected: usize = mode.parse().unwrap();
     if let Some(name) = args.get(3) {
         let scope = [8; 32];
         let layers = [("base".to_owned(), "designer_xml".to_owned())];
@@ -136,5 +176,67 @@ fn main() {
     assert_eq!(
         reply.scanned + reply.reused,
         reply.counts.modules + reply.counts.forms
+    );
+}
+
+// A deliberately simple reference that does not share substring matching,
+// line accounting, pagination or candidate filtering with the product.
+fn audit(mut request: text::Request<'_>, corpus: &mut Corpus) {
+    let mut expected = vec![];
+    let mut matched = 0;
+    let mut modules = corpus
+        .entries
+        .iter()
+        .filter(|e| e.path.ends_with(".bsl"))
+        .collect::<Vec<_>>();
+    modules.sort_by_cached_key(|e| rentgen_workbench_runtime::key(&e.path));
+    for entry in modules {
+        let raw = fs::read_to_string(corpus.root.join(&entry.path)).unwrap();
+        assert_eq!(digest(raw.as_bytes()), entry.sha);
+        let normalized = raw
+            .strip_prefix('\u{feff}')
+            .unwrap_or(&raw)
+            .replace("\r\n", "\n")
+            .replace('\r', "\n");
+        let before = expected.len();
+        for (line_no, line) in normalized.split('\n').enumerate() {
+            for (column, (byte, _)) in line.char_indices().enumerate() {
+                if line[byte..].starts_with(request.name) {
+                    assert!(
+                        expected.len() < 100_000,
+                        "Audit corpus exceeds the independent oracle budget"
+                    );
+                    expected.push(
+                        json!({"kind":"text","path":entry.path,"sha256":hex(entry.sha),
+                        "line":line_no+1,"column":column+1,"length":request.name.chars().count()}),
+                    );
+                }
+            }
+        }
+        matched += usize::from(before != expected.len());
+    }
+    let mut pages = 0;
+    loop {
+        let reply = request.run(corpus).unwrap();
+        let end = request.offset + reply.rows.len();
+        assert!(
+            reply.total_matches == expected.len()
+                && expected.get(request.offset..end) == Some(&reply.rows[..]),
+            "Literal result differs at offset {}",
+            request.offset
+        );
+        pages += 1;
+        if let Some(next) = reply.next_offset {
+            assert!(next == end && next > request.offset && next < expected.len());
+            request.offset = next;
+        } else {
+            assert_eq!(end, expected.len());
+            break;
+        }
+    }
+    println!(
+        "{}",
+        json!({"pages":pages,"matches":expected.len(),"matched_modules":matched,
+        "all_rows_identical":true,"sha256":hex(digest(&serde_json::to_vec(&expected).unwrap()))})
     );
 }

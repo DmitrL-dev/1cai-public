@@ -226,6 +226,38 @@ raise SystemExit(entry.main(sys.argv[1:]))
 
 
 @native
+@pytest.mark.parametrize("installed", [{"private.bsp": "\ufeff// 🎯TargetTarget\r\n//target".encode()}], indirect=True)
+def test_literal_in_comments_calls_and_definitions_is_not_a_symbol_binding(installed):
+    g, _, _ = installed
+    response = write(installed, sdk(installed, query="text", name="Target"))
+    assert "result" in response, response.get("error", {}).get("code")
+    page = response["result"]["semantic"]
+    assert page["profile"] == "module-literal-v1" and page["total_matches"] == 4
+    assert page["query_sha256"] == hashlib.sha256(b"Target").hexdigest()
+    assert page["next_offset"] is None and page["scanned"] == page["modules"] == 3
+    coords = []
+    for row in page["rows"]:
+        assert set(row) == {"kind", "path", "sha256", "line", "column", "length"}
+        assert row["kind"] == "text" and row["length"] == 6
+        path = row["path"].removeprefix("base/")
+        assert row["sha256"] == hashlib.sha256(g.contents[path]).hexdigest()
+        coords.append((path, row["line"], row["column"]))
+    assert coords == [("CommonModules/Callee/Ext/Module.bsl", 1, 11),
+                      (MODULE, 2, 8), ("private.bsp", 1, 5), ("private.bsp", 1, 11)]
+    remaining = write(installed, sdk(installed, query="text", name="Target", offset=2))["result"]["semantic"]
+    assert remaining["rows"] == page["rows"][2:] and remaining["reused"] == 3 and remaining["scanned"] == 0
+    symbols = write(installed, sdk(installed, query="definitions", name="Target"))["result"]["semantic"]
+    assert [row["kind"] for row in symbols["rows"]] == ["definition"]
+    for change in [{}, {"name": " "}, {"name": "x\n"}, {"name": "я"*129}, {"name": "x", "path": MODULE},
+                   {"name": "x", "layer": "base"}, {"name": "Target", "offset": 5}]:
+        assert "error" in write(installed, sdk(installed, query="text", **change))
+    withheld = sdk(installed, query="text", name="Target")
+    with g.state.transaction(g.owner, write=True) as tx:
+        revoke_membership(tx, g.principal)
+    assert "error" in write(installed, withheld)
+
+
+@native
 @pytest.mark.parametrize("installed", [{"Documents/Order.xml": DOC}], indirect=True)
 def test_real_sdk_uses_project_scoped_stdio_and_reopens_cli_pages(installed, monkeypatch, tmp_path):
     """Run the same SDK probe as on Windows using the private POSIX fixture."""
@@ -250,6 +282,10 @@ def test_real_sdk_uses_project_scoped_stdio_and_reopens_cli_pages(installed, mon
             page = await through_stdio([PROJECT, pin, "delivery", *opts, "--semantic-cache", str(cache)],
                                        metadata=True, entrypoint=entrypoint)
             assert page == expected | {"scanned": 0, "reused": 1}
+            hits = await through_stdio([PROJECT, pin, "Target", *opts, "--semantic-cache", str(cache)],
+                                       text=True, entrypoint=entrypoint)
+            assert [row["kind"] for row in hits["rows"]] == ["text", "text"]
+            assert hits["snapshot"] == pin and hits["modules"] == hits["scanned"] == 2
             refs = batch_refs(g)
             batch = await through_stdio([PROJECT, pin, json.dumps(refs), *opts], batch=True, entrypoint=entrypoint)
             assert [r["ref"] for r in batch["sources"]] == refs

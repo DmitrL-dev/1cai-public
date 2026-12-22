@@ -258,6 +258,159 @@ EndProcedure"#
     src
 }
 
+fn literal<'a>(dir: &'a Temp, name: &'a str) -> text::Request<'a> {
+    text::Request {
+        scope: [1; 32],
+        snapshot: [2; 32],
+        cache: &dir.0,
+        name,
+        offset: 0,
+    }
+}
+#[test]
+fn literal_membership_never_rejects_overlaps_or_unaligned_unicode() {
+    let dir = Temp::new();
+    let mut src = Source::default();
+    let alphabet = "ЁёЙЇѿя東京🌏1e\u{301}b/😀";
+    for i in 0..10 {
+        src.files.insert(
+            format!("base/{i}.bsl"),
+            format!("{}{}{}", "-".repeat(i), alphabet, "+".repeat(12 - i)),
+        );
+    }
+    literal(&dir, "absent").run(&mut src).unwrap();
+    let scalars: Vec<_> = alphabet.chars().collect();
+    for n in 0..scalars.len() {
+        for end in (n + 1)..=scalars.len() {
+            let query = scalars[n..end].iter().collect::<String>();
+            let result = literal(&dir, &query).run(&mut src).unwrap();
+            assert_eq!((result.total_matches, result.reused), (10, 10));
+        }
+    }
+}
+#[test]
+fn literal_index_excludes_only_impossible_files_and_keeps_no_source_text() {
+    let dir = Temp::new();
+    let mut src = sources();
+    src.files
+        .insert("addon/a.bsl".into(), format!("// {PRIVATE}"));
+    src.files.insert("base/script.os".into(), "// Код".into());
+    src.files.insert("base/script.bsp".into(), "// Код".into());
+    src.files.insert("base/doc.xml".into(), PRIVATE.into());
+    let req = literal(&dir, PRIVATE);
+    let expected = req.full_scan(&mut src).unwrap();
+    assert_eq!((expected.total_matches, expected.read_modules), (2, 5));
+    let cold = req.run(&mut src).unwrap();
+    assert_eq!((cold.scanned, cold.reused, cold.read_modules), (5, 0, 5));
+    let warm = req.run(&mut src).unwrap();
+    assert_eq!((warm.scanned, warm.reused, warm.read_modules), (0, 5, 2));
+    for page in [&cold, &warm] {
+        assert_eq!(page.rows, expected.rows);
+        assert_eq!(page.rows[0]["path"], "addon/a.bsl");
+        assert_eq!(page.rows[0]["kind"], "text");
+        assert_eq!(page.rows[0]["column"], 4);
+        assert_eq!(page.rows[0]["length"], PRIVATE.chars().count());
+        assert!(!serde_json::to_string(page).unwrap().contains(PRIVATE));
+    }
+    let cache = dir
+        .0
+        .join(format!("{}.rgs", hex(text::storage_scope(req.scope))));
+    let image = fs::read(&cache).unwrap();
+    assert!(!image
+        .windows(PRIVATE.len())
+        .any(|w| w == PRIVATE.as_bytes()));
+    assert_eq!(literal(&dir, "Код").run(&mut src).unwrap().total_matches, 2);
+    for term in [
+        "A",
+        "()",
+        "ми",
+        "Массив",
+        "Work",
+        "Api.Work()",
+        "\"Api.",
+        "private",
+        "not found",
+    ] {
+        let q = literal(&dir, term);
+        assert_eq!(
+            q.run(&mut src).unwrap().rows,
+            q.full_scan(&mut src).unwrap().rows
+        );
+    }
+    src.offline = true;
+    assert_eq!(
+        literal(&dir, "ImpossibleQueryLongName0123")
+            .run(&mut src)
+            .unwrap()
+            .read_modules,
+        0
+    );
+    src.offline = false;
+    let mut req = req;
+    req.snapshot = [4; 32];
+    src.files.remove("addon/a.bsl");
+    src.files.insert(API.into(), "// changed".into());
+    src.files.insert(MAIN.into(), format!("\r\n// {PRIVATE}"));
+    let next = req.run(&mut src).unwrap();
+    assert_eq!((next.scanned, next.reused, next.total_matches), (2, 2, 1));
+    assert_eq!(next.rows[0]["path"], MAIN);
+    assert_eq!(next.rows[0]["line"], 2);
+    fs::write(&cache, b"truncated").unwrap();
+    let rebuilt = req.run(&mut src).unwrap();
+    assert_eq!(rebuilt.rows, next.rows);
+    assert_eq!(rebuilt.scanned, 4);
+}
+#[test]
+fn literal_limits_paging_cancellation_and_permissions_apply_to_warm_and_cold() {
+    let dir = Temp::new();
+    let mut src = Source::default();
+    src.files
+        .insert(MAIN.into(), format!("\u{feff}{}", "я".repeat(205)));
+    let mut req = literal(&dir, "яя");
+    for term in ["", " ", "\n", "abc\r", "bad\0text", &"я".repeat(129)] {
+        assert!(matches!(
+            literal(&dir, term).run(&mut src),
+            Err(Failure::InvalidQuery)
+        ));
+    }
+    assert_eq!(src.reads, 0);
+    let cold = req.run(&mut src).unwrap();
+    assert_eq!(cold.next_offset, Some(200));
+    assert_eq!(cold.rows[199]["column"], 200);
+    req.offset = 200;
+    let tail = req.run(&mut src).unwrap();
+    assert_eq!(tail.rows.len(), 4);
+    assert_eq!(tail.rows[3]["column"], 204);
+    assert_eq!(tail.next_offset, None);
+    req.offset = 205;
+    assert!(matches!(req.run(&mut src), Err(Failure::InvalidQuery)));
+    req.offset = 0;
+    src.budget = Some(1);
+    assert!(matches!(req.run(&mut src), Err(Failure::Limit)));
+    src.budget = None;
+    src.refuse = src.checks + 2;
+    assert!(matches!(req.run(&mut src), Err(Failure::Access)));
+    src.refuse = 0;
+    let cache = dir
+        .0
+        .join(format!("{}.rgs", hex(text::storage_scope(req.scope))));
+    let image = fs::read(&cache).unwrap();
+    src.files.insert(MAIN.into(), "яя".into());
+    src.bad = true;
+    assert!(matches!(req.run(&mut src), Err(Failure::InvalidSource)));
+    src.bad = false;
+    src.exit_error = true;
+    assert!(matches!(req.run(&mut src), Err(Failure::Access)));
+    src.exit_error = false;
+    src.cancel = true;
+    src.reads = 0;
+    assert!(matches!(req.run(&mut src), Err(Failure::Cancelled)));
+    src.cancel = false;
+    src.refuse = src.checks + 2;
+    assert!(matches!(req.run(&mut src), Err(Failure::Access)));
+    assert_eq!(fs::read(&cache).unwrap(), image);
+}
+
 fn designer(owner: &str, uuid: &str) -> String {
     format!(
         r#"<MetaDataObject><Document uuid="{uuid}"><Properties><Name>{owner}</Name></Properties>

@@ -86,6 +86,35 @@ test('indexed metadata pins path and layer and rejects inconsistent or replayed 
     await assert.rejects(call(),/INVALID_METADATA_RESPONSE/);
   }
 });
+test('literal search binds query, scope, result shape and count before exposing a page',async()=>{
+  const name='Пр📎';
+  const row={kind:'text',path:'base/a.os',sha256:'a'.repeat(64),line:1,column:2,length:3};
+  const page={profile:'module-literal-v1',scope:valid.scope,snapshot:selected.snapshot_id,
+    query_sha256:createHash('sha256').update(name).digest('hex'),modules:3,scanned:0,reused:3,
+    read_modules:2,read_bytes:43,total_matches:2,rows:[row],next_offset:1};
+  let answer=page, calls=0;
+  const execute=async(exe,args)=>{
+    calls++;
+    assert.deepEqual(args.slice(-5),['--query','text','--offset','0','--name='+name]);
+    return {code:0,stdout:Buffer.from(JSON.stringify({result:{semantic:answer}}))};
+  };
+  const old=createClient({...config,semantic:pin},{execute});
+  assert.equal(old.textSearchAvailable,false);
+  await assert.rejects(old.semantic(selected,'text',{name}),/INVALID_SEARCH/);
+  const client=createClient({...config,semantic:{...pin,text_search:true}},{execute});
+  const call=()=>client.semantic(selected,'text',{name});
+  for(const options of [{},{name:''},{name:' '},{name:'Я'.repeat(129)},{name:'x\n'},{name,path:'base/a.os'}]){
+    await assert.rejects(client.semantic(selected,'text',options),/INVALID_SEARCH/);
+  }
+  assert.equal(calls,0);
+  assert.deepEqual(await call(),page);
+  for(const damage of [{query_sha256:'1'.repeat(64)},{snapshot:'f'.repeat(64)},{profile:valid.profile},
+      {scanned:1},{read_modules:4},{next_offset:null},{next_offset:2},{total_matches:1},
+      ...[{kind:'site'},{length:4},{binding:{}},{line:0},{column:0},{path:'base/a.xml'}].map(c=>({rows:[{...row,...c}]}))]){
+    answer={...page,...damage};
+    await assert.rejects(call(),/INVALID_CORE_RESPONSE|SOURCE_REF_MISMATCH/);
+  }
+});
 test('semantic CLI uses the pinned interpreter and library, and checks both project and snapshot',async()=>{
   let result=valid;
   const client=createClient({...config,semantic:pin},{execute:async(exe,args)=>{

@@ -333,6 +333,8 @@ fn main() {
             && receipt["phases"]["restart"]["semantic_delta"] == true
             && receipt["phases"]["restart"]["source_batch_compare"] == true
             && receipt["phases"]["restart"]["metadata_index"] == true
+            && receipt["phases"]["first"]["text_index"] == true
+            && receipt["phases"]["restart"]["text_index"] == true
     );
     let profile = read(&root.join("profile/profile.json"));
     let scenario = read(&root.join("profile/scenario.json"));
@@ -501,6 +503,26 @@ fn main() {
         launcher("sdk", &sdk) == answers[3],
         "Installed SDK did not reuse the editor's last snapshot"
     );
+    sdk[2] = "Probe";
+    let hits = launcher("text-sdk", &sdk);
+    let row = &hits["rows"][0];
+    assert!(
+        hits["profile"] == "module-literal-v1"
+            && hits["query_sha256"] == hex(digest(b"Probe"))
+            && hits["scope"] == hex(scope(registry, project))
+            && hits["snapshot"] == second
+            && hits["scanned"] == 0
+            && hits["reused"] == 4
+            && hits["total_matches"] == 1
+            && hits["rows"].as_array().is_some_and(|r| r.len() == 1)
+            && row["kind"] == "text"
+            && row["path"] == TARGET
+            && row["sha256"] == changed
+            && row["line"] == 1
+            && row["column"] == 11
+            && row["length"] == 5,
+        "Installed SDK did not reopen the verified literal occurrence"
+    );
     source_pairs(&profile, &scenario, &mut samples, &mut counts, &launcher);
     metadata_pairs(
         &profile,
@@ -522,7 +544,7 @@ fn main() {
         "scope":"installed Windows CPython, four modules and three forms, page of references, shared OS cache",
         "measurement":"process creation to drained Job, peak Windows Job committed bytes over full tree, alternating order",
         "two_sources":"base and extension, same relative path, identical bytes by SourceRef, sum time and max peak of sequential Jobs",
-        "installed_mcp_batch_matched":true,
+        "installed_mcp_batch_matched":true,"installed_mcp_text_matched":true,
         "metadata":"Legacy metadata-search versus the persistent descriptor index, five descriptors across three layers",
         "session_counts":counts,"installed_mcp_metadata_matched":true,
         "identical_results_and_images":true,"installed_mcp_reopened_editor_index":true,

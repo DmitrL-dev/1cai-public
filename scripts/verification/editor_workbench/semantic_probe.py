@@ -98,7 +98,7 @@ def count_session_calls(run, args, session_type):
     return dict(counts=counts, result=json.loads(captured.getvalue())["result"])
 
 
-async def sdk(args, *, batch=False, metadata=False, entrypoint=("-m", "rentgen_core.stdio_mcp")):
+async def sdk(args, *, batch=False, metadata=False, text=False, entrypoint=("-m", "rentgen_core.stdio_mcp")):
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
@@ -117,6 +117,8 @@ async def sdk(args, *, batch=False, metadata=False, entrypoint=("-m", "rentgen_c
             query.update(refs=json.loads(target))
         elif metadata:
             query.update(query="metadata", name=target)
+        elif text:
+            query.update(query="text", name=target)
         else:
             query.update(query="references", path=target, name="Probe")
         for change, code in [({"project_id": "00000000-0000-4000-8000-000000000000"}, "MCP_PROJECT_FORBIDDEN"),
@@ -144,11 +146,12 @@ if __name__ == "__main__":
             del os.environ[key]
     action, *args = sys.argv[1:]
     try:
-        if action in {"sdk", "batch-sdk", "metadata-sdk"}:
+        if action in {"sdk", "batch-sdk", "metadata-sdk", "text-sdk"}:
             import asyncio
             async def run():
                 async with asyncio.timeout(90):
-                    return await sdk(args, batch=action == "batch-sdk", metadata=action == "metadata-sdk")
+                    return await sdk(args, batch=action == "batch-sdk", metadata=action == "metadata-sdk",
+                                     text=action == "text-sdk")
             value = asyncio.run(run())
         elif action == "measure":
             value = measure(args)

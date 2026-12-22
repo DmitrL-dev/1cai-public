@@ -519,6 +519,41 @@ jobs:
           jq -e -s 'length == 4 and (map(.result_sha256) | unique | length) == 1 and
             all(.[]; .matches == 55 and .objects == 1937 and .fields == 3505 and .scanned + .reused == 1938)
           ' measurements/descriptors-*.json
+          # Check every page separately from the paired wall/RSS measurements.
+          # The control scanner walks Unicode scalars without the Rust filter.
+          terms=(СкопироватьФайл Пользователь ё РентгенНевозможноеИмя)
+          totals=(22 9368 14 0)
+          files=(10 515 12 0)
+          for trial in 0 1 2 3 4 5; do
+            mkdir "literal-$trial"
+            for query in 0 1 2 3; do
+              order=(full cold warm)
+              if (( trial % 2 )); then order=(cold warm full); fi
+              for pass in "${order[@]}"; do
+                if [[ $pass == cold && $query != 0 ]]; then continue; fi
+                mode=literal-index
+                if [[ $pass == full ]]; then mode=literal-full; fi
+                dest="measurements/text-$query-$trial-$pass"
+                /usr/bin/time -f '%M' -o "$dest.kib" "$new/persistent" data "literal-$trial" "$mode" "${terms[query]}" > "$dest.json"
+                test "$(cat "$dest.kib")" -gt 0
+                jq -e --arg mode "$pass" --argjson total "${totals[query]}" '
+                  .modules == 2109 and .total_matches == $total and .operation_ms > 0 and
+                  .scanned + .reused == 2109 and .read_modules <= 2109 and
+                  (if $mode == "warm" then .scanned == 0 else .scanned == 2109 end)
+                ' "$dest.json" > /dev/null
+              done
+            done
+          done
+          for query in 0 1 2 3; do
+            n=12
+            if [[ $query == 0 ]]; then n=18; fi
+            jq -e -s --argjson n "$n" 'length == $n and (map(.result_sha256) | unique | length) == 1' measurements/text-"$query"-*.json
+            "$new/persistent" data literal-5 literal-audit "${terms[query]}" > "measurements/oracle-$query.json"
+            jq -e --argjson total "${totals[query]}" --argjson files "${files[query]}" '
+              .all_rows_identical and .matches == $total and .matched_modules == $files and
+              .pages == ([1,($total / 200 | ceil)] | max)
+            ' "measurements/oracle-$query.json"
+          done
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: semantic-corpus-measurements

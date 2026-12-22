@@ -4,7 +4,7 @@ use pyo3::{prelude::*, types::PyBytes};
 use rentgen_workbench_runtime::{
     path_key,
     semantic::{
-        hash, read_batch, scope, BatchOutput, Capture, Entry, Failure, Query, Request, Result,
+        hash, read_batch, scope, text, BatchOutput, Capture, Entry, Failure, Query, Request, Result,
     },
 };
 use std::{
@@ -217,17 +217,30 @@ fn query(
     if !Path::new(&registry).is_absolute() || !Path::new(&cache).is_absolute() {
         return Err(invalid(py, Failure::InvalidQuery));
     }
-    let request = Request {
-        cache: Path::new(&cache),
-        scope: scope(&registry, &project),
-        snapshot: hash(&snapshot).map_err(|e| invalid(py, e))?,
-        query: selection(&args).map_err(|e| invalid(py, e))?,
-        offset: args.3,
-    };
+    let scope = scope(&registry, &project);
+    let cache = Path::new(&cache);
+    let pinned = hash(&snapshot).map_err(|e| invalid(py, e))?;
     let mut batch = Batch::new((project, snapshot), session, hooks);
     // Stay on Core's owner thread. Other MCP calls can handle cancellation
     // and permission changes while Rust parses, binds and serializes.
     py.detach(|| {
+        if args.0 == "text" && args.1.is_none() {
+            let request = text::Request {
+                cache,
+                scope,
+                snapshot: pinned,
+                name: args.2.as_deref().ok_or(Failure::InvalidQuery)?,
+                offset: args.3,
+            };
+            return serde_json::to_string(&request.run(&mut batch)?).map_err(|_| Failure::Limit);
+        }
+        let request = Request {
+            cache,
+            scope,
+            snapshot: pinned,
+            query: selection(&args)?,
+            offset: args.3,
+        };
         let reply = request.run(&mut batch)?;
         serde_json::to_string(&reply).map_err(|_| Failure::Limit)
     })

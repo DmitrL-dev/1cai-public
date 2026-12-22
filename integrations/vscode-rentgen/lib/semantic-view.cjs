@@ -22,12 +22,16 @@ function semanticView(vscode, client, current, open) {
       const handler = row.kind === 'handler';
       const path = handler ? row.module : row.path;
       const raw_sha256 = handler ? row.module_sha256 : row.sha256;
-      if (typeof path !== 'string' || !/^[a-z][a-z0-9_-]{0,63}\/.+\.bsl$/iu.test(path) ||
+      const literal = query === 'text' && row.kind === 'text';
+      if (literal && typeof options?.name !== 'string') throw new Error('INVALID_CORE_RESPONSE');
+      if (typeof path !== 'string' || !/^[a-z][a-z0-9_-]{0,63}\/.+\.(bsl|os|bsp)$/iu.test(path) ||
+          (!literal && !/\.bsl$/iu.test(path)) ||
           typeof raw_sha256 !== 'string') throw new Error('INVALID_CORE_RESPONSE');
       const [layer_id, ...parts] = path.split('/');
       const ref = sourceRef({snapshot:ticket.snapshot, layer_id, relative_path:parts.join('/'), raw_sha256},
         ticket.snapshot.project_id);
-      locations.set(row, {ticket, ref, line:row.line, column:row.column ?? 1});
+      locations.set(row, {ticket, ref, line:row.line, column:row.column ?? 1,
+        literal:literal ? options.name : undefined});
     }
     return result;
   }
@@ -38,7 +42,7 @@ function semanticView(vscode, client, current, open) {
     return open(value.ref, value);
   }
 
-  const labels = {definition:'Объявление', site:'Вызов', hypothesis:'Гипотеза', handler:'Обработчик'};
+  const labels = {definition:'Объявление', site:'Вызов', hypothesis:'Гипотеза', handler:'Обработчик', text:'Текст'};
   const plain = value => String(value).replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, ' ').replaceAll('$(', '\\$(').slice(0, 320);
   async function choose(ticket, title, query, args) {
     const offsets = [0];
@@ -46,8 +50,8 @@ function semanticView(vscode, client, current, open) {
       same(ticket);
       const page = await semanticPage(query, {...args, offset:offsets.at(-1)});
       const options = page.rows.map(row => ({
-        label:labels[row.kind] + ' · ' + plain(row.name || row.dispatch || 'без имени'),
-        description:plain(row.path) + (row.line ? ' · ' + row.line : ''),
+        label:labels[row.kind] + ' · ' + plain(row.kind === 'text' ? args.name : row.name || row.dispatch || 'без имени'),
+        description:plain(row.path) + (row.line ? ' · ' + row.line : '') + (row.column ? ':' + row.column : ''),
         detail:locations.has(row) ? undefined : 'Переход недоступен · ' + plain(row.unresolved || 'неоднозначное объявление'),
         row,
       }));
@@ -57,7 +61,9 @@ function semanticView(vscode, client, current, open) {
         await vscode.window.showInformationMessage('В выбранном снимке совпадений нет.');
         return;
       }
-      const item = await vscode.window.showQuickPick(options, {title, matchOnDescription:true});
+      const heading = query === 'text' ? title + ' · найдено ' + page.total_matches + ' · прочитано модулей ' +
+        page.read_modules + '/' + page.modules : title;
+      const item = await vscode.window.showQuickPick(options, {title:heading, matchOnDescription:true});
       if (!item) return;
       same(ticket);
       if (item.more) offsets.push(page.next_offset);
@@ -72,6 +78,7 @@ function semanticView(vscode, client, current, open) {
     const action = await vscode.window.showQuickPick([
       {label:'Найти объявление', query:'definitions'},
       {label:'Найти места вызова', query:'references'},
+      ...(client.textSearchAvailable ? [{label:'Найти текст в модулях с учётом регистра', query:'text'}] : []),
       ...(selected ? [{label:'Символы выбранного модуля', query:'module'}] : []),
       {label:'Обработчики событий форм', query:'handlers'},
       {label:'Динамические вызовы и гипотезы', query:'dynamic'},
@@ -87,6 +94,12 @@ function semanticView(vscode, client, current, open) {
         '. Пропущено модулей ' + c.unsupported + ', неполных форм ' + c.truncated_forms + '.');
     }
     const args = {};
+    if (action.query === 'text') {
+      const input = await vscode.window.showInputBox({title:'Точное совпадение с учётом регистра',
+        prompt:'Одна строка до 256 байт UTF-8. Включая комментарии и строки кода.'});
+      if (!input?.trim()) return;
+      args.name = input;
+    }
     if (['definitions','references'].includes(action.query)) {
       const input = await vscode.window.showInputBox({title:'Имя процедуры или функции', prompt:'Точное имя без префикса модуля'});
       if (!input?.trim()) return;

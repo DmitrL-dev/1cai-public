@@ -107,6 +107,36 @@ test('semantic navigation mints a single-snapshot result and maps Unicode scalar
   assert.throws(()=>f.views.openSemantic(row),/STALE_SEMANTIC_PAGE/);
   assert.equal(f.shown.length,1);
 });
+test('literal picker highlights only the exact reopened text, preserving spaces, BOM and UTF-16',async()=>{
+  const f=fixture();await f.views.initialize();
+  const literal=' 🧩Я ';
+  f.client.textSearchAvailable=true;
+  const row={kind:'text',path:'base/Code.bsp',sha256:'e'.repeat(64),line:1,column:4,length:4};
+  f.client.semantic=async(s,q,args)=>{
+    assert.equal(q,'text');
+    assert.deepEqual(args,{name:literal,offset:0});
+    return {rows:[row],read_modules:1,modules:2,total_matches:1,next_offset:null};
+  };
+  let range, text='\ufeff//😀'+literal;
+  f.client.source=async()=>text;
+  f.vscode.window.showQuickPick=async(items,options)=>{
+    if(items[0].query)return items.find(i=>i.query==='text');
+    assert.match(items[0].label,/Текст/);
+    assert.match(options.title,/найдено 1.*1\/2/);
+    return items[0];
+  };
+  f.vscode.window.showInputBox=async()=>literal;
+  f.vscode.Range=class {constructor(...args){range=args;}};
+  const open=f.vscode.workspace.openTextDocument;
+  f.vscode.workspace.openTextDocument=async uri=>({...await open(uri),lineCount:1,lineAt:()=>({text})});
+  const search=f.commands.get('rentgen.semanticSearch');
+  await search();
+  assert.deepEqual(range,[0,5,0,10]);
+  text='\ufeff//😀 🧩я ';
+  await assert.rejects(search(),/STALE_SEMANTIC_PAGE/);
+  assert.equal(f.shown.length,1);
+  f.dispose();
+});
 test('semantic page never follows HEAD or a late A-B-A response, and checks trust again',async()=>{
   const f=fixture();await f.views.initialize();
   let deliver;

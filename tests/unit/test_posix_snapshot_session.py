@@ -59,7 +59,8 @@ def make_generation(tmp_path):
                         for name, raw in sorted(contents.items()))
         source = build_source_document(PROJECT, SourceConfiguration(revision, (SourceLayerSpec("base", 0, "base", ".", source_format),)), (), entries)
         bindings = sorted([dict(asdict(entry), graph_source_path="base/" + entry.relative_path)
-                           for entry in entries if entry.relative_path.endswith(".bsl")], key=lambda row: row["graph_source_path"])
+                           for entry in entries if entry.relative_path.lower().endswith((".bsl", ".os", ".bsp"))],
+                          key=lambda row: row["graph_source_path"])
         receipt = GraphBuildReceipt("2", "source-path-v1", sha256(source), sha256(canonical_bytes(bindings)),
             "rentgen-captured-go-v1", "synthetic-scanner-fixture", "fixture-builder", "b" * 64, SEMANTIC_SCOPE)
         for name, raw in contents.items():

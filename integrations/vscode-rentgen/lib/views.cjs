@@ -234,7 +234,9 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
             column++;
           }
           if (column !== record.position.column) throw new Error('STALE_SEMANTIC_PAGE');
-          options.selection = new vscode.Range(line, offset, line, offset);
+          const literal = record.position.literal;
+          if (literal !== undefined && !text.startsWith(literal,offset)) throw new Error('STALE_SEMANTIC_PAGE');
+          options.selection = new vscode.Range(line, offset, line, offset + (literal?.length ?? 0));
         }
         if (record.handler) {
           const line = rustIndex ? location : modules.locate(record.ref, document.getText(), record.handler);
@@ -335,9 +337,9 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
   const semantic = semanticView(vscode, client, () => {
     check();
     return {snapshot:selected, generation:contextGeneration, source:selection?.kind === 'source' ? selection.ref : null};
-  }, async (ref, {line, column}) => {
+  }, async (ref, {line, column, literal}) => {
     if (!sameSnapshot(selected, ref.snapshot)) throw new Error('SOURCE_REF_MISMATCH');
-    const token = sourceHandles.add({kind:'source', ref, position:{line, column}});
+    const token = sourceHandles.add({kind:'source', ref, position:{line, column, literal}});
     try {return await openSelection(token);}
     finally {sourceHandles.delete(token);}
   });

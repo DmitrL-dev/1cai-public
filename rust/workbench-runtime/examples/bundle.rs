@@ -30,6 +30,9 @@ fn native_verified(editor: &Value, bench: &Value, commit: &str, bytes: &[u8]) ->
         && editor["phases"]["restart"]["semantic_delta"] == true
         && editor["phases"]["restart"]["source_batch_compare"] == true
         && editor["phases"]["restart"]["metadata_index"] == true
+        && editor["phases"]["first"]["text_index"] == true
+        && editor["phases"]["restart"]["text_index"] == true
+        && bench["installed_mcp_text_matched"] == true
         && bench["schema"] == 2
         && bench["baseline_commit"] == measurements::BASE
         && bench["installed_mcp_metadata_matched"] == true
@@ -173,12 +176,12 @@ fn native_bundle_needs_both_receipts_and_same_wheel() {
     let (commit, wheel) = ("a".repeat(40), "1".repeat(64));
     let sha = format!("{:x}", Sha256::digest(b"module"));
     let editor = json!({"accepted":true,"source_commit":commit,"exact_source_and_installed_bytes_verified":true,
-        "all_editor_process_trees_closed":true,"phases":{"first":{"semantic_cold":true},
-        "restart":{"semantic_reopen":true,"semantic_delta":true,"source_batch_compare":true,"metadata_index":true}},
+        "all_editor_process_trees_closed":true,"phases":{"first":{"semantic_cold":true,"text_index":true},
+        "restart":{"semantic_reopen":true,"semantic_delta":true,"source_batch_compare":true,"metadata_index":true,"text_index":true}},
         "artifact_bindings":{"semantic_module_sha256":sha,"wheel_sha256":wheel}});
     let mut probe = measurements::fixture();
     let attestations = json!({"schema":2,"source_commit":commit,"semantic_module_sha256":sha,"wheel_sha256":wheel,
-        "installed_mcp_metadata_matched":true,
+        "installed_mcp_metadata_matched":true,"installed_mcp_text_matched":true,
         "identical_results_and_images":true,"installed_mcp_reopened_editor_index":true,"installed_mcp_batch_matched":true});
     probe
         .as_object_mut()
@@ -186,6 +189,7 @@ fn native_bundle_needs_both_receipts_and_same_wheel() {
         .extend(attestations.as_object().unwrap().clone());
     assert!(native_verified(&editor, &probe, &commit, b"module"));
     for field in [
+        "installed_mcp_text_matched",
         "installed_mcp_metadata_matched",
         "medians",
         "samples",

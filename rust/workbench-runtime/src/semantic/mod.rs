@@ -8,6 +8,7 @@ mod forms;
 pub mod metadata;
 mod query;
 mod store;
+pub mod text;
 
 use crate::{digest, module, path_key};
 pub use batch::{read_batch, BatchOutput};
