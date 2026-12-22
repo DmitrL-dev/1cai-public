@@ -1,6 +1,7 @@
 # Incremental workbench bindings
 
-Development library for the static BSL call graph. No external dependencies,
+Development library for the static BSL call graph and separate dynamic
+candidates. No external dependencies,
 disk access, shell or runtime service. The installed Core still uses the full
 SQLite graph. This library has no authority to admit files or grant access.
 
@@ -12,7 +13,7 @@ SQLite graph. This library has no authority to admit files or grant access.
   The digest covers the exact source bytes. Never infer identity from a display
   name. The wrapper must limit raw bytes, identifiers and scanner input before
   allocation. Library limits count modules and normalized definitions plus
-  call sites, not peak bytes.
+  call sites and dynamic observations. Peak bytes are measured separately.
 * Allocate a fresh scope for each index lifetime, binding the project, working
   copy, format, analyzer and normalization versions. A new owner or changed
   context requires rebuilding. The caller binds each returned generation to the
@@ -27,6 +28,12 @@ SQLite graph. This library has no authority to admit files or grant access.
   unique exported declaration. Missing, duplicate, non-exported, computed and
   unsupported targets stay distinct. No type inference or preprocessing is
   claimed. The reverse map includes currently unresolved qualified calls.
+* One shared origin per module revision records its path and digest. An
+  unchanged caller can reuse bindings outside the set of changed receivers.
+  Update.sites counts visited sites, including Update.reused_bindings.
+  Index::candidate checks the current revision and resolves an observation on
+  demand. A candidate never becomes a static edge. See the [native snapshot
+  client](../workbench-runtime/SEMANTIC.md) for persistence and query semantics.
 * The single writer resolves edits and affected callers against an overlay,
   checks cancellation before commit and swaps in the changed records under
   exclusive access. Validation, version mismatch, limit or cancellation errors

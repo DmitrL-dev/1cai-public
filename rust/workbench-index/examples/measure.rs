@@ -9,6 +9,7 @@ fn module(i: usize, total: usize, revision: u8) -> Module {
         digest: [revision; 32],
         common: Some(format!("m{i}").into()),
         definitions: BTreeMap::new(),
+        dynamic: vec![],
         sites: vec![Call {
             line: 3,
             column: 2,

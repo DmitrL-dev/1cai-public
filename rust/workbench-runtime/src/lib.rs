@@ -110,19 +110,8 @@ impl Runtime {
                 continue;
             }
             let text = source.ok_or(Error::BadDelta)?;
-            let parts: Vec<_> = path.split('/').collect();
-            let common = match parts.as_slice() {
-                [.., "commonmodules", name, "ext", "module.bsl"] => Some(Key::from(*name)),
-                _ => None,
-            };
-            let mut m = Module {
-                digest: sha,
-                common,
-                definitions: Default::default(),
-                sites: vec![],
-            };
-            scan::populate(&mut m, text)?;
-            facts += m.sites.len() + m.definitions.len();
+            let m = module(&path, sha, text)?;
+            facts += m.cost();
             if facts > self.limits.facts {
                 return Err(Error::Capacity);
             }
@@ -136,6 +125,29 @@ impl Runtime {
     }
 }
 
+fn module(path: &str, sha: Digest, text: &str) -> Result<Module, Error> {
+    let mut m = empty_module(path, sha);
+    scan::populate(&mut m, text)?;
+    Ok(m)
+}
+
+fn empty_module(path: &str, sha: Digest) -> Module {
+    let parts: Vec<_> = path.split('/').collect();
+    let common = match parts.as_slice() {
+        [.., "commonmodules", name, "ext", "module.bsl"] => Some(Key::from(*name)),
+        _ => None,
+    };
+    Module {
+        digest: sha,
+        common,
+        definitions: Default::default(),
+        sites: vec![],
+        dynamic: vec![],
+    }
+}
+
 pub mod navigation;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod semantic;
 #[cfg(target_arch = "wasm32")]
 mod wasm;

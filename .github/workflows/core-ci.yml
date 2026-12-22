@@ -397,6 +397,31 @@ jobs:
           cargo +1.92.0 test --locked --manifest-path rust/workbench-runtime/Cargo.toml --all-targets
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +1.92.0 run --locked --manifest-path rust/workbench-runtime/Cargo.toml --example bundle -- (Join-Path $env:EDITOR_WORKDIR 'evidence/acceptance.json') $env:GITHUB_SHA rust/workbench-runtime/target/wasm32-unknown-unknown/release/rentgen_workbench_runtime.wasm (Join-Path $env:EDITOR_WORKDIR 'verified-module')
+      - name: Reopen the Rust index with the installed Core and switch snapshots
+        shell: pwsh
+        env:
+          EDITOR_WORKDIR: ${{ steps.editor_paths.outputs.work }}
+        run: |
+          cargo +1.92.0 build --locked --release --bin rentgen-semantic --manifest-path rust/workbench-runtime/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $config = Get-Content -Raw (Join-Path $env:EDITOR_WORKDIR 'profile/profile.json') | ConvertFrom-Json
+          $handoff = Get-Content -Raw (Join-Path $env:EDITOR_WORKDIR 'profile/phase1-handoff.json') | ConvertFrom-Json
+          $cache = New-Item -ItemType Directory -Path (Join-Path $env:EDITOR_WORKDIR 'semantic')
+          $old = $handoff.snapshot.snapshot_id
+          $new = $handoff.newer_head.snapshot.snapshot_id
+          if (!$old -or !$new -or $old -eq $new) { throw 'Expected two distinct installed snapshots' }
+          $expected = @(7, 0, 1, 0)
+          $i = 0
+          foreach ($snapshot in @($old, $old, $new, $new)) {
+            $result = & ./rust/workbench-runtime/target/release/rentgen-semantic.exe $config.python $config.registry $config.project_id $snapshot $cache.FullName 0 references 'base/Documents/Order/Forms/Item/Ext/Form/Module.bsl' Probe
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $reply = $result | ConvertFrom-Json
+            if ($reply.snapshot -ne $snapshot -or $reply.scanned -ne $expected[$i] -or $reply.reused -ne (7 - $expected[$i]) -or $reply.counts.modules -ne 4 -or $reply.counts.linked -ne 3 -or $reply.rows.Count -ne 1 -or $reply.rows[0].kind -ne 'handler' -or $reply.rows[0].path -ne 'base/Documents/Order/Forms/Item/Ext/Form.xml') { throw 'Rust snapshot index mismatch' }
+            if ($i -eq 0) { $original = $reply.rows[0].module_sha256 }
+            if ($i -ge 2 -and $reply.rows[0].module_sha256 -eq $original) { throw 'Stale module after snapshot change' }
+            Write-Output "operation=$i scanned=$($reply.scanned) reused=$($reply.reused) linked=$($reply.counts.linked)"
+            $i++
+          }
       - name: Keep the exact verified development module and notices
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
@@ -422,3 +447,55 @@ jobs:
           EDITOR_WORKDIR: ${{ steps.editor_paths.outputs.work }}
           PYTHONUTF8: '1'
         run: ./scripts/verification/editor_workbench/compare.ps1 -Work $env:EDITOR_WORKDIR
+
+  semantic-corpus:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/codex/stage1-workbench'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          ref: 1e8e3d849c1c4ee5f56466944c070958512447d3
+          path: baseline
+          sparse-checkout: rust
+      - name: Compare full and incremental graphs and reopen the persisted index
+        shell: bash
+        run: |
+          set -eu
+          rustup toolchain install 1.92.0 --profile minimal
+          cargo +1.92.0 build --release --locked --manifest-path baseline/rust/workbench-runtime/Cargo.toml --example project
+          cargo +1.92.0 build --release --locked --manifest-path rust/workbench-runtime/Cargo.toml --examples
+          sha=8c2a054484eb243989825f74d56b6855c3618dfb
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 2 --max-time 240 "https://codeload.github.com/BlizD/Tasks/zip/$sha" -o corpus.zip
+          echo "a73c99ceda45f5f21156d3f3d73431324da715bcc382a9b0cb8380f351930df7  corpus.zip" | sha256sum -c -
+          unzip -q corpus.zip "Tasks-$sha/src/cf/*.bsl" "Tasks-$sha/src/cf/*.xml"
+          mkdir data cache measurements
+          mv "Tasks-$sha/src/cf" data/base
+          old="$GITHUB_WORKSPACE/baseline/rust/workbench-runtime/target/release/examples"
+          new="$GITHUB_WORKSPACE/rust/workbench-runtime/target/release/examples"
+          for pass in beforeA afterA afterB beforeB; do
+            bin="$old"
+            if [[ $pass == after* ]]; then bin="$new"; fi
+            /usr/bin/time -f '%M' -o "measurements/$pass.kib" "$bin/project" data > "measurements/$pass.jsonl"
+            head -1 "measurements/$pass.jsonl"
+            cat "measurements/$pass.kib"
+          done
+          for pass in cold warm1 warm2 warm3; do
+            scans=0
+            if [[ $pass == cold ]]; then scans=2984; fi
+            /usr/bin/time -f '%M' -o "measurements/$pass.kib" "$new/persistent" data cache "$scans" > "measurements/$pass.json"
+            cat "measurements/$pass.json"
+            cat "measurements/$pass.kib"
+          done
+          jq -e -s '.[0].result.counts as $c | $c.modules == 2109 and $c.linked == 5022 and all(.[]; .result.counts == $c)' measurements/*.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: semantic-corpus-measurements
+          path: ${{ runner.temp }}/measurements/
+          if-no-files-found: error
+          retention-days: 14

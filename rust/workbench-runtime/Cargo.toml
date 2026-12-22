@@ -21,3 +21,6 @@ xml-rs = "=0.8.28"
 
 [target.wasm32-unknown-unknown.dependencies]
 simdutf8 = "=0.1.5"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+base64 = "=0.22.1"

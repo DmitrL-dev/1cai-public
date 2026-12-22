@@ -1,14 +1,30 @@
-//! Static BSL evidence only. Coordinates are one-based Unicode scalar positions.
+//! BSL evidence. Coordinates are one-based Unicode scalar positions.
 use super::{key, Error};
-use rentgen_workbench_index::{Call, Declaration, Module, Target};
+use rentgen_workbench_index::{
+    Call, Declaration, Dispatch, DispatchKind, Key, Module, Receiver, Target,
+};
+use std::collections::HashMap;
+mod dynamic;
 
 struct Token<'a> {
     text: &'a str,
-    ident: bool,
     line: u32,
     column: u32,
     end: u32,
-    pair: Option<usize>,
+    pair: u32,
+}
+
+impl Token<'_> {
+    // A module has at most one million tokens. Only delimiters have a
+    // partner, so two out-of-range values also encode the token class.
+    const IDENT: u32 = u32::MAX;
+    const UNPAIRED: u32 = u32::MAX - 1;
+    fn ident(&self) -> bool {
+        self.pair == Self::IDENT
+    }
+    fn mate(&self) -> Option<usize> {
+        (self.pair < Self::UNPAIRED).then_some(self.pair as usize)
+    }
 }
 
 // Avoid repeated Unicode table lookups for each byte pair in Russian BSL.
@@ -34,11 +50,14 @@ fn lex(source: &str) -> Result<Vec<Token<'_>>, Error> {
         let offset = base + offset;
         let mut t = Token {
             text: "",
-            ident: ident_start(c),
             line,
             column: col,
             end: line,
-            pair: None,
+            pair: if ident_start(c) {
+                Token::IDENT
+            } else {
+                Token::UNPAIRED
+            },
         };
         col += 1;
         match c {
@@ -80,7 +99,7 @@ fn lex(source: &str) -> Result<Vec<Token<'_>>, Error> {
                     }
                 }
             }
-            _ if t.ident => {
+            _ if t.ident() => {
                 while chars.next_if(|x| ident_part(x.1)).is_some() {
                     col += 1
                 }
@@ -89,8 +108,9 @@ fn lex(source: &str) -> Result<Vec<Token<'_>>, Error> {
             ')' | ']' => {
                 if let Some(&open) = stack.last() {
                     if (tokens[open].text == "(") == (c == ')') {
-                        t.pair = stack.pop();
-                        tokens[open].pair = Some(tokens.len());
+                        stack.pop();
+                        t.pair = open as u32;
+                        tokens[open].pair = tokens.len() as u32;
                     }
                 }
             }
@@ -106,6 +126,12 @@ fn lex(source: &str) -> Result<Vec<Token<'_>>, Error> {
     Ok(tokens)
 }
 
+fn end_of_body(s: &str) -> bool {
+    s.eq_ignore_ascii_case("endprocedure")
+        || s.eq_ignore_ascii_case("endfunction")
+        || (s.len() == "конецпроцедуры".len() || s.len() == "конецфункции".len())
+            && matches!(s.to_lowercase().as_str(), "конецпроцедуры" | "конецфункции")
+}
 fn keyword(s: &str) -> bool {
     matches!(
         s,
@@ -208,7 +234,9 @@ fn scan<const CALLS: bool>(module: &mut Module, source: &str) -> Result<(), Erro
     let mut body = None;
     // Start of each postfix expression. Never recurse on nested or chained calls.
     let len = if CALLS { ts.len() } else { 0 };
-    let mut starts: Vec<usize> = (0..len).collect();
+    let mut starts: Vec<u32> = (0..len as u32).collect();
+    let mut names = HashMap::<&str, Key>::new();
+    let mut intern = |s| names.entry(s).or_insert_with(|| key(s)).clone();
     // Preserve computed evidence through the entire chain, e.g. A().B.C().
     let mut computed = vec![false; len];
     let mut i = 0;
@@ -217,22 +245,22 @@ fn scan<const CALLS: bool>(module: &mut Module, source: &str) -> Result<(), Erro
         let next = |n: usize| ts.get(i + n).map_or("", |x| x.text);
         let at_start = i == 0 || ts[i - 1].end < t.line;
         let after_async = !at_start
-            && t.ident
+            && t.ident()
             && next(2) == "("
             && i > 0
             && (i == 1 || ts[i - 2].end < ts[i - 1].line)
             && matches!(ts[i - 1].text.to_lowercase().as_str(), "async" | "асинх");
-        if t.ident
+        if t.ident()
             && (at_start || after_async)
             && next(2) == "("
-            && ts[i + 1].ident
+            && ts[i + 1].ident()
             && matches!(
                 t.text.to_lowercase().as_str(),
                 "процедура" | "функция" | "procedure" | "function"
             )
         {
             body = None;
-            if let Some(close) = ts[i + 2].pair {
+            if let Some(close) = ts[i + 2].mate() {
                 let exported = ts.get(close + 1).is_some_and(|x| {
                     matches!(x.text.to_lowercase().as_str(), "экспорт" | "export")
                 });
@@ -249,52 +277,67 @@ fn scan<const CALLS: bool>(module: &mut Module, source: &str) -> Result<(), Erro
             }
         }
         if let Some(first) = body.filter(|_| CALLS) {
-            if t.ident
-                && matches!(
-                    t.text.to_lowercase().as_str(),
-                    "конецпроцедуры" | "конецфункции" | "endprocedure" | "endfunction"
-                )
-            {
+            if t.ident() && end_of_body(t.text) {
                 body = None;
             } else if matches!(t.text, ")" | "]") {
                 computed[i] = true;
-                if let Some(open) = t.pair.filter(|&x| x >= first) {
+                if let Some(open) = t.mate().filter(|&x| x >= first) {
                     starts[i] = if open > first
-                        && (ts[open - 1].ident && !keyword(&ts[open - 1].text.to_lowercase())
+                        && (ts[open - 1].ident() && !keyword(&ts[open - 1].text.to_lowercase())
                             || matches!(ts[open - 1].text, ")" | "]"))
                     {
                         starts[open - 1]
                     } else {
-                        open
+                        open as u32
                     };
                 }
-            } else if t.ident {
+            } else if t.ident() {
                 if i >= first + 2 && ts[i - 1].text == "." {
                     starts[i] = starts[i - 2];
                     computed[i] = computed[i - 2];
                 }
-                if next(1) == "(" && !keyword(&t.text.to_lowercase()) {
-                    let start = starts[i];
+                if next(1) == "(" {
+                    let start = starts[i] as usize;
+                    let method = intern(t.text);
+                    if dynamic::observe(&ts, i, first, start, &method, &mut module.dynamic)
+                        || keyword(&method)
+                    {
+                        i += 1;
+                        continue;
+                    }
                     let prior = if start > first {
                         ts[start - 1].text.to_lowercase()
                     } else {
                         String::new()
                     };
-                    let target = if prior == "." || !ts[start].ident || computed[i] {
+                    let target = if prior == "." || !ts[start].ident() || computed[i] {
                         Target::Computed
                     } else if matches!(prior.as_str(), "новый" | "new") {
                         i += 1;
                         continue;
                     } else if start == i {
-                        Target::Direct(key(t.text))
+                        Target::Direct(method.clone())
                     } else if i == start + 2 {
                         Target::Qualified {
-                            receiver: key(ts[start].text),
-                            name: key(t.text),
+                            receiver: intern(ts[start].text),
+                            name: method.clone(),
                         }
                     } else {
                         Target::Unsupported
                     };
+                    if matches!(target, Target::Computed | Target::Unsupported) {
+                        module.dynamic.push(Dispatch {
+                            line: t.line,
+                            column: t.column,
+                            kind: if target == Target::Computed {
+                                DispatchKind::Computed
+                            } else {
+                                DispatchKind::Chained
+                            },
+                            receiver: Receiver::Unknown,
+                            name: Some(method),
+                        });
+                    }
                     module.sites.push(Call {
                         line: ts[start].line,
                         column: ts[start].column,
@@ -305,6 +348,8 @@ fn scan<const CALLS: bool>(module: &mut Module, source: &str) -> Result<(), Erro
         }
         i += 1;
     }
+    module.sites.shrink_to_fit();
+    module.dynamic.shrink_to_fit();
     Ok(())
 }
 

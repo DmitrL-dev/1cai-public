@@ -38,6 +38,37 @@ pub struct Call {
     pub target: Target,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DispatchKind {
+    Execute,
+    Eval,
+    Notification,
+    ErrorHandler,
+    IdleHandler,
+    BackgroundJob,
+    Computed,
+    Chained,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Receiver {
+    Local,
+    ThisObject,
+    Named(Key),
+    Unknown,
+}
+
+/// An observation, never a static edge. The coordinates identify the
+/// dispatch expression, even for a method embedded in a string.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dispatch {
+    pub line: u32,
+    pub column: u32,
+    pub kind: DispatchKind,
+    pub receiver: Receiver,
+    pub name: Option<Key>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Module {
     pub digest: Digest,
@@ -45,6 +76,7 @@ pub struct Module {
     // None means there were multiple declarations for this normalized name.
     pub definitions: BTreeMap<Key, Option<Declaration>>,
     pub sites: Vec<Call>,
+    pub dynamic: Vec<Dispatch>,
 }
 impl Module {
     pub fn declare(&mut self, name: Key, declaration: Declaration) {
@@ -59,17 +91,34 @@ impl Module {
             _ => None,
         })
     }
-    fn cost(&self) -> usize {
-        self.sites.len() + self.definitions.len()
+    pub fn cost(&self) -> usize {
+        self.sites.len() + self.definitions.len() + self.dynamic.len()
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Symbol {
+pub struct Origin {
     pub module: Key,
     pub digest: Digest,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Symbol {
+    pub origin: Arc<Origin>,
     pub line: u32,
 }
+impl std::ops::Deref for Symbol {
+    type Target = Origin;
+    fn deref(&self) -> &Origin {
+        &self.origin
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Indexed {
+    facts: Module,
+    origin: Arc<Origin>,
+}
+type Overlay = BTreeMap<Key, Option<Indexed>>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unresolved {
     ComputedReceiver,
@@ -98,14 +147,16 @@ pub struct Limits {
 pub struct Update {
     pub revision: Revision,
     pub rebound: usize,
+    /// Sites visited in affected modules, including reused bindings.
     pub sites: usize,
+    pub reused_bindings: usize,
 }
 #[derive(Debug, PartialEq, Eq)]
 pub struct Index {
     revision: Revision,
     limits: Limits,
     cost: usize,
-    modules: BTreeMap<Key, Module>,
+    modules: BTreeMap<Key, Indexed>,
     common: Reverse,
     // Includes all qualified calls, even for missing and ambiguous receivers.
     readers: Reverse,
@@ -162,21 +213,47 @@ impl Index {
         Ok(self
             .modules
             .get(path)
-            .map(|m| (m, self.bindings[path].as_slice())))
+            .map(|m| (&m.facts, self.bindings[path].as_slice())))
     }
+    /// Resolve only a candidate in this revision. Keep it out of the static
+    /// bindings, including when there is a single exported match.
+    pub fn candidate(&self, rev: Revision, path: &str, ordinal: usize) -> Result<Binding, Error> {
+        self.guard(rev)?;
+        let source = self.modules.get(path).ok_or(Error::BadDelta)?;
+        let call = source.facts.dynamic.get(ordinal).ok_or(Error::BadDelta)?;
+        let Some(name) = &call.name else {
+            return Ok(Err(Unresolved::UnknownTarget));
+        };
+        let target = match &call.receiver {
+            Receiver::Unknown => return Ok(Err(Unresolved::ComputedReceiver)),
+            Receiver::Named(receiver) => Target::Qualified {
+                receiver: receiver.clone(),
+                name: name.clone(),
+            },
+            Receiver::Local | Receiver::ThisObject => Target::Direct(name.clone()),
+        };
+        Ok(self.bind(
+            source,
+            &target,
+            &Overlay::new(),
+            &Reverse::new(),
+            matches!(call.receiver, Receiver::ThisObject),
+        ))
+    }
+
     fn bind(
         &self,
-        path: &Key,
-        source: &Module,
-        site: &Call,
-        edits: &Changes,
+        source: &Indexed,
+        target: &Target,
+        edits: &Overlay,
         common: &Reverse,
+        require_export: bool,
     ) -> Binding {
         use Unresolved::*;
-        let (id, target, name, export) = match &site.target {
+        let (target, name, export) = match target {
             Target::Computed => return Err(ComputedReceiver),
             Target::Unsupported => return Err(UnsupportedReceiver),
-            Target::Direct(name) => (path, source, name, false),
+            Target::Direct(name) => (source, name, require_export),
             Target::Qualified { receiver, name } => {
                 let paths = common
                     .get(receiver)
@@ -191,10 +268,11 @@ impl Index {
                     None => self.modules.get(id),
                 }
                 .ok_or(UnknownReceiver)?;
-                (id, m, name, true)
+                (m, name, true)
             }
         };
         let d = target
+            .facts
             .definitions
             .get(name)
             .ok_or(UnknownTarget)?
@@ -204,8 +282,7 @@ impl Index {
             return Err(NotExported);
         }
         Ok(Symbol {
-            module: id.clone(),
-            digest: target.digest,
+            origin: target.origin.clone(),
             line: d.line,
         })
     }
@@ -230,7 +307,7 @@ impl Index {
         let mut common = Reverse::new();
         for (path, next) in &edits {
             check(&mut active)?;
-            let old = self.modules.get(path);
+            let old = self.modules.get(path).map(|m| &m.facts);
             if path.is_empty() || (old.is_none() && next.is_none()) {
                 return Err(Error::BadDelta);
             }
@@ -270,7 +347,22 @@ impl Index {
         if cost > self.limits.facts || modules > self.limits.modules {
             return Err(Error::Capacity);
         }
-        edits.retain(|p, n| self.modules.get(p) != n.as_ref());
+        edits.retain(|p, n| self.modules.get(p).map(|m| &m.facts) != n.as_ref());
+        // One immutable identity per revision of a module, shared by all
+        // incoming calls. No per-site digest copy or symbol hash table.
+        let edits: Overlay = edits
+            .into_iter()
+            .map(|(path, next)| {
+                let indexed = next.map(|facts| Indexed {
+                    origin: Arc::new(Origin {
+                        module: path.clone(),
+                        digest: facts.digest,
+                    }),
+                    facts,
+                });
+                (path, indexed)
+            })
+            .collect();
         for name in common.keys() {
             if let Some(paths) = self.readers.get(name) {
                 for p in paths {
@@ -283,19 +375,30 @@ impl Index {
         }
         let mut results = BTreeMap::new();
         let mut sites = 0;
+        let mut reused_bindings = 0;
         for path in dirty {
             check(&mut active)?;
-            let source = match edits.get(&path) {
-                Some(next) => next.as_ref(),
-                None => self.modules.get(&path),
-            }
-            .ok_or(Error::BadDelta)?;
-            let mut bindings = Vec::with_capacity(source.sites.len());
-            for (ordinal, site) in source.sites.iter().enumerate() {
+            let (source, prior) = match edits.get(&path) {
+                Some(next) => (next.as_ref(), None),
+                None => (self.modules.get(&path), self.bindings.get(&path)),
+            };
+            let source = source.ok_or(Error::BadDelta)?;
+            let mut bindings = Vec::with_capacity(source.facts.sites.len());
+            for (ordinal, site) in source.facts.sites.iter().enumerate() {
                 if ordinal % 256 == 0 {
                     check(&mut active)?;
                 }
-                bindings.push(self.bind(&path, source, site, &edits, &common));
+                // An unchanged caller can only be affected at sites naming
+                // a changed provider, including deleted and ambiguous ones.
+                if let Some(old) = prior {
+                    if !matches!(&site.target, Target::Qualified {receiver,..} if common.contains_key(receiver))
+                    {
+                        bindings.push(old[ordinal].clone());
+                        reused_bindings += 1;
+                        continue;
+                    }
+                }
+                bindings.push(self.bind(source, &site.target, &edits, &common, false));
             }
             sites += bindings.len();
             results.insert(path, bindings);
@@ -305,12 +408,12 @@ impl Index {
         // All fallible validation and cancellation checks precede this exclusive commit.
         for (path, next) in edits {
             if let Some(old) = self.modules.remove(&path) {
-                for receiver in old.receivers() {
+                for receiver in old.facts.receivers() {
                     remove_reverse(&mut self.readers, receiver, &path);
                 }
             }
             if let Some(m) = next {
-                for receiver in m.receivers() {
+                for receiver in m.facts.receivers() {
                     self.readers
                         .entry(receiver.clone())
                         .or_default()
@@ -337,6 +440,7 @@ impl Index {
             revision: self.revision,
             rebound,
             sites,
+            reused_bindings,
         })
     }
 }

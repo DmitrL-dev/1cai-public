@@ -97,6 +97,7 @@ pub fn agrees_with_graph(graph: &Module, text: &str) -> Result<bool> {
         common: None,
         definitions: BTreeMap::new(),
         sites: vec![],
+        dynamic: vec![],
     };
     scan::declarations(&mut local, text).map_err(|_| "MODULE_INDEX_LIMIT")?;
     let rows = |(k, d): (&Key, &Option<rentgen_workbench_index::Declaration>)| {
@@ -235,6 +236,7 @@ impl Session {
                 common: None,
                 definitions: BTreeMap::new(),
                 sites: vec![],
+                dynamic: vec![],
             };
             scan::declarations(&mut m, text).map_err(|_| "MODULE_INDEX_LIMIT")?;
             Arc::new(m)

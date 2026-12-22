@@ -46,6 +46,7 @@ fn main() {
                             common: key,
                             digest: digest(sha),
                             definitions: BTreeMap::new(),
+                            dynamic: vec![],
                             sites: vec![]
                         }
                     )

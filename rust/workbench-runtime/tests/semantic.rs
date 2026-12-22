@@ -1,0 +1,317 @@
+use rentgen_workbench_runtime::{digest, semantic::*};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+static NEXT: AtomicUsize = AtomicUsize::new(1);
+struct Temp(PathBuf);
+impl Temp {
+    fn new() -> Self {
+        let p = std::env::temp_dir().join(format!(
+            "rentgen-semantic-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&p).unwrap();
+        Self(p)
+    }
+    fn request<'a>(&'a self, query: Query<'a>) -> Request<'a> {
+        Request {
+            scope: [1; 32],
+            snapshot: [2; 32],
+            cache: &self.0,
+            query,
+            offset: 0,
+        }
+    }
+    fn image(&self) -> PathBuf {
+        self.0.join(format!("{}.rgs", hex([1; 32])))
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+#[derive(Default)]
+struct Source {
+    files: BTreeMap<String, String>,
+    checks: usize,
+    refuse: usize,
+    reads: usize,
+    offline: bool,
+    bad: bool,
+    cancel: bool,
+}
+impl Capture for Source {
+    fn authorize(&mut self) -> Result<()> {
+        self.checks += 1;
+        if self.checks == self.refuse {
+            Err(Failure::Access)
+        } else {
+            Ok(())
+        }
+    }
+    fn inventory(&mut self) -> Result<Vec<Entry>> {
+        Ok(self
+            .files
+            .iter()
+            .map(|(p, s)| Entry {
+                path: p.clone(),
+                size: s.len(),
+                sha: digest(s.as_bytes()),
+            })
+            .collect())
+    }
+    fn read(&mut self, e: &Entry) -> Result<Vec<u8>> {
+        assert!(!self.offline, "unexpected source read");
+        self.reads += 1;
+        let mut b = self.files[&e.path].as_bytes().to_vec();
+        if self.bad {
+            b[0] ^= 1;
+        }
+        Ok(b)
+    }
+    fn active(&self) -> bool {
+        !(self.cancel && self.reads > 0)
+    }
+}
+const API: &str = "base/CommonModules/Api/Ext/Module.bsl";
+const MAIN: &str = "base/a.bsl";
+const PRIVATE: &str = "private comment must not be retained";
+fn sources() -> Source {
+    let mut src = Source::default();
+    src.files.insert(
+        API.into(),
+        format!("// {PRIVATE}\nProcedure Work() Export\nEndProcedure"),
+    );
+    src.files.insert(
+        MAIN.into(),
+        r#"Procedure Start()
+Api.Work(); Выполнить("Api.Work()"); Вычислить(Имя); Массив[0].Run();
+Start(); A.B.C(); New NotifyDescription("Result",ThisObject);
+EndProcedure
+Procedure Result() Export
+EndProcedure
+Procedure Dup()
+EndProcedure
+Procedure DUP()
+EndProcedure"#
+            .into(),
+    );
+    src
+}
+#[test]
+fn fresh_reader_matches_full_scan_and_removal_cannot_retain_a_binding() {
+    let dir = Temp::new();
+    let mut source = sources();
+    let mut req = dir.request(Query::References(API, "work"));
+    let first = req.run(&mut source).unwrap();
+    assert_eq!((first.scanned, first.reused, first.rows.len()), (2, 0, 2));
+    assert_eq!(first.rows[0]["kind"], "site");
+    assert_eq!(first.rows[1]["kind"], "hypothesis");
+    assert_eq!(first.rows[1]["candidate"]["line"], 2);
+    let image = fs::read(dir.image()).unwrap();
+    assert!(!image
+        .windows(PRIVATE.len())
+        .any(|w| w == PRIVATE.as_bytes()));
+    source.offline = true;
+    let second = req.run(&mut source).unwrap();
+    assert_eq!((second.scanned, second.reused), (0, 2));
+    assert_eq!(first.counts, second.counts);
+    assert_eq!(first.rows, second.rows);
+    assert_eq!(source.checks, 5);
+    req.query = Query::Definitions("dup");
+    assert_eq!(req.run(&mut source).unwrap().rows[0]["ambiguous"], true);
+    req.query = Query::Module(MAIN);
+    let old = req.run(&mut source).unwrap();
+    assert_eq!(old.counts.candidates, 2);
+    assert_eq!(old.counts.dynamic, 5);
+    source.offline = false;
+    source
+        .files
+        .insert(API.into(), "Procedure Work()\nEndProcedure".into());
+    req.snapshot = [3; 32];
+    let changed = req.run(&mut source).unwrap();
+    assert_eq!(
+        (changed.scanned, changed.reused, changed.counts.candidates),
+        (1, 1, 1)
+    );
+    let empty = Temp::new();
+    let rebuilt = empty.request(Query::Module(MAIN)).run(&mut source).unwrap();
+    assert_eq!(changed.rows, rebuilt.rows);
+    assert_eq!(changed.counts, rebuilt.counts);
+    source.files.remove(API);
+    source.offline = true;
+    req.snapshot = [4; 32];
+    let deleted = req.run(&mut source).unwrap();
+    assert_eq!(
+        (deleted.scanned, deleted.reused, deleted.counts.modules),
+        (0, 1, 1)
+    );
+    assert!(deleted
+        .rows
+        .iter()
+        .any(|r| r["binding"]["unresolved"] == "UnknownReceiver"));
+}
+
+#[test]
+fn damaged_images_rebuild_scope_and_permissions_are_never_reused() {
+    let dir = Temp::new();
+    let mut src = sources();
+    let mut req = dir.request(Query::Summary);
+    req.run(&mut src).unwrap();
+    let path = dir.image();
+    let mut bytes = fs::read(&path).unwrap();
+    bytes[13] ^= 1;
+    for bad in [&bytes[..], &bytes[..10], &[]] {
+        fs::write(&path, bad).unwrap();
+        assert_eq!(req.run(&mut src).unwrap().scanned, 2);
+    }
+    req.scope = [5; 32];
+    fs::copy(path, dir.0.join(format!("{}.rgs", hex(req.scope)))).unwrap();
+    assert_eq!(req.run(&mut src).unwrap().scanned, 2);
+    src.offline = true;
+    for n in [1, 2] {
+        src.refuse = src.checks + n;
+        assert_eq!(req.run(&mut src).unwrap_err(), Failure::Access);
+    }
+}
+#[test]
+fn refused_write_bad_bytes_limits_and_cancellation_leave_previous_image() {
+    let dir = Temp::new();
+    let mut src = sources();
+    let mut req = dir.request(Query::Dynamic);
+    req.run(&mut src).unwrap();
+    let prior = fs::read(dir.image()).unwrap();
+    req.snapshot = [4; 32];
+    src.files.insert(MAIN.into(), "Procedure Other()".into());
+    src.refuse = src.checks + 2;
+    assert_eq!(req.run(&mut src).unwrap_err(), Failure::Access);
+    src.bad = true;
+    assert_eq!(req.run(&mut src).unwrap_err(), Failure::InvalidSource);
+    src.bad = false;
+    src.reads = 0;
+    src.cancel = true;
+    assert_eq!(req.run(&mut src).unwrap_err(), Failure::Cancelled);
+    src.cancel = false;
+    src.files.insert("BASE/A.bsl".into(), "".into());
+    assert_eq!(req.run(&mut src).unwrap_err(), Failure::InvalidSource);
+    src.files.remove("BASE/A.bsl");
+    src.files
+        .insert(MAIN.into(), "x".repeat(16 * 1024 * 1024 + 1));
+    assert_eq!(req.run(&mut src).unwrap_err(), Failure::Limit);
+    assert_eq!(fs::read(dir.image()).unwrap(), prior);
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 2);
+}
+
+#[test]
+fn locked_store_fails_without_overwriting_and_pages_do_not_drop_dynamic_sites() {
+    let dir = Temp::new();
+    let mut req = dir.request(Query::Dynamic);
+    let mut src = Source::default();
+    src.files.insert(
+        MAIN.into(),
+        format!("Procedure A()\n{}EndProcedure", "Execute(s);\n".repeat(201)),
+    );
+    let first = req.run(&mut src).unwrap();
+    assert_eq!(first.rows.len(), 200);
+    req.offset = first.next_offset.unwrap();
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(dir.image().with_extension("lock"))
+        .unwrap();
+    lock.try_lock().unwrap();
+    assert_eq!(req.run(&mut src).unwrap_err(), Failure::Busy);
+    drop(lock);
+    let last = req.run(&mut src).unwrap();
+    assert_eq!(last.next_offset, None);
+    assert_eq!(last.rows.len(), 1);
+    assert_eq!(last.rows[0]["line"], 202);
+}
+
+#[test]
+fn designer_and_edt_handlers_stay_bound_to_their_own_layers() {
+    let dir = Temp::new();
+    let mut src = Source::default();
+    let edt = "edt/Catalogs/A/Forms/F/Module.bsl";
+    let designer = "base/Catalogs/A/Forms/F/Ext/Form/Module.bsl";
+    for (p, s) in [
+        (edt, "\nProcedure Open()"),
+        ("edt/Catalogs/A/A.mdo", ""),
+        (
+            "edt/Catalogs/A/Forms/F/Form.form",
+            r#"<f:Form xmlns:f="http://g5.1c.ru/v8/dt/form"><handlers><event>Click</event><name>Open</name></handlers></f:Form>"#,
+        ),
+        (designer, "Procedure Open()"),
+        ("base/Catalogs/A.xml", ""),
+        (
+            "base/Catalogs/A/Forms/F/Ext/Form.xml",
+            "<Form><Events><Event>Op<![CDATA[en]]></Event><Event>Absent</Event></Events></Form>",
+        ),
+    ] {
+        src.files.insert(p.into(), s.into());
+    }
+    let result = dir
+        .request(Query::References(designer, "Open"))
+        .run(&mut src)
+        .unwrap();
+    assert_eq!(
+        (
+            result.counts.forms,
+            result.counts.handlers,
+            result.counts.linked
+        ),
+        (2, 3, 2)
+    );
+    assert_eq!(result.rows.len(), 1);
+    assert_eq!(result.rows[0]["line"], 1);
+    let reopened = dir
+        .request(Query::References(edt, "Open"))
+        .run(&mut src)
+        .unwrap();
+    assert_eq!(reopened.rows[0]["line"], 2);
+    src.files.remove("edt/Catalogs/A/A.mdo");
+    let missing = dir.request(Query::Module(edt)).run(&mut src).unwrap();
+    assert_eq!(missing.counts.linked, 1);
+    src.files.remove(designer);
+    let all = dir.request(Query::Handlers).run(&mut src).unwrap();
+    assert_eq!(all.rows.len(), 3);
+    assert_eq!(all.rows[0]["unresolved"], "MODULE_NOT_FOUND");
+    src.files.insert(
+        "base/Catalogs/A/Forms/F/Ext/Form.xml".into(),
+        "<!DOCTYPE Form><Form/>".into(),
+    );
+    assert_eq!(
+        dir.request(Query::Summary).run(&mut src).unwrap_err(),
+        Failure::InvalidForm
+    );
+}
+
+#[test]
+fn edt_provider_requires_the_same_layer_descriptor_after_restart() {
+    let dir = Temp::new();
+    let mut source = sources();
+    let path = "edt/CommonModules/Api/Module.bsl";
+    let owner = "edt/CommonModules/Api/Api.mdo";
+    let api = source.files.remove(API).unwrap();
+    source.files.insert(path.into(), api);
+    source.files.insert(owner.into(), "<CommonModule/>".into());
+    let mut req = dir.request(Query::References(path, "Work"));
+    let first = req.run(&mut source).unwrap();
+    assert_eq!(first.rows.len(), 2);
+    source.files.remove(owner);
+    source.files.insert(
+        "other/CommonModules/Api/Api.mdo".into(),
+        "<CommonModule/>".into(),
+    );
+    source.offline = true;
+    req.snapshot = [5; 32];
+    let next = req.run(&mut source).unwrap();
+    assert!(next.rows.is_empty());
+    assert_eq!(next.reused, 2);
+}

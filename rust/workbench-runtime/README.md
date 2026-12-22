@@ -9,8 +9,10 @@ The name selects the sibling Module.bsl declaration. The reader rejects DTD,
 invalid pairs, cross-layer references and files over 1 MiB. It reports
 truncation after 200 distinct handler names. See the [EDT source fixture](https://github.com/1C-Company/v8-code-style/tree/30b346d367df6718a27e8aac06c5edc38f4b862a/tests/com.e1c.v8codestyle.bsl.itests/workspace/EventHandlerBooleanParam/src/Catalogs/Products/Forms/ItemForm).
 The runtime uses one-based Unicode coordinates for
-graph facts and zero-based editor rows. Dynamic dispatch, preprocessing and
-type inference remain outside the lexical model. Rust recognizes Async and
+graph facts and zero-based editor rows. The [native Core snapshot index](SEMANTIC.md)
+persists declarations, call sites, dynamic observations and form handlers.
+Preprocessing, runtime dispatch and type inference remain outside the lexical model.
+Rust recognizes Async and
 Асинх declarations, including their call sites. The original Go lexical
 scanner skips these declarations. Compare asynchronous routines separately
 when using that older scanner as a reference. Ambiguous names never choose
@@ -46,7 +48,7 @@ The Rust session holds a bounded active index and the preceding snapshot of
 the same project. A fresh authorized reference for the same normalized path
 and exact digest can reuse facts. Owner, form and event bindings are checked again.
 A frozen tree handle can reuse a reply until the selection changes. No
-source text, snapshot index or permission is persisted by this runtime.
+source text, snapshot index or permission is persisted by the editor WASM session.
 The editor indexes opened event modules on demand. The offline project
 benchmark indexes all BSL modules. The two measurements have different scope.
 

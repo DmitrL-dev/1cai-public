@@ -1,0 +1,251 @@
+//! Native read model over an authorized, complete Core inventory. Rebind
+//! cached lexical facts against the selected snapshot, never the previous one.
+#![forbid(unsafe_code)]
+mod codec;
+mod forms;
+mod query;
+mod store;
+
+use crate::{digest, module, path_key};
+pub use query::{Query, Reply};
+use rentgen_workbench_index::{Changes, Digest, Index, Key, Limits};
+use serde::Serialize;
+use std::{collections::BTreeMap, path::Path};
+use store::Store;
+
+const MAX_FILES: usize = 100_000;
+const LIMITS: Limits = Limits {
+    modules: 36_000,
+    facts: 3_000_000,
+};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Failure {
+    Access,
+    Busy,
+    Cancelled,
+    Corrupt,
+    InvalidForm,
+    InvalidSource,
+    InvalidQuery,
+    Limit,
+    Storage,
+}
+impl From<std::io::Error> for Failure {
+    fn from(_: std::io::Error) -> Self {
+        Self::Storage
+    }
+}
+impl From<crate::Error> for Failure {
+    fn from(e: crate::Error) -> Self {
+        match e {
+            crate::Error::Capacity => Self::Limit,
+            crate::Error::Cancelled => Self::Cancelled,
+            _ => Self::InvalidSource,
+        }
+    }
+}
+pub type Result<T> = std::result::Result<T, Failure>;
+pub fn hex(digest: Digest) -> String {
+    use std::fmt::Write;
+    let mut s = String::with_capacity(64);
+    for b in digest {
+        write!(s, "{b:02x}").unwrap();
+    }
+    s
+}
+#[derive(Clone, Debug)]
+pub struct Entry {
+    /// Original layer/relative_path, never opened as a local path by this crate.
+    pub path: String,
+    pub sha: Digest,
+    pub size: usize,
+}
+
+/// Implementations supply only references from this exact project's pinned
+/// snapshot. Authorization must be fresh even when every digest is cached.
+pub trait Capture {
+    fn authorize(&mut self) -> Result<()>;
+    fn inventory(&mut self) -> Result<Vec<Entry>>;
+    fn read(&mut self, entry: &Entry) -> Result<Vec<u8>>;
+    fn active(&self) -> bool {
+        true
+    }
+}
+pub struct Request<'a> {
+    pub cache: &'a Path,
+    pub scope: Digest,
+    pub snapshot: Digest,
+    pub query: Query<'a>,
+    pub offset: usize,
+}
+#[derive(Default, Debug, Serialize, PartialEq, Eq)]
+pub struct Counts {
+    pub modules: usize,
+    pub definitions: usize,
+    pub sites: usize,
+    pub resolved: usize,
+    pub dynamic: usize,
+    pub named: usize,
+    pub candidates: usize,
+    pub forms: usize,
+    pub handlers: usize,
+    pub linked: usize,
+    pub truncated_forms: usize,
+    pub unsupported: usize,
+}
+struct Form {
+    owner: Key,
+    module: Key,
+    events: forms::Events,
+}
+type Inventory = BTreeMap<Key, Entry>;
+
+fn check(source: &impl Capture) -> Result<()> {
+    if source.active() {
+        Ok(())
+    } else {
+        Err(Failure::Cancelled)
+    }
+}
+fn read(source: &mut impl Capture, entry: &Entry) -> Result<String> {
+    let bytes = source.read(entry)?;
+    if entry.size != bytes.len() || digest(&bytes) != entry.sha {
+        return Err(Failure::InvalidSource);
+    }
+    String::from_utf8(bytes).map_err(|_| Failure::InvalidSource)
+}
+
+impl Request<'_> {
+    /// Build a new view or reopen a compatible one. No access token, source
+    /// text, stale binding or query result is restored from disk.
+    pub fn run(&self, source: &mut impl Capture) -> Result<Reply> {
+        check(source)?;
+        source.authorize()?;
+        let mut inventory = Inventory::new();
+        for entry in source.inventory()? {
+            if inventory.len() >= MAX_FILES {
+                return Err(Failure::Limit);
+            }
+            let key = path_key(&entry.path)?;
+            if inventory.insert(key, entry).is_some() {
+                return Err(Failure::InvalidSource);
+            }
+        }
+        check(source)?;
+        let store = Store::acquire(self.cache, self.scope)?;
+        let image = store.load()?;
+        let records = store.parse(&image).unwrap_or_default();
+        let mut changes = Changes::new();
+        let mut forms = BTreeMap::new();
+        let mut scanned = 0;
+        let mut reused = 0;
+        let mut bytes = 0usize;
+        let mut remaining = LIMITS.facts;
+        let mut counts = Counts::default();
+        for (path, entry) in &inventory {
+            check(source)?;
+            let bsl = path.ends_with(".bsl");
+            let form = path.ends_with("/ext/form.xml") || path.ends_with("/form.form");
+            if !bsl && !form {
+                counts.unsupported += usize::from(path.ends_with(".os"));
+                continue;
+            }
+            bytes = bytes.checked_add(entry.size).ok_or(Failure::Limit)?;
+            if entry.size > 16 * 1024 * 1024 || bytes > 1024 * 1024 * 1024 {
+                return Err(Failure::Limit);
+            }
+            let cached = records
+                .entries
+                .get(&**path)
+                .filter(|(sha, _)| *sha == entry.sha)
+                .map(|(_, data)| *data);
+            if bsl {
+                if changes.len() >= LIMITS.modules {
+                    return Err(Failure::Limit);
+                }
+                let mut m = if let Some(data) = cached {
+                    reused += 1;
+                    codec::Reader(data).module(path, entry.sha, remaining)?
+                } else {
+                    scanned += 1;
+                    module(path, entry.sha, &read(source, entry)?)?
+                };
+                // EDT has no Ext directory. Recheck the descriptor even for
+                // cached modules, since it may have disappeared independently.
+                if let [layer, "commonmodules", name, "module.bsl"] =
+                    path.split('/').collect::<Vec<_>>().as_slice()
+                {
+                    let owner = format!("{layer}/commonmodules/{name}/{name}.mdo");
+                    if inventory.contains_key(owner.as_str()) {
+                        m.common = Some(Key::from(*name));
+                    }
+                }
+                remaining = remaining.checked_sub(m.cost()).ok_or(Failure::Limit)?;
+                changes.insert(path.clone(), Some(m));
+            } else {
+                let Some((owner, target)) = forms::paths(&entry.path) else {
+                    counts.unsupported += 1;
+                    continue;
+                };
+                let events: forms::Events = if let Some(data) = cached {
+                    reused += 1;
+                    serde_json::from_slice(data).map_err(|_| Failure::Corrupt)?
+                } else {
+                    scanned += 1;
+                    forms::parse(&entry.path, &read(source, entry)?)?
+                };
+                remaining = remaining
+                    .checked_sub(events.names.len())
+                    .ok_or(Failure::Limit)?;
+                forms.insert(
+                    path.clone(),
+                    Form {
+                        owner: path_key(&owner)?,
+                        module: path_key(&target)?,
+                        events,
+                    },
+                );
+            }
+        }
+        let publish = records.snapshot != self.snapshot
+            || scanned != 0
+            || records.entries.len() != reused
+            || image.is_empty();
+        drop(records);
+        drop(image);
+        let mut index = Index::new(self.scope, LIMITS);
+        let rev = index
+            .apply(index.revision(), changes, || source.active())?
+            .revision;
+        let result = query::collect(self, &inventory, &index, &forms, counts, || source.active())?;
+        check(source)?;
+        if publish {
+            let mut out = store.start(self.snapshot);
+            for (path, entry) in &inventory {
+                check(source)?;
+                if let Some((m, _)) = index.lookup(rev, path)? {
+                    Store::record(&mut out, path, entry.sha, |out| {
+                        codec::encode(m, out);
+                        Ok(())
+                    })?;
+                } else if let Some(form) = forms.get(path) {
+                    Store::record(&mut out, path, entry.sha, |out| {
+                        serde_json::to_writer(out, &form.events).map_err(|_| Failure::Storage)
+                    })?;
+                }
+            }
+            store.commit(&out, &mut || {
+                check(source)?;
+                source.authorize()
+            })?;
+        }
+        check(source)?;
+        source.authorize()?;
+        Ok(Reply {
+            scanned,
+            reused,
+            ..result
+        })
+    }
+}

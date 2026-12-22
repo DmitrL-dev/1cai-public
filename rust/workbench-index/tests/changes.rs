@@ -15,6 +15,7 @@ fn module(name: &str, line: u8, exported: bool, receiver: &str) -> Module {
         digest: [line; 32],
         common: Some(name.into()),
         definitions: BTreeMap::new(),
+        dynamic: vec![],
         sites: vec![
             Call {
                 line: 1,
@@ -139,15 +140,14 @@ fn rejects_foreign_stale_cancelled_overflow_and_inconsistent_updates_atomically(
         assert_eq!(x.lookup(rev, "a"), Err(Error::Stale));
     }
     let mut calls = 0;
-    assert_eq!(
-        x.apply(v, delta.clone(), || {
+    let batch = x
+        .apply(v, delta.clone(), || {
             calls += 1;
             true
         })
-        .unwrap()
-        .sites,
-        8
-    );
+        .unwrap();
+    assert_eq!(batch.sites, 8);
+    assert_eq!(batch.reused_bindings, 3);
     let before = bindings(&x, "a").to_vec();
     let v = x.revision();
     assert_eq!(
