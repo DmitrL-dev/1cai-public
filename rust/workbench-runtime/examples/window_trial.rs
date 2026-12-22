@@ -59,8 +59,10 @@ fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
             &[
                 "stale_save_refused",
                 "stale_reset_refused",
+                "dirty_before_reload",
                 "selection_reloaded",
                 "dirty_retained",
+                "explicit_save_verified",
             ],
             &["stale_save_us", "stale_reset_us", "reload_us"],
         ),
@@ -182,7 +184,11 @@ fn main() {
                             .all(|b| b.is_ascii_lowercase() || matches!(b, b'-' | b'_'))
                 })
                 .unwrap_or("unknown");
-            panic!("Navigation probe failed in {shell} {phase} at {checkpoint}");
+            let saved = host["autosave_off"].as_bool();
+            let assertion = host["error"]["category"] == "assertion";
+            panic!(
+                "Navigation probe failed in {shell} {phase} at {checkpoint}, autosave_off={saved:?}, assertion={assertion}"
+            );
         }
         result.unwrap()
     };
@@ -212,6 +218,7 @@ mod tests {
             json!({"phase":phase,"passed":true,"checkpoint":"complete","pid":1,"trusted":true,"navigation_storage":"durable-v1",
             "selection_restored":true,"ready_ms":22,"host_rss_bytes":525,"selection_published":true,"stale_save_refused":true,
             "stale_reset_refused":true,"selection_reloaded":true,"dirty_retained":true,"source_verified":true,
+            "dirty_before_reload":true,"explicit_save_verified":true,
             "stale_save_us":12,"stale_reset_us":23,"reload_us":22,"change_us":11,"private":"unpublished"}),
             json!({"schema":1,"mode":phase,"editor_process_id":7,"runtime":"actual_windows_process_tree",
             "credential_environment":"explicit_allowlist","cleanup_complete":true,"accepted":true,"peak_job_bytes":909}),
@@ -259,7 +266,9 @@ mod tests {
                     || matches!(
                         k.as_str(),
                         "selection_published"
+                            | "dirty_before_reload"
                             | "dirty_retained"
+                            | "explicit_save_verified"
                             | "source_verified"
                             | "selection_reloaded"
                     )
