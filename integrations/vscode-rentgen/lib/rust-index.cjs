@@ -28,7 +28,7 @@ async function loadIndex(root, expected) {
         !['reserve','run','result_ptr'].every(k => typeof wasm[k] === 'function')) throw new Error('INVALID_WORKBENCH_RUNTIME');
   }
   clear();
-  function send(meta, text, digest) {
+  function send(meta, text, digest, form = false) {
     const hashed = digest !== undefined && typeof wasm.run_hashed === 'function';
     const offset = meta.length + (hashed ? 32 : 1);
     const size = text === undefined ? meta.length : offset + Buffer.byteLength(text);
@@ -44,12 +44,21 @@ async function loadIndex(root, expected) {
       if (hashed) dst.set(digest, meta.length);
       else dst[meta.length] = 0;
     }
-    const len = hashed ? wasm.run_hashed(meta.length) : wasm.run(meta.length);
-    if (len > 256) throw new Error('INVALID_WORKBENCH_REPLY');
+    const len = form ? wasm.run_edt(meta.length) : hashed ? wasm.run_hashed(meta.length) : wasm.run(meta.length);
+    if (len > (form ? 256*1024 : 256)) throw new Error('INVALID_WORKBENCH_REPLY');
     return JSON.parse(Buffer.from(wasm.memory.buffer, wasm.result_ptr(), len).toString());
   }
   return Object.freeze({
     clear,
+    edtHandlers: typeof wasm.run_edt !== 'function' ? undefined : (owner, form, module, input) => {
+      const {bytes} = takeSource(input, form);
+      const result = send(Buffer.from(JSON.stringify({owner, form, module})), bytes, undefined, true);
+      if (result.error) throw new Error(result.error);
+      if (!Array.isArray(result.events) || result.events.length > 200 ||
+          result.events.some(name=>typeof name !== 'string' || !name || [...name].length > 256) ||
+          typeof result.truncated !== 'boolean') throw new Error('INVALID_WORKBENCH_REPLY');
+      return Object.freeze({events:Object.freeze(result.events), truncated:result.truncated});
+    },
     resetHandles() { replies = new WeakMap(); },
     stats: () => ({scans, hits}),
     locate(ref, input, handler, binding) {

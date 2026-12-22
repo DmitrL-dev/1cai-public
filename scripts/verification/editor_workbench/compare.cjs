@@ -34,15 +34,15 @@ exports.run = async ({moduleRow,replace,problems}) => {
   const mark = async (name,run) => {
     report.checkpoint = name;
     const start = process.hrtime.bigint();
-    const result = await run();
-    report[name+'_us'] = Number((process.hrtime.bigint()-start)/1000n);
-    return result;
+    try { return await run(); }
+    finally { report[name+'_us'] = Number((process.hrtime.bigint()-start)/1000n); }
   };
   try {
     const scenario = await read('scenario');
     report.breakpoints = 'untested';
-    report.accessibility_commands = (await vscode.commands.getCommands(true))
-      .filter(id=>/accessibilityHelp|accessibleView/i.test(id)).length;
+    const commands = await vscode.commands.getCommands();
+    report.accessibility_commands = commands.filter(id=>/accessibilityHelp|accessibleView/i.test(id)).length;
+    report.problems_command = commands.includes('workbench.actions.view.problems');
     report.checkpoint = 'workspace';
     for (let i=0;i<100 && !vscode.workspace.workspaceFolders?.length;i++) {
       await new Promise(resolve=>setTimeout(resolve,100));
@@ -105,12 +105,19 @@ exports.run = async ({moduleRow,replace,problems}) => {
       assert.equal(selection.kind,'draft');
       assert.equal(selection.draft_id,saved.receipt.draft_id);
       await write('expected',{selection,receipt:saved.receipt,pid:process.pid});
-      await mark('diagnostics',async()=>problems(api,row.receipt,await run('rentgen.bslCheck',row.token)));
+      await mark('diagnostics',async()=>{
+        const result = await run('rentgen.bslCheck',row.token);
+        report.checkpoint = 'published-diagnostics';
+        const verified = await problems(api,row.receipt,result);
+        report.diagnostics_count = verified.diagnostics;
+      });
     }
     report.checkpoint='complete';
     report.passed=true;
   } catch (error) {
     report.error=failure(error);
+    if (['BSL_PROBLEMS_MISMATCH','TRUST_REQUIRED','BSL_REQUIRES_DEV8','BSL_CANCELLED','UNKNOWN_VIEW_HANDLE'].includes(error.message))
+      report.reason=error.message;
   } finally {
     report.host_rss_bytes = process.memoryUsage().rss;
     await write('result-'+phase,report);

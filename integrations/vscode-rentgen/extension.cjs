@@ -83,7 +83,7 @@ exports.activate = async context => {
     try {navigation = await client.navigationCapability();}
     catch (error) {navigationReason = error.message;}
     const metadata = createMetadataView(vscode, client, views, context, {
-      enabled:navigation.supported, reason:navigationReason, trusted:()=>vscode.workspace.isTrusted});
+      enabled:navigation.supported, reason:navigationReason, trusted:()=>vscode.workspace.isTrusted, rustIndex});
     const problems = createBslProblems(vscode, {trusted:()=>vscode.workspace.isTrusted, readDraft:views.draftDocument});
     context.subscriptions.push(problems, views.onDidChangeContext(()=>problems.clear('stale')));
     context.subscriptions.push(vscode.workspace.onDidChangeTextDocument(event => {

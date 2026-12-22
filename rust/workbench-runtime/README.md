@@ -2,7 +2,13 @@
 
 Development code. The Rust library scans UTF-8 BSL, binds static calls with
 [workbench-index](../workbench-index/README.md) and joins literal Designer
-events from Core to declarations. It uses one-based Unicode coordinates for
+events from Core to declarations. For EDT object forms the verified
+`Form.form` is read on expansion. A bounded Rust XML reader accepts the
+`http://g5.1c.ru/v8/dt/form` root and direct event/name pairs in handlers.
+The name selects the sibling Module.bsl declaration. The reader rejects DTD,
+invalid pairs, cross-layer references and files over 1 MiB. It reports
+truncation after 200 distinct handler names. See the [EDT source fixture](https://github.com/1C-Company/v8-code-style/tree/30b346d367df6718a27e8aac06c5edc38f4b862a/tests/com.e1c.v8codestyle.bsl.itests/workspace/EventHandlerBooleanParam/src/Catalogs/Products/Forms/ItemForm).
+The runtime uses one-based Unicode coordinates for
 graph facts and zero-based editor rows. Dynamic dispatch, preprocessing and
 type inference remain outside the lexical model. Rust recognizes Async and
 Асинх declarations, including their call sites. The original Go lexical

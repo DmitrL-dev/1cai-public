@@ -97,6 +97,15 @@ test('workbench check presents exact-revision Problems instead of a JSON-only re
  assert.deepEqual(f.opened,[]);assert.deepEqual(f.shown,[uri]);assert.equal(calls.length,1);
  assert.ok(nativeCommands.some(args=>args[0]==='workbench.actions.view.problems'));
  assert.match(f.messages[0],/версии 3: 2/);
+ f.vscode.commands.getCommands=async()=>['setContext'];
+ nativeCommands.length=0;
+ assert.equal((await commands.get('rentgen.bslCheck')(f.token)).status,'completed');
+ assert.ok(!nativeCommands.some(args=>args[0]==='workbench.actions.view.problems'));
+ assert.deepEqual(f.shown,[uri,uri]);assert.equal(calls.length,2);
+ f.vscode.commands.getCommands=async()=>['workbench.actions.view.problems'];
+ f.vscode.commands.executeCommand=async id=>{if(id==='workbench.actions.view.problems')throw new Error('PANEL_FAILED');};
+ await assert.rejects(commands.get('rentgen.bslCheck')(f.token),/PANEL_FAILED/);
+ assert.equal(calls.at(-1),'clear');
 });
 
 test('opening another workbench context while BSL runs suppresses automatic Problems and focus changes',async()=>{

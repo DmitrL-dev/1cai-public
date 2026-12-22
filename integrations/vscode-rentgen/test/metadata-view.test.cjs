@@ -107,3 +107,31 @@ test('form events link only to their own module and layer, with one entry per ha
  const item=f.panels.get('rentgen.metadata').treeDataProvider.getTreeItem(children[1]);
  assert.match(item.label,/Probe/);
 });
+
+test('EDT handlers are read lazily with new authorization and stay in their own snapshot',async()=>{
+ const s=snapshot('a'), objectRef=ref(s,'Catalogs/Items/Items.mdo');
+ const form=ref(s,'Catalogs/Items/Forms/Item/Form.form'),module=ref(s,'Catalogs/Items/Forms/Item/Module.bsl');
+ const handle=Object.freeze({});
+ let reads=0,parses=0;
+ const f=fixture({rustIndex:{edtHandlers(owner,file,target,transfer){
+   assert.deepEqual([owner,file,target],[objectRef,form,module]);assert.equal(transfer,handle);
+   parses++;return {events:['WhenChanged'],truncated:false};
+ }}});
+ f.client.metadataSearch=async()=>({objects:[{type:'Catalog',name:'Items',source_ref:objectRef}]});
+ f.client.metadataObject=async()=>({object:{source_ref:objectRef,modules:{items:[{source_ref:module}]},
+   form_documents:{items:[{source_ref:form},{source_ref:{...form,layer_id:'other'}}]}}});
+ f.client.source=async(file,consume)=>{assert.equal(file,form);reads++;consume(handle);};
+ const group=(await f.metadata.roots())[0], object=(await f.metadata.children(group.token))[0];
+ const children=await f.metadata.children(object.token);
+ assert.equal(children.length,2);assert.equal(reads,0);
+ const node=children[1];assert.equal(node.kind,'metadata-edt-form');
+ assert.equal(f.panels.get('rentgen.metadata').treeDataProvider.getTreeItem(node).label,'Item');
+ for(let i=0;i<2;i++){
+   const rows=await f.metadata.children(node.token);
+   assert.equal(rows.length,1);assert.equal(rows[0].handler,'WhenChanged');assert.equal(rows[0].ref,module);
+ }
+ assert.equal(reads,2);
+ f.client.source=async(file,consume)=>{f.select(snapshot('b'));consume(handle);};
+ assert.deepEqual(await f.metadata.children(node.token),[]);assert.equal(parses,2);assert.equal(f.minted.size,0);
+ await assert.rejects(f.metadata.children(node.token),/UNKNOWN_VIEW_HANDLE/);
+});

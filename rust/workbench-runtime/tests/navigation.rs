@@ -16,6 +16,91 @@ fn sha2_hash(text: &str) -> impl std::fmt::LowerHex {
 fn parse(v: Value) -> Request {
     serde_json::from_value(v).unwrap()
 }
+fn edt(text: &str) -> Value {
+    let mut v = request(text);
+    v["owner"]["relative_path"] = json!("Catalogs/Products/Products.mdo");
+    v["form"]["relative_path"] = json!("Catalogs/Products/Forms/Item/Form.form");
+    v["module"]["relative_path"] = json!("Catalogs/Products/Forms/Item/Module.bsl");
+    v.as_object_mut().unwrap().remove("events");
+    v.as_object_mut().unwrap().remove("handler");
+    v
+}
+fn form(inner: &str) -> String {
+    format!(r#"<form:Form xmlns:form="http://g5.1c.ru/v8/dt/form">{inner}</form:Form>"#)
+}
+
+#[test]
+fn edt_uses_the_handler_name_and_exact_sibling_module() {
+    let pair = "<handlers><event>OnOpen</event><name>ПриОткрытии</name></handlers>";
+    let text = form(&format!("<items><name>Other</name>{pair}</items>{pair}"));
+    let mut raw = edt(&text);
+    let req = parse(raw.clone());
+    let value = req.edt_handlers(&text).unwrap();
+    assert_eq!(value.events, ["ПриОткрытии"]);
+    assert!(!value.truncated);
+    assert_eq!(
+        req.edt_handlers("wrong").unwrap_err(),
+        "CONTENT_HASH_MISMATCH"
+    );
+    assert_eq!(
+        Session::default().locate(&req, None),
+        Err("INVALID_FORM_BINDING")
+    );
+    raw["events"] = json!(value.events);
+    raw["handler"] = json!("ПриОткрытии");
+    raw["module"]["raw_sha256"] = json!(format!("{:x}", sha2_hash(CODE)));
+    assert_eq!(
+        Session::default().locate(&parse(raw.clone()), Some(CODE)),
+        Ok((1, true))
+    );
+    for (pointer, changed) in [
+        ("/handler", "OnOpen"),
+        ("/owner/relative_path", "Catalogs/Products/Other.mdo"),
+        (
+            "/module/relative_path",
+            "Catalogs/Products/Forms/List/Module.bsl",
+        ),
+        (
+            "/form/relative_path",
+            "Catalogs/Products/Forms/Item/Ext/Form.xml",
+        ),
+        ("/form/layer_id", "other"),
+    ] {
+        let mut wrong = raw.clone();
+        *wrong.pointer_mut(pointer).unwrap() = json!(changed);
+        assert_eq!(
+            Session::default().locate(&parse(wrong), Some(CODE)),
+            Err("INVALID_FORM_BINDING")
+        );
+    }
+}
+
+#[test]
+fn edt_rejects_invalid_xml_and_bounds_results() {
+    for text in [
+        "<Form/>".into(),
+        format!("<!DOCTYPE Form>{}", form("")),
+        form("<handlers><event>A</event></handlers>"),
+        form("<handlers><name>X()</name><event>A</event></handlers>"),
+        form("<handlers><name>X</name><event>A</event><name>Y</name></handlers>"),
+        form("<handlers><event>A</event><name><name>B</name></name></handlers>"),
+        form(&("<x>".repeat(129) + &"</x>".repeat(129))),
+        form("") + &form(""),
+    ] {
+        assert_eq!(
+            parse(edt(&text)).edt_handlers(&text).unwrap_err(),
+            "INVALID_EDT_FORM"
+        );
+    }
+    let text = form(
+        &(0..201)
+            .map(|i| format!("<handlers><event>E</event><name>N{i}</name></handlers>"))
+            .collect::<String>(),
+    );
+    let value = parse(edt(&text)).edt_handlers(&text).unwrap();
+    assert_eq!(value.events.len(), 200);
+    assert!(value.truncated);
+}
 
 #[test]
 fn folding_preserves_full_unicode_rules() {

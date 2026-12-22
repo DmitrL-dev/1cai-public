@@ -5,6 +5,7 @@ use rentgen_workbench_index::{Changes, Digest, Index, Key, Limits, Module, Revis
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeSet;
 use unicode_normalization::UnicodeNormalization;
+mod edt;
 mod scan;
 
 pub fn key(input: &str) -> Key {

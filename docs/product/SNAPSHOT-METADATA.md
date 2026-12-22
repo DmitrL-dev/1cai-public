@@ -151,6 +151,10 @@ Object добавляет `object` с source_ref/type/name/synonym/observed_uuid
   Учитываются элементы Event с простым именем обработчика в тексте. В Companion
   для Designer Form.xml переход строится по проверенному модулю того же слоя
   и пути Form/Module.bsl. Если деклараций несколько или нет, переход отклоняется.
+  В профиле разработки Rust отдельно читает исходник формы объекта EDT через
+  `source-read` при раскрытии узла. Из пары `handlers/event` и `handlers/name`
+  переход использует имя и соседний Module.bsl того же слоя. Поле `events`
+  в ответе Core по-прежнему отражает только элементы Event.
   Разрешение динамических событий и проверка исполнения в 1С остаются открытыми.
 - modules с проверенным SourceRef, raw size, encoding metadata и
   `status="verified_bytes"`; BSL здесь не декодируется и не переписывается;

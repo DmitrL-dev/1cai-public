@@ -31,7 +31,7 @@ def phase(which="first"):
         "first": ["cancelled_before_edit", "rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
                   "concurrent_cli", "stale_refused", "revoked_write_refused", "forged_handle_refused",
                   "crash_stage_committed", "snapshot_pinned_before_restart"],
-        "restart": ["rust_delta", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
+        "restart": ["rust_delta", "edt_navigation", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
                     "historical_draft_restored", "reconciled_unobserved_commit", "inspect_did_not_repeat_save",
                     "historical_bsl_bound", "source_unchanged"],
     }

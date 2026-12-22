@@ -20,7 +20,12 @@ const editorPath = value => path.resolve(vscode.Uri.file(value).fsPath);
 // A normal quit still needs the strict private phase receipt to qualify success.
 exports.activate = () => start(process.env.RENTGEN_SHELL_TRIAL
   ? () => require('./compare.cjs').run({moduleRow,replace,problems})
-  : exports.run, () => vscode.commands.executeCommand('workbench.action.quit'));
+  : exports.run, async () => {
+    if (process.env.RENTGEN_SHELL_TRIAL && (await vscode.commands.getCommands()).includes('close.window')) {
+      return vscode.commands.executeCommand('close.window');
+    }
+    return vscode.commands.executeCommand('workbench.action.quit');
+  });
 
 function cliFor(config) {
   return async (command, ...extra) => {
@@ -340,6 +345,24 @@ async function phaseTwo(api, config, scenario, root, report) {
   }
   assert.ok(api.workbenchIndexStats().hits >= 1);
   report.rust_delta = true;
+  checkpoint(report,'restart.edt');
+  const groups = await api.metadataSearch('EdtProducts');
+  assert.equal(groups.length,1);
+  const objects = await api.metadataChildren(groups[0].token);
+  assert.equal(objects.length,1);
+  assert.equal(objects[0].object.source_ref.layer_id,'edt');
+  const children = await api.metadataChildren(objects[0].token);
+  const form = children.find(row=>row.kind==='metadata-edt-form');
+  assert.ok(form);
+  const handlers = await api.metadataChildren(form.token);
+  assert.deepEqual(handlers.map(row=>row.handler),['CodeChanged']);
+  const item = handlers[0];
+  assert.equal(item.ref.layer_id,'edt');
+  assert.equal(item.ref.relative_path,'Catalogs/EdtProducts/Forms/Item/Module.bsl');
+  await vscode.commands.executeCommand('rentgen.openSelection',item.token);
+  assert.equal(vscode.window.activeTextEditor.selection.active.line,2);
+  assert.equal(sha(Buffer.from(vscode.window.activeTextEditor.document.getText())),item.ref.raw_sha256);
+  report.edt_navigation = true;
 }
 
 exports.run = async () => {

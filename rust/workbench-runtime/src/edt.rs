@@ -1,0 +1,120 @@
+//! Bounded, read-only projection of literal EDT form handlers. A field name
+//! or an event type alone is never a reference to a BSL declaration.
+use serde::Serialize;
+use xml::reader::{ParserConfig2, XmlEvent};
+
+const INVALID: &str = "INVALID_EDT_FORM";
+const NAMESPACE: &str = "http://g5.1c.ru/v8/dt/form";
+#[derive(Default, Serialize, Debug)]
+pub struct Handlers {
+    pub events: Vec<String>,
+    pub truncated: bool,
+}
+
+#[derive(Default)]
+struct Pair {
+    depth: usize,
+    event: Option<String>,
+    name: Option<String>,
+}
+
+fn identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c == '_' || c.is_alphabetic())
+        && chars.all(|c| c == '_' || c.is_alphanumeric())
+        && name.chars().count() <= 256
+}
+
+pub fn handlers(text: &str) -> Result<Handlers, &'static str> {
+    if text.contains("<!DOCTYPE") {
+        return Err(INVALID);
+    }
+    let reader = ParserConfig2::new()
+        .allow_multiple_root_elements(false)
+        .override_encoding(Some(xml::Encoding::Utf8))
+        .max_entity_expansion_depth(0)
+        .max_name_length(512)
+        .max_attributes(128)
+        .max_attribute_length(65536)
+        .max_data_length(1048576)
+        .create_reader(text.trim_start_matches('\u{feff}').as_bytes());
+    let mut result = Handlers::default();
+    let mut depth = 0;
+    let mut pair = None::<Pair>;
+    let mut value = String::new();
+    for item in reader {
+        match item.map_err(|_| INVALID)? {
+            XmlEvent::StartElement { name, .. } => {
+                depth += 1;
+                if depth > 128 {
+                    return Err(INVALID);
+                }
+                let tag = name.local_name.as_str();
+                if depth == 1 {
+                    if tag != "Form" || name.namespace.as_deref() != Some(NAMESPACE) {
+                        return Err(INVALID);
+                    }
+                } else if let Some(p) = &pair {
+                    if depth != p.depth + 1
+                        || name.namespace.is_some()
+                        || !matches!(tag, "event" | "name")
+                    {
+                        return Err(INVALID);
+                    }
+                    value.clear();
+                } else if tag == "handlers" && name.namespace.is_none() {
+                    pair = Some(Pair {
+                        depth,
+                        ..Default::default()
+                    });
+                }
+            }
+            XmlEvent::Characters(s) | XmlEvent::CData(s) | XmlEvent::Whitespace(s)
+                if pair.is_some() =>
+            {
+                if pair.as_ref().is_some_and(|p| depth == p.depth) {
+                    if !s.trim().is_empty() {
+                        return Err(INVALID);
+                    }
+                } else {
+                    if value.len() + s.len() > 1024 {
+                        return Err(INVALID);
+                    }
+                    value.push_str(&s);
+                }
+            }
+            XmlEvent::EndElement { name } => {
+                if let Some(p) = pair.as_mut() {
+                    if depth == p.depth {
+                        let Pair { event, name, .. } = pair.take().unwrap();
+                        let (Some(event), Some(name)) = (event, name) else {
+                            return Err(INVALID);
+                        };
+                        if !identifier(&name) || !identifier(&event) {
+                            return Err(INVALID);
+                        }
+                        if !result.events.contains(&name) {
+                            if result.events.len() == 200 {
+                                result.truncated = true;
+                            } else {
+                                result.events.push(name);
+                            }
+                        }
+                    } else {
+                        let slot = if name.local_name == "name" {
+                            &mut p.name
+                        } else {
+                            &mut p.event
+                        };
+                        if slot.replace(value.trim().to_owned()).is_some() {
+                            return Err(INVALID);
+                        }
+                    }
+                }
+                depth -= 1;
+            }
+            _ => (),
+        }
+    }
+    Ok(result)
+}

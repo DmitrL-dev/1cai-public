@@ -3,7 +3,7 @@ const {posix} = require('node:path');
 const {isDeepStrictEqual} = require('node:util');
 const {Handles} = require('./state.cjs');
 
-function createMetadataView(vscode, client, views, context, {enabled = true, reason = '', trusted = () => true} = {}) {
+function createMetadataView(vscode, client, views, context, {enabled = true, reason = '', trusted = () => true, rustIndex} = {}) {
   const handles = new Handles(2000), events = new vscode.EventEmitter(), childrenByGroup = new Map();
   let query = '', generation = 0, loaded = false, groups = [], loading = null, disposed = false, loadError = null;
   const subscribe = value => {context.subscriptions.push(value); return value;};
@@ -52,6 +52,24 @@ function createMetadataView(vscode, client, views, context, {enabled = true, rea
       }
       return childrenByGroup.get(token);
     }
+    if (record.kind === 'metadata-edt-form') {
+      // Read only the expanded form, using a new Core authorization each time.
+      const {owner,form,ref} = record;
+      let result;
+      try {
+        await client.source(form, transfer => {
+          if (current(selected,ticket)) result = rustIndex.edtHandlers(owner,form,ref,transfer);
+        });
+        check(); if (!current(selected,ticket)) return [];
+        if (!result) throw new Error('INVALID_FORM_BINDING');
+        if (result.truncated) panel.message = 'Показаны первые 200 обработчиков формы EDT.';
+        const binding = Object.freeze({owner,form,events:result.events});
+        return result.events.map(handler=>views.registerSource(ref,handler,binding));
+      } catch (error) {
+        if (current(selected,ticket)) panel.message = 'Обработчики формы EDT недоступны. ' + error.message;
+        throw error;
+      }
+    }
     if (record.kind !== 'metadata-object') throw new Error('UNKNOWN_VIEW_HANDLE');
     try {
       const result = await client.metadataObject(selected, record.object.source_ref);
@@ -63,6 +81,13 @@ function createMetadataView(vscode, client, views, context, {enabled = true, rea
       let remaining = 200;
       for (const form of result.object.form_documents?.items || []) {
         const path = form.source_ref.relative_path;
+        if (rustIndex?.edtHandlers && path.endsWith('/Form.form') && result.object.source_ref.relative_path.endsWith('.mdo')) {
+          const ref = modules.get(posix.dirname(path)+'/Module.bsl');
+          if (ref && ref.layer_id === form.source_ref.layer_id) {
+            rows.push(row('metadata-edt-form', {owner:result.object.source_ref, form:form.source_ref, ref}));
+          }
+          continue;
+        }
         if (!path.endsWith('/Ext/Form.xml')) continue;
         const ref = modules.get(path.slice(0, -4) + '/Module.bsl');
         if (!ref || ref.layer_id !== form.source_ref.layer_id) continue;
@@ -83,7 +108,8 @@ function createMetadataView(vscode, client, views, context, {enabled = true, rea
     check();
     const record = node.kind === 'source' ? {kind:'source', ref:views.selectedSource(node.token)} : handles.get(node.token);
     const expandable = record.kind !== 'source';
-    const label = record.kind === 'metadata-type' ? record.type : record.kind === 'source' ?
+    const label = record.kind === 'metadata-edt-form' ? posix.basename(posix.dirname(record.form.relative_path)) :
+      record.kind === 'metadata-type' ? record.type : record.kind === 'source' ?
       posix.basename(record.ref.relative_path) : record.object.name || posix.basename(record.object.source_ref.relative_path);
     const item = new vscode.TreeItem(label, expandable ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None);
     item.id = record.kind + ':' + node.token;
@@ -94,6 +120,10 @@ function createMetadataView(vscode, client, views, context, {enabled = true, rea
       item.tooltip = `Снимок ${record.ref.snapshot.snapshot_id}\nSHA256 ${record.ref.raw_sha256}`;
       item.command = {command:'rentgen.openSelection', title:'Открыть сохранённый модуль', arguments:[node.token]};
       item.iconPath = new vscode.ThemeIcon('file-code');
+    } else if (record.kind === 'metadata-edt-form') {
+      item.description = 'Обработчики формы EDT';
+      item.tooltip = record.form.relative_path;
+      item.iconPath = new vscode.ThemeIcon('symbol-event');
     } else if (record.kind === 'metadata-object') {
       const field = record.object.matched_field;
       item.description = [record.object.source_ref.layer_id, record.object.synonym,

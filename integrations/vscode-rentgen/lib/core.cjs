@@ -46,7 +46,13 @@ function takeSource(handle, ref) {
   const transfer = transfers.get(handle);
   if (!transfer) throw new Error('INVALID_SOURCE_TRANSFER');
   transfers.delete(handle);
-  if (transfer.ref !== ref) sameRef(transfer.ref, ref, ref.snapshot.project_id);
+  // The decoder has validated the canonical reference. A new UI handle must
+  // name exactly the same snapshot, layer, path and bytes, including on hits.
+  const from = transfer.ref;
+  requireValue(from.raw_sha256 === ref?.raw_sha256 && from.layer_id === ref.layer_id &&
+    from.relative_path === ref.relative_path && from.snapshot.project_id === ref.snapshot?.project_id &&
+    from.snapshot.snapshot_id === ref.snapshot.snapshot_id && from.snapshot.manifest_hash === ref.snapshot.manifest_hash,
+    'SOURCE_REF_MISMATCH');
   return transfer;
 }
 function decode(data, size, digest, onVerified, ref) {
@@ -62,7 +68,8 @@ function decode(data, size, digest, onVerified, ref) {
   // Synchronous handoff before the editor can normalize BOM or newlines.
   if (onVerified) {
     const handle = Object.freeze({});
-    transfers.set(handle, {bytes, actual, ref});
+    transfers.set(handle, {bytes, actual, ref:Object.isFrozen(ref) && Object.isFrozen(ref.snapshot)
+      ? ref : sourceRef(ref,ref.snapshot.project_id)});
     try { onVerified(handle); } finally { transfers.delete(handle); }
   }
   return text;

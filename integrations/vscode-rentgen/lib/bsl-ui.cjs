@@ -11,7 +11,14 @@ function createBslUI(vscode,service,views,context,enabled,{problems=null}={}){
    if(['published','clean'].includes(presented.status)){
     await vscode.window.showTextDocument(presented.uri,{preview:false});
     check();if(!current())return result;
-    if(presented.status==='published')await vscode.commands.executeCommand('workbench.actions.view.problems');
+    // Some Extension Hosts implement DiagnosticCollection without the
+    // VS Code panel command. Keep the verified diagnostics on their URI.
+    if(presented.status==='published'){
+     const command='workbench.actions.view.problems';
+     const available=!vscode.commands.getCommands||(await vscode.commands.getCommands()).includes(command);
+     check();if(!current())return result;
+     if(available)await vscode.commands.executeCommand(command);
+    }
     check();if(!current())return result;
     void vscode.window.showInformationMessage(`Рентген: BSL версии ${result.receipt.revision}: ${presented.count} замечаний. Проверены сохранённые байты; функциональные тесты не запускались.`);
     return result;

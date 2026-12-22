@@ -64,7 +64,7 @@ foreach ($shell in @('codium','theia')) {
         if (!$receipt.passed) {
             if ($shell -eq 'codium') { throw 'Reference scenario failed' }
             Write-Host 'Theia did not complete this scenario. This is a negative comparison, not acceptance.'
-            break
+            if ($phase -ne 'start' -or !(Test-Path -LiteralPath "$project/expected.json")) { break }
         }
     }
 }

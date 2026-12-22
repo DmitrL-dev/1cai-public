@@ -30,6 +30,10 @@ After verifying recovery, the fresh host opens the base and addon handlers
 in two consecutive snapshots. Exactly three scans are expected across four
 opens. The unchanged layer must reuse facts and the changed handler must
 move to the earlier row. A missing engine or a fallback fails acceptance.
+The third layer is an explicit EDT source export. The fresh host expands an
+object form after the Designer checks, follows the handler name rather than
+the event type and checks the exact BSL bytes and selected row. This tests
+source navigation without executing EDT or a 1C database.
 
 The first window records five consecutive openSelection calls in microseconds,
 including Core authorization and the editor command. The first call parses

@@ -51,11 +51,34 @@ pub extern "C" fn run_hashed(offset: usize) -> usize {
 }
 
 fn dispatch(offset: usize, transport_hash: bool) -> usize {
-    BUFFER.with_borrow_mut(|b| {
-        let response = match locate(b, offset, transport_hash) {
-            Ok((line, scanned)) => json!({"line":line,"scanned":scanned}),
-            Err(e) => json!({"error":e}),
+    reply(|b| match locate(b, offset, transport_hash) {
+        Ok((line, scanned)) => json!({"line":line,"scanned":scanned}),
+        Err(e) => json!({"error":e}),
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn run_edt(offset: usize) -> usize {
+    reply(|b| {
+        let Some((meta, [0, bytes @ ..])) = b.split_at_checked(offset) else {
+            return json!({"error":"INVALID_FORM_BINDING"});
         };
+        let Ok(req) = serde_json::from_slice::<Request>(meta) else {
+            return json!({"error":"INVALID_FORM_BINDING"});
+        };
+        let Ok(text) = simdutf8::basic::from_utf8(bytes) else {
+            return json!({"error":"DOCUMENT_NOT_UTF8"});
+        };
+        match req.edt_handlers(text) {
+            Ok(handlers) => json!(handlers),
+            Err(e) => json!({"error":e}),
+        }
+    })
+}
+
+fn reply(operation: impl FnOnce(&[u8]) -> serde_json::Value) -> usize {
+    BUFFER.with_borrow_mut(|b| {
+        let response = operation(b);
         b.fill(0);
         b.clear();
         b.extend_from_slice(response.to_string().as_bytes());

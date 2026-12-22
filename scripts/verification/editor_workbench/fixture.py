@@ -92,6 +92,25 @@ def write_sources(source):
     (common / "WorkbenchProbe/Ext").mkdir(parents=True)
     (common / "WorkbenchProbe/Ext/Module.bsl").write_bytes(
         b"Procedure Shared() Export\r\nEndProcedure\r\n")
+    # Explicit EDT source layer. The event type, unrelated field name and
+    # actual handler differ, so a textual or positional guess cannot pass.
+    edt = source / "edt"
+    (edt / "Configuration").mkdir(parents=True)
+    (edt / "Configuration/Configuration.mdo").write_bytes(
+        b'<md:Configuration xmlns:md="http://g5.1c.ru/v8/dt/metadata/mdclass" '
+        b'uuid="75213f41-aa1e-40ec-8612-e61423349963"><name>Sample</name></md:Configuration>')
+    obj = edt / "Catalogs/EdtProducts"
+    form = obj / "Forms/Item"
+    form.mkdir(parents=True)
+    (obj / "EdtProducts.mdo").write_bytes(
+        b'<md:Catalog xmlns:md="http://g5.1c.ru/v8/dt/metadata/mdclass" '
+        b'uuid="7990fb77-09a4-41f7-bc86-02482542b7cb"><name>EdtProducts</name>'
+        b'<forms><name>Item</name></forms></md:Catalog>')
+    (form / "Form.form").write_bytes(
+        b'<form:Form xmlns:form="http://g5.1c.ru/v8/dt/form"><items><name>Code</name>'
+        b'<handlers><event>AutoComplete</event><name>CodeChanged</name></handlers></items></form:Form>')
+    (form / "Module.bsl").write_bytes(
+        b"Procedure AutoComplete()\r\nEndProcedure\r\nProcedure CodeChanged()\r\nEndProcedure\r\n")
 
 
 def prepare(args):
@@ -114,7 +133,9 @@ def prepare(args):
     layers = write(root / "layers.json", [{"layer_id": "base", "ordinal": 0,
         "kind": "base", "root_relative_path": "base", "source_format": "designer_xml"},
         {"layer_id": "addon", "ordinal": 1, "kind": "extension",
-         "root_relative_path": "addon", "source_format": "designer_xml"}])
+         "root_relative_path": "addon", "source_format": "designer_xml"},
+        {"layer_id": "edt", "ordinal": 2, "kind": "extension",
+         "root_relative_path": "edt", "source_format": "edt"}])
     cli(registry, project, "layers-set", "--expected-revision", 1, "--layers-json", layers)
     cli(registry, project, "capture", "--scanner", args.scanner.resolve(strict=True))
     head = cli(registry, project, "project-head")

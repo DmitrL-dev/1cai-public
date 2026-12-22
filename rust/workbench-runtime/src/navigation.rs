@@ -1,4 +1,4 @@
-//! Join Designer events admitted by Core with the exact module in that snapshot.
+//! Join Designer and EDT form events with the exact module in a Core snapshot.
 //! This projection is never a substitute for a fresh Core source-read.
 use crate::{digest, key, path_key, scan};
 use rentgen_workbench_index::{Digest, Key, Module};
@@ -23,7 +23,9 @@ pub struct Request {
     owner: Source,
     form: Source,
     module: Source,
+    #[serde(default)]
     events: Vec<String>,
+    #[serde(default)]
     handler: String,
 }
 type Result<T> = std::result::Result<T, &'static str>;
@@ -39,6 +41,23 @@ fn hash(raw: &str) -> Result<Digest> {
     Ok(out)
 }
 pub fn linked(owner: &str, form: &str, module: &str) -> bool {
+    if let Some(dir) = form.strip_suffix("/Form.form") {
+        let Some((stem, file)) = owner.rsplit_once('/') else {
+            return false;
+        };
+        let Some((kind, name)) = stem.split_once('/') else {
+            return false;
+        };
+        return !kind.is_empty()
+            && !name.is_empty()
+            && !name.contains('/')
+            && file.strip_suffix(".mdo") == Some(name)
+            && module.strip_suffix("/Module.bsl") == Some(dir)
+            && dir
+                .strip_prefix(stem)
+                .and_then(|s| s.strip_prefix("/Forms/"))
+                .is_some_and(|s| !s.is_empty() && !s.contains('/'));
+    }
     let Some(stem) = owner.strip_suffix(".xml") else {
         return false;
     };
@@ -90,17 +109,42 @@ pub fn agrees_with_graph(graph: &Module, text: &str) -> Result<bool> {
         .eq(graph.definitions.iter().map(rows)))
 }
 impl Request {
+    /// Only after a verified form read. The open command later validates the
+    /// module and its selected handler again against these same references.
+    pub fn edt_handlers(&self, text: &str) -> Result<crate::edt::Handlers> {
+        self.validate_sources()?;
+        if !self.form.relative_path.ends_with("/Form.form")
+            || !self.events.is_empty()
+            || !self.handler.is_empty()
+        {
+            return Err(INVALID);
+        }
+        if text.len() > 1048576 {
+            return Err("DOCUMENT_SIZE_LIMIT");
+        }
+        if digest(text.as_bytes()) != hash(&self.form.raw_sha256)? {
+            return Err("CONTENT_HASH_MISMATCH");
+        }
+        crate::edt::handlers(text)
+    }
+
     fn validate(&self) -> Result<(Key, Digest)> {
+        if self.events.len() > 200
+            || !self.events.contains(&self.handler)
+            || self.handler.is_empty()
+            || self.handler.chars().count() > 256
+        {
+            return Err(INVALID);
+        }
+        self.validate_sources()
+    }
+    fn validate_sources(&self) -> Result<(Key, Digest)> {
         let m = &self.module;
         let snap = &m.snapshot;
         if snap.project_id.is_empty()
             || snap.snapshot_id != snap.manifest_hash
             || m.layer_id.is_empty()
             || m.layer_id.contains('/')
-            || self.events.len() > 200
-            || !self.events.contains(&self.handler)
-            || self.handler.is_empty()
-            || self.handler.chars().count() > 256
             || !linked(
                 &self.owner.relative_path,
                 &self.form.relative_path,
