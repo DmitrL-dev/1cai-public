@@ -63,8 +63,9 @@ detail = get_metadata_object(
 группу `snapshot.metadata.read`. На Linux они читают сохранённый снимок через
 свежую проверенную POSIX retained session с её ограничениями и повторной
 проверкой прав; каждая операция открывает ровно одну сессию. Остальные прежние
-потребители legacy-сессии (proposal, platform, metadata-plan, diff) на POSIX
-по-прежнему отказывают без чтения. Linux-клиент проверяет поддержку по группе
+потребители без разрешённого назначения (platform, metadata-plan, diff) на POSIX
+получают отказ до чтения. Работа с черновиками использует собственное назначение
+`proposal-source`. Linux-клиент проверяет поддержку по группе
 `snapshot.metadata.read`; Companion остаётся Windows-only. macOS закрыт.
 
 ```powershell
@@ -124,8 +125,12 @@ Summary возвращает для каждого слоя:
 не разобраны в summary. Число modules относится к captured `.bsl/.os/.bsp` путям,
 а не к числу процедур или успешных runtime-модулей.
 
-Search добавляет `objects`, `total_matches`, `returned`. Поиск substring без
-учёта регистра проходит по имени, synonym, типу и полному пути. `metadata_type`
+Search добавляет `objects`, `total_matches`, `returned`. Поиск подстроки без
+учёта регистра проверяет имя, синоним, тип и путь объекта. Если сам объект
+не совпал, ищутся имя и отображаемый синоним реквизита, измерения, ресурса
+или реквизита табличной части. В `matched_field` возвращается первое совпадение
+владельца. Итоговый счётчик учитывает владельцев, каждый отдельно по своему слою.
+Фильтр `metadata_type` применяется к владельцу и
 сравнивается с английским типом без учёта регистра. `limit` — 1..200, строки —
 не длиннее 256 символов. Total относится только к полностью просмотренным
 поддерживаемым слоям. Неподдерживаемые слои сохраняются в `layers`; общий
@@ -142,7 +147,11 @@ Object добавляет `object` с source_ref/type/name/synonym/observed_uuid
 - строковые references с `resolution="unresolved"`;
 - forms и commands из той же директории объекта и того же слоя;
 - form_documents (`Forms/.../Ext/Form.xml`, EDT `Forms/.../*.form` и собственный
-  `CommonForms/Name/Ext/Form.xml`) с bounded leaf fields;
+  `CommonForms/Name/Ext/Form.xml`) с полями и ограниченной коллекцией `events`.
+  Учитываются элементы Event с простым именем обработчика в тексте. В Companion
+  для Designer Form.xml переход строится по проверенному модулю того же слоя
+  и пути Form/Module.bsl. Если деклараций несколько или нет, переход отклоняется.
+  Разрешение динамических событий и проверка исполнения в 1С остаются открытыми.
 - modules с проверенным SourceRef, raw size, encoding metadata и
   `status="verified_bytes"`; BSL здесь не декодируется и не переписывается;
 - rights из `Ext/Rights.xml`, если он присутствует в этом снимке.

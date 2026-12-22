@@ -6,7 +6,7 @@ function fixture(){
  const service={running:false,dispose(){},open:async()=>session,list:async()=>[session],inspect:async()=>({status:'editing',...session}),
   forFile:async file=>{if(file!==session.file)throw new Error('UNKNOWN_EDIT_DOCUMENT');return session;},
   save:async()=>{calls.push('publish');return {id:session.id,status:'saved',receipt:{revision:3}};}};
- const document={uri:{scheme:'file',fsPath:session.file},version:1,isClosed:false,isDirty:true,save:async()=>{calls.push('save-buffer');document.isDirty=false;return true;}};
+ const document={getText:()=> 'selected text',uri:{scheme:'file',fsPath:session.file},version:1,isClosed:false,isDirty:true,save:async()=>{calls.push('save-buffer');document.isDirty=false;return true;}};
  const vscode={workspace:{isTrusted:true,openTextDocument:async uri=>({uri})},Uri:{file:fsPath=>({scheme:'file',fsPath})},
   commands:{registerCommand:(n,f)=>{commands.set(n,f);return {dispose(){}};}},window:{activeTextEditor:{document},
    showTextDocument:async()=>calls.push('open'),showInformationMessage:m=>calls.push(m),showErrorMessage:m=>calls.push(m),showQuickPick:async rows=>rows[0]}};
@@ -186,4 +186,15 @@ test('navigation after diff submission suppresses only the late toast, preservin
  f.vscode.window.activeTextEditor={document:{uri:{toString:()=> 'file:///other.bsl'}}};gate.resolve();
  const result=await pending;assert.equal(result.status,'saved');assert.equal(result.receipt.revision,3);
  assert.equal(f.calls.filter(c=>c==='publish').length,1);assert.equal(f.calls.filter(c=>c==='diff').length,1);assert.equal(infos(f).length,0);
+});
+
+test('the service receives exactly the clean text after format on save',async()=>{
+ const f=fixture(), seen=[];
+ f.document.save=async()=>{
+  f.document.version++; f.document.isDirty=false; f.document.getText=()=> 'formatted\r\n';
+  return true;
+ };
+ f.service.save=async(id,expected)=>{seen.push([id,expected]);return {status:'unchanged'};};
+ await f.commands.get('rentgen.saveDraftEdit')();
+ assert.deepEqual(seen,[['session','formatted\r\n']]);
 });

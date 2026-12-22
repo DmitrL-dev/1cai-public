@@ -131,3 +131,14 @@ test('a conflicting first-save receipt is rejected without discarding the local 
  await assert.rejects(f.service.save(edit.id),/EDIT_RESULT_MISMATCH/);assert.equal(f.count(),1);
  assert.equal(await fs.readFile(edit.file,'utf8'),'local edit');
 });
+
+test('an external disk edit cannot replace the clean selected editor buffer',async t=>{
+ const f=await fixture(t),edit=await f.service.open(receipt);
+ assert.equal((await f.service.save(edit.id,'Return 42;\r\n')).status,'unchanged');
+ await fs.writeFile(edit.file,'\uFEFFReturn 99;\r\n');
+ await assert.rejects(f.service.save(edit.id,'Return 43;\r\n'),/EDIT_BUFFER_CHANGED/);
+ assert.equal(f.count(),0);
+ assert.deepEqual(await fs.readdir(path.join(path.dirname(edit.file),'attempts')),[]);
+ assert.equal((await f.service.save(edit.id,'Return 99;\r\n')).status,'saved');
+ assert.equal(f.count(),1);
+});

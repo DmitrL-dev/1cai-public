@@ -165,7 +165,7 @@ test('a failed comparison never revokes an already retained saved revision URI',
 test('a real edit presenter retains a commit but never displays or selects it after the user pins a different snapshot',async()=>{
   const f=fixture();await f.views.initialize();let began,finish;
   const started=new Promise(resolve=>{began=resolve;});
-  const document={uri:{scheme:'file',fsPath:'C:\\profile\\manual.bsl'},version:1,isDirty:false,isClosed:false};
+  const document={getText:()=> 'selected text',uri:{scheme:'file',fsPath:'C:\\profile\\manual.bsl'},version:1,isDirty:false,isClosed:false};
   f.vscode.window.activeTextEditor={document};
   const service={running:false,dispose(){},forFile:async()=>({id:'manual-session'}),
     save:async()=>{began();return new Promise(resolve=>{finish=resolve;});}};

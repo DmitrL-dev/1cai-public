@@ -5,6 +5,8 @@ transition never asserts another: a saved source is not built, a built artifact
 is not applied, and an applied database is not silently re-bound to a newer
 source revision. Every binding is an exact SHA256 or operation ID; nothing is
 inferred from a path, a display label or a backend generation id.
+These transitions check consistency of observations supplied by a trusted
+caller. They do not run a build, grant permission or inspect a live database.
 """
 from dataclasses import asdict, dataclass, replace
 import hashlib
@@ -146,7 +148,7 @@ def save(state, *, buffer, operation_id):
 
 
 def build_artifact(
-    state, *, backend, check_status, checked_sha256, operation_id
+    state, *, backend, check_status, checked_sha256, artifact_sha256, operation_id
 ):
     """Build exactly the saved revision; an unsaved buffer is not a valid input."""
     _require(isinstance(state, SourceState), "WORKBENCH_STATE_INVALID", "Expected source")
@@ -181,6 +183,7 @@ def build_artifact(
         "relative_path": state.relative_path,
         "object_uuid": state.object_uuid,
         "source_sha256": state.saved_sha256,
+        "artifact_sha256": _hash(artifact_sha256, "artifact_sha256"),
         "backend": backend,
         "check": {"status": check_status, "sha256": checked_sha256},
     }
@@ -200,7 +203,7 @@ def _checked_artifact(artifact):
     _require(
         type(artifact.get("schema")) is int and artifact["schema"] == SCHEMA
         and artifact.get("transition") == "build"
-        and set(artifact) == {*_SOURCE_ID, "schema", "operation_id", "source_sha256",
+        and set(artifact) == {*_SOURCE_ID, "schema", "artifact_sha256", "operation_id", "source_sha256",
                               "backend", "check", "artifact_id", "transition", "transition_id"}
         and set(check) == {"status", "sha256"},
         "WORKBENCH_STATE_INVALID", "Incomplete build record",
@@ -213,7 +216,8 @@ def _checked_artifact(artifact):
     validate_source_path(source.relative_path)
     _require(_LAYER.fullmatch(source.layer), "WORKBENCH_STATE_INVALID", "Invalid layer")
     expected = build_artifact(source, backend=artifact["backend"], check_status=check["status"],
-                              checked_sha256=check["sha256"], operation_id=artifact["operation_id"])
+                              checked_sha256=check["sha256"], artifact_sha256=artifact["artifact_sha256"],
+                              operation_id=artifact["operation_id"])
     _require(artifact == expected, "WORKBENCH_BINDING_MISMATCH", "Build receipt does not match its inputs")
 
 
@@ -222,6 +226,7 @@ def apply_database(
     *,
     database_id,
     confirmed_artifact_id,
+    observed_artifact_sha256,
     running_revision,
     operation_id,
 ):
@@ -235,7 +240,8 @@ def apply_database(
     )
     operation_id = _uuid(operation_id, "operation_id")
     _require(
-        _hash(confirmed_artifact_id, "confirmed_artifact_id") == artifact_id,
+        _hash(confirmed_artifact_id, "confirmed_artifact_id") == artifact_id
+        and _hash(observed_artifact_sha256, "observed_artifact_sha256") == artifact["artifact_sha256"],
         "WORKBENCH_BINDING_MISMATCH",
         "Read-back confirms another build artifact",
     )
@@ -253,6 +259,7 @@ def _applied_record(artifact, database_id, operation_id):
         "schema": SCHEMA,
         "operation_id": operation_id,
         "database_id": _text(database_id, "database_id"),
+        "artifact_sha256": artifact["artifact_sha256"],
         "artifact_id": artifact_id,
         "source_sha256": artifact["source_sha256"],
         "running_revision": artifact["source_sha256"],

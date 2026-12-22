@@ -30,6 +30,7 @@ def artifact(state, **overrides):
         backend="designer",
         check_status="passed",
         checked_sha256=state.saved_sha256,
+        artifact_sha256="f" * 64,
         operation_id=BUILD_OP,
     )
     values.update(overrides)
@@ -41,6 +42,7 @@ def applied(artifact_value):
         artifact_value,
         database_id="dev-base",
         confirmed_artifact_id=artifact_value["artifact_id"],
+        observed_artifact_sha256=artifact_value["artifact_sha256"],
         running_revision=artifact_value["source_sha256"],
         operation_id=APPLY_OP,
     )
@@ -118,6 +120,7 @@ def test_apply_requires_a_passed_check_and_exact_readback():
             built,
             database_id="dev-base",
             confirmed_artifact_id="c" * 64,
+            observed_artifact_sha256=built["artifact_sha256"],
             running_revision=built["source_sha256"],
             operation_id=APPLY_OP,
         )
@@ -128,6 +131,7 @@ def test_apply_requires_a_passed_check_and_exact_readback():
             built,
             database_id="dev-base",
             confirmed_artifact_id=built["artifact_id"],
+            observed_artifact_sha256=built["artifact_sha256"],
             running_revision="d" * 64,
             operation_id=APPLY_OP,
         )
@@ -272,3 +276,16 @@ def test_captured_entries_index_checks_all_fields_and_still_verifies_bytes(tmp_p
     with pytest.raises(CoreError) as error:
         captured.read_bytes(entry)
     assert error.value.code == "SNAPSHOT_CORRUPT"
+
+def test_changed_artifact_bytes_are_not_the_same_build_or_valid_readback():
+    state = source()
+    built = artifact(state)
+    other = artifact(state, artifact_sha256="e" * 64)
+    assert built["artifact_id"] != other["artifact_id"]
+    with pytest.raises(CoreError) as error:
+        wb.apply_database(
+            built, database_id="dev-base", confirmed_artifact_id=built["artifact_id"],
+            observed_artifact_sha256=other["artifact_sha256"],
+            running_revision=state.saved_sha256, operation_id=APPLY_OP,
+        )
+    assert error.value.code == "WORKBENCH_BINDING_MISMATCH"

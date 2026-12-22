@@ -77,7 +77,8 @@ function createEditUI(vscode,service,views,context,enabled){
     const active=vscode.window.activeTextEditor?.document;
     return bufferCurrent()&&(active===document||(Array.isArray(opened)&&opened.some(uri=>uri.toString()===active?.uri?.toString())));
    };
-   return await show(await service.save(selected.id),current,notificationCurrent,contextCurrent);
+   const expectedText=document.getText();
+   return await show(await service.save(selected.id,expectedText),current,notificationCurrent,contextCurrent);
   }finally{busy=false;}
  }
  async function inspect(id){

@@ -102,12 +102,18 @@ function createEditService({root,config,client,trusted=()=>true}){
     {status:'unresolved',count:names.length,operation_id:intent.operation_id};
  }
  async function inspect(id){const s=await session(id),{base,...value}=await current(s);check();return {id,file:s.file,...value};}
- async function save(id){
+ async function save(id,expectedText){
   check();requireValue(!busy,'EDIT_RUNNING');busy=true;
   try{
    const s=await session(id),base=await current(s);if(base.status==='unresolved')return {id,file:s.file,...base};
    const receipt=base.receipt||base.base;
    const bytes=await read(s.file,1048576),sha256=digest(bytes);check();
+   // VS Code omits the UTF-8 BOM from TextDocument.getText(). Keep the
+   // original bytes (including BOM and CRLF) for proposal and digest checks.
+   if(expectedText!==undefined){
+    const diskText=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+    requireValue(diskText===expectedText,'EDIT_BUFFER_CHANGED');
+   }
    if(sha256===base.sha256&&receipt.revision>0)return {id,file:s.file,status:'unchanged',receipt};
    requireValue(base.count<64,'EDIT_HISTORY_LIMIT');
    const folder=path.join(s.folder,'attempts',String(base.count).padStart(4,'0'));
