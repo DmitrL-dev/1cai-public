@@ -124,6 +124,21 @@ pub extern "C" fn run_operation(offset: usize) -> usize {
 }
 
 #[no_mangle]
+pub extern "C" fn workbench_read_refused(offset: usize) -> usize {
+    reply(|bytes| {
+        if bytes.len() != offset || offset > 192 {
+            return json!({"error":"WORKBENCH_STATE_INVALID"});
+        }
+        match serde_json::from_slice::<(&str, &str)>(bytes) {
+            Ok((command, code)) => {
+                json!({"refused": crate::persistence::read_refused(command, code)})
+            }
+            Err(_) => json!({"error":"WORKBENCH_STATE_INVALID"}),
+        }
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn workbench_version(offset: usize) -> usize {
     reply(|b| {
         let Some((header, payload)) = b.split_at_checked(offset) else {

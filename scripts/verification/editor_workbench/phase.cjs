@@ -9,7 +9,8 @@ const CHECKPOINTS = Object.freeze(['environment', 'activation', 'initial-invento
   'restart.handoff', 'restart.process', 'restart.snapshot', 'restart.selection',
   'restart.current-head', 'restart.historical-draft', 'restart.intent-recovery', 'restart.compare',
   'restart.receipt-replay', 'restart.interrupted-bsl', 'restart.historical-bsl', 'restart.source', 'restart.edt',
-  'restart.git-base', 'restart.git-preview', 'restart.git-resolution', 'final-inventories', 'complete']);
+  'restart.git-base', 'restart.git-preview', 'restart.git-resolution',
+  'restart.read-grant', 'restart.read-refusal', 'restart.read-recovery', 'final-inventories', 'complete']);
 const CODES = new Set(['ERR_ASSERTION', 'ETIMEDOUT', 'PROJECT_FORBIDDEN', 'DRAFT_CONFLICT',
   'WORKBENCH_STATE_INVALID', 'WORKBENCH_PROFILE_MISMATCH', 'UNKNOWN_VIEW_HANDLE',
   'TRUST_REQUIRED', 'EDITOR_PROFILE_REQUIRED', 'WINDOWS_PROFILE_REQUIRED']);

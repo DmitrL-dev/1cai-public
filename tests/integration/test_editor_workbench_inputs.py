@@ -107,6 +107,57 @@ def test_installed_counter_observes_duplicates_and_restores_profiler_after_failu
     assert sys.getprofile() is prior
 
 
+def test_editor_member_control_only_uses_the_isolated_attempt_and_normal_audited_transactions(tmp_path):
+    from uuid import uuid4
+    from rentgen_core.authorization import OWNER_PERMISSIONS
+    from rentgen_core.context import Principal
+    from rentgen_core.errors import CoreError
+    from rentgen_core.state import ProjectState
+    spec=importlib.util.spec_from_file_location("editor_control",HERE/"fixture.py")
+    fixture=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fixture)
+    base=tmp_path.resolve()/"rg-editor-0123456789ab"
+    folder=base/"profile"/"state"
+    folder.mkdir(parents=True)
+    exe=base/"python"/"python.exe"
+    exe.parent.mkdir()
+    exe.touch()
+    project=str(uuid4())
+    reader=Principal("fixture-reader","local_os")
+    admin=Principal("fixture-admin:"+project,"local_os")
+    target=folder/"state.sqlite3"
+    state=ProjectState.create(target,project,reader)
+    def change(mode,revision):
+        return fixture.control_member(exe,project,reader,mode,revision,str(uuid4()))
+    with pytest.raises(CoreError, match="permissions"):
+        change("revoke",0)
+    with state.transaction(reader,write=True) as tx:
+        initial=tx.membership_revision()
+        tx.set_membership(admin,["project:read","project:admin"],operation_id=str(uuid4()),
+                          expected_revision=initial)
+    with pytest.raises(CoreError,match="changed"):
+        change("revoke",initial)
+    with pytest.raises(RuntimeError):
+        change("unknown",initial+1)
+    for other in [tmp_path/"python"/"python.exe",base/"other"/"python.exe",base/"python"/"other.exe"]:
+        other.parent.mkdir(parents=True,exist_ok=True)
+        other.touch()
+        with pytest.raises(RuntimeError):
+            fixture.control_member(other,project,reader,"revoke",initial+1,str(uuid4()))
+    removed=change("revoke",initial+1)
+    assert removed["revision"]==initial+2 and removed["changed"] and removed["after"] is None
+    with pytest.raises(CoreError,match="permissions"),state.transaction(reader) as tx:
+        tx.require_all({"project:read"})
+    restored=change("restore",initial+2)
+    assert restored["revision"]==initial+3 and restored["changed"] and restored["after"]==sorted(OWNER_PERMISSIONS)
+    with state.transaction(reader,write=True) as tx:
+        assert tx.get_membership_receipt(removed["operation_id"])==removed
+        assert tx.get_membership_receipt(restored["operation_id"])==restored
+        tx.revoke_membership(admin,operation_id=str(uuid4()),expected_revision=initial+3)
+    with pytest.raises(CoreError,match="permissions"):
+        change("revoke",initial+4)
+
+
 @pytest.fixture
 def modules(monkeypatch):
     monkeypatch.syspath_prepend(str(HERE))
@@ -126,7 +177,8 @@ def phase(which="first"):
                   "crash_stage_committed", "snapshot_pinned_before_restart", "semantic_cold", "text_index", "descriptor_identity", "module_input_bound", "revision_states", "bsl_cancel_requested"],
         "restart": ["bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "rust_delta", "edt_navigation", "edt_identity", "descriptor_reopened", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
                     "historical_draft_restored", "reconciled_unobserved_commit", "inspect_did_not_repeat_save",
-                    "historical_bsl_bound", "bsl_unknown_reopened", "source_unchanged"],
+                    "historical_bsl_bound", "bsl_unknown_reopened", "source_unchanged",
+                    "fixture_read_revoked","fixture_read_reopened","fixture_dirty_preserved"],
     }
     return {"schema": 1, "accepted": True, "runtime": "actual_windows_electron_extension_host", "phase": which,
             "process_id": 123, "model_calls": 0, "live_1c_apply": False,
@@ -135,6 +187,19 @@ def phase(which="first"):
             **({"git_proof": dict(plan_id="1"*64, comparison_id="2"*64, evidence_id="3"*64,
                                  selection_id="4"*64, selection_evidence_id="5"*64, resolution_id="6"*64,
                                  resolution_comparison_id="7"*64)} if which == "restart" else {})}
+
+
+@pytest.mark.parametrize("flag",["fixture_read_revoked","fixture_read_reopened","fixture_dirty_preserved"])
+def test_editor_access_requires_restart_evidence(modules,flag):
+    _,runner=modules
+    positive=phase("restart")
+    assert runner.reduce_phase(positive)[flag] is True
+    for value in [False,1,None]:
+        with pytest.raises(RuntimeError):
+            runner.reduce_phase(positive|{flag:value})
+    positive.pop(flag)
+    with pytest.raises(RuntimeError):
+        runner.reduce_phase(positive)
 
 
 def test_git_proof_is_mandatory_exact_and_contains_no_source_or_paths(modules):

@@ -13,6 +13,20 @@ pub(super) fn declaration() -> String {
 }
 
 fn cli(python: &str, root: &Path, command: &str, args: &[&str], recovery: Option<&Value>) -> Value {
+    installed(python, root, "profile", command, args, recovery, None)
+}
+
+pub(super) fn installed(
+    python: &str,
+    root: &Path,
+    profile: &str,
+    command: &str,
+    args: &[&str],
+    recovery: Option<&Value>,
+    denial: Option<&str>,
+) -> Value {
+    assert!(matches!(profile, "profile" | "reader"));
+    assert!(denial.is_none() || recovery.is_none());
     let result = Command::new(python)
         .current_dir(root)
         .args([
@@ -25,11 +39,20 @@ fn cli(python: &str, root: &Path, command: &str, args: &[&str], recovery: Option
             command,
             "--identity-profile",
         ])
-        .arg(root.join("profile/identity.json"))
+        .arg(root.join(profile).join("identity.json"))
         .args(args)
         .stdin(Stdio::null())
         .output()
         .unwrap();
+    if let Some(code) = denial {
+        assert!(
+            result.status.code() == Some(2)
+                && result.stderr.is_empty()
+                && super::access::denied(&result.stdout, code),
+            "Expected {code} at {command}"
+        );
+        return Value::Null;
+    }
     assert!(
         result.status.success() && result.stdout.len() <= 2 * 1024 * 1024 + 1,
         "Installed fixture failed at {command}"

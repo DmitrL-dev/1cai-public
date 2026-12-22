@@ -598,6 +598,108 @@ async function phaseOne(api, config, scenario, root, report) {
       proposal_content_id: prepared.content_id}, current_source_sha256: sha(Buffer.from(scenario.later))});
 }
 
+async function checkReadRecovery(api,config,scenario,expected,root,report) {
+  checkpoint(report,'restart.read-grant');
+  const cli=cliFor(config);
+  const head=await cli('project-head');
+  await api.selectSnapshot(scenario.snapshot);
+  await api.search('');
+  const source=(await api.sources()).find(r=>r.ref?.relative_path===scenario.module && r.ref.layer_id==='base');
+  assert.deepEqual(source.ref,scenario.ref);
+  await vscode.commands.executeCommand('rentgen.openSelection',source.token);
+  const previous=vscode.window.activeTextEditor.document.uri;
+  assert.deepEqual(api.revisionBinding(previous).ref,scenario.ref);
+  await api.refreshDrafts();
+  const draft=(await api.drafts()).find(r=>r.receipt?.draft_id===expected.manual.draft_id);
+  const history=(await api.history(draft.token)).find(r=>r.receipt?.revision===expected.manual.revision);
+  assert.deepEqual(history.receipt,expected.manual);
+  const oldDraft=await api.draftDocument(expected.manual);
+  const saved=api.workbenchSnapshot();
+  assert.deepEqual(saved.selection,{kind:'source',ref:scenario.ref});
+  const file=path.join(scenario.workspace,'owned-read-recovery.txt');
+  await fs.writeFile(file,'initial\n',{flag:'wx'});
+  const doc=await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+  const editor=await vscode.window.showTextDocument(doc,{preview:false});
+  assert.equal(await editor.edit(edit=>edit.insert(doc.positionAt(0),'local ')),true);
+  const intact=async()=>{
+    assert.equal(vscode.window.activeTextEditor?.document,doc);
+    assert.equal(doc.isDirty,true);
+    assert.equal(doc.getText(),'local initial\n');
+    assert.equal(await fs.readFile(file,'utf8'),'initial\n');
+  };
+  await intact();
+  const initial=await cli('membership-list');
+  const admin={id:'fixture-admin:'+config.project_id,authority:'local_os'};
+  const target=path.join(root,'reader-test-controller.json');
+  await write(target,admin);
+  const grant=await cli('membership-set','--principal-json',target,'--permissions-json',
+    path.join(root,'read-admin-permissions.json'),'--operation-id',randomUUID(),'--expected-revision',initial.revision);
+  assert.equal(grant.changed,true);
+  assert.deepEqual(grant.target,admin);
+  const change=async(mode,revision)=>{
+    const id=randomUUID();
+    const child=await execute(config.python,['-I','-B',path.join(__dirname,'fixture.py'),'--fixture-member',
+      config.project_id,mode,String(revision),id],{windowsHide:true,timeout:30000,maxBuffer:16384,encoding:'utf8'});
+    assert.equal(child.stderr,'');
+    const receipt=JSON.parse(child.stdout);
+    assert.equal(receipt.operation_id,id);
+    assert.equal(receipt.revision,revision+1);
+    assert.equal(receipt.changed,true);
+    assert.deepEqual(receipt.actor,admin);
+    assert.deepEqual(receipt.target,grant.actor);
+    return receipt;
+  };
+  checkpoint(report,'restart.read-refusal');
+  const removed=await change('revoke',grant.revision);
+  let restored;
+  try {
+    assert.equal(removed.after,null);
+    await assert.rejects(api.draftDocument(expected.manual),/PROJECT_FORBIDDEN/);
+    assert.equal(api.ready,false);
+    assert.equal(api.error,'PROJECT_FORBIDDEN');
+    assert.equal(api.selectedSnapshot(),null);
+    assert.deepEqual(await api.sources(),[]);
+    assert.deepEqual(await api.drafts(),[]);
+    assert.throws(()=>api.selectedSource(source.token),/UNKNOWN_VIEW_HANDLE/);
+    for(const item of [draft,history])assert.throws(()=>api.selectedDraft(item.token),/UNKNOWN_VIEW_HANDLE/);
+    for(const uri of [previous,oldDraft.uri])assert.throws(()=>api.revisionBinding(uri),/UNKNOWN_VIEW_HANDLE/);
+    for(const name of ['reloadWorkbench','resetWorkbench'])
+      await assert.rejects(vscode.commands.executeCommand('rentgen.'+name),/PROJECT_FORBIDDEN/);
+    await intact();
+    report.fixture_read_revoked=true;
+  } finally {
+    restored=await change('restore',removed.revision);
+    await cli('membership-revoke','--principal-json',target,'--operation-id',randomUUID(),
+      '--expected-revision',restored.revision);
+  }
+  checkpoint(report,'restart.read-recovery');
+  for(const receipt of [removed,restored])
+    assert.deepEqual(await cli('membership-receipt','--operation-id',receipt.operation_id),receipt);
+  const final=await cli('membership-list');
+  assert.equal(final.revision,initial.revision+4);
+  assert.deepEqual(final.memberships,initial.memberships);
+  assert.deepEqual(await cli('project-head'),head);
+  await vscode.commands.executeCommand('rentgen.reloadWorkbench');
+  assert.equal(api.ready,true);
+  assert.equal(api.error,undefined);
+  assert.deepEqual(api.workbenchSnapshot(),saved);
+  await intact();
+  report.fixture_dirty_preserved=true;
+  assert.equal(await doc.save(),true);
+  assert.equal(await fs.readFile(file,'utf8'),'local initial\n');
+  await vscode.commands.executeCommand('rentgen.reloadWorkbench');
+  const opened=vscode.window.activeTextEditor.document;
+  assert.deepEqual(api.workbenchSnapshot(),saved);
+  assert.deepEqual(api.revisionBinding(opened.uri).ref,scenario.ref);
+  assert.equal(sha(Buffer.from(opened.getText())),scenario.original_sha256);
+  assert.notEqual(previous.authority,opened.uri.authority);
+  const recovered=await api.draftDocument(expected.manual);
+  assert.notEqual(recovered.uri.authority,oldDraft.uri.authority);
+  assert.deepEqual(recovered.receipt,expected.manual);
+  assert.equal(recovered.text,oldDraft.text);
+  report.fixture_read_reopened=true;
+}
+
 async function phaseTwo(api, config, scenario, root, report) {
   checkpoint(report, 'restart.handoff');
   const expected = await read(path.join(root, 'phase1-handoff.json'));
@@ -722,6 +824,7 @@ async function phaseTwo(api, config, scenario, root, report) {
   report.edt_navigation = true;
   checkpoint(report,'restart.bsl-updates');
   await checkUpdates(api,cli,scenario,expected,report);
+  await checkReadRecovery(api,config,scenario,expected,root,report);
 }
 
 exports.run = async () => {

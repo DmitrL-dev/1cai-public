@@ -171,11 +171,16 @@ installed from the exact VSIX, not loaded as a development extension. No mock
 
 The attempt must be a new direct child `RUNNER_TEMP/rg-editor-<12 hex>`.
 The evidence archive contains only reduced `evidence/acceptance.json`,
-`runtime-binding.json` and supervisor receipts. A separate development
+`runtime-binding.json`, `semantic.json`, `wasm-build.json` and supervisor receipts.
+The Rust `reproduce_wasm` builder compares two clean builds, then its
+`editor` mode checks the pinned checkout, build record and saved module
+against the accepted installed bytes and process cleanup. A local build
+without a source commit cannot pass this step. A separate development
 artifact `verified-workbench-wasm-development` contains the exact compiled
 module and notices. Its producer checks the accepted source commit, the
 installed bytes and cleanup flags, and the module digest before copying
-from Cargo output. Do not substitute a build made on a different host. Raw editor logs, source fixtures, full inventories and
+from the verified output. Do not substitute a build made on a different host.
+Raw editor logs, source fixtures, full inventories and
 private per-profile state stay in the disposable attempt. Receipts contain
 reduced metadata and bounded Companion filenames; `full_product_ready` remains false.
 
@@ -284,3 +289,18 @@ fixture saves it. Require a fresh third process to verify the source.
 The supervisor still owns each editor tree and records peak job memory.
 Only the reduced results and artifact bindings under `navigation-*.json`
 are collected. These checks cover local disk and compatible host adapters.
+
+At the end of the installed Companion restart, the CLI grants a temporary
+fixture principal reader and administrator permissions for the generated
+project. The isolated installed library exercises that principal against the
+same project state. The editor keeps its actual OS identity. This tests
+membership enforcement within one test account. It does not qualify
+cross-account filesystem isolation.
+
+Require a denied historical read to invalidate source, draft, history and
+document handles. Both reload and reset must refuse access. Restore membership,
+read back both receipts and compare the original membership list and project
+head. Reload once with a dirty file and once after explicitly saving it.
+The first reload must preserve the buffer, disk bytes and focus. The second
+must bind the same historical bytes to new handles. The retained module
+selection must survive both denied commands.

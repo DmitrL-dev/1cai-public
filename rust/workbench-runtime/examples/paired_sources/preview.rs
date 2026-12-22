@@ -210,6 +210,15 @@ pub(super) fn run(
         "method":"alternating order, fresh CLI, sum wall times including /usr/bin/time, max process RSS across sequential calls"});
     if let Some(pins) = git {
         assert!(installed && prior == "installed" && launcher == "installed");
+        report["access"] = super::access::verify(
+            &python,
+            root,
+            &header,
+            &inputs["base"],
+            &caches[1],
+            &library,
+            &hash,
+        );
         report["git"] = super::git::verify(root, &header, plan, pins, |cmd, args| {
             let mut params = args.to_vec();
             if cmd == "snapshot-git-base" {

@@ -597,8 +597,9 @@ print(json.dumps({'version':importlib.metadata.version('rentgen-core'),
             if code or err:
                 stage = next((name for name in ("identity-init", "registry-init", "project-register", "layers-get",
                               "project-head", "capture", "publication-receipt", "proposal-create", "draft-save",
-                              "draft-get", "semantic-query", "source-read", "module-source", "snapshot-git-base")
-                              if ("failed at " + name).encode() in err or ("CLI failed: " + name).encode() in err), "probe")
+                              "draft-get", "semantic-query", "source-read", "module-source", "snapshot-git-base",
+                              "membership-list", "membership-receipt", "membership-set", "membership-revoke")
+                              if (" at " + name).encode() in err or ("CLI failed: " + name).encode() in err), "probe")
                 raise VerificationError("Installed preview comparison failed at " + stage)
             timing = json.loads(raw)
             require(timing["installed"] is True and timing["identical_inputs"] is True
@@ -611,6 +612,16 @@ print(json.dumps({'version':importlib.metadata.version('rentgen-core'),
                     and proof["correlation"]["evidence_id"] == proof["observation"]["evidence_id"]
                     and proof["working_files"] == 0 and proof["index_unchanged"] is True,
                     "Installed Git selection differs")
+            rights = timing["access"]
+            require(rights["scope"] == "linux-two-profiles-one-uid-v1"
+                    and rights["end_revision"] == rights["start_revision"] + 4
+                    and rights["module_and_draft_denials"] == ["initial", "revoked", "receipt_replay", "final"]
+                    and rights["index_unchanged"] is rights["head_unchanged"] is True
+                    and rights["final_access"] is False and len(rights["reads"]) == 2
+                    and all(row["module_input_id"] == timing["module_inputs"]["base"]
+                            and row["elapsed_us"] > 0 and row["peak_rss_bytes"] > 0 for row in rights["reads"])
+                    and rights["reads"][0]["draft_sha256"] == rights["reads"][1]["draft_sha256"],
+                    "Installed CLI read access differs")
             save(output / "preview-pairs.json", dict(source_commit=source_commit, wheel_sha256=sha(wheel_raw),
                  helper_sha256=sha(helper_bytes), measurement=timing))
         for publication, matches, scanned in [(first, 1, 1), (first, 1, 0), (second, 0, 0), (first, 1, 1)]:

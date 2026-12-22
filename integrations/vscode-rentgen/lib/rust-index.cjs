@@ -135,6 +135,11 @@ async function loadIndex(root, expected, observationHash) {
       exchange(wasm.workbench_storage, {op, workspace}, payload, 40*1024),
     storageVersion: typeof wasm.workbench_version !== 'function' ? undefined : (header, payload) =>
       exchange(wasm.workbench_version, header, payload, 128).version,
+    readRefused: typeof wasm.workbench_read_refused !== 'function' ? undefined : (command,code) => {
+      const {refused} = exchange(wasm.workbench_read_refused,[command,code],Buffer.alloc(0),128);
+      if (typeof refused !== 'boolean') throw new Error('INVALID_WORKBENCH_REPLY');
+      return refused;
+    },
     compareRevision: typeof wasm.compare_revision === 'function' ? compareRevision : undefined,
     correlateGitBase: typeof wasm.correlate_git_base === 'function' ? (request,observation,plan) => {
       const bytes=Buffer.from(JSON.stringify(observation));

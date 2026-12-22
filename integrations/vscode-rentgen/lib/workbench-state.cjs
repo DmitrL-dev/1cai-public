@@ -103,6 +103,18 @@ function createWorkbenchState(storage, config) {
     try { return record(value); }
     catch (failure) { blocked = failure.code; throw failure; }
   }
+  async function write(value, reset) {
+    // Own the descriptor before queuing. Only an explicit reset can replace
+    // an unreadable descriptor. Storage checks the observed version either way.
+    const data = validate(() => descriptor(value, trusted.project_id));
+    const saved = freeze({schema: 1, profile_hash, ...data});
+    validate(() => requireValue(Buffer.byteLength(JSON.stringify(saved), 'utf8') <= MAX_STATE_BYTES));
+    return enqueue(async () => {
+      if (!reset) await existing(true);
+      await storage.update(WORKBENCH_STATE_KEY, saved);
+      if (reset) blocked = null;
+    });
+  }
   return Object.freeze({
     load() { return enqueue(existing); },
     reload() {
@@ -114,16 +126,8 @@ function createWorkbenchState(storage, config) {
         return existing();
       });
     },
-    async save(value) {
-      // Clone before joining the queue, so callers cannot alter a pending save.
-      const data = validate(() => descriptor(value, trusted.project_id));
-      const saved = freeze({schema: 1, profile_hash, ...data});
-      validate(() => requireValue(Buffer.byteLength(JSON.stringify(saved), 'utf8') <= MAX_STATE_BYTES));
-      return enqueue(async () => {
-        await existing(true);
-        await storage.update(WORKBENCH_STATE_KEY, saved);
-      });
-    },
+    save(value) { return write(value,false); },
+    reset(snapshot, query) { return write({snapshot,query,selection:null},true); },
     clear() {
       return enqueue(async () => {
         await storage.update(WORKBENCH_STATE_KEY, undefined);

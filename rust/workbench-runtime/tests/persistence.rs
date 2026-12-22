@@ -1,9 +1,54 @@
-use rentgen_workbench_runtime::persistence::{process, version};
+use rentgen_workbench_runtime::persistence::{process, read_refused, version};
 use serde_json::{json, Value};
 
 fn snapshot() -> Value {
     json!({"project_id":"11111111-1111-4111-8111-111111111111",
         "snapshot_id":"a".repeat(64),"manifest_hash":"a".repeat(64)})
+}
+
+#[test]
+fn only_failure_of_a_project_read_invalidates_a_live_view() {
+    for command in [
+        "project-head",
+        "source-list",
+        "source-read",
+        "source-batch",
+        "module-source",
+        "semantic-query",
+        "metadata-summary",
+        "metadata-object",
+        "metadata-search",
+        "draft-list",
+        "draft-history",
+        "draft-get",
+        "draft-receipt",
+    ] {
+        for code in ["PROJECT_FORBIDDEN", "PROJECT_ACCESS_UNAVAILABLE"] {
+            assert!(read_refused(command, code), "{command}");
+        }
+        for code in [
+            "PROJECT_FORBIDDEN ",
+            "SNAPSHOT_NOT_FOUND",
+            "CLI_FAILED",
+            "INVALID_ARGUMENT",
+        ] {
+            assert!(!read_refused(command, code));
+        }
+    }
+    for command in [
+        "draft-save",
+        "proposal-create",
+        "snapshot-git-base",
+        "proposal-check",
+        "proposal-test",
+        "test-run-qualify",
+        "test-profile-list",
+        "capabilities",
+        "source-read-extra",
+        "",
+    ] {
+        assert!(!read_refused(command, "PROJECT_FORBIDDEN"), "{command}");
+    }
 }
 
 #[test]

@@ -218,11 +218,26 @@ cargo +1.92.0 build --locked --release --example fixture --manifest-path rust/wo
 examples="$CARGO_TARGET_DIR/release/examples"
 python rust/workbench-index/verify.py "$CARGO_TARGET_DIR/bsl-scan" "$examples/fixture" "$examples/oracle"
 rustup target add --toolchain 1.92.0 wasm32-unknown-unknown
-CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-C target-feature=+simd128" \
-CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
-cargo +1.92.0 build --locked --release --lib --target wasm32-unknown-unknown --manifest-path "$manifest"
-node scripts/verification/benchmark_rust_editor.cjs "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/rentgen_workbench_runtime.wasm"
+cargo +1.92.0 fetch --locked --target wasm32-unknown-unknown --manifest-path "$manifest"
+"$examples/reproduce_wasm" build "$(git rev-parse HEAD)" "$CARGO_TARGET_DIR/rebuilt-wasm"
+node scripts/verification/benchmark_rust_editor.cjs "$CARGO_TARGET_DIR/rebuilt-wasm/rentgen_workbench_runtime.wasm"
 ~~~
+
+Run the builder from the checkout root. It checks the pinned commit, file
+set and bytes against Git, including the build recipe. For experiments
+with uncommitted inputs use `local` in place of the commit. The resulting
+`source_commit` is null and cannot qualify an editor. Use a fresh output
+directory for each attempt.
+
+Each invocation stages the two library crates and runtime lockfile in two
+private Cargo workspaces, one with a space in the path. It runs Rust 1.92.0
+offline with SIMD128, thin LTO, one codegen unit, a remapped Cargo home
+and separate empty targets. A shared workspace layout stabilizes the path
+dependency's crate identity. Different output bytes or embedded build paths
+fail the check. `wasm-build.json` records the input digest, host, compiler
+commit, build times and module hashes. This measures reproducibility on one
+host with its existing toolchain and registry. It does not establish that
+different host toolchains, native modules or distribution archives match.
 
 The editor benchmark alternates 32 measured batches of 48 handlers after one
 warm-up. Compare `verified_full` with `js_full` for lookup alone and

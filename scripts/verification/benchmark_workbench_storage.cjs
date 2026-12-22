@@ -32,7 +32,21 @@ async function measure(){
   for(let n=1;n<=count;++n)await state.save(entry(count));
   const d=t();
   assert.deepEqual(await (await open()).load(),entry(count));
-  const out={hash,count,per_save_us:Number(b-a)/1e3/count,per_load_us:Number(c-b)/1e3/count,per_repeat_us:Number(d-c)/1e3/count,max_rss_kib:process.resourceUsage().maxRSS};
+  // Isolate publishing a reset after Core has admitted the target. Alternate
+  // snapshots to require a real replacement each time, even on a warm path.
+  const heads=['b','c'].map(c=>({project_id,snapshot_id:c.repeat(64),manifest_hash:c.repeat(64)}));
+  const reset=i=>({snapshot:heads[i%2],query:'Остатки',selection:null});
+  const e=t();
+  for(let n=1;n<=count;++n) {
+    const value=reset(n);
+    if(state.reset) await state.reset(value.snapshot,value.query);
+    else {await state.clear();await state.save(value);}
+  }
+  const f=t();
+  assert.deepEqual(await (await open()).load(),reset(count));
+  const out={hash,count,per_save_us:Number(b-a)/1e3/count,per_load_us:Number(c-b)/1e3/count,
+    per_repeat_us:Number(d-c)/1e3/count,per_reset_us:Number(f-e)/1e3/count,
+    reset_writes:state.reset?1:2,max_rss_kib:process.resourceUsage().maxRSS};
   const pending=await fs.readdir(root);
   assert.equal(pending.length,2);
   for(const name of pending) {

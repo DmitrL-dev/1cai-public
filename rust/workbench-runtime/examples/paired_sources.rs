@@ -2,6 +2,8 @@
 //! Inputs are an owned synthetic fixture and the caller's trusted CLI.
 //! The surrounding verification process owns and bounds the entire group.
 #![forbid(unsafe_code)]
+#[path = "paired_sources/access.rs"]
+mod access;
 #[path = "paired_sources/capture.rs"]
 mod capture;
 #[path = "support/fixture_history.rs"]

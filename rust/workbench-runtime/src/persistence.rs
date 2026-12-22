@@ -11,6 +11,29 @@ const MAX_STATE: usize = 16 * 1024;
 const MAX_RECORD: usize = MAX_STATE + 512;
 type Result<T> = std::result::Result<T, &'static str>;
 
+/// A refusal for a stronger permission (editing, analysis or administration)
+/// alone does not establish that a reader lost access. Reopening still
+/// requires a new request to Core, including after permissions are restored.
+pub fn read_refused(command: &str, code: &str) -> bool {
+    matches!(code, "PROJECT_FORBIDDEN" | "PROJECT_ACCESS_UNAVAILABLE")
+        && matches!(
+            command,
+            "project-head"
+                | "source-list"
+                | "source-read"
+                | "source-batch"
+                | "module-source"
+                | "semantic-query"
+                | "metadata-summary"
+                | "metadata-object"
+                | "metadata-search"
+                | "draft-list"
+                | "draft-history"
+                | "draft-get"
+                | "draft-receipt"
+        )
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Observation {

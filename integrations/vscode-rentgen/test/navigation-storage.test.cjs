@@ -80,6 +80,16 @@ if (process.send && process.argv[2]==='writer') {
   const test = require('node:test');
   const options = {skip:!wasm, timeout:30000};
 
+  test('the pinned Rust module separates rejected read operations from denied writes',options,async t=>{
+    const {root,hash}=await fixture(t);
+    const runtime=await loadIndex(root,hash);
+    assert.equal(runtime.readRefused('source-read','PROJECT_FORBIDDEN'),true);
+    assert.equal(runtime.readRefused('draft-history','PROJECT_ACCESS_UNAVAILABLE'),true);
+    assert.equal(runtime.readRefused('draft-save','PROJECT_FORBIDDEN'),false);
+    assert.equal(runtime.readRefused('snapshot-git-base','PROJECT_FORBIDDEN'),false);
+    assert.equal(runtime.readRefused('module-source','SNAPSHOT_NOT_FOUND'),false);
+  });
+
   for (const legacy of [false,true]) {
     test('a stale window must reload before save or reset, older runtime = '+legacy,options,async t=>{
       const f = await fixture(t);
@@ -88,6 +98,7 @@ if (process.send && process.argv[2]==='writer') {
       await f.first.save(revision(1));
       await assert.rejects(other.save(revision(2)),conflict);
       await assert.rejects(other.clear(),conflict);
+      await assert.rejects(other.reset(snapshot,'change'),conflict);
       assert.deepEqual(await other.reload(),revision(1));
       const file = await f.target();
       const before = await fs.stat(file,{bigint:true});
@@ -97,6 +108,7 @@ if (process.send && process.argv[2]==='writer') {
       await f.first.save(revision(2));
       await assert.rejects(other.save(revision(1)),conflict);
       await assert.rejects(other.clear(),conflict);
+      await assert.rejects(other.reset(snapshot,'change'),conflict);
       assert.deepEqual(await (await f.next()).load(),revision(2));
       await f.first.save(revision(1));
       await assert.rejects(other.clear(),conflict);

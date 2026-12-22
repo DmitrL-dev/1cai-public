@@ -348,22 +348,30 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.11.9'
-      - name: Build the pinned Rust editor index
+      - name: Rebuild the pinned editor module in two independent Cargo workspaces
         shell: pwsh
-        env:
-          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS: '-C target-feature=+simd128'
-          CARGO_PROFILE_RELEASE_LTO: thin
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
         run: |
           rustup toolchain install 1.92.0 --profile minimal --target wasm32-unknown-unknown
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo +1.92.0 build --locked --release --lib --target wasm32-unknown-unknown --manifest-path rust/workbench-runtime/Cargo.toml
+          cargo +1.92.0 fetch --locked --target wasm32-unknown-unknown --manifest-path rust/workbench-runtime/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force -Path rust/workbench-runtime/target/wasm32-unknown-unknown -ErrorAction Stop | Out-Null
+          cargo +1.92.0 run --locked --manifest-path rust/workbench-runtime/Cargo.toml --example reproduce_wasm -- build $env:GITHUB_SHA rust/workbench-runtime/target/wasm32-unknown-unknown/release
       - name: Check Rust WebAssembly transport and compare editor lookups
         run: node scripts/verification/benchmark_rust_editor.cjs rust/workbench-runtime/target/wasm32-unknown-unknown/release/rentgen_workbench_runtime.wasm
       - name: Verify saved versions, BSL previews, interruption records and navigation with the exact workbench module
         env:
           RENTGEN_TEST_WORKBENCH_WASM: rust/workbench-runtime/target/wasm32-unknown-unknown/release/rentgen_workbench_runtime.wasm
-        run: node --test integrations/vscode-rentgen/test/revision.test.cjs integrations/vscode-rentgen/test/navigation-storage.test.cjs integrations/vscode-rentgen/test/bsl-update.test.cjs integrations/vscode-rentgen/test/run-lifecycle.test.cjs
+        run: >-
+          node --test
+          integrations/vscode-rentgen/test/revision.test.cjs
+          integrations/vscode-rentgen/test/navigation-storage.test.cjs
+          integrations/vscode-rentgen/test/bsl-update.test.cjs
+          integrations/vscode-rentgen/test/run-lifecycle.test.cjs
+          integrations/vscode-rentgen/test/core.test.cjs
+          integrations/vscode-rentgen/test/workbench-activation.test.cjs
+          integrations/vscode-rentgen/test/workbench-views.test.cjs
+          integrations/vscode-rentgen/test/workbench-state.test.cjs
       - name: Build optional Rust Core module for CPython 3.11
         env:
           PYO3_BUILD_EXTENSION_MODULE: '1'
@@ -407,6 +415,8 @@ jobs:
           EDITOR_WORKDIR: ${{ steps.editor_paths.outputs.work }}
         run: |
           cargo +1.92.0 test --locked --manifest-path rust/workbench-runtime/Cargo.toml --all-targets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.92.0 run --offline --locked --manifest-path rust/workbench-runtime/Cargo.toml --example reproduce_wasm -- editor $env:GITHUB_SHA rust/workbench-runtime/target/wasm32-unknown-unknown/release (Join-Path $env:EDITOR_WORKDIR 'evidence/acceptance.json') (Join-Path $env:EDITOR_WORKDIR 'evidence/wasm-build.json')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +1.92.0 run --locked --manifest-path rust/workbench-runtime/Cargo.toml --example bundle -- (Join-Path $env:EDITOR_WORKDIR 'evidence/acceptance.json') $env:GITHUB_SHA rust/workbench-runtime/target/wasm32-unknown-unknown/release/rentgen_workbench_runtime.wasm (Join-Path $env:EDITOR_WORKDIR 'verified-module')
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -453,6 +463,7 @@ jobs:
             ${{ steps.editor_paths.outputs.work }}/evidence/acceptance.json
             ${{ steps.editor_paths.outputs.work }}/evidence/runtime-binding.json
             ${{ steps.editor_paths.outputs.work }}/evidence/semantic.json
+            ${{ steps.editor_paths.outputs.work }}/evidence/wasm-build.json
             ${{ steps.editor_paths.outputs.work }}/evidence/supervisor-*.json
           if-no-files-found: warn
           retention-days: 14

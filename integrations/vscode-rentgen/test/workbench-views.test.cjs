@@ -11,7 +11,7 @@ const ref = selected => ({snapshot:selected,layer_id:'base',relative_path:'Commo
 const receipt = revision => ({project_id:project,draft_id:'00000000-0000-4000-8000-000000000002',revision,
   source_ref:ref(snapshot('a')),title:'Manual',proposal_content_id:'d'.repeat(64)});
 function memory() {let value;return {get:()=>value,update:async(_,next)=>{value=next;},value:()=>value};}
-function fixture(storage=memory()) {
+function fixture(storage=memory(),rustIndex=null) {
   const commands=new Map(),shown=[],comparisons=[],panels=new Map(),context={subscriptions:[]};
   const state={head:snapshot('a'),headReads:0,sourceReads:[],draftReads:[],denied:null};
   let provider,closed;
@@ -19,7 +19,9 @@ function fixture(storage=memory()) {
     constructor(){this.listeners=new Set();this.event=fn=>{this.listeners.add(fn);return {dispose:()=>this.listeners.delete(fn)};};}
     fire(value){for(const fn of this.listeners)fn(value);}dispose(){this.listeners.clear();}
   }
-  const client={head:async()=>{state.headReads++;if(state.denied)throw state.denied;return {snapshot:state.head};},
+  const failures=new EventEmitter();
+  const client={onDidRejectProject:fn=>failures.event(([name,code])=>fn(name,code)),
+    head:async()=>{state.headReads++;if(state.denied)throw state.denied;return {snapshot:state.head};},
     sources:async selected=>{state.sourceReads.push(selected);if(state.denied)throw state.denied;return {entries:[{ref:ref(selected)}],next_cursor:null};},
     source:async value=>{if(state.denied)throw state.denied;return value.snapshot.snapshot_id;},
     draft:async(id,revision)=>{state.draftReads.push([id,revision]);if(state.denied)throw state.denied;return {receipt:receipt(revision),text:'saved '+revision};},
@@ -37,11 +39,81 @@ function fixture(storage=memory()) {
       },showErrorMessage(){},showInputBox:async()=>undefined,showQuickPick:async()=>undefined}};
   let trusted=true;
   const workbench=createWorkbenchState(storage,config);
-  const views=createViews(vscode,client,context,{workbench,projectId:project,trusted:()=>trusted});
+  const views=createViews(vscode,client,context,{workbench,projectId:project,trusted:()=>trusted,rustIndex});
   return {views,client,state,vscode,commands,shown,comparisons,storage,context,panels,workbench,
     read:uri=>provider.provideTextDocumentContent(uri),close:uri=>closed({uri}),
+    reject:(name,code='PROJECT_FORBIDDEN')=>failures.fire([name,code]),
     trust:value=>{trusted=value;},dispose:()=>context.subscriptions.slice().reverse().forEach(item=>item.dispose())};
 }
+test('read refusal drops cached rows, document bindings and delayed replies without touching the user buffer or saved pin',async()=>{
+  const engine={clear(){},resetHandles(){},readRefused:(name,code)=>name==='draft-get'&&code==='PROJECT_FORBIDDEN'};
+  const f=fixture(memory(),engine);
+  await f.views.initialize();
+  const [source]=await f.views.sources(), [draft]=await f.views.drafts();
+  const [historic]=await f.views.history(draft.token);
+  const [uri]=await f.views.openSourceRef(source.ref);
+  const saved=f.storage.value(), candidate=await f.views.draftDocument(draft.receipt);
+  const dirty={document:{isDirty:true,getText:()=> 'личный буфер'}};
+  f.vscode.window.activeTextEditor=dirty;
+  f.reject('draft-save');
+  assert.deepEqual(f.views.selectedDraft(historic.token),historic.receipt);
+  f.reject('draft-get','SNAPSHOT_NOT_FOUND');
+  assert.deepEqual(f.views.revisionBinding(uri).ref,source.ref);
+  let resume;
+  f.client.source=async()=>new Promise(resolve=>{resume=resolve;});
+  const pending=f.read(uri);
+  const version=f.views.contextVersion();
+  f.reject('draft-get');
+  assert.ok(f.views.contextVersion()>version);
+  assert.equal(f.views.selectedSnapshot(),null);
+  assert.deepEqual(await f.views.sources(),[]);
+  assert.deepEqual(await f.views.drafts(),[]);
+  assert.throws(()=>f.views.selectedSource(source.token),/UNKNOWN_VIEW_HANDLE/);
+  for(const item of [draft,historic])assert.throws(()=>f.views.selectedDraft(item.token),/UNKNOWN_VIEW_HANDLE/);
+  for(const item of [uri,candidate.uri]) {
+    assert.throws(()=>f.views.revisionBinding(item),/UNKNOWN_VIEW_HANDLE/);
+    await assert.rejects(f.read(item),/UNKNOWN_VIEW_HANDLE/);
+  }
+  assert.equal(f.vscode.window.activeTextEditor,dirty);
+  assert.equal(f.storage.value(),saved);
+  assert.match(f.panels.get('rentgen.drafts').message,/PROJECT_FORBIDDEN/);
+  f.client.source=async()=>source.ref.snapshot.snapshot_id;
+  await f.commands.get('rentgen.reloadWorkbench')();
+  assert.deepEqual(f.views.workbenchSnapshot().selection,{kind:'source',ref:source.ref});
+  assert.notEqual((await f.views.drafts())[0].token,draft.token);
+  assert.equal(f.vscode.window.activeTextEditor,dirty);
+  resume('private after revoke');
+  await assert.rejects(pending,/UNKNOWN_VIEW_HANDLE|PROJECT_FORBIDDEN/);
+  assert.equal(f.storage.value(),saved);
+});
+
+test('permission recovery does not adopt a delayed draft or history from the earlier grant',async()=>{
+  const engine={clear(){},resetHandles(){},readRefused:name=>name==='draft-get'};
+  const f=fixture(memory(),engine);
+  await f.views.initialize();
+  const [draft]=await f.views.drafts();
+  let draftReply,historyReply;
+  const old=f.client.draft;
+  f.client.draft=()=>new Promise(resolve=>{draftReply=resolve;});
+  f.client.history=()=>new Promise(resolve=>{historyReply=resolve;});
+  const saved=f.views.draftDocument(draft.receipt);
+  const earlier=f.views.history(draft.token);
+  await Promise.resolve();
+  f.reject('draft-get');
+  assert.equal(f.views.workbenchError(),'PROJECT_FORBIDDEN');
+  f.client.draft=old;
+  await f.commands.get('rentgen.reloadWorkbench')();
+  assert.equal(f.views.workbenchError(),undefined);
+  const fresh=await f.views.draftDocument(draft.receipt);
+  const refused=assert.rejects(saved,/PROJECT_ACCESS_UNAVAILABLE/);
+  draftReply({receipt:draft.receipt,text:'obsolete'});
+  historyReply({items:[receipt(1)],next_before:null});
+  await refused;
+  assert.deepEqual(await earlier,[]);
+  assert.deepEqual(f.views.revisionBinding(fresh.uri).receipt,draft.receipt);
+  assert.equal(await f.read(fresh.uri),'saved 3');
+});
+
 test('revision binding accepts only a retained URI with an exact immutable source or draft',async()=>{
   const f=fixture();await f.views.initialize();
   const source=ref(snapshot('a'));
@@ -401,6 +473,51 @@ test('a failed restore cannot replace a saved selection with an unverified empty
   await second.views.search('другое');
   assert.equal(storage.value().query,'другое');
 });
+test('reset cannot erase a saved pin or replace local text when Core refuses the head',async()=>{
+  const f=fixture();
+  await f.views.initialize();
+  await f.views.search('Первый');
+  const [source]=await f.views.sources();
+  await f.commands.get('rentgen.openSelection')(source.token);
+  const prior=f.storage.value();
+  const local={document:{isDirty:true, getText:()=> 'не сохранено'}};
+  f.vscode.window.activeTextEditor=local;
+  f.state.denied=new Error('PROJECT_FORBIDDEN');
+  await assert.rejects(f.commands.get('rentgen.resetWorkbench')(),/PROJECT_FORBIDDEN/);
+  assert.equal(f.storage.value(),prior);
+  assert.equal(f.vscode.window.activeTextEditor,local);
+  f.state.denied=null;
+  f.state.head=snapshot('b');
+  await f.commands.get('rentgen.reloadWorkbench')();
+  assert.deepEqual(f.views.workbenchSnapshot(),{snapshot:snapshot('a'),query:'Первый',
+    selection:{kind:'source',ref:source.ref}});
+  assert.equal(f.vscode.window.activeTextEditor,local);
+});
+
+test('reset never publishes an intermediate clear or changes the active pin after a failed write',async()=>{
+  const f=fixture();
+  await f.views.initialize();
+  await f.views.search('Первый');
+  const [source]=await f.views.sources();
+  await f.commands.get('rentgen.openSelection')(source.token);
+  const prior=f.views.workbenchSnapshot(), saved=f.storage.value();
+  const writes=[],update=f.storage.update;
+  f.storage.update=async(key,value)=>{writes.push(value);throw new Error('WORKBENCH_STATE_CONFLICT');};
+  f.state.head=snapshot('b');
+  const reset=f.commands.get('rentgen.resetWorkbench');
+  await assert.rejects(reset(),/WORKBENCH_STATE_CONFLICT/);
+  assert.deepEqual(f.views.workbenchSnapshot(),prior);
+  assert.equal(f.storage.value(),saved);
+  assert.equal(writes.length,1);
+  assert.deepEqual(writes[0],{...saved,snapshot:snapshot('b'),selection:null});
+  f.storage.update=async(key,value)=>{writes.push(value);await update(key,value);};
+  assert.deepEqual(await reset(),snapshot('b'));
+  assert.equal(writes.length,2);
+  assert.deepEqual(writes[1],writes[0]);
+  assert.deepEqual(f.storage.value(),writes[1]);
+  assert.deepEqual(f.views.workbenchSnapshot(),{snapshot:snapshot('b'),query:'Первый',selection:null});
+});
+
 test('a dirty editor still requires the exact pinned source during reload',async()=>{
   const storage=memory(),first=fixture(storage);
   await first.views.initialize();

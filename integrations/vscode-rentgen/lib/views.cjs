@@ -45,6 +45,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
   subscribe(sourceEvents); subscribe(draftEvents); subscribe(contextEvents);
   const conflictMessage = 'Сохранение рабочего контекста в другом окне. Проверьте его и выполните «Рентген: перечитать сохранённый рабочий контекст». Ваш выбор не записан.';
   let reloading = false;
+  let readBlocked = false, readGeneration = 0, contextError;
   function mutable() {
     check();
     if (reloading) throw new Error('WORKBENCH_RELOAD_IN_PROGRESS');
@@ -60,11 +61,33 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
   const sameSnapshot = (left, right) => isDeepStrictEqual(left, right);
   function changed() {contextGeneration++; contextEvents.fire();}
   function unavailable(error) {
+    contextError = error.message;
     modules.clear();
     selected = null; selection = null; sourceHandles.clear(); draftHandles.clear();
     sources.reset(); drafts.reset(); histories.clear(); sourceDescription();
     sourceView.message = 'Рабочий контекст недоступен: ' + error.message + '. Повторите открытие или явно выберите последний снимок.';
+    if (readBlocked) draftView.message = sourceView.message;
     sourceEvents.fire(); draftEvents.fire(); changed();
+    ready(false);
+  }
+  function ready(value) {
+    void Promise.resolve(vscode.commands.executeCommand('setContext','rentgen.ready',value)).catch(()=>{});
+  }
+  function refused(command, code) {
+    if (disposed || !rustIndex.readRefused(command,code)) return;
+    // Invalidate before firing either tree's change event. Old host models
+    // can stay open, but no handle or delayed provider can serve them again.
+    readGeneration++; selectionGeneration++;
+    readBlocked = true;
+    documents.clear(); draftDocuments.clear();
+    unavailable(new Error(code));
+  }
+  function resumeReads() {
+    if (contextError === undefined && !readBlocked) return;
+    contextError = undefined;
+    readBlocked = false;
+    draftEvents.fire();
+    if (!reloading) ready(true);
   }
   function row(kind, data, handles) {
     const token = handles.add({kind, ...data});
@@ -89,6 +112,9 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
   }
   async function loadDrafts(more = false) {
     check();
+    // A tree invalidation asks for children synchronously on some hosts.
+    // Do not cause a denial/refresh loop while waiting for an explicit reopen.
+    if (readBlocked) return [];
     const filter = status, generation = drafts.generation;
     await drafts.load(async after => {
       const result = await client.drafts({status: filter, after});
@@ -146,24 +172,33 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     onDidChangeTreeData: draftEvents.event, getTreeItem,
     getChildren: node => !node ? loadDrafts() : node.kind === 'draft' ? loadHistory(node.token) : [],
   }}));
+  if (rustIndex?.readRefused && client.onDidRejectProject) subscribe(client.onDidRejectProject(refused));
   function sourceDescription() {
     sourceView.description = selected ? selected.snapshot_id.slice(0, 12) + (query ? ' · ' + query : '') : 'Нет снимка';
     sourceView.message = !selected ? 'Сначала создайте снимок проекта через capture.' :
       `Снимок ${selected.snapshot_id.slice(0, 12)}. Новый снимок открывается кнопкой «Обновить снимок».`;
     draftView.message = 'Черновики сравниваются с собственным исходным снимком. Выбор черновика не меняет снимок дерева.';
   }
-  async function refreshSources() {
-    mutable();
+  async function applyHead(reset) {
     const generation = ++selectionGeneration;
     let head;
     try {head = await client.head(); check();}
     catch (error) {if (generation === selectionGeneration) unavailable(error); throw error;}
     if (generation !== selectionGeneration) return;
+    if (reset && workbench) {
+      // Resolve Core access before replacing the pin. The single publication
+      // must succeed before this window adopts the replacement.
+      await workbench.reset(head.snapshot,query);
+      check();
+      if (generation !== selectionGeneration) return;
+    }
     if (!sameSnapshot(selected, head.snapshot)) rustIndex?.resetHandles();
     selected = head.snapshot; selection = null;
+    resumeReads();
     sourceHandles.clear(); sources.reset(); sourceDescription(); sourceEvents.fire(); changed();
-    await persist();
+    if (!reset) await persist();
   }
+  async function refreshSources() { mutable(); await applyHead(false); }
   async function selectSnapshot(value) {
     mutable();
     if (value === undefined) {
@@ -182,6 +217,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     if (generation !== selectionGeneration) return null;
     if (!sameSnapshot(selected, target)) rustIndex?.resetHandles();
     selected = target;
+    resumeReads();
     selection = null; sourceHandles.clear(); sources.reset(); sourceDescription(); sourceEvents.fire(); changed();
     await persist(); return selected;
   }
@@ -233,10 +269,11 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
         }
         const text = record.position && client.sourceBatchAvailable ?
           (await client.sourceBatch([record.ref]))[0] : await client.source(record.ref, record.onSource);
-        check();
+        boundDocument(uri);
         return text;
       }
       const result = await client.draft(record.receipt.draft_id, record.receipt.revision);
+      boundDocument(uri);
       // A revision from a list/history may never be substituted under its URI.
       if (JSON.stringify(result.receipt) !== JSON.stringify(record.receipt)) throw new Error('DRAFT_REVISION_MISMATCH');
       return result.text;
@@ -465,6 +502,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
       const target = saved === null ? head.snapshot : saved.snapshot;
       if (!sameSnapshot(selected,target)) rustIndex?.resetHandles();
       selected = target; query = saved?.query ?? ''; selection = saved?.selection ?? null;
+      resumeReads();
       sourceHandles.clear(); sources.reset(); sourceDescription(); sourceEvents.fire(); changed();
       const current = () => generation === selectionGeneration && trusted() && !disposed && !vscode.window.activeTextEditor?.document?.isDirty;
       if (selection?.kind === 'source') {
@@ -486,7 +524,13 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
       throw error;
     }
   }
-  function initialize() { return restore(false); }
+  async function initialize() {
+    try {await restore(false);}
+    catch (error) {
+      contextError ??= error.message;
+      throw error;
+    }
+  }
   async function showDraft(receipt, isCurrent, restoring = false) {
     const token = row('version', {receipt}, draftHandles).token;
     try { return await openSelection(token, isCurrent, restoring); }
@@ -499,19 +543,28 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
       changed();
       await restore(true);
       check();
+      if (readBlocked) throw new Error('PROJECT_ACCESS_UNAVAILABLE');
       await vscode.commands.executeCommand('setContext','rentgen.ready',true);
       return selected;
     } finally { reloading = false; }
   });
   register('rentgen.resetWorkbench', async () => {
-    mutable(); if (workbench) await workbench.clear();
-    await refreshSources(); await vscode.commands.executeCommand('setContext','rentgen.ready',true);
-    return selected;
+    mutable();
+    reloading = true;
+    try {
+      changed();
+      await applyHead(true);
+      check();
+      if (readBlocked) throw new Error('PROJECT_ACCESS_UNAVAILABLE');
+      await vscode.commands.executeCommand('setContext','rentgen.ready',true);
+      return selected;
+    } finally { reloading = false; }
   });
   subscribe({dispose() { disposed = true; modules.clear(); selectionGeneration++; sourceHandles.clear(); draftHandles.clear(); documents.clear(); draftDocuments.clear(); histories.clear(); sources.reset(); drafts.reset(); }});
   refreshDrafts(); sourceDescription();
   // Read-only automation API uses the same providers and minted command handles.
   const api = Object.freeze({initialize, refreshSources, selectSnapshot, refreshDrafts, search, sources: loadSources, drafts: loadDrafts, history: loadHistory,
+    workbenchError:() => contextError,
     semanticPage:semantic.semanticPage, openSemantic:semantic.openSemantic,
     selectedSnapshot() {check(); return selected ? Object.freeze({...selected}) : null;},
     contextVersion() {check(); return contextGeneration;},
@@ -544,7 +597,10 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     async openSourceRef(ref) {const value = api.registerSource(ref); return openSelection(value.token);},
     async draftDocument(receipt) {
       check();
+      if (readBlocked) throw new Error('PROJECT_ACCESS_UNAVAILABLE');
+      const generation = readGeneration;
       const result = await client.draft(receipt.draft_id, receipt.revision); check();
+      if (generation !== readGeneration) throw new Error('PROJECT_ACCESS_UNAVAILABLE');
       if (!isDeepStrictEqual(result.receipt, receipt)) throw new Error('DRAFT_REVISION_MISMATCH');
       const basename = `[v${receipt.revision}] ${posix.basename(receipt.source_ref.relative_path)}`;
       const uri = draftUri(receipt, basename);

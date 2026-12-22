@@ -9,6 +9,7 @@ from .errors import CoreError
 
 _platform = sys.platform
 CONTRACT_VERSION = 1
+_MEMBERSHIP_WRITES = ("membership-set", "membership-revoke")
 
 _GROUPS = {
     "runtime.inspect": ("capabilities",),
@@ -28,9 +29,10 @@ _GROUPS = {
     ),
     "state.administration.write": (
         "layers-set", "state-migrate", "state-upgrade-access",
-        "state-upgrade-workflows", "membership-set", "membership-revoke",
+        "state-upgrade-workflows", *_MEMBERSHIP_WRITES,
         "draft-archive", "draft-restore",
     ),
+    "project.membership.write": _MEMBERSHIP_WRITES,
     "snapshot.retained.read": (
         "source-list", "snapshot-diff", "source-read", "graph-resolve", "impact",
         "proposal-create", "proposal-diff", "draft-save", "draft-start",
@@ -79,27 +81,32 @@ _GROUPS = {
 }
 
 def _command_capabilities(groups):
-    # The broad v1 group is still advertised to installed Windows clients.
-    # Only these two operations still use it directly.
+    # Keep both broad v1 groups visible to installed Windows clients.
+    # Only the explicit aliases below can supply newer admission rules.
     legacy = "snapshot.retained.read"
+    administration = "state.administration.write"
     direct = {"edt-inventory", "metadata-plan"}
     result = {}
     for group, commands in groups.items():
         for command in commands:
             if group == legacy and command not in direct:
                 continue
+            if group == administration and command in _MEMBERSHIP_WRITES:
+                continue
             if command in result:
                 raise ValueError(f"Ambiguous operation capability: {command}")
             result[command] = group
     if not set(groups[legacy]) <= result.keys():
         raise ValueError("Missing explicit retained operation capability")
+    if not set(groups[administration]) <= result.keys():
+        raise ValueError("Missing explicit administrative operation capability")
     return result
 
 
 COMMAND_CAPABILITIES = _command_capabilities(_GROUPS)
 _PORTABLE = frozenset({
     "identity.local", "registry.bootstrap", "project.state.read",
-    "draft.history.read", "analysis.bytes.plan",
+    "draft.history.read", "analysis.bytes.plan", "project.membership.write",
 })
 
 

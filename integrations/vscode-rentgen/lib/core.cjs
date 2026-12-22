@@ -302,6 +302,7 @@ function moduleBinding(config,page,ref,onInput) {
 }
 function createClient(config, { execute, trusted = () => true }) {
   config = profileConfig(config);
+  const rejections = new Set();
   let tail = Promise.resolve(), pending = 0, disposed = false;
   const trust = () => requireValue(!disposed && trusted(), 'TRUST_REQUIRED');
   async function call(command, args = [], scoped = true) {
@@ -318,7 +319,13 @@ function createClient(config, { execute, trusted = () => true }) {
       try { envelope = JSON.parse(utf8(result.stdout)); } catch { throw new Error('INVALID_CLI_OUTPUT'); }
       if (result.code !== 0 || envelope?.error) {
         const code = envelope?.error?.code;
-        throw new Error(typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,80}$/.test(code) ? code : 'CLI_FAILED');
+        const reason = typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,80}$/.test(code) ? code : 'CLI_FAILED';
+        // Invalidate before a new queued request can use the previous view.
+        // Only the locally chosen command and bounded code cross this seam.
+        if (scoped) for (const listener of rejections) {
+          try { listener(command,reason); } catch { /* preserve the Core refusal */ }
+        }
+        throw new Error(reason);
       }
       requireValue(envelope && Object.hasOwn(envelope, 'result'), 'INVALID_CLI_OUTPUT');
       return freeze(envelope.result);
@@ -327,7 +334,12 @@ function createClient(config, { execute, trusted = () => true }) {
     return request;
   }
   return Object.freeze({
-    dispose() { disposed = true; },
+    dispose() { disposed = true; rejections.clear(); },
+    onDidRejectProject(listener) {
+      trust();
+      rejections.add(listener);
+      return {dispose:() => rejections.delete(listener)};
+    },
     semanticAvailable: !!config.semantic,
     textSearchAvailable: config.semantic?.text_search === true,
     sourceBatchAvailable: config.semantic?.source_batch === true,

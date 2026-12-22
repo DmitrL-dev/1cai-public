@@ -661,6 +661,22 @@ async def snapshot_diff(config):
         trusted_library_controls=controls,limitations=DIFF_LIMITATIONS)
 
 
+async def history_denied(session,fixture,snapshot):
+    """Read the already selected version again in the same SDK session."""
+    refused=[]
+    for name in ("rentgen_source_read","rentgen_graph_resolve","rentgen_impact"):
+        args=source_args(fixture,snapshot)
+        if name=="rentgen_impact":args["depth"]=5
+        result=await session.call_tool(name,args,read_timeout_seconds=timedelta(seconds=30))
+        # The SDK error envelope is identical for these tools and snapshot_diff.
+        error=diff_wire(result).get("error",{})
+        require(error.get("code")=="PROJECT_FORBIDDEN" and error["message"] in
+                ("Project permissions are insufficient","Current project access was denied"),
+                "Installed SDK returned retained content after revocation")
+        refused.append(name)
+    return refused
+
+
 async def happy(config):
     fixture=project(config,"sdk-history");operation=str(uuid4())
     async with server(config,fixture) as (session,_):
@@ -679,13 +695,26 @@ async def happy(config):
         second=await call(session,"rentgen_capture",dict(project_id=fixture["project_id"],operation_id=str(uuid4()),expected_head=first["head"]))
         require(second["snapshot"]!=first["snapshot"] and second["head"]["revision"]==2,"SDK second capture did not advance")
     fixture["source"].rename(fixture["source"].with_name("source-relocated"))
+    _,_,set_owner=diff_admin(config,fixture)
     async with server(config,fixture,scanner=False) as (session,_):
         require_linux_project_tools([tool.name for tool in (await session.list_tools()).tools])
         require(await call(session,"rentgen_capture",dict(project_id=fixture["project_id"],operation_id=operation,expected_head=head))==first,"SDK replay changed receipt")
         require(await call(session,"rentgen_publication_receipt",dict(project_id=fixture["project_id"],operation_id=operation))==first,"SDK durable receipt differs")
         await read_source(session,fixture,snapshot,IMAGES[CALLEE]);await read_source(session,fixture,second["snapshot"]["snapshot_id"],changed)
         require(await call(session,"rentgen_graph_resolve",source_args(fixture,snapshot))==resolved,"Historical SDK graph changed")
+        require(await call(session,"rentgen_impact",source_args(fixture,snapshot)|dict(depth=5))==impact,"Historical SDK impact changed")
+        set_owner(False)
+        try:
+            denied=await history_denied(session,fixture,snapshot)
+        finally:
+            set_owner(True)
+        await read_source(session,fixture,snapshot,IMAGES[CALLEE])
+        require(await call(session,"rentgen_graph_resolve",source_args(fixture,snapshot))==resolved
+                and await call(session,"rentgen_impact",source_args(fixture,snapshot)|dict(depth=5))==impact
+                and await call(session,"rentgen_project_head",dict(project_id=fixture["project_id"]))==second["head"],
+                "SDK history or head changed after restoring access")
     return dict(two_captures=True,historical_bytes=True,graph_resolve=True,nontrivial_impact=True,
+                read_access=dict(scope="two-local-profiles-one-uid",same_session=True,regrant=True,denied=denied),
                 replay_without_live_source_or_configured_scanner=True,first_snapshot_sha256=snapshot,
                 second_snapshot_sha256=second["snapshot"]["snapshot_id"])
 

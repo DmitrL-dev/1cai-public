@@ -73,5 +73,6 @@ test('corrupt stored context leaves an explicit reset path instead of selecting 
  assert.equal(f.calls.some(args=>args[3]==='project-head'),false);assert.equal(f.state().schema,99);
  await f.commands.get('rentgen.resetWorkbench')();assert.deepEqual(api.selectedSnapshot(),selected);
  assert.equal(f.contexts.get('rentgen.ready'),true);assert.equal(f.state().schema,1);
+ assert.equal(api.ready,true);assert.equal(api.error,undefined);
  assert.ok(f.messages.some(message=>message.includes('WORKBENCH_STATE_INVALID')));
 });

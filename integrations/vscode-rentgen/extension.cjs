@@ -90,10 +90,8 @@ exports.activate = async context => {
     await vscode.commands.executeCommand('setContext','rentgen.profileLoaded',true);
     // A damaged or unavailable restored pin never silently falls back to HEAD.
     // Keep the explicit reset command available so the user can resolve it.
-    let restorationError = null;
     try {await views.initialize();}
     catch (error) {
-      restorationError = error.message;
       void vscode.window.showErrorMessage('Рентген: сохранённый рабочий контекст не открыт. ' + error.message + '. Для явного выбора последнего снимка используйте «Сбросить рабочий контекст».');
     }
     let navigation = {supported:false}, navigationReason = '';
@@ -142,7 +140,7 @@ exports.activate = async context => {
     context.subscriptions.push(nativeClient);
     const platform = createPlatformUI(vscode,createPlatformService({root,config,rustIndex,client:nativeClient,
       trusted:()=>vscode.workspace.isTrusted,cancel:()=>nativeRunner?.dispose()}),views,context,nativeAvailable);
-    await vscode.commands.executeCommand('setContext', 'rentgen.ready', restorationError === null);
+    await vscode.commands.executeCommand('setContext', 'rentgen.ready', views.workbenchError() === undefined);
     await vscode.commands.executeCommand('setContext','rentgen.metadataAvailable',navigation.supported);
     await vscode.commands.executeCommand('setContext','rentgen.semanticAvailable',client.semanticAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.sourceBatchAvailable',client.sourceBatchAvailable);
@@ -157,7 +155,9 @@ exports.activate = async context => {
     await vscode.commands.executeCommand('setContext','rentgen.bslAvailable',nativeAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.testsAvailable',nativeAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.testQualifyAvailable',qualifyAvailable);
-    return Object.freeze({ready: restorationError === null, ...(restorationError ? {error:restorationError} : {}),
+    return Object.freeze({
+      get ready() {return views.workbenchError() === undefined;},
+      get error() {return views.workbenchError();},
       workbenchIndexStats: () => rustIndex?.stats(), revisionStatus,
       navigationStorage:config.workbench_navigation ?? 'workspaceState',
       projectId: config.project_id, ...views, navigationAvailable:navigation.supported,

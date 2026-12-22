@@ -209,7 +209,38 @@ def prepare(args):
     return {"prepared": True, "project_id": project, "snapshot_id": ref["snapshot"]["snapshot_id"], "runtime": runtime}
 
 
-if __name__ == "__main__":
+def control_member(executable,project,reader,mode,revision,operation):
+    """Private installed-library test actor, never an OS login or a CLI option."""
+    import re
+    from rentgen_core.access import change_membership
+    from rentgen_core.authorization import OWNER_PERMISSIONS
+    from rentgen_core.context import Principal
+    from rentgen_core.state import ProjectState
+
+    attempt=executable.parent.parent
+    target=attempt/"profile"/"state"/"state.sqlite3"
+    if (mode not in {"revoke","restore"} or not re.fullmatch("rg-editor-[a-f0-9]{12}",attempt.name)
+            or executable!=attempt/"python"/"python.exe" or not executable.is_file()
+            or executable.resolve(strict=True)!=executable or target.resolve(strict=True)!=target
+            or not target.is_file() or target.stat().st_nlink!=1):
+        raise RuntimeError("Expected an isolated editor fixture")
+    # Only the synthetic project owner can issue this temporary grant.
+    # All reads by Companion still run under the real Windows process token.
+    admin=Principal("fixture-admin:"+project,"local_os")
+    return change_membership(ProjectState(target,project),admin,target=reader,
+        permissions=OWNER_PERMISSIONS if mode=="restore" else None,
+        action="membership.set" if mode=="restore" else "membership.revoke",
+        operation_id=operation,expected_revision=revision)
+
+
+if __name__ == "__main__" and sys.argv[1:2]==["--fixture-member"]:
+    if not sys.flags.isolated or sys.platform!="win32" or len(sys.argv)!=6:
+        raise SystemExit(2)
+    from rentgen_core.local_identity import current_local_principal
+    result=control_member(Path(sys.executable),sys.argv[2],current_local_principal(),
+                          sys.argv[3],int(sys.argv[4]),sys.argv[5])
+    print(json.dumps(result))
+elif __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("root", "scanner", "java-home", "jar", "wasm"):
         parser.add_argument("--" + name, required=True, type=Path)

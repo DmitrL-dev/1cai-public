@@ -171,6 +171,14 @@ def validate_external(archive_raw, manifest_raw, archive_sha256, manifest_sha256
     return manifest, kit.verified_payload(archive_raw, manifest)
 
 
+def require_history_access(value):
+    base.require(type(value) is dict and set(value)=={"scope","same_session","regrant","denied"}
+        and value["scope"]=="two-local-profiles-one-uid" and value["same_session"] is True
+        and value["regrant"] is True and value["denied"]==[
+            "rentgen_source_read","rentgen_graph_resolve","rentgen_impact"],
+        "Installed SDK read revocation and recovery required")
+
+
 def require_snapshot_diff_acceptance(value):
     """The newly qualified route is mandatory; an older capture receipt fails."""
     base.require(type(value) is dict and set(value)=={"schema","scope","sdk","cli","trusted_library_controls","limitations"}
@@ -284,6 +292,7 @@ def verify(archive, manifest, archive_sha256, manifest_sha256, output, expected_
     base.require(sdk_receipt.get("schema") == 1 and sdk_receipt.get("accepted") is True,
                  "Installed SDK fixture did not produce positive receipt")
     require_snapshot_diff_acceptance(sdk_receipt.get("snapshot_diff"))
+    require_history_access(sdk_receipt.get("history",{}).get("read_access"))
     generations=sdk_receipt.get("mcp_generations")
     base.require(type(generations) is dict and generations.get("transport")=="official_sdk_stdio"
         and generations.get("output_scope_private") is True
