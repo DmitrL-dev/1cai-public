@@ -467,6 +467,8 @@ jobs:
         run: |
           set -eu
           rustup toolchain install 1.92.0 --profile minimal
+          # Only the measurement harness is shared. The two engines build separately.
+          cp rust/workbench-runtime/examples/project.rs baseline/rust/workbench-runtime/examples/project.rs
           cargo +1.92.0 build --release --locked --manifest-path baseline/rust/workbench-runtime/Cargo.toml --example project
           cargo +1.92.0 build --release --locked --manifest-path rust/workbench-runtime/Cargo.toml --examples
           sha=8c2a054484eb243989825f74d56b6855c3618dfb
@@ -493,6 +495,13 @@ jobs:
             cat "measurements/$pass.kib"
           done
           jq -e -s '.[0].result.counts as $c | $c.modules == 2109 and $c.linked == 5022 and all(.[]; .result.counts == $c)' measurements/*.json
+          jq -e -s '
+            [ .[] | select(.static_sha256) ] as $graphs |
+            .[0].result.counts as $c |
+            ($graphs | length) == 4 and ($graphs | map(.static_sha256) | unique | length) == 1 and
+            ($graphs[0].dispatcher_sites == (($c.dispatch_kinds.Eval // 0) + ($c.dispatch_kinds.IdleHandler // 0))) and
+            all($graphs[]; .sites - .dispatcher_sites == $c.sites and .matched_module_names == $c.definitions)
+          ' measurements/cold.json measurements/before*.jsonl measurements/after*.jsonl
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: semantic-corpus-measurements

@@ -30,6 +30,9 @@ SQLite graph. This library has no authority to admit files or grant access.
   claimed. The reverse map includes currently unresolved qualified calls.
 * One shared origin per module revision records its path and digest. An
   unchanged caller can reuse bindings outside the set of changed receivers.
+  Single providers and single readers are stored inline. A second distinct
+  path creates an ordered set that shrinks back on removal. Each module
+  owns its binding array alongside the facts.
   Update.sites counts visited sites, including Update.reused_bindings.
   Index::candidate checks the current revision and resolves an observation on
   demand. A candidate never becomes a static edge. See the [native snapshot

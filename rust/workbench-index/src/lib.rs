@@ -8,8 +8,66 @@ use std::sync::Arc;
 pub type Key = Arc<str>;
 pub type Digest = [u8; 32];
 pub type Changes = BTreeMap<Key, Option<Module>>;
-type Paths = BTreeSet<Key>;
 type Reverse = BTreeMap<Key, Paths>;
+
+// Most common-module names have just one provider. A full B-tree node
+// per singleton also dominates memory in sparse reverse call graphs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum Paths {
+    #[default]
+    Empty,
+    One(Key),
+    Many(BTreeSet<Key>),
+}
+
+impl Paths {
+    fn insert(&mut self, path: Key) {
+        match self {
+            Self::Empty => *self = Self::One(path),
+            Self::One(old) if old != &path => {
+                *self = Self::Many(BTreeSet::from([old.clone(), path]));
+            }
+            Self::One(_) => {}
+            Self::Many(paths) => {
+                paths.insert(path);
+            }
+        }
+    }
+    fn remove(&mut self, path: &Key) {
+        match self {
+            Self::One(old) if old == path => *self = Self::Empty,
+            Self::Many(paths) => {
+                if paths.remove(path) && paths.len() == 1 {
+                    *self = Self::One(paths.pop_first().unwrap());
+                }
+            }
+            _ => {}
+        }
+    }
+    fn is_empty(&self) -> bool {
+        matches!(self, Self::Empty)
+    }
+    fn unique(&self) -> Result<&Key, Unresolved> {
+        match self {
+            Self::Empty => Err(Unresolved::UnknownReceiver),
+            Self::One(path) => Ok(path),
+            Self::Many(_) => Err(Unresolved::AmbiguousReceiver),
+        }
+    }
+    fn iter(&self) -> impl Iterator<Item = &Key> {
+        let single = if let Self::One(path) = self {
+            Some(path)
+        } else {
+            None
+        };
+        let many = if let Self::Many(paths) = self {
+            Some(paths)
+        } else {
+            None
+        };
+        single.into_iter().chain(many.into_iter().flatten())
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Revision {
@@ -117,6 +175,7 @@ impl std::ops::Deref for Symbol {
 struct Indexed {
     facts: Module,
     origin: Arc<Origin>,
+    bindings: Box<[Binding]>,
 }
 type Overlay = BTreeMap<Key, Option<Indexed>>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,7 +219,6 @@ pub struct Index {
     common: Reverse,
     // Includes all qualified calls, even for missing and ambiguous receivers.
     readers: Reverse,
-    bindings: BTreeMap<Key, Vec<Binding>>,
 }
 
 fn check(active: &mut impl FnMut() -> bool) -> Result<(), Error> {
@@ -191,7 +249,6 @@ impl Index {
             modules: BTreeMap::new(),
             common: Reverse::new(),
             readers: Reverse::new(),
-            bindings: BTreeMap::new(),
         }
     }
     pub fn revision(&self) -> Revision {
@@ -213,7 +270,7 @@ impl Index {
         Ok(self
             .modules
             .get(path)
-            .map(|m| (&m.facts, self.bindings[path].as_slice())))
+            .map(|m| (&m.facts, m.bindings.as_ref())))
     }
     /// Resolve only a candidate in this revision. Keep it out of the static
     /// bindings, including when there is a single exported match.
@@ -259,10 +316,7 @@ impl Index {
                     .get(receiver)
                     .or_else(|| self.common.get(receiver))
                     .ok_or(UnknownReceiver)?;
-                let id = paths.first().ok_or(UnknownReceiver)?;
-                if paths.len() != 1 {
-                    return Err(AmbiguousReceiver);
-                }
+                let id = paths.unique()?;
                 let m = match edits.get(id) {
                     Some(next) => next.as_ref(),
                     None => self.modules.get(id),
@@ -303,7 +357,7 @@ impl Index {
         let generation = expected.generation.checked_add(1).ok_or(Error::Capacity)?;
         let mut cost = self.cost;
         let mut modules = self.modules.len();
-        let mut dirty = Paths::new();
+        let mut dirty = BTreeSet::new();
         let mut common = Reverse::new();
         for (path, next) in &edits {
             check(&mut active)?;
@@ -354,6 +408,7 @@ impl Index {
             .into_iter()
             .map(|(path, next)| {
                 let indexed = next.map(|facts| Indexed {
+                    bindings: Box::default(),
                     origin: Arc::new(Origin {
                         module: path.clone(),
                         digest: facts.digest,
@@ -365,7 +420,7 @@ impl Index {
             .collect();
         for name in common.keys() {
             if let Some(paths) = self.readers.get(name) {
-                for p in paths {
+                for p in paths.iter() {
                     check(&mut active)?;
                     if !matches!(edits.get(p), Some(None)) {
                         dirty.insert(p.clone());
@@ -373,14 +428,14 @@ impl Index {
                 }
             }
         }
-        let mut results = BTreeMap::new();
+        let mut results = Vec::with_capacity(dirty.len());
         let mut sites = 0;
         let mut reused_bindings = 0;
         for path in dirty {
             check(&mut active)?;
-            let (source, prior) = match edits.get(&path) {
-                Some(next) => (next.as_ref(), None),
-                None => (self.modules.get(&path), self.bindings.get(&path)),
+            let (source, unchanged) = match edits.get(&path) {
+                Some(next) => (next.as_ref(), false),
+                None => (self.modules.get(&path), true),
             };
             let source = source.ok_or(Error::BadDelta)?;
             let mut bindings = Vec::with_capacity(source.facts.sites.len());
@@ -390,18 +445,17 @@ impl Index {
                 }
                 // An unchanged caller can only be affected at sites naming
                 // a changed provider, including deleted and ambiguous ones.
-                if let Some(old) = prior {
-                    if !matches!(&site.target, Target::Qualified {receiver,..} if common.contains_key(receiver))
-                    {
-                        bindings.push(old[ordinal].clone());
-                        reused_bindings += 1;
-                        continue;
-                    }
+                if unchanged
+                    && !matches!(&site.target, Target::Qualified {receiver,..} if common.contains_key(receiver))
+                {
+                    bindings.push(source.bindings[ordinal].clone());
+                    reused_bindings += 1;
+                    continue;
                 }
                 bindings.push(self.bind(source, &site.target, &edits, &common, false));
             }
             sites += bindings.len();
-            results.insert(path, bindings);
+            results.push((path, bindings.into_boxed_slice()));
         }
         check(&mut active)?;
         let rebound = results.len();
@@ -420,19 +474,24 @@ impl Index {
                         .insert(path.clone());
                 }
                 self.modules.insert(path, m);
-            } else {
-                self.bindings.remove(&path);
             }
         }
-        for (k, paths) in common {
-            if paths.is_empty() {
-                self.common.remove(&k);
-            } else {
-                self.common.insert(k, paths);
+        if self.common.is_empty() {
+            self.common = common;
+        } else {
+            for (k, paths) in common {
+                if paths.is_empty() {
+                    self.common.remove(&k);
+                } else {
+                    self.common.insert(k, paths);
+                }
             }
         }
         for (k, v) in results {
-            self.bindings.insert(k, v);
+            self.modules
+                .get_mut(&k)
+                .expect("dirty module survived commit")
+                .bindings = v;
         }
         self.cost = cost;
         self.revision.generation = generation;

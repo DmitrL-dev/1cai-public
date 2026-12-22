@@ -145,6 +145,10 @@ pub(super) fn collect(
                 return Err(Failure::Cancelled);
             }
             let b = index.candidate(rev, path, i)?;
+            *counts
+                .dispatch_kinds
+                .entry(format!("{:?}", d.kind))
+                .or_default() += 1;
             counts.named += usize::from(d.name.is_some());
             counts.candidates += usize::from(b.is_ok());
             if show || hit(&b) || matches!(request.query, Query::Dynamic) {

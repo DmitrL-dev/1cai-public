@@ -86,6 +86,7 @@ pub struct Counts {
     pub sites: usize,
     pub resolved: usize,
     pub dynamic: usize,
+    pub dispatch_kinds: BTreeMap<String, usize>,
     pub named: usize,
     pub candidates: usize,
     pub forms: usize,

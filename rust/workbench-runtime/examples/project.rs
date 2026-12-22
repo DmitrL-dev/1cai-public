@@ -1,14 +1,45 @@
 //! Offline timing on an owned Designer export. Never executes the project.
-use rentgen_workbench_index::{Key, Limits};
+use rentgen_workbench_index::{Key, Limits, Target, Unresolved};
 use rentgen_workbench_runtime::{
     digest, key,
     navigation::{agrees_with_graph, line, linked},
     path_key, Edit, Runtime,
 };
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, env, fs, path::Path, time::Instant};
 use xml::reader::{EventReader, XmlEvent};
 type Files = BTreeMap<String, String>;
+
+// Run this same harness with both engines. Skip only unbound built-ins
+// reclassified as dispatchers. An actual bound call must never disappear.
+fn static_evidence(rt: &Runtime, keys: &[Key]) -> (String, usize) {
+    let mut hash = Sha256::new();
+    let mut dispatchers = 0;
+    let rev = rt.index().revision();
+    for path in keys {
+        let (module, bindings) = rt.index().lookup(rev, path).unwrap().unwrap();
+        hash.update(format!(
+            "{path:?} {:?} {:?}\n",
+            module.digest, module.definitions
+        ));
+        assert_eq!(module.sites.len(), bindings.len());
+        for (site, b) in module.sites.iter().zip(bindings) {
+            if matches!(b, Err(Unresolved::UnknownTarget))
+                && matches!(&site.target,Target::Direct(n) if matches!(&**n,"вычислить"|"eval"|"подключитьобработчикожидания"|"attachidlehandler"))
+            {
+                dispatchers += 1;
+                continue;
+            }
+            hash.update(format!("{site:?} "));
+            match b {
+                Ok(s) => hash.update(format!("{:?} {:?} {}\n", s.module, s.digest, s.line)),
+                Err(reason) => hash.update(format!("{reason:?}\n")),
+            }
+        }
+    }
+    (format!("{:x}", hash.finalize()), dispatchers)
+}
 
 fn read(root: &Path, dir: &Path, files: &mut Files) {
     assert!(dir.symlink_metadata().unwrap().is_dir());
@@ -177,6 +208,7 @@ fn main() {
         }
     }
     let keys: Vec<_> = sources.into_keys().collect();
+    let (static_sha256, dispatcher_sites) = static_evidence(&rt, &keys);
     let calls: usize = keys
         .iter()
         .map(|p| {
@@ -219,6 +251,7 @@ fn main() {
         json!({"modules":files.len(),"bytes":files.values().map(String::len).sum::<usize>(),"sites":calls,
        "forms":forms.len(),"resolved":counts[0],"missing":counts[1],"ambiguous":counts[2],"without_module":counts[3],
        "matched_module_names":names,"matched_modules":keys.len(),"missing_evidence":evidence,
+       "static_sha256":static_sha256,"dispatcher_sites":dispatcher_sites,
        "load_xml_ms":load_ms,"initial_ms":initial_ms,"incoming_sites":fan_in,"edited_bytes":original.len()})
     );
     for i in 0..8 {
