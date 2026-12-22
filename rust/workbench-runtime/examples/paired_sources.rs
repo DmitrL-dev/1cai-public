@@ -2,6 +2,12 @@
 //! Inputs are an owned synthetic fixture and the caller's trusted CLI.
 //! The surrounding verification process owns and bounds the entire group.
 #![forbid(unsafe_code)]
+#[path = "paired_sources/capture.rs"]
+mod capture;
+#[path = "paired_sources/preview.rs"]
+mod preview;
+#[path = "support/preview_module.rs"]
+mod preview_module;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rentgen_workbench_runtime::{
     digest,
@@ -96,6 +102,23 @@ fn main() {
     } else {
         None
     };
+    if args.first().is_some_and(|s| s == "--preview") {
+        args.remove(0);
+        return preview::run(args, previous, None);
+    }
+    if args.first().is_some_and(|s| s == "--preview-installed") {
+        assert!(previous.is_none());
+        args.remove(0);
+        let [python, library, hash, root, scanner, scanner_sha]: [String; 6] =
+            args.try_into().unwrap();
+        assert_eq!(hex(digest(&fs::read(&library).unwrap())), hash);
+        capture::prepare(&python, Path::new(&root), &scanner, &scanner_sha);
+        return preview::run(
+            vec![python, "installed".into(), library, hash, root],
+            None,
+            Some(scanner_sha),
+        );
+    }
     let metadata = args.first().is_some_and(|s| s == "--metadata");
     assert!(previous.is_none() || metadata);
     if metadata {

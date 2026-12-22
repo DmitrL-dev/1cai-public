@@ -37,6 +37,17 @@ in fresh processes. `block_preview corpus DATA` separately counts modules
 whose body layout is recognized, including those with only one method.
 Only synthetic inputs have fixtures for all three revisions.
 
+The [paired CLI verifier](examples/paired_sources/preview.rs) uses the same
+inputs and validates every returned identity, digest, saved revision and
+head. On Linux, `paired_sources --preview-installed PYTHON MODULE MODULE_SHA256 NEW_DIR SCANNER SCANNER_SHA256`
+requires an isolated installed Core and the verified owned scanner.
+Use absolute paths. The [fixture](examples/paired_sources/capture.rs) creates
+a private project, performs two actual captures and retains one draft.
+It moves the generated source tree and its scanner copy before measuring.
+Only the read processes are timed. The verifier recomputes the candidate
+outside the timer. Each sample sums elapsed time and takes the maximum RSS
+of the sequential processes.
+
 ## Comparing a saved revision
 
 The optional WASM export `compare_revision` accepts two adjacent frames.

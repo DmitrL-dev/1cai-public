@@ -51,7 +51,7 @@ fn validate(reply: &Value, snapshot: &str, scanned: u64, expected_sha: &str) -> 
         && reply["rows"][0]["path"] == "base/Documents/Order/Forms/Item/Ext/Form.xml"
 }
 
-fn check_rows(rows: &Value, refs: &[Value; 2]) -> Option<usize> {
+fn check_rows(rows: &Value, refs: &[Value]) -> Option<usize> {
     let rows = rows.as_array()?;
     if rows.len() != refs.len() {
         return None;
@@ -190,6 +190,104 @@ fn source_pairs(
             && page["total_bytes"] == check_rows(&page["sources"], &refs).unwrap(),
         "MCP source bytes differ from installed reads"
     );
+}
+
+/// Compare two serial reads and a single bound read on the same wheel.
+/// Both paths reuse the already verified directory from identity-sdk.
+fn module_pairs(
+    profile: &Value,
+    evidence: &Value,
+    mut combined: Value,
+    samples: &mut Vec<Value>,
+    counts: &mut Value,
+    launcher: &impl Fn(&str, &[&str]) -> Value,
+) {
+    let native = &profile["semantic"];
+    assert!(native["module_source"] == true && native["module_identity"] == true);
+    let (python, registry, project) = (
+        field(profile, "python"),
+        field(profile, "registry"),
+        field(profile, "project_id"),
+    );
+    let pin = field(evidence, "snapshot");
+    let (layer, path) = TARGET.split_once('/').unwrap();
+    let row = combined.as_object_mut().unwrap().remove("source").unwrap();
+    assert!(&combined == evidence, "SDK descriptor evidence differs");
+    let reference = json!({"snapshot":{"project_id":project,"snapshot_id":pin,"manifest_hash":pin},
+        "layer_id":layer,"relative_path":path,"raw_sha256":evidence["identity"]["sha256"]});
+    assert!(
+        check_rows(&json!([row]), &[reference]).is_some(),
+        "Invalid SDK source"
+    );
+    combined["source"] = row.clone();
+    let options = [
+        "--semantic-module",
+        field(native, "module"),
+        "--semantic-sha256",
+        field(native, "sha256"),
+        "--semantic-cache",
+        field(native, "cache"),
+        "--path",
+        TARGET,
+    ];
+    let case = measurements::MODULE;
+    for trial in 0..TRIALS {
+        for kind in [trial % 2, 1 - trial % 2] {
+            let commands: &[&str] = if kind == 0 {
+                &["source-read", "semantic-query"]
+            } else {
+                &["module-source"]
+            };
+            let (mut time, mut peak, mut processes) = (0, 0, 0);
+            for &command in commands {
+                let mut args = vec![
+                    python,
+                    "-I",
+                    "-B",
+                    "-X",
+                    "utf8",
+                    "-m",
+                    "rentgen_core",
+                    command,
+                    "--registry",
+                    registry,
+                    "--project",
+                    project,
+                    "--snapshot",
+                    pin,
+                ];
+                if command == "source-read" {
+                    args.extend(["--layer", layer, "--path", path, "--base64"]);
+                } else {
+                    args.extend(options);
+                    if command == "semantic-query" {
+                        args.extend(["--query", "identity"]);
+                    }
+                }
+                let result = launcher("measure", &args);
+                let actual = &result["payload"]["result"];
+                assert!(
+                    match command {
+                        "source-read" => actual == &row,
+                        "semantic-query" => &actual["semantic"] == evidence,
+                        _ => actual[case] == combined,
+                    },
+                    "CLI and SDK differ for {command}"
+                );
+                if kind == 1 && trial == 0 {
+                    count_session(launcher, &args, case, actual, counts);
+                }
+                let value = |key: &str| result[key].as_u64().filter(|&n| n > 0).unwrap();
+                time += value("elapsed_us");
+                peak = peak.max(value("peak_job_bytes"));
+                processes += value("processes");
+            }
+            samples.push(
+                json!({"case":case,"trial":trial,"path":(["before","after"][kind]),
+                "elapsed_us":time,"peak_job_bytes":peak,"processes":processes}),
+            );
+        }
+    }
 }
 
 fn metadata_equal(legacy: &Value, page: &Value, pin: &str, scan: usize) -> bool {
@@ -531,6 +629,14 @@ fn main() {
             && binding["owner"]["uuid"] == "6d493a08-e8f2-4c4b-a94b-0e5ef9e61331",
         "Installed SDK did not recheck both module descriptors"
     );
+    module_pairs(
+        &profile,
+        &identity,
+        launcher("module-sdk", &sdk),
+        &mut samples,
+        &mut counts,
+        &launcher,
+    );
     sdk[2] = "Probe";
     let hits = launcher("text-sdk", &sdk);
     let row = &hits["rows"][0];
@@ -566,13 +672,15 @@ fn main() {
     );
     let medians = medians(&samples).expect("Incomplete or regressed Windows Job pairs");
     println!("{medians}");
-    let report = json!({"schema":2,"source_commit":commit,"baseline_commit":BASE,
+    let report = json!({"schema":3,"source_commit":commit,"baseline_commit":BASE,
         "baseline_exe_sha256":sha(Path::new(&old)),"semantic_module_sha256":hash,
         "wheel_sha256":receipt["artifact_bindings"]["wheel_sha256"],
         "scope":"installed Windows CPython, four modules and three forms, page of references, shared OS cache",
         "measurement":"process creation to drained Job, peak Windows Job committed bytes over full tree, alternating order",
         "two_sources":"base and extension, same relative path, identical bytes by SourceRef, sum time and max peak of sequential Jobs",
         "installed_mcp_batch_matched":true,"installed_mcp_text_matched":true,"installed_mcp_identity_matched":true,
+        "installed_mcp_module_source_matched":true,
+        "module_source":"Same wheel, source-read plus identity vs module-source, sum time and max peak of sequential Jobs",
         "metadata":"Legacy metadata-search versus the persistent descriptor index, five descriptors across three layers",
         "session_counts":counts,"installed_mcp_metadata_matched":true,
         "identical_results_and_images":true,"installed_mcp_reopened_editor_index":true,
@@ -592,6 +700,8 @@ fn both_sources_must_match_their_order_and_actual_bytes() {
     let mut page = json!([{"ref":refs[0],"encoding":"base64","size_bytes":1,"data":"eA==","raw_sha256":refs[0]["raw_sha256"]},
         {"ref":refs[1],"encoding":"base64","size_bytes":1,"data":"eQ==","raw_sha256":refs[1]["raw_sha256"]}]);
     assert_eq!(check_rows(&page, &refs), Some(2));
+    assert_eq!(check_rows(&json!([page[0]]), &refs[..1]), Some(1));
+    assert_eq!(check_rows(&json!([page[0]]), &refs[1..]), None);
     page.as_array_mut().unwrap().reverse();
     assert_eq!(check_rows(&page, &refs), None);
     page.as_array_mut().unwrap().reverse();

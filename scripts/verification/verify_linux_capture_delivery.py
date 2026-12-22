@@ -540,6 +540,8 @@ print(json.dumps({'version':importlib.metadata.version('rentgen-core'),
             cli("semantic-query", *native_args, "--snapshot", snapshot_id, "--semantic-cache", cache,
                 "--query", "identity", "--path", "base/" + CALLER,
                 expected=2, error_code="SEMANTIC_INVALID_SOURCE")
+            cli("module-source", *native_args, "--snapshot", snapshot_id, "--semantic-cache", cache,
+                "--path", "base/" + CALLER, expected=2, error_code="SEMANTIC_INVALID_SOURCE")
             requested = [refs[key] for key in sorted(refs, reverse=True)]
             page = cli("source-batch", *native_args, "--snapshot", snapshot_id,
                        "--refs", json.dumps(requested))["source_batch"]
@@ -584,6 +586,24 @@ print(json.dumps({'version':importlib.metadata.version('rentgen-core'),
                     "Installed metadata pair evidence differs")
             save(output / "metadata-pairs.json", dict(source_commit=source_commit, wheel_sha256=sha(wheel_raw),
                  helper_sha256=sha(helper_bytes), measurement=timing))
+            # A separate registry, profile and two actual Designer captures.
+            # Rust owns the fixture and checks every read against its expected bytes.
+            code, raw, err = run([helper, "--preview-installed", python, library, sha(image),
+                                  workspace / "preview-project", output / "scanner-after-two", scanner_sha256],
+                                 cwd=workspace, timeout=300)
+            if code or err:
+                stage = next((name for name in ("identity-init", "registry-init", "project-register", "layers-get",
+                              "project-head", "capture", "publication-receipt", "proposal-create", "draft-save",
+                              "draft-get", "semantic-query", "source-read", "module-source")
+                              if ("failed at " + name).encode() in err or ("CLI failed: " + name).encode() in err), "probe")
+                raise VerificationError("Installed preview comparison failed at " + stage)
+            timing = json.loads(raw)
+            require(timing["installed"] is True and timing["identical_inputs"] is True
+                    and timing["module_sha256"] == timing["prior_module_sha256"] == sha(image)
+                    and timing["scanner_sha256"] == scanner_sha256 and len(timing["samples"]) == 12,
+                    "Installed preview evidence differs")
+            save(output / "preview-pairs.json", dict(source_commit=source_commit, wheel_sha256=sha(wheel_raw),
+                 helper_sha256=sha(helper_bytes), measurement=timing))
         for publication, matches, scanned in [(first, 1, 1), (first, 1, 0), (second, 0, 0), (first, 1, 1)]:
             page = cli("semantic-query", *native_args, "--snapshot", publication["snapshot"]["snapshot_id"],
                        "--semantic-cache", cache, "--query", "metadata", "--name", "DueDate")["semantic"]
@@ -619,7 +639,8 @@ print(json.dumps({'version':importlib.metadata.version('rentgen-core'),
                               text_hits=literal["total_matches"], text_read_modules=literal["read_modules"]))
         save(output / "semantic.json", dict(schema=1, source_commit=source_commit, wheel_sha256=sha(wheel_raw),
             module_sha256=sha(image), absent_live_and_scanner=True, refused_wrong_pin=True, pages=pages,
-            batches=batches, refused_mixed_snapshots=True, refused_unverified_module_identity=True))
+            batches=batches, refused_mixed_snapshots=True, refused_unverified_module_identity=True,
+            refused_unverified_module_source=True))
     require(capture(op1, original_head, head0) == first
             and cli("publication-receipt", *selected, "--operation-id", op1) == first, "Exact operation replay changed its durable receipt")
     forged = dict(first_refs[CALLER], raw_sha256="0" * 64)

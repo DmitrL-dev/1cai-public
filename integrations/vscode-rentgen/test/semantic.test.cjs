@@ -20,6 +20,11 @@ test('module identity requires pinned independent observations for the exact sou
   assert.throws(()=>profileConfig({...config,workbench_wasm_sha256,semantic:{...semantic,module_identity:1}}),/INVALID_EDITOR_PROFILE/);
   const cfg=profileConfig({...config,workbench_wasm_sha256,semantic});
   assert.equal(cfg.semantic.module_identity,true);
+  for (const invalid of [{module_source:true},{module_source:true,module_identity:false},
+    {module_source:'true',module_identity:true}]) {
+    assert.throws(()=>profileConfig({...config,workbench_wasm_sha256,semantic:{...pin,...invalid}}),/INVALID_EDITOR_PROFILE/);
+  }
+  assert.equal(cfg.semantic.module_source,undefined);
   const ref={snapshot:selected,layer_id:'base',relative_path:'CommonModules/Пример/Ext/Module.bsl',raw_sha256:'d'.repeat(64)};
   const identity={path:'base/'+ref.relative_path,sha256:ref.raw_sha256,snapshot:selected.snapshot_id,project_id,
     source_format:'designer_xml',encoding:'xml',owner:null,
@@ -35,6 +40,7 @@ test('module identity requires pinned independent observations for the exact sou
     return {code:0,stdout:Buffer.from(JSON.stringify({result:{semantic:answer}}))};
   }});
   const result=await client.moduleIdentity(ref);
+  await assert.rejects(client.moduleSource(ref),/SEMANTIC_MODULE_UNAVAILABLE/);
   assert.deepEqual(result,identity);
   assert.ok(Object.isFrozen(result.object));
   for(const change of [{profile:'metadata-descriptors-v1'},{scope:'a'.repeat(64)},{snapshot:'b'.repeat(64)},

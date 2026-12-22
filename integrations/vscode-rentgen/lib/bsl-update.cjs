@@ -4,7 +4,7 @@
 const {randomUUID} = require('node:crypto');
 const {isDeepStrictEqual} = require('node:util');
 const {sourceRef,draftText} = require('./core.cjs');
-const {sameDisplay} = require('./revision-ui.cjs');
+const {sameDisplay,readModule} = require('./revision-ui.cjs');
 const scheme = 'rentgen-bsl-update';
 const messages = {
   BSL_UPDATE_DRAFT:'Откройте сохранённую версию черновика BSL только для чтения.',
@@ -56,10 +56,8 @@ function createBslUpdate(vscode, context, {config,views,client,rustIndex}) {
     const head=await client.head(); check();
     if (!head.snapshot) throw new Error('SNAPSHOT_REQUIRED');
     if (head.snapshot.snapshot_id===ref.snapshot.snapshot_id) throw new Error('BSL_UPDATE_SAME');
-    const base=await client.source(ref); check();
-    const before=await client.moduleIdentity(ref); check();
-    const next=await client.sourceAtSnapshot(ref,head.snapshot); check();
-    const after=await client.moduleIdentity(next.ref); check();
+    const first=await readModule(config,client,ref,check); check();
+    const next=await readModule(config,client,ref,check,head.snapshot); check();
     const {draft_id,revision,operation_id,proposal_content_id}=receipt;
     const saved=await client.proposal(draft_id,revision); check();
     if (!isDeepStrictEqual(receipt,saved.receipt) || !isDeepStrictEqual(sourceRef(receipt.source_ref,config.project_id),ref))
@@ -67,8 +65,8 @@ function createBslUpdate(vscode, context, {config,views,client,rustIndex}) {
     const current=draftText(saved,config.project_id,draft_id,revision);
     if (!sameDisplay(current,doc)) throw new Error('EDIT_BUFFER_CHANGED');
     const draft={draft_id,revision,operation_id,sha256:saved.proposal.replacement.raw_sha256};
-    const {plan,candidate}=rustIndex.previewBslUpdate({base:before,upstream:after,head,draft,
-      source_ref:ref,upstream_ref:next.ref,proposal_content_id},base,current,next.text);
+    const {plan,candidate}=rustIndex.previewBslUpdate({base:first.identity,upstream:next.identity,head,draft,
+      source_ref:ref,upstream_ref:next.ref,proposal_content_id},first.text,current,next.text);
     const latest=await client.head(); check();
     if (!isDeepStrictEqual(head,latest)) throw new Error('BSL_UPDATE_HEAD');
     const conflict=plan.status==='conflict';

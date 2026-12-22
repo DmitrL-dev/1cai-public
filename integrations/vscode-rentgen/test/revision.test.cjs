@@ -91,6 +91,15 @@ test('a descriptor from Core is mandatory in the selected profile and binds befo
     assert.equal(valid.receipts_match,true);
     assert.equal(valid.live_verified,false);
     assert.match(f.notes[0],/Пример\.xml/);
+    const joint=ui(engine,null,{...config,semantic:{module_identity:true,module_source:true}});
+    joint.client.source=async()=>assert.fail('unexpected second source read');
+    joint.client.moduleSource=async target=>{assert.deepEqual(target,ref);return {ref,text:original,identity:binding};};
+    assert.deepEqual(await joint.command(),valid);
+    joint.client.moduleSource=async()=>({ref,text:original});
+    await assert.rejects(joint.command(),/SOURCE_REF_MISMATCH/);
+    joint.client.moduleSource=async()=>{joint.doc.version++;return {ref,text:original,identity:binding};};
+    await assert.rejects(joint.command(),/EDIT_BUFFER_CHANGED/);
+    assert.equal(joint.notes.length,1);
     binding.object.uuid='22222222-2222-4222-8222-222222222223';
     const stale=await f.command();
     assert.equal(stale.build,'stale');

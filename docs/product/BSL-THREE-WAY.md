@@ -82,6 +82,13 @@ applies to the owner. All three input byte digests are recomputed in Rust.
 Unavailable descriptions, another object with identical BSL, mismatched
 bytes, a missing current file or a moved module prevent the preview.
 
+The optional `semantic.module_source` profile combines each pair of reads.
+The client still checks the original SourceRef against the draft receipt.
+Only the selected new snapshot may supply a new digest at the same layer
+and path. Both versions use the same Rust verifier and the same five
+logical inputs from Core. The two head checks bracket the operation.
+There is no fallback after an authorization or identity failure.
+
 ### Atomic decisions
 
 The [lexical reader](../../rust/workbench-runtime/src/scan/blocks.rs)

@@ -1,5 +1,4 @@
-//! One ordered, all-or-nothing page of exact Core source references. No
-//! lexical cache is opened, created or consulted on this route.
+//! Bounded source frames. A plain batch never opens a lexical cache.
 use super::{check, hash, hex, scope, Capture, Failure, Result};
 use crate::{digest, path_key};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -40,6 +39,71 @@ struct Row<'a> {
     size_bytes: usize,
     encoding: &'static str,
     data: String,
+}
+
+impl<'a> Row<'a> {
+    fn new(reference: &'a Ref, bytes: &[u8]) -> Self {
+        Self {
+            r#ref: reference,
+            raw_sha256: &reference.raw_sha256,
+            size_bytes: bytes.len(),
+            encoding: "base64",
+            data: STANDARD.encode(bytes),
+        }
+    }
+}
+
+impl BatchOutput<'_> {
+    pub(super) fn limit(self) -> usize {
+        match self {
+            Self::Mcp => 640 * 1024,
+            Self::Cli(_) | Self::Page => 1024 * 1024,
+        }
+    }
+
+    fn finish(self, mut frame: Vec<u8>) -> Result<Vec<u8>> {
+        if let Self::Cli(id) = self {
+            if id.len() != 36 {
+                return Err(Failure::InvalidQuery);
+            }
+            frame.extend_from_slice(br#"},"request_id":"#);
+            serde_json::to_writer(&mut frame, id).map_err(|_| Failure::Limit)?;
+            frame.extend_from_slice(b"}\n");
+        }
+        if frame.len() > 2 * 1024 * 1024 {
+            return Err(Failure::Limit);
+        }
+        Ok(frame)
+    }
+
+    pub(super) fn module(self, page: &super::identity::Reply, bytes: String) -> Result<Vec<u8>> {
+        #[derive(Serialize)]
+        struct Module<'a> {
+            #[serde(flatten)]
+            page: &'a super::identity::Reply,
+            source: Row<'a>,
+        }
+        let binding = &page.identity;
+        let (layer, path) = binding.path.split_once('/').ok_or(Failure::InvalidSource)?;
+        let reference = Ref {
+            snapshot: Snapshot {
+                project_id: binding.project_id.clone(),
+                snapshot_id: binding.snapshot.clone(),
+                manifest_hash: binding.snapshot.clone(),
+            },
+            layer_id: layer.into(),
+            relative_path: path.into(),
+            raw_sha256: binding.sha256.clone(),
+        };
+        let source = Row::new(&reference, bytes.as_bytes());
+        drop(bytes);
+        let mut frame = Vec::with_capacity(source.data.len() + 2048);
+        if matches!(self, Self::Cli(_)) {
+            frame.extend_from_slice(br#"{"result":{"module_source":"#);
+        }
+        serde_json::to_writer(&mut frame, &Module { page, source }).map_err(|_| Failure::Limit)?;
+        self.finish(frame)
+    }
 }
 
 pub fn read_batch(
@@ -93,13 +157,7 @@ pub fn read_batch(
             return Err(Failure::RefMismatch);
         }
         total = total.checked_add(entry.size).ok_or(Failure::Limit)?;
-        if total
-            > if matches!(output, BatchOutput::Mcp) {
-                640 * 1024
-            } else {
-                1024 * 1024
-            }
-        {
+        if total > output.limit() {
             return Err(Failure::Limit);
         }
         entries.push(entry);
@@ -129,27 +187,12 @@ pub fn read_batch(
         if i != 0 {
             frame.push(b',');
         }
-        let row = Row {
-            r#ref: &reference,
-            raw_sha256: &reference.raw_sha256,
-            size_bytes: bytes.len(),
-            encoding: "base64",
-            data: STANDARD.encode(bytes),
-        };
+        let row = Row::new(&reference, &bytes);
+        drop(bytes);
         serde_json::to_writer(&mut frame, &row).map_err(|_| Failure::Limit)?;
     }
     frame.extend_from_slice(b"]}");
-    if let BatchOutput::Cli(id) = output {
-        if id.len() != 36 {
-            return Err(Failure::InvalidQuery);
-        }
-        frame.extend_from_slice(br#"},"request_id":"#);
-        serde_json::to_writer(&mut frame, id).map_err(|_| Failure::Limit)?;
-        frame.extend_from_slice(b"}\n");
-    }
-    if frame.len() > 2 * 1024 * 1024 {
-        return Err(Failure::Limit);
-    }
+    let frame = output.finish(frame)?;
     check(source)?;
     source.finish()?;
     check(source)?;

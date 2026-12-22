@@ -119,6 +119,7 @@ def _parser():
         "source-list",
         "semantic-query",
         "source-batch",
+        "module-source",
         "metadata-summary",
         "metadata-search",
         "metadata-object",
@@ -181,12 +182,15 @@ def _parser():
         command.add_argument("--identity-profile", type=Path, action=_Once)
         if name not in ("registry-init", "project-register", "project-list"):
             command.add_argument("--project", required=True, action=_Once)
-        if name in {"semantic-query", "source-batch"}:
+        if name in {"semantic-query", "source-batch", "module-source"}:
             command.add_argument("--snapshot", required=True, action=_Once)
             command.add_argument("--semantic-module", type=Path, required=True, action=_Once)
             command.add_argument("--semantic-sha256", required=True, action=_Once)
         if name == "source-batch":
             command.add_argument("--refs", required=True, action=_Once)
+        elif name == "module-source":
+            command.add_argument("--semantic-cache", type=Path, required=True, action=_Once)
+            command.add_argument("--path", required=True, action=_Once)
         elif name == "semantic-query":
             command.add_argument("--semantic-cache", type=Path, required=True, action=_Once)
             command.add_argument("--query", required=True, action=_Once)
@@ -321,6 +325,8 @@ def _parser():
                     "--" + option, type=Path, required=True, action=_Once
                 )
             command.add_argument("--name", required=True, action=_Once)
+            command.add_argument("--source-format", choices=("unknown", "designer_xml", "edt"),
+                                 default="unknown", action=_Once)
         elif name == "layers-set":
             command.add_argument(
                 "--expected-revision", type=int, required=True, action=_Once
@@ -1305,6 +1311,7 @@ def _execute(args, *, proposal_scope=None):
             source_root=args.source_root,
             state_root=args.state_root,
             display_name=args.name,
+            source_format=args.source_format,
         )
         return ProjectSummary(project.project_id, project.display_name)
     if args.command == "project-list":
@@ -1339,6 +1346,7 @@ def _execute(args, *, proposal_scope=None):
             "metadata-object",
             "semantic-query",
             "source-batch",
+            "module-source",
         }
         else {"project:admin"}
         if args.command
@@ -1405,14 +1413,18 @@ def _execute(args, *, proposal_scope=None):
         else set()
     )
     ctx = runtime.state_context(principal, args.project, permissions=permissions)
-    if args.command in {"semantic-query", "source-batch"}:
+    if args.command in {"semantic-query", "source-batch", "module-source"}:
         if proposal_scope is not None:
             proposal_scope.context = ctx
             proposal_scope.permissions = frozenset(permissions)
-        if args.command == "source-batch":
+        if args.command in {"source-batch", "module-source"}:
             cli_id = proposal_scope.request_id if proposal_scope is not None else None
-            value = runtime.source_batch(ctx, args.snapshot,
-                (args.semantic_module, args.semantic_sha256, None), args.refs, cli_id=cli_id)
+            if args.command == "module-source":
+                value = runtime.module_source(ctx, args.snapshot,
+                    (args.semantic_module, args.semantic_sha256, args.semantic_cache), args.path, cli_id=cli_id)
+            else:
+                value = runtime.source_batch(ctx, args.snapshot,
+                    (args.semantic_module, args.semantic_sha256, None), args.refs, cli_id=cli_id)
             if cli_id is not None:
                 return _BatchCommandResult(value, ctx)
             return _ProposalCommandResult(value, ctx, frozenset(permissions))
@@ -1986,8 +1998,10 @@ def main(argv=None) -> int:
             # Only the pinned Rust producer can construct this frame. Keep
             # the last access check and the same output bound as other reads.
             wire = result.wire
+            prefix = (b'{"result":{"module_source":{' if args.command == "module-source"
+                      else b'{"result":{"source_batch":{')
             if (type(wire) is not bytes or len(wire) > 2 * 1024**2
-                    or not wire.startswith(b'{"result":{"source_batch":{')
+                    or not wire.startswith(prefix)
                     or not wire.endswith(b'},"request_id":"' + request_id.encode("ascii") + b'"}\n')
                     or wire.count(b"\n") != 1 or b"\r" in wire):
                 raise CoreError("INVALID_SOURCE_BATCH", "Invalid source batch response")

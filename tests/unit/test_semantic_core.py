@@ -26,6 +26,7 @@ from rentgen_core.registry import ProjectRegistry
 
 TOOL = "rentgen_semantic_query"
 BATCH = "rentgen_source_batch"
+MODULE_SOURCE = "rentgen_module_source"
 ARGS = dict(project_id=PROJECT, snapshot_id="a" * 64, query="summary")
 
 
@@ -34,6 +35,8 @@ def test_explicit_semantic_scope_only(tmp_path, monkeypatch, platform, enabled):
     monkeypatch.setattr(capabilities, "_platform", platform)
     assert capabilities.operation_supported(TOOL) is enabled
     assert capabilities.operation_supported(BATCH) is enabled
+    assert capabilities.operation_supported(MODULE_SOURCE) is enabled
+    assert MODULE_SOURCE not in mcp.McpScope().allowed_tools
     assert BATCH not in mcp.McpScope().allowed_tools
     assert TOOL not in mcp.McpScope().allowed_tools
     with pytest.raises(CoreError):
@@ -44,6 +47,20 @@ def test_explicit_semantic_scope_only(tmp_path, monkeypatch, platform, enabled):
         with pytest.raises(ValueError):
             mcp.McpScope(**({"semantic": config} | scope))
     scope = mcp.McpScope(PROJECT, [TOOL], config)
+    module_args = dict(project_id=PROJECT, snapshot_id="a" * 64, path="base/Module.bsl")
+    with pytest.raises(CoreError):
+        mcp.validate_arguments(MODULE_SOURCE, module_args, scope=scope)
+    with pytest.raises(ValueError):
+        mcp.McpScope(PROJECT, [MODULE_SOURCE], (*config[:2], None))
+    only_module = mcp.McpScope(PROJECT, [MODULE_SOURCE], config)
+    mcp.validate_arguments(MODULE_SOURCE, module_args, scope=only_module)
+    with pytest.raises(CoreError):
+        mcp.validate_arguments(TOOL, ARGS, scope=only_module)
+    for bad in [module_args | {"path": ""}, module_args | {"query": "identity"},
+                module_args | {"snapshot_id": "head"}, module_args | {"project_id": "22222222-2222-4222-8222-222222222222"},
+                {"project_id": PROJECT, "snapshot_id": "a"*64}]:
+        with pytest.raises(CoreError):
+            mcp.validate_arguments(MODULE_SOURCE, bad, scope=only_module)
     with pytest.raises(CoreError, match="startup scope"):
         mcp.validate_arguments(BATCH, {})
     with pytest.raises(CoreError):
@@ -101,7 +118,7 @@ def sdk(installation, *, tool=TOOL, **extra):
     args = {"project_id": PROJECT, "snapshot_id": g.snapshot.snapshot_id} | extra
     if tool == TOOL:
         args.setdefault("query", "summary")
-    else:
+    elif tool == BATCH:
         config = (*config[:2], None)
     reply = mcp._execute(runtime, g.principal, tool, args, scope=mcp.McpScope(PROJECT, [tool], config))
     return types.JSONRPCResponse(jsonrpc="2.0", id=41, result=reply.model_dump(
@@ -139,12 +156,13 @@ FORM_MDO = f"""<md:Document xmlns:md="http://g5.1c.ru/v8/dt/metadata/mdclass"
 uuid="{OWNER_ID}"><name>Order</name><forms uuid="{FORM_ID.upper()}"><name>Item</name>
 </forms></md:Document>""".encode()
 FORM_BSL = b"Procedure Open()\r\nEndProcedure\r\n"
+BOUND_FORM = ("designer_xml", {"Documents/Order.xml": OWNER_XML, "Documents/Order/Forms/Item.xml": FORM_XML,
+                               FORM_MODULE: FORM_BSL})
 
 
 @native
 @pytest.mark.parametrize("installed", [
-    ("designer_xml", {"Documents/Order.xml": OWNER_XML, "Documents/Order/Forms/Item.xml": FORM_XML,
-                      FORM_MODULE: FORM_BSL}),
+    BOUND_FORM,
     ("edt", {"Documents/Order/Order.mdo": FORM_MDO, FORM_MODULE.replace("Ext/Form/", ""): FORM_BSL}),
     ("edt", {"Documents/Order.xml": OWNER_XML, "Documents/Order/Forms/Item.xml": FORM_XML,
              FORM_MODULE: FORM_BSL}),
@@ -177,6 +195,16 @@ def test_module_identity_binds_independent_descriptor_bytes_to_cli_and_mcp(insta
                            scope=mcp.McpScope(PROJECT, [TOOL], (lib, digest, cache)))
     reply = write(installed, sdk(installed, query="identity", path=path))
     assert reply["result"]["semantic"]["identity"] == identity
+    assert "source" not in reply["result"]["semantic"] and "source" not in page
+    assert cli.main(["module-source", *args[1:-4], "--path", path]) == 0
+    combined = json.loads(capsys.readouterr().out)["result"]["module_source"]
+    assert combined == write(installed, sdk(installed, tool=MODULE_SOURCE, path=path))["result"]["module_source"]
+    source = combined.pop("source")
+    assert combined == page
+    assert base64.b64decode(source["data"], validate=True) == FORM_BSL
+    assert source["ref"] == dict(snapshot=asdict(g.snapshot), layer_id="base", relative_path=module,
+                                 raw_sha256=identity["sha256"])
+    assert source["raw_sha256"] == identity["sha256"] and source["size_bytes"] == len(FORM_BSL)
     for bad in ({"name": "Item"}, {"offset": 1}, {"metadata_type":"Form"}, {"layer":"base"}):
         assert "error" in write(installed, sdk(installed, query="identity", path=path, **bad))
     withheld = sdk(installed, query="identity", path=path)
@@ -196,6 +224,7 @@ def test_module_identity_binds_independent_descriptor_bytes_to_cli_and_mcp(insta
                       "Documents/Order/Forms/Item.xml": FORM_XML, FORM_MODULE: FORM_BSL}),
 ], indirect=True)
 def test_module_identity_no_partial_result_for_ambiguous_or_unconfirmed_inputs(installed):
+    assert "error" in write(installed, sdk(installed, tool=MODULE_SOURCE, path="base/" + FORM_MODULE))
     result = write(installed, sdk(installed, query="identity", path="base/" + FORM_MODULE))
     assert "error" in result and "result" not in result
 
@@ -446,11 +475,17 @@ def test_installed_host_sources_have_matching_descriptors_in_real_scoped_sdk(
 
     async def run():
         async with asyncio.timeout(90):
-            return await through_stdio([PROJECT,pin,path,*opts], identity=True,
-                                       entrypoint=[str(private_launcher(tmp_path,server=True))])
-    reopened = asyncio.run(run())
+            entrypoint = [str(private_launcher(tmp_path,server=True))]
+            evidence = await through_stdio([PROJECT,pin,path,*opts], identity=True, entrypoint=entrypoint)
+            combined = await through_stdio([PROJECT,pin,path,*opts], module_source=True, entrypoint=entrypoint)
+            return evidence, combined
+    reopened, joint = asyncio.run(run())
     parsed = 1 if layer == "edt" else 2
     assert reopened == first | {"scanned": parsed, "reused": first["scanned"] - parsed}
+    row = joint.pop("source")
+    assert joint == reopened
+    assert base64.b64decode(row["data"], validate=True) == inputs[module]
+    assert row["ref"]["relative_path"] == module and row["raw_sha256"] == first["identity"]["sha256"]
 
 
 @native
@@ -490,6 +525,10 @@ def test_saved_cli_draft_and_two_retained_module_identities_replay_in_rust(tmp_p
         page = invoke("semantic-query", "--snapshot", pin, "--query", "identity", "--path", "base/" + module,
                       "--semantic-module", str(lib), "--semantic-sha256", digest, "--semantic-cache", str(cache))
         identity = page["semantic"]["identity"]
+        joint = invoke("module-source", "--snapshot", pin, "--path", "base/" + module,
+                       "--semantic-module", str(lib), "--semantic-sha256", digest,
+                       "--semantic-cache", str(cache))["module_source"]
+        assert joint.pop("source") == data and joint == page["semantic"]
         assert identity["object"]["sha256"] == hashlib.sha256(descriptor).hexdigest()
         return data["ref"], identity, base64.b64decode(data["data"], validate=True)
 
@@ -680,10 +719,13 @@ def test_batch_bytes_cli_and_sdk_share_the_contract_without_a_cache(installed, m
 
 
 @native
-@pytest.mark.parametrize("action", ["revoke", "extra_frame", "wrong_id"])
-def test_batch_cli_guards_the_exact_final_frame(installed, monkeypatch, capsys, action):
-    g, runtime, (lib, digest, _) = installed
-    original = LocalRuntime.source_batch
+@pytest.mark.parametrize("action", ["revoke", "extra_frame", "wrong_id", "wrong_family"])
+@pytest.mark.parametrize("installed,command", [({}, "source-batch"), (BOUND_FORM, "module-source")],
+                         indirect=["installed"])
+def test_batch_cli_guards_the_exact_final_frame(installed, monkeypatch, capsys, action, command):
+    g, runtime, (lib, digest, cache) = installed
+    method = command.replace("-", "_")
+    original = getattr(LocalRuntime, method)
 
     def after_read(*args, **kwargs):
         frame = original(*args, **kwargs)
@@ -692,15 +734,20 @@ def test_batch_cli_guards_the_exact_final_frame(installed, monkeypatch, capsys, 
             return frame + frame
         if action == "wrong_id":
             return frame.replace(kwargs["cli_id"].encode(), b"0"*36)
+        if action == "wrong_family":
+            other = b"module_source" if method == "source_batch" else b"source_batch"
+            return frame.replace(method.encode(), other, 1)
         with g.state.transaction(g.owner, write=True) as tx:
             revoke_membership(tx, g.principal)
         return frame
 
-    monkeypatch.setattr(LocalRuntime, "source_batch", after_read)
+    monkeypatch.setattr(LocalRuntime, method, after_read)
     monkeypatch.setattr(cli, "current_local_principal", lambda: g.principal)
-    status = cli.main(["source-batch", "--registry", str(runtime.registry_path), "--project", PROJECT,
+    extra = (["--refs", json.dumps(batch_refs(g))] if command == "source-batch"
+             else ["--path", "base/" + FORM_MODULE, "--semantic-cache", str(cache)])
+    status = cli.main([command, "--registry", str(runtime.registry_path), "--project", PROJECT,
         "--snapshot", g.snapshot.snapshot_id, "--semantic-module", str(lib),
-        "--semantic-sha256", digest, "--refs", json.dumps(batch_refs(g))])
+        "--semantic-sha256", digest, *extra])
     out = capsys.readouterr().out
     assert status == 2 and "error" in json.loads(out) and "Caller" not in out
 
@@ -931,16 +978,23 @@ def test_pin_and_content_are_checked_on_warm_cache(installed):
 
 
 @native
-@pytest.mark.parametrize("damage", ["scope", "project", "content", "error_flag", "revocation"])
-@pytest.mark.parametrize("tool", [TOOL, BATCH])
+@pytest.mark.parametrize("damage", ["scope", "project", "content", "error_flag", "revocation", "family"])
+@pytest.mark.parametrize("installed,tool", [({},TOOL), ({},BATCH), (BOUND_FORM,MODULE_SOURCE)],
+                         indirect=["installed"])
 def test_mcp_guards_both_sdk_representations(installed, damage, tool):
     g, _, _ = installed
-    reply = (sdk(installed, query="definitions", name="Target") if tool == TOOL else
-             sdk(installed, tool=BATCH, refs=batch_refs(g)))
+    if tool == MODULE_SOURCE:
+        reply = sdk(installed, tool=tool, path="base/" + FORM_MODULE)
+    elif tool == BATCH:
+        reply = sdk(installed, tool=tool, refs=batch_refs(g))
+    else:
+        reply = sdk(installed, query="definitions", name="Target")
     result = reply["result"]
-    assert result["structuredContent"]["result"]["semantic" if tool == TOOL else "source_batch"]
+    assert result["structuredContent"]["result"][{TOOL:"semantic", BATCH:"source_batch", MODULE_SOURCE:"module_source"}[tool]]
     if damage == "scope":
         del result["_meta"]
+    elif damage == "family":
+        result["_meta"]["rentgenOutputScope"]["family"] = "semantic" if tool != TOOL else "module_source"
     elif damage == "project":
         result["_meta"]["rentgenOutputScope"]["project_id"] = "22222222-2222-4222-8222-222222222222"
     elif damage == "content":

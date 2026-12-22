@@ -436,6 +436,7 @@ jobs:
             output/installed-linux-capture/semantic.json
             output/installed-linux-capture/source-pairs.json
             output/installed-linux-capture/metadata-pairs.json
+            output/installed-linux-capture/preview-pairs.json
             output/workbench-scale.csv
             output/linux-draft-contracts.xml
             output/gui-contracts.xml

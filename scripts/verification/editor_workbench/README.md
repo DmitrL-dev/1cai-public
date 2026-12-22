@@ -79,6 +79,15 @@ The packaging gate requires `installed_mcp_identity_matched` in addition to
 the earlier comparison records. These synthetic declarations never establish
 native platform identity or grant access to a database.
 
+In the development profile `module_source` also requests the BSL bytes from
+the same session. The installed verifier compares the SDK reply with the
+individual `source-read` and `identity` replies and the complete
+`module-source` response. The Windows Job report uses schema 3 and includes
+six alternating pairs in `module_source` on the same wheel and warm index.
+The counters for that case must show one session, three source reads
+(module, form and owner) and one session close. The bundle gate checks all
+96 samples and `installed_mcp_module_source_matched`.
+
 ## BSL update preview after restart
 
 The first host saves two distinct revisions of an owned common module through

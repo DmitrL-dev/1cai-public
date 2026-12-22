@@ -98,11 +98,12 @@ def count_session_calls(run, args, session_type):
     return dict(counts=counts, result=json.loads(captured.getvalue())["result"])
 
 
-async def sdk(args, *, batch=False, metadata=False, text=False, identity=False, entrypoint=("-m", "rentgen_core.stdio_mcp")):
+async def sdk(args, *, batch=False, metadata=False, text=False, identity=False, module_source=False,
+              entrypoint=("-m", "rentgen_core.stdio_mcp")):
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
-    tool = "rentgen_source_batch" if batch else "rentgen_semantic_query"
+    tool = "rentgen_module_source" if module_source else "rentgen_source_batch" if batch else "rentgen_semantic_query"
     project, snapshot, target, *options = args
     server = StdioServerParameters(command=sys.executable, args=[
         "-I", "-B", "-X", "utf8", *entrypoint,
@@ -113,7 +114,9 @@ async def sdk(args, *, batch=False, metadata=False, text=False, identity=False, 
         if [t.name for t in tools] != [tool] or tools[0].annotations.readOnlyHint is not True:
             raise RuntimeError("Scoped SDK inventory differs")
         query = dict(project_id=project, snapshot_id=snapshot)
-        if batch:
+        if module_source:
+            query.update(path=target)
+        elif batch:
             query.update(refs=json.loads(target))
         elif identity:
             query.update(query="identity", path=target)
@@ -132,7 +135,8 @@ async def sdk(args, *, batch=False, metadata=False, text=False, identity=False, 
         if (result.isError or json.loads(result.content[0].text) != result.structuredContent
                 or result.meta and "rentgenOutputScope" in result.meta):
             raise RuntimeError("Installed SDK representations differ")
-        return result.structuredContent["result"]["source_batch" if batch else "semantic"]
+        key = "module_source" if module_source else "source_batch" if batch else "semantic"
+        return result.structuredContent["result"][key]
 
 
 if __name__ == "__main__":
@@ -148,16 +152,17 @@ if __name__ == "__main__":
             del os.environ[key]
     action, *args = sys.argv[1:]
     try:
-        if action in {"sdk", "batch-sdk", "metadata-sdk", "text-sdk", "identity-sdk"}:
+        if action in {"sdk", "batch-sdk", "metadata-sdk", "text-sdk", "identity-sdk", "module-sdk"}:
             import asyncio
             async def run():
                 async with asyncio.timeout(90):
                     return await sdk(args, batch=action == "batch-sdk", metadata=action == "metadata-sdk",
-                                     text=action == "text-sdk", identity=action == "identity-sdk")
+                                     text=action == "text-sdk", identity=action == "identity-sdk",
+                                     module_source=action == "module-sdk")
             value = asyncio.run(run())
         elif action == "measure":
             value = measure(args)
-        elif action == "count" and args[0] in {"source-batch", "semantic-query"}:
+        elif action == "count" and args[0] in {"source-batch", "semantic-query", "module-source"}:
             from rentgen_core import cli
             from rentgen_core.sources import SnapshotReadSession
             value = count_session_calls(cli.main, args, SnapshotReadSession)

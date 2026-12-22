@@ -3,7 +3,8 @@ use serde_json::{json, Value};
 
 pub const BASE: &str = "0c6b93de5460d09c6f360a07fa024a07030e7012";
 pub const TRIALS: usize = 6;
-pub const CASES: [&str; 7] = [
+pub const MODULE: &str = "module_source";
+pub const CASES: [&str; 8] = [
     "cold",
     "reopen",
     "delta",
@@ -11,8 +12,9 @@ pub const CASES: [&str; 7] = [
     "two_sources",
     "metadata_cold",
     "metadata_reopen",
+    MODULE,
 ];
-const READS: [u64; 7] = [7, 0, 1, 0, 2, 5, 0];
+const READS: [u64; CASES.len()] = [7, 0, 1, 0, 2, 5, 0, 3];
 
 pub fn session_counts_valid(counts: &Value) -> bool {
     counts.as_object().is_some_and(|v| v.len() == CASES.len())
@@ -50,7 +52,7 @@ pub fn medians(samples: &[Value]) -> Option<Value> {
                 }
             }
             let (before, after) = (pair[0][2], pair[1][2]);
-            if (i < 4 && before < 4 + READS[i]) || (i <= 4 && after >= before) {
+            if (i < 4 && before < 4 + READS[i]) || ((i <= 4 || case == MODULE) && after >= before) {
                 return None;
             }
         }
@@ -86,11 +88,21 @@ fn verifies_every_pair_and_every_session() {
     let mut report = fixture();
     let counts = &mut report["session_counts"];
     assert!(session_counts_valid(counts));
+    counts[MODULE]["read_source"] = json!(4);
+    assert!(!session_counts_valid(counts));
+    counts[MODULE]["read_source"] = json!(3);
     counts["metadata_reopen"]["read_source"] = json!(1);
     assert!(!session_counts_valid(counts));
     let samples = report["samples"].as_array_mut().unwrap();
     assert_eq!(medians(samples).unwrap()["cold"]["after"]["elapsed_us"], 3);
     assert!(medians(&samples[1..]).is_none());
+    let joint = samples
+        .iter()
+        .position(|s| s["case"] == MODULE && s["path"] == "after")
+        .unwrap();
+    samples[joint]["processes"] = json!(13);
+    assert!(medians(samples).is_none());
+    samples[joint]["processes"] = json!(2);
     samples.swap(0, 1);
     assert!(medians(samples).is_none());
     samples.swap(1, 0);

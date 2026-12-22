@@ -36,7 +36,8 @@ async function runtime(t) {
   await fs.writeFile(path.join(dir,'workbench.wasm'),bytes);
   return loadIndex(dir,sha(bytes));
 }
-function ui(rustIndex, upstream=incoming, beforeReturn=()=>{}) {
+function ui(rustIndex, upstream=incoming, beforeReturn=()=>{}, joint=false) {
+  const config=joint?{...cfg,semantic:{...cfg.semantic,module_source:true}}:cfg;
   const calls=[],diffs=[],errors=[],notes=[],warnings=[],context={subscriptions:[]};
   const document={uri:{scheme:'rentgen-view',authority:'draft'},version:1,getText:()=>display(current)};
   const host={doc:document,views:{revisionBinding:()=>({ref:before,receipt}),contextVersion:()=>17}};
@@ -54,7 +55,7 @@ function ui(rustIndex, upstream=incoming, beforeReturn=()=>{}) {
         host.right=text;
         return {uri,getText:()=>display(text)};
       }}};
-  const client=createClient(cfg,{trusted:()=>vscode.workspace.isTrusted,execute:async(exe,args)=>{
+  const client=createClient(config,{trusted:()=>vscode.workspace.isTrusted,execute:async(exe,args)=>{
     assert.equal(exe,cfg.python);
     const cmd=args[3], selected=args[args.indexOf('--snapshot')+1];
     calls.push(cmd);
@@ -64,11 +65,14 @@ function ui(rustIndex, upstream=incoming, beforeReturn=()=>{}) {
     else if(cmd==='source-read') {
       assert.deepEqual(args.slice(-5),['--snapshot',item.snapshot.snapshot_id,'--layer=base','--path='+before.relative_path,'--base64']);
       result=source(item,first?base:upstream);
-    } else if(cmd==='semantic-query') {
-      assert.deepEqual(args.slice(-4),['--query','identity','--path','base/'+before.relative_path]);
+    } else if(cmd==='semantic-query' || cmd==='module-source') {
+      if(cmd==='semantic-query')assert.deepEqual(args.slice(-4),['--query','identity','--path','base/'+before.relative_path]);
+      else assert.deepEqual(args.slice(8),['--snapshot',item.snapshot.snapshot_id,'--semantic-module',cfg.semantic.module,
+        '--semantic-sha256',cfg.semantic.sha256,'--semantic-cache',cfg.semantic.cache,'--path','base/'+before.relative_path]);
       result={semantic:{snapshot:item.snapshot.snapshot_id,profile:'module-identity-v1',coverage:'partial',
         materialization_allowed:false,scanned:1,reused:0,identities:1,
         scope:sha('semantic-v1\0'+cfg.registry+'\0'+project_id),identity:identity(item)}};
+      if(cmd==='module-source')result={module_source:{...result.semantic,source:source(item,first?base:upstream)}};
     } else {
       assert.equal(cmd,'draft-get');
       assert.deepEqual(args.slice(-4),['--draft-id',receipt.draft_id,'--revision','3']);
@@ -77,7 +81,7 @@ function ui(rustIndex, upstream=incoming, beforeReturn=()=>{}) {
     beforeReturn({cmd,result,first,host,vscode,calls});
     return {code:0,stdout:Buffer.from(JSON.stringify({result}))};
   }});
-  const ready=createBslUpdate(vscode,context,{config:cfg,client,views:host.views,rustIndex});
+  const ready=createBslUpdate(vscode,context,{config,client,views:host.views,rustIndex});
   return Object.assign(host,{vscode,calls,diffs,errors,notes,warnings,ready,context});
 }
 
@@ -116,6 +120,50 @@ test('real Rust preview, one-shot read-only document, bound heads and exact expe
   assert.deepEqual(f.calls,['project-head','source-read','semantic-query','source-read','semantic-query','draft-get','project-head']);
   assert(!JSON.stringify(plan).includes('комментарий'));
   assert.equal(plan.write_allowed,false);
+});
+
+test('joint reads preserve the full plan, conflict and both head checks in five calls',{skip:!wasm},async t=>{
+  const engine=await runtime(t);
+  for (const target of [incoming,base.replace('X = 1','X = 3')]) {
+    const split=ui(engine,target), joint=ui(engine,target,undefined,true);
+    assert.deepEqual(await joint.compare(),await split.compare());
+    assert.equal(joint.right,split.right);
+    assert.deepEqual(joint.calls,['project-head','module-source','module-source','draft-get','project-head']);
+  }
+});
+
+test('joint mode never falls back to unbound reads on stale, missing or corrupt pages',{skip:!wasm},async t=>{
+  const engine=await runtime(t);
+  const expected={pin:'SOURCE_REF_MISMATCH',layer:'SOURCE_REF_MISMATCH',path:'SOURCE_REF_MISMATCH',
+    project:'SOURCE_REF_MISMATCH',digest:'SOURCE_REF_MISMATCH',scope:'SOURCE_REF_MISMATCH',
+    owner:'BSL_UPDATE_IDENTITY_CHANGED',bytes:'CONTENT_HASH_MISMATCH',absent:'INVALID_CORE_RESPONSE',
+    revoked:'PROJECT_FORBIDDEN',head:'BSL_UPDATE_HEAD',document:'EDIT_BUFFER_CHANGED'};
+  for (const [change,message] of Object.entries(expected)) {
+    const f=ui(engine,incoming,({cmd,first,result,calls,host})=>{
+      if(cmd==='project-head' && calls.length>1 && change==='head') result.revision++;
+      if(cmd!=='module-source')return;
+      const page=result.module_source;
+      if(first && change==='digest') {
+        const changed=ref('a',current);
+        page.source=source(changed,current);
+        page.identity=identity(changed);
+      }
+      if(first)return;
+      if(change==='pin')page.source.ref.snapshot=snapshot('c');
+      if(change==='layer')page.source.ref.layer_id='addon';
+      if(change==='path')page.identity.path='base/Other.bsl';
+      if(change==='project')page.identity.project_id='wrong';
+      if(change==='scope')page.scope=sha('elsewhere');
+      if(change==='owner')page.identity.object.sha256=sha('changed');
+      if(change==='bytes')page.source.data=Buffer.from('z'.repeat(page.source.size_bytes)).toString('base64');
+      if(change==='absent')delete page.source;
+      if(change==='revoked')throw new Error('PROJECT_FORBIDDEN');
+      if(change==='document')host.doc.version++;
+    },true);
+    await assert.rejects(f.compare(),{message});
+    assert.equal(f.diffs.length,0);
+    assert.equal(f.calls.some(cmd=>cmd==='source-read'||cmd==='semantic-query'),false);
+  }
 });
 
 test('overlap shows the real head and conflict location without any guessed candidate',{skip:!wasm},async t=>{

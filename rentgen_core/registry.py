@@ -11,6 +11,7 @@ from uuid import uuid4
 from . import _sqlite
 from .context import Principal, validate_project_id
 from .errors import CoreError
+from .source_configuration import SourceLayerSpec
 from .state import ProjectState
 
 _SCHEMA = """
@@ -63,6 +64,7 @@ class ProjectRegistry:
         source_root: Path,
         state_root: Path,
         display_name: str,
+        source_format: str = "unknown",
     ) -> ProjectRegistration:
         """Trusted local bootstrap only: source must exist, state root must be new.
 
@@ -70,6 +72,9 @@ class ProjectRegistry:
         unregistered state directory, but never a committed half-built project.
         Attach/move/migration and aliases are intentionally absent.
         """
+        # A declaration by the local owner only. The descriptor reader still
+        # validates the bytes, layer and UUIDs of every selected snapshot.
+        base = SourceLayerSpec("base", 0, "base", ".", source_format)
         source = Path(os.path.normcase(str(Path(source_root).resolve(strict=True))))
         if not source.is_dir():
             raise CoreError("INVALID_SOURCE_ROOT", "Source root must be a directory")
@@ -80,10 +85,10 @@ class ProjectRegistry:
         project_id = str(uuid4())
         with ExitStack() as owned_roots:
             return self._register_new(
-                owner, source, state, project_id, display_name, owned_roots
+                owner, source, state, project_id, display_name, owned_roots, base.source_format
             )
 
-    def _register_new(self, owner, source, state, project_id, display_name, owned_roots):
+    def _register_new(self, owner, source, state, project_id, display_name, owned_roots, source_format):
         created = False
         try:
             with _sqlite.transaction(self.path, write=True) as connection:
@@ -116,14 +121,14 @@ class ProjectRegistry:
 
                     bootstrap = owned_roots.enter_context(new_linux_private_state(state))
                     ProjectState.create(
-                        state / "state.sqlite3", project_id, owner, _bootstrap=bootstrap
+                        state / "state.sqlite3", project_id, owner, _bootstrap=bootstrap, _base_format=source_format
                     )
                     # Keep all owned descriptors alive through the registry commit.
                     bootstrap.verify(complete=True)
                 else:
                     state.mkdir()
                     created = True
-                    ProjectState.create(state / "state.sqlite3", project_id, owner)
+                    ProjectState.create(state / "state.sqlite3", project_id, owner, _base_format=source_format)
         except BaseException:
             if created:
                 # Only files created under this call's exclusively reserved directory.

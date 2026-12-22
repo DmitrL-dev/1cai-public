@@ -43,7 +43,7 @@ _GROUPS = {
         "source-list", "source-read", "graph-resolve", "impact",
     ),
     "snapshot.compare.read": ("snapshot-diff",),
-    "snapshot.semantic.read": ("semantic-query", "source-batch"),
+    "snapshot.semantic.read": ("semantic-query", "source-batch", "module-source"),
     "snapshot.generation.verify": ("generation-verify",),
     # Read-only metadata navigation is admitted separately from other legacy reads.
     "snapshot.metadata.read": ("metadata-summary", "metadata-search", "metadata-object"),

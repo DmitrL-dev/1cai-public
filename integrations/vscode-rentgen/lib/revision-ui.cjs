@@ -40,6 +40,24 @@ function sameDisplay(text, document) {
   return actual === expected || (expected.startsWith('\ufeff') && actual === expected.slice(1));
 }
 
+async function readModule(config, client, ref, check, selected) {
+  let row;
+  if (config.semantic?.module_source) {
+    row = await client.moduleSource(ref, selected);
+    check();
+  } else {
+    const source = selected === undefined ? {ref,text:await client.source(ref)} :
+      await client.sourceAtSnapshot(ref,selected);
+    check();
+    if (!config.semantic?.module_identity) return source;
+    const identity = await client.moduleIdentity(source.ref);
+    check();
+    row = {...source,identity};
+  }
+  if (!row?.identity) throw new Error('SOURCE_REF_MISMATCH');
+  return row;
+}
+
 function createRevisionUI(vscode, context, {config, views, edit, client, rustIndex}) {
   async function inspect() {
     if (!vscode.workspace.isTrusted) throw new Error('TRUST_REQUIRED');
@@ -56,9 +74,11 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
     const bound = doc.uri.scheme === 'file' ? await edit.revision(doc.uri.fsPath) : views.revisionBinding(doc.uri);
     check();
     const ref = sourceRef(bound.ref,config.project_id);
-    let saved = await client.source(ref);
+    const source = await readModule(config,client,ref,check);
     check();
+    let saved = source.text;
     const selection = {source_ref:ref,expected_database_id:config.workbench_database_id};
+    if (source.identity) selection.identity = source.identity;
     if (bound.receipt) {
       const {draft_id,revision,operation_id} = bound.receipt;
       const exact = await client.proposal(draft_id, revision);
@@ -67,11 +87,6 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
           !isDeepStrictEqual(sourceRef(exact.receipt.source_ref,config.project_id),ref)) throw new Error('DRAFT_REVISION_MISMATCH');
       saved = draftText(exact,config.project_id,draft_id,revision);
       selection.draft = {draft_id,revision,operation_id,sha256:exact.proposal.replacement.raw_sha256};
-    }
-    if (config.semantic?.module_identity) {
-      selection.identity = await client.moduleIdentity(ref);
-      check();
-      if (!selection.identity) throw new Error('SOURCE_REF_MISMATCH');
     }
     if (bound.working) {
       const latest = await edit.revision(doc.uri.fsPath);
@@ -102,4 +117,4 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
   }));
   return inspect;
 }
-module.exports = {createRevisionUI,sameDisplay};
+module.exports = {createRevisionUI,sameDisplay,readModule};

@@ -15,11 +15,11 @@ fn is_hex(value: &str, n: usize) -> bool {
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
-fn samples_valid(m: &Value, batches: bool) -> bool {
+fn samples_valid(m: &Value, calls: Option<(usize, usize)>) -> bool {
     let Some(samples) = m["samples"].as_array() else {
         return false;
     };
-    let paths: &[&str] = if batches {
+    let paths: &[&str] = if calls.is_some() {
         &["before", "after"]
     } else {
         &["before", "cold", "reopen"]
@@ -32,7 +32,9 @@ fn samples_valid(m: &Value, batches: bool) -> bool {
             let name = paths[(j + i % 2) % paths.len()];
             if row["trial"] != i
                 || row["path"] != name
-                || (batches && row["processes"] != if name == "before" { 4 } else { 1 })
+                || calls.is_some_and(|(before, after)| {
+                    row["processes"] != if name == "before" { before } else { after }
+                })
             {
                 return false;
             }
@@ -65,6 +67,27 @@ struct Artifacts<'a> {
 }
 
 impl Artifacts<'_> {
+    fn preview_verified(&self, capture: &Value, receipt: &Value) -> bool {
+        let page = &receipt["measurement"];
+        let candidate = "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6";
+        receipt["source_commit"] == self.commit
+            && receipt["wheel_sha256"] == hash(self.wheel)
+            && receipt["helper_sha256"] == hash(self.helper)
+            && page["schema"] == 1
+            && page["installed"] == true
+            && page["identical_inputs"] == true
+            && page["module_sha256"] == hash(self.module)
+            && page["prior_module_sha256"] == page["module_sha256"]
+            && page["scanner_sha256"] == capture["scanner"]["sha256"]
+            && page["sizes"] == json!([199465, 199468, 199467])
+            && page["candidate_sha256"] == candidate
+            && page["base"] != page["upstream"]
+            && ["base", "upstream", "plan_id", "scanner_sha256"]
+                .iter()
+                .all(|key| page[key].as_str().is_some_and(|s| is_hex(s, 64)))
+            && samples_valid(page, Some((7, 5)))
+    }
+
     fn verified(
         &self,
         capture: &Value,
@@ -100,6 +123,7 @@ impl Artifacts<'_> {
             || semantic["refused_wrong_pin"] != true
             || semantic["refused_mixed_snapshots"] != true
             || semantic["refused_unverified_module_identity"] != true
+            || semantic["refused_unverified_module_source"] != true
             || semantic["absent_live_and_scanner"] != true
             || semantic["batches"]
                 != json!([
@@ -148,7 +172,7 @@ impl Artifacts<'_> {
                 || m["identical_rows"] != true
                 || (batches && (m["files"] != 4 || m["total_bytes"] != 314))
                 || (!batches && (m["matches"] != 1 || m["candidates"] != 1))
-                || !samples_valid(m, batches)
+                || !samples_valid(m, batches.then_some((4, 1)))
             {
                 return false;
             }
@@ -171,13 +195,14 @@ pub(super) fn package(args: &[String]) {
         helper: &fs::read(helper).unwrap(),
         wheel: &fs::read(wheel).unwrap(),
     };
+    let capture = read("acceptance.json");
     assert!(
         files.verified(
-            &read("acceptance.json"),
+            &capture,
             &read("semantic.json"),
             &read("source-pairs.json"),
             &read("metadata-pairs.json")
-        ),
+        ) && files.preview_verified(&capture, &read("preview-pairs.json")),
         "Linux installed evidence or artifact binding differs"
     );
     let text = super::notices("x86_64-unknown-linux-gnu", "rust/semantic-core/Cargo.toml");
@@ -209,7 +234,7 @@ fn linux_evidence_is_bound_to_both_snapshots_and_executables() {
         "first":{"snapshot_id":first},"second":{"snapshot_id":second}});
     let mut page = json!({"schema":1,"source_commit":commit,"module_sha256":hash(inputs.module),
         "wheel_sha256":hash(inputs.wheel),"absent_live_and_scanner":true,"refused_mixed_snapshots":true,
-        "refused_unverified_module_identity":true,
+        "refused_unverified_module_identity":true,"refused_unverified_module_source":true,
         "refused_wrong_pin":true,"batches":[{"snapshot_id":first,"files":4,"total_bytes":314},
         {"snapshot_id":second,"files":2,"total_bytes":127}],"pages":[]});
     for (i, scans) in [2, 0, 1, 0].into_iter().enumerate() {
@@ -243,12 +268,42 @@ fn linux_evidence_is_bound_to_both_snapshots_and_executables() {
     let a = receipt(&["before", "after"]);
     let b = receipt(&["before", "cold", "reopen"]);
     assert!(inputs.verified(&capture, &page, &a, &b));
-    let mut missing = page.clone();
-    missing
-        .as_object_mut()
-        .unwrap()
-        .remove("refused_unverified_module_identity");
-    assert!(!inputs.verified(&capture, &missing, &a, &b));
+    for flag in [
+        "refused_unverified_module_identity",
+        "refused_unverified_module_source",
+    ] {
+        let mut missing = page.clone();
+        missing.as_object_mut().unwrap().remove(flag);
+        assert!(!inputs.verified(&capture, &missing, &a, &b));
+    }
+    let mut preview = a.clone();
+    let scanner = "f".repeat(64);
+    capture["scanner"] = json!({"sha256":scanner});
+    let receipt = &mut preview["measurement"];
+    receipt.as_object_mut().unwrap().extend(json!({
+        "installed":true,"identical_inputs":true,"prior_module_sha256":hash(inputs.module),
+        "scanner_sha256":scanner,"base":first,"upstream":second,"plan_id":"5".repeat(64),
+        "sizes":[199465,199468,199467],"candidate_sha256":"7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6"
+    }).as_object().unwrap().clone());
+    for row in receipt["samples"].as_array_mut().unwrap() {
+        row["processes"] = json!(if row["path"] == "before" { 7 } else { 5 });
+    }
+    assert!(inputs.preview_verified(&capture, &preview));
+    for (key, bad) in [
+        ("candidate_sha256", json!("f".repeat(64))),
+        ("plan_id", json!("short")),
+        ("scanner_sha256", json!("0".repeat(64))),
+        ("base", json!(second)),
+        ("installed", json!(false)),
+        ("prior_module_sha256", json!("1".repeat(64))),
+        ("identical_inputs", json!(false)),
+    ] {
+        let mut changed = preview.clone();
+        changed["measurement"][key] = bad;
+        assert!(!inputs.preview_verified(&capture, &changed));
+    }
+    preview["measurement"]["samples"][0]["processes"] = json!(6);
+    assert!(!inputs.preview_verified(&capture, &preview));
     assert!(!inputs.verified(&capture, &page, &b, &a));
     inputs.module = b"changed";
     assert!(!inputs.verified(&capture, &page, &a, &b));
@@ -281,7 +336,7 @@ fn changed_order_and_invalid_peak_must_not_pass_on_matching_medians() {
             m["medians"][path] = json!({"elapsed_us":3,"peak_rss_bytes":777});
         }
     }
-    assert!(samples_valid(&m, true));
+    assert!(samples_valid(&m, Some((4, 1))));
     for (key, bad) in [
         ("path", json!("after")),
         ("trial", json!(1)),
@@ -291,8 +346,8 @@ fn changed_order_and_invalid_peak_must_not_pass_on_matching_medians() {
     ] {
         let mut changed = m.clone();
         changed["samples"][0][key] = bad;
-        assert!(!samples_valid(&changed, true));
+        assert!(!samples_valid(&changed, Some((4, 1))));
     }
     m["medians"]["before"]["elapsed_us"] = json!(4);
-    assert!(!samples_valid(&m, true));
+    assert!(!samples_valid(&m, Some((4, 1))));
 }

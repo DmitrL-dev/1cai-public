@@ -7,7 +7,8 @@ use pyo3::{prelude::*, types::PyBytes};
 use rentgen_workbench_runtime::{
     path_key,
     semantic::{
-        hash, read_batch, scope, text, BatchOutput, Capture, Entry, Failure, Query, Request, Result,
+        hash, identity::Request as IdentityRequest, read_batch, scope, text, BatchOutput, Capture,
+        Entry, Failure, Query, Request, Result,
     },
 };
 use std::{
@@ -283,6 +284,26 @@ fn metadata(
     .map_err(|e| batch.error.unwrap_or_else(|| invalid(py, e)))
 }
 
+fn identity_request<'a>(
+    paths: &'a (String, String),
+    pin: &'a (String, String),
+    layers: &'a [(String, String)],
+    path: &'a str,
+) -> Result<IdentityRequest<'a>> {
+    let (registry, cache) = paths;
+    if !Path::new(registry).is_absolute() || !Path::new(cache).is_absolute() {
+        return Err(Failure::InvalidQuery);
+    }
+    Ok(IdentityRequest {
+        cache: Path::new(cache),
+        scope: scope(registry, &pin.0),
+        project: &pin.0,
+        snapshot: hash(&pin.1)?,
+        layers,
+        path,
+    })
+}
+
 #[pyfunction]
 fn identity(
     py: Python<'_>,
@@ -293,32 +314,48 @@ fn identity(
     session: Py<PyAny>,
     hooks: Hooks,
 ) -> PyResult<String> {
-    use rentgen_workbench_runtime::semantic::identity::Request;
-    let (registry, cache) = paths;
     let (query, Some(path), None, 0) = args else {
         return Err(invalid(py, Failure::InvalidQuery));
     };
-    if query != "identity"
-        || !Path::new(&registry).is_absolute()
-        || !Path::new(&cache).is_absolute()
-    {
+    if query != "identity" {
         return Err(invalid(py, Failure::InvalidQuery));
     }
-    let project = pin.0.clone();
-    let request = Request {
-        cache: Path::new(&cache),
-        scope: scope(&registry, &project),
-        project: &project,
-        snapshot: hash(&pin.1).map_err(|e| invalid(py, e))?,
-        layers: &layers,
-        path: &path,
-    };
-    let mut batch = Batch::new(pin, session, hooks);
+    let request = identity_request(&paths, &pin, &layers, &path).map_err(|e| invalid(py, e))?;
+    let mut batch = Batch::new(pin.clone(), session, hooks);
     py.detach(|| {
         let reply = request.run(&mut batch)?;
         serde_json::to_string(&reply).map_err(|_| Failure::Limit)
     })
     .map_err(|e| batch.error.unwrap_or_else(|| invalid(py, e)))
+}
+
+fn output(mcp: bool, id: Option<&str>) -> Result<BatchOutput<'_>> {
+    match (mcp, id) {
+        (true, None) => Ok(BatchOutput::Mcp),
+        (false, None) => Ok(BatchOutput::Page),
+        (false, Some(id)) => Ok(BatchOutput::Cli(id)),
+        (true, Some(_)) => Err(Failure::InvalidQuery),
+    }
+}
+
+#[pyfunction]
+fn module_source(
+    py: Python<'_>,
+    paths: (String, String),
+    pin: (String, String),
+    selection: (String, bool, Option<String>),
+    layers: Vec<(String, String)>,
+    session: Py<PyAny>,
+    hooks: Hooks,
+) -> PyResult<Py<PyBytes>> {
+    let (path, mcp, id) = selection;
+    let output = output(mcp, id.as_deref()).map_err(|e| invalid(py, e))?;
+    let request = identity_request(&paths, &pin, &layers, &path).map_err(|e| invalid(py, e))?;
+    let mut batch = Batch::new(pin.clone(), session, hooks);
+    let bytes = py
+        .detach(|| request.module_source(&mut batch, output))
+        .map_err(|e| batch.error.unwrap_or_else(|| invalid(py, e)))?;
+    Ok(PyBytes::new(py, &bytes).unbind())
 }
 
 #[pyfunction]
@@ -332,12 +369,7 @@ fn sources(
     hooks: Hooks,
 ) -> PyResult<Py<PyBytes>> {
     let mut batch = Batch::new(pin.clone(), session, hooks);
-    let output = match (route.0, route.1.as_deref()) {
-        (true, None) => BatchOutput::Mcp,
-        (false, None) => BatchOutput::Page,
-        (false, Some(id)) => BatchOutput::Cli(id),
-        (true, Some(_)) => return Err(invalid(py, Failure::InvalidQuery)),
-    };
+    let output = output(route.0, route.1.as_deref()).map_err(|e| invalid(py, e))?;
     let bytes = py
         .detach(|| read_batch(&mut batch, &registry, &pin.0, &pin.1, &refs, output))
         .map_err(|e| batch.error.unwrap_or_else(|| invalid(py, e)))?;
@@ -351,6 +383,7 @@ fn _rentgen_semantic(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<checkpoints::Checkpoints>()?;
     m.add_function(wrap_pyfunction!(metadata, m)?)?;
     m.add_function(wrap_pyfunction!(identity, m)?)?;
+    m.add_function(wrap_pyfunction!(module_source, m)?)?;
     m.add_function(wrap_pyfunction!(sources, m)?)?;
     m.add_function(wrap_pyfunction!(query, m)?)
 }

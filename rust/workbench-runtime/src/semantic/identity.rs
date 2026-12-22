@@ -2,7 +2,8 @@
 //! accelerates duplicate detection. Selected declarations are always reparsed
 //! from the retained bytes, even when their directory entries are current.
 use super::{
-    check, descriptors::identity::Document, hex, read, Capture, Entry, Failure, Result, Store,
+    check, descriptors::identity::Document, hex, read, BatchOutput, Capture, Entry, Failure,
+    Result, Store,
 };
 use crate::{
     digest,
@@ -250,21 +251,44 @@ impl<'a> Request<'a> {
     }
 
     pub fn run(&self, source: &mut impl Capture) -> Result<Reply> {
-        self.execute(source, true)
+        self.execute(source, true, None).map(|(page, _)| page)
+    }
+
+    /// Only this explicit read returns the module. Ordinary identity queries
+    /// drop it before opening the directory, even when the index is cold.
+    pub fn module_source(
+        &self,
+        source: &mut impl Capture,
+        output: BatchOutput<'_>,
+    ) -> Result<Vec<u8>> {
+        let (reply, bytes) = self.execute(source, true, Some(output.limit()))?;
+        let frame = output.module(&reply, bytes.ok_or(Failure::InvalidSource)?)?;
+        check(source)?;
+        source.authorize()?;
+        Ok(frame)
     }
 
     /// Full independent rebuild for comparing the directory and read costs.
     pub fn full_scan(&self, source: &mut impl Capture) -> Result<Reply> {
-        self.execute(source, false)
+        self.execute(source, false, None).map(|(page, _)| page)
     }
 
-    fn execute(&self, source: &mut impl Capture, indexed: bool) -> Result<Reply> {
+    fn execute(
+        &self,
+        source: &mut impl Capture,
+        indexed: bool,
+        limit: Option<usize>,
+    ) -> Result<(Reply, Option<String>)> {
         check(source)?;
         source.authorize()?;
         let inv = self.inventory(source)?;
         let selected = &inv.selected;
         // Read the actual module, not just its name or its catalogue digest.
-        read(source, &inv.module)?;
+        if limit.is_some_and(|max| inv.module.size > max) {
+            return Err(Failure::Limit);
+        }
+        let verified = read(source, &inv.module)?;
+        let module = limit.is_some().then_some(verified);
         let key = digest(
             &[
                 PROFILE.as_bytes(),
@@ -394,7 +418,7 @@ impl<'a> Request<'a> {
         }
         check(source)?;
         source.authorize()?;
-        Ok(Reply {
+        let reply = Reply {
             profile: PROFILE,
             scope: hex(self.scope),
             snapshot: hex(self.snapshot),
@@ -404,6 +428,7 @@ impl<'a> Request<'a> {
             reused,
             identities: ids.len(),
             identity,
-        })
+        };
+        Ok((reply, module))
     }
 }

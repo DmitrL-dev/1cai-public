@@ -43,6 +43,7 @@ fn native_verified(editor: &Value, bench: &Value, commit: &str, bytes: &[u8]) ->
         && editor["all_editor_process_trees_closed"] == true
         && editor_queries_checked(editor)
         && bench["installed_mcp_identity_matched"] == true
+        && bench["installed_mcp_module_source_matched"] == true
         && editor["phases"]["first"]["semantic_cold"] == true
         && editor["phases"]["restart"]["semantic_reopen"] == true
         && editor["phases"]["restart"]["semantic_delta"] == true
@@ -51,7 +52,7 @@ fn native_verified(editor: &Value, bench: &Value, commit: &str, bytes: &[u8]) ->
         && editor["phases"]["first"]["text_index"] == true
         && editor["phases"]["restart"]["text_index"] == true
         && bench["installed_mcp_text_matched"] == true
-        && bench["schema"] == 2
+        && bench["schema"] == 3
         && bench["baseline_commit"] == measurements::BASE
         && bench["installed_mcp_metadata_matched"] == true
         && measurements::session_counts_valid(&bench["session_counts"])
@@ -222,7 +223,8 @@ fn native_bundle_needs_both_receipts_and_same_wheel() {
             "bsl_update_preview":true,"bsl_update_conflict":true,"bsl_update_read_only":true}},
         "artifact_bindings":{"semantic_module_sha256":sha,"wheel_sha256":wheel}});
     let mut probe = measurements::fixture();
-    let attestations = json!({"schema":2,"source_commit":commit,"semantic_module_sha256":sha,"wheel_sha256":wheel,
+    let attestations = json!({"schema":3,"source_commit":commit,"semantic_module_sha256":sha,"wheel_sha256":wheel,
+        "installed_mcp_module_source_matched":true,
         "installed_mcp_metadata_matched":true,"installed_mcp_text_matched":true,"installed_mcp_identity_matched":true,
         "identical_results_and_images":true,"installed_mcp_reopened_editor_index":true,"installed_mcp_batch_matched":true});
     probe
@@ -232,6 +234,7 @@ fn native_bundle_needs_both_receipts_and_same_wheel() {
     assert!(native_verified(&editor, &probe, &commit, b"module"));
     for field in [
         "installed_mcp_identity_matched",
+        "installed_mcp_module_source_matched",
         "installed_mcp_text_matched",
         "installed_mcp_metadata_matched",
         "medians",

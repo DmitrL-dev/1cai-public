@@ -70,6 +70,10 @@ class LocalRuntime:
         return self._native_read(ctx, snapshot, config, "source-batch", refs,
                                  mcp=mcp, cli_id=cli_id, cancelled=cancelled)
 
+    def module_source(self, ctx, snapshot, config, path, *, mcp=False, cli_id=None, cancelled=lambda: False):
+        return self._native_read(ctx, snapshot, config, "module-source", path,
+                                 mcp=mcp, cli_id=cli_id, cancelled=cancelled)
+
     def _native_read(self, ctx, snapshot, config, operation, args, *, mcp=False, cli_id=None, cancelled):
         """Own the existing Core session. Rust closes it before any cache commit."""
         from contextlib import ExitStack
@@ -83,7 +87,7 @@ class LocalRuntime:
         library, sha256, cache = config
         pin = SnapshotRef(ctx.project_id, snapshot, snapshot)
         metadata = operation == "semantic-query" and args["query"] == "metadata"
-        module_identity = operation == "semantic-query" and args["query"] == "identity"
+        module_identity = operation == "module-source" or operation == "semantic-query" and args["query"] == "identity"
         if operation == "semantic-query" and (
                 metadata and args.get("path") is not None or not metadata and (
                     args.get("layer") is not None or args.get("metadata_type") is not None)):
@@ -109,7 +113,7 @@ class LocalRuntime:
             raise CoreError("SOURCE_REF_MISMATCH", "Snapshot binding changed")
         if not self.registry_path.is_absolute():
             raise CoreError("SOURCE_REF_MISMATCH", "Expected an absolute registry")
-        if operation == "semantic-query" and (cache is None or not cache.is_absolute()
+        if operation in {"semantic-query", "module-source"} and (cache is None or not cache.is_absolute()
                 or cache.is_symlink() or not cache.is_dir()
                 or any(cache.resolve(strict=True).is_relative_to(root)
                        for root in (project.source_root, project.state_root))):
@@ -119,7 +123,9 @@ class LocalRuntime:
             raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Source batches require a compatible module")
         if metadata and not callable(getattr(module, "metadata", None)):
             raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Metadata search requires a compatible module")
-        if module_identity and not callable(getattr(module, "identity", None)):
+        if operation == "module-source" and not callable(getattr(module, "module_source", None)):
+            raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Module source requires a compatible module")
+        if operation == "semantic-query" and module_identity and not callable(getattr(module, "identity", None)):
             raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Module identity requires a compatible module")
         factory = self.graph_reader_factory or RentgenGraphReaderFactory()
         with ExitStack() as stack:
@@ -136,6 +142,10 @@ class LocalRuntime:
             identity = ctx.project_id, snapshot
             if operation == "source-batch":
                 raw = module.sources(str(self.registry_path), identity, args, (mcp, cli_id), session, hooks)
+            elif operation == "module-source":
+                raw = module.module_source(
+                    (str(self.registry_path), str(cache)), identity, (args, mcp, cli_id),
+                    [(layer.layer_id, layer.source_format) for layer in layers], session, hooks)
             elif module_identity:
                 raw = module.identity(
                     (str(self.registry_path), str(cache)), identity,
@@ -151,9 +161,10 @@ class LocalRuntime:
                     (str(self.registry_path), str(cache)), identity,
                     (args["query"], args.get("path"), args.get("name"), args.get("offset", 0)),
                     session, hooks)
-        if operation == "source-batch" and cli_id is not None:
+        if operation in {"source-batch", "module-source"} and cli_id is not None:
             return raw
-        return {"source_batch" if operation == "source-batch" else "semantic": json.loads(raw)}
+        family = {"source-batch": "source_batch", "module-source": "module_source"}.get(operation, "semantic")
+        return {family: json.loads(raw)}
 
     def resolve(
         self,

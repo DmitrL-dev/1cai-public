@@ -611,6 +611,106 @@ fn identity_request<'a>(dir: &'a Temp, layers: &'a [(String, String)]) -> identi
 }
 
 #[test]
+fn module_source_reuses_the_verified_read_and_keeps_source_out_of_index_and_queries() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use serde_json::{json, Value};
+    let dir = Temp::new();
+    let layers = [
+        ("base".into(), "designer_xml".into()),
+        ("addon".into(), "designer_xml".into()),
+    ];
+    let request = identity_request(&dir, &layers);
+    let mut src = identity_sources();
+    let raw = "\u{feff}// СекретныйФрагмент\r\n".as_bytes();
+    src.files
+        .insert(FORM_MODULE.into(), String::from_utf8(raw.to_vec()).unwrap());
+    let id = "11111111-1111-4111-8111-111111111111";
+    let wire = request
+        .module_source(&mut src, BatchOutput::Cli(id))
+        .unwrap();
+    assert!(wire.ends_with(b"}\n") && wire.iter().filter(|&&b| b == b'\n').count() == 1);
+    assert_eq!((src.reads, src.closed), (4, 1));
+    let envelope: Value = serde_json::from_slice(&wire).unwrap();
+    assert_eq!(envelope["request_id"], id);
+    let page = &envelope["result"]["module_source"];
+    let sha = hex(digest(raw));
+    assert_eq!(page["identity"]["sha256"], sha);
+    assert_eq!(page["identity"]["object"]["uuid"], ITEM_ID);
+    assert_eq!(page["identity"]["owner"]["uuid"], DOCUMENT_ID);
+    assert_eq!(
+        page["source"],
+        json!({
+            "ref":{"snapshot":{"project_id":request.project,"snapshot_id":hex(request.snapshot),"manifest_hash":hex(request.snapshot)},
+                   "layer_id":"base","relative_path":FORM_MODULE.strip_prefix("base/").unwrap(),"raw_sha256":sha},
+            "raw_sha256":sha,"size_bytes":raw.len(),"encoding":"base64","data":STANDARD.encode(raw)
+        })
+    );
+    src.reads = 0;
+    let reply = request.module_source(&mut src, BatchOutput::Mcp).unwrap();
+    let mut warm: Value = serde_json::from_slice(&reply).unwrap();
+    assert_eq!((src.reads, src.closed), (3, 2));
+    assert_eq!(
+        warm.as_object_mut().unwrap().remove("source").unwrap(),
+        page["source"]
+    );
+    assert_eq!(
+        warm,
+        serde_json::to_value(request.run(&mut src).unwrap()).unwrap()
+    );
+    for file in fs::read_dir(&dir.0).unwrap().flatten() {
+        let image = fs::read(file.path()).unwrap();
+        for value in [raw, STANDARD.encode(raw).as_bytes()] {
+            assert!(!image.windows(value.len()).any(|s| s == value));
+        }
+    }
+    // After encoding, before releasing any bytes to the caller.
+    src.refuse = src.checks + 3;
+    let next = request.module_source(&mut src, BatchOutput::Page);
+    assert!(matches!(next, Err(Failure::Access)));
+    assert_eq!(src.checks, src.refuse);
+}
+
+#[test]
+fn module_source_checks_each_transport_limit_before_read_and_discards_failed_reads() {
+    let dir = Temp::new();
+    let layers = [
+        ("base".into(), "designer_xml".into()),
+        ("addon".into(), "designer_xml".into()),
+    ];
+    let request = identity_request(&dir, &layers);
+    for (output, max) in [
+        (BatchOutput::Mcp, 640 * 1024),
+        (BatchOutput::Page, 1024 * 1024),
+    ] {
+        let mut src = identity_sources();
+        src.files.insert(FORM_MODULE.into(), "x".repeat(max + 1));
+        src.offline = true;
+        assert!(matches!(
+            request.module_source(&mut src, output),
+            Err(Failure::Limit)
+        ));
+        assert_eq!(src.reads, 0);
+        src.offline = false;
+        src.files.get_mut(FORM_MODULE).unwrap().pop();
+        assert!(request.module_source(&mut src, output).unwrap().len() > max);
+        src.bad = true;
+        assert!(matches!(
+            request.module_source(&mut src, output),
+            Err(Failure::InvalidSource)
+        ));
+        src.bad = false;
+        src.exit_error = true;
+        assert!(matches!(
+            request.module_source(&mut src, output),
+            Err(Failure::Access)
+        ));
+        src.exit_error = false;
+        src.cancel = true;
+        assert!(request.module_source(&mut src, output).is_err());
+    }
+}
+
+#[test]
 fn identity_reopens_only_nonselected_declarations_and_detects_changed_owners() {
     let dir = Temp::new();
     let layers = [

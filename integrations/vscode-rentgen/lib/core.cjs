@@ -138,10 +138,13 @@ function profileConfig(value) {
       (!Object.hasOwn(pin,'metadata_search') || typeof pin.metadata_search === 'boolean') &&
       (!Object.hasOwn(pin,'module_identity') || pin.module_identity === false ||
         (pin.module_identity === true && runtime.workbench_wasm_sha256)) &&
+      (!Object.hasOwn(pin,'module_source') || pin.module_source === false ||
+        (pin.module_source === true && pin.module_identity === true)) &&
       (!Object.hasOwn(pin,'text_search') || typeof pin.text_search === 'boolean') &&
       typeof pin.sha256 === 'string' && hash.test(pin.sha256), 'INVALID_EDITOR_PROFILE');
     runtime.semantic = Object.freeze({module:pin.module, sha256:pin.sha256, cache:pin.cache,
       ...(pin.module_identity === true ? {module_identity:true} : {}),
+      ...(pin.module_source === true ? {module_source:true} : {}),
       ...(pin.metadata_search === true ? {metadata_search:true} : {}),
       ...(pin.text_search === true ? {text_search:true} : {}),
       ...(pin.source_batch === true ? {source_batch:true} : {})});
@@ -271,6 +274,20 @@ function metadataEnvelope(value, selected, {objectRef = null, limit = 100, layer
   }
   return value;
 }
+function moduleBinding(config,page,ref) {
+  const snapshot=ref.snapshot.snapshot_id, path=ref.layer_id+'/'+ref.relative_path;
+  const scope = createHash('sha256').update('semantic-v1\0'+config.registry+'\0'+config.project_id).digest('hex');
+  const identity = page?.identity;
+  requireValue(page?.profile === 'module-identity-v1' && page.scope === scope &&
+    page.snapshot === snapshot && page.coverage === 'partial' && page.materialization_allowed === false &&
+    Number.isSafeInteger(page.scanned) && page.scanned > 0 &&
+    Number.isSafeInteger(page.reused) && page.reused >= 0 &&
+    Number.isSafeInteger(page.identities) && page.identities >= page.scanned+page.reused &&
+    page.identities <= 20000 && identity?.project_id === config.project_id && identity.snapshot === snapshot &&
+    identity.path === path && identity.sha256 === ref.raw_sha256,'SOURCE_REF_MISMATCH');
+  // The revision WASM validates the typed owner, declaration and module route.
+  return freeze(identity);
+}
 function createClient(config, { execute, trusted = () => true }) {
   config = profileConfig(config);
   let tail = Promise.resolve(), pending = 0, disposed = false;
@@ -336,17 +353,24 @@ function createClient(config, { execute, trusted = () => true }) {
       const {semantic:page} = await call('semantic-query', ['--snapshot',snapshot,
         '--semantic-module',pin.module,'--semantic-sha256',pin.sha256,'--semantic-cache',pin.cache,
         '--query','identity','--path',path]);
-      const scope = createHash('sha256').update('semantic-v1\0'+config.registry+'\0'+config.project_id).digest('hex');
-      const identity = page?.identity;
-      requireValue(page?.profile === 'module-identity-v1' && page.scope === scope &&
-        page.snapshot === snapshot && page.coverage === 'partial' && page.materialization_allowed === false &&
-        Number.isSafeInteger(page.scanned) && page.scanned > 0 &&
-        Number.isSafeInteger(page.reused) && page.reused >= 0 &&
-        Number.isSafeInteger(page.identities) && page.identities >= page.scanned+page.reused &&
-        page.identities <= 20000 && identity?.project_id === config.project_id && identity.snapshot === snapshot &&
-        identity.path === path && identity.sha256 === ref.raw_sha256,'SOURCE_REF_MISMATCH');
-      // The revision WASM validates the typed owner, declaration and module route.
-      return freeze(identity);
+      return moduleBinding(config,page,ref);
+    },
+    async moduleSource(original, selected) {
+      const pin = config.semantic;
+      requireValue(pin?.module_source === true, 'SEMANTIC_MODULE_UNAVAILABLE');
+      original = sourceRef(original,config.project_id);
+      const target = selected === undefined ? original.snapshot : snapshot(selected,config.project_id);
+      const {layer_id,relative_path} = original;
+      requireValue(!layer_id.includes('/'), 'SOURCE_REF_MISMATCH');
+      const {module_source:page} = await call('module-source',['--snapshot',target.snapshot_id,
+        '--semantic-module',pin.module,'--semantic-sha256',pin.sha256,'--semantic-cache',pin.cache,
+        '--path',layer_id+'/'+relative_path]);
+      // Only the new snapshot may supply a new digest. The original is
+      // independently pinned by the saved receipt or the editor's binding.
+      const ref = target.snapshot_id === original.snapshot.snapshot_id ? original :
+        sourceRef({snapshot:target,layer_id,relative_path,raw_sha256:page?.source?.raw_sha256},config.project_id);
+      const identity = moduleBinding(config,page,ref);
+      return Object.freeze({ref,identity,text:sourceText(page.source,ref)});
     },
     async semantic(selected, query, {name, path, offset = 0} = {}) {
       const pin = config.semantic;

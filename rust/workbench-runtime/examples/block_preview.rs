@@ -4,24 +4,15 @@ use rentgen_workbench_runtime::bsl_update::{inspect_layout, preview};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, env, fs, path::Path, time::Instant};
+#[path = "support/preview_module.rs"]
+mod preview_module;
+use preview_module::module;
 
 fn sha(raw: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(raw.as_ref()))
 }
 fn fixture(dir: &Path) {
     fs::create_dir(dir).unwrap();
-    let module = |local: bool, upstream: bool| {
-        let mut s = String::from("\u{feff}// Контрольная версия\r\n");
-        for i in 0..1024 {
-            let value = match i {
-                17 if local => 18001,
-                981 if upstream => 54002,
-                _ => i,
-            };
-            s.push_str(&format!("Функция Остаток{i}(Количество) Экспорт\r\n    // Ожидаемая величина {i}\r\n    Возврат Количество + {value};\r\nКонецФункции\r\n\r\n"));
-        }
-        s
-    };
     let sources = [
         module(false, false),
         module(true, false),
