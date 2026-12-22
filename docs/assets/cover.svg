@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="465" viewBox="0 0 1280 465" role="img" aria-label="Рентген для 1С. От поля на форме до строки кода." font-family="Arial, Helvetica, sans-serif">
+<title>Рентген для 1С. От поля на форме до строки кода.</title>
+<defs>
+ <linearGradient id="night" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#101c36"/><stop offset="1" stop-color="#102963"/></linearGradient>
+ <linearGradient id="glass" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#254eec"/><stop offset="1" stop-color="#548aff"/></linearGradient>
+ <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#769bff" stroke-opacity=".13"/></pattern>
+</defs>
+<rect width="1280" height="465" rx="16" fill="url(#night)"/><rect width="1280" height="465" rx="16" fill="url(#grid)"/>
+<g transform="translate(58 63)"><g fill="#d5f66c"><path d="M0 0h13v13H0zm18 0h13v13H18zM0 18h13v13H0zm18 0h13v13H18z"/></g>
+<text x="49" y="24" font-size="20" fill="#d8e7ff" font-weight="bold" letter-spacing="2.6">РАЗРАБОТКА ДЛЯ 1С</text>
+<text y="167" fill="#ffffff" font-size="134" font-weight="700" letter-spacing="-7">Рентген</text>
+<text y="238" fill="#d5f66c" font-size="37" font-weight="bold" letter-spacing="-1.1">От поля на форме до строки кода</text>
+<path d="M0 295H529" stroke="#516692" stroke-width="1.5"/>
+<text y="339" font-size="23" fill="#d8e7ff">Локальное ядро  ·  Открытый код  ·  MIT</text></g><g transform="translate(674 0)"><g fill="none" stroke="#8cafff" stroke-opacity=".5" stroke-width="1.4">
+<path d="M44 40v20m-10-10h20m482 0h20m-10-10v20M44 406v20m-10-10h20m482 0h20m-10-10v20"/>
+<path stroke-dasharray="4 6" d="M54 117v210m198-301v210m198-119v210M252 208v210"/>
+</g>
+<g transform="translate(54 327)">
+ <path d="M0 0 198 -91 396 0v9L198 100 0 9Z" fill="#0c2266" stroke="#719aff" stroke-width="1.5"/>
+ <path d="M0 0 198 -91 396 0 198 91Z" fill="#162f72" stroke="#a0c3ff" stroke-width="1.5"/>
+ <g transform="matrix(1 .46 -1 .46 198 -91)">
+<path d="M24 30h78" stroke="#759fff" stroke-width="6"/>
+<path d="M36 47h96" stroke="#d6f874" stroke-width="6"/>
+<path d="M48 64h51" stroke="#f8fafc" stroke-width="6"/>
+<path d="M24 81h108" stroke="#759fff" stroke-width="6"/>
+<path d="M36 98h80" stroke="#d6f874" stroke-width="6"/>
+<path d="M48 115h65" stroke="#f8fafc" stroke-width="6"/>
+<path d="M24 132h102" stroke="#759fff" stroke-width="6"/>
+<path d="M36 149h40" stroke="#d6f874" stroke-width="6"/>
+</g>
+ <path d="M291 -4H337L386 -37H478" fill="none" stroke="#d4e7ff" stroke-width="1.5"/><circle cx="291" cy="-4" r="5" fill="#d5f66c"/>
+ <text x="389" y="-49" font-size="19" font-weight="bold" fill="#f5f9ff">Код BSL</text>
+ <text x="389" y="-15" font-size="14" fill="#a4c1ff" font-family="monospace">03</text></g>
+<g transform="translate(54 222)">
+ <path d="M0 0 198 -91 396 0v9L198 100 0 9Z" fill="#0c2266" stroke="#719aff" stroke-width="1.5"/>
+ <path d="M0 0 198 -91 396 0 198 91Z" fill="#183fbb" stroke="#a0c3ff" stroke-width="1.5"/>
+ <g transform="matrix(1 .46 -1 .46 198 -91)">
+<path d="M39 55H95V144H160M60 123H95V81H156" stroke="#b4ccff" stroke-width="4" fill="none"/>
+ <g fill="#bcd3ff"><rect x="22" y="41" width="33" height="28" rx="5"/><rect x="40" y="112" width="29" height="24" rx="4"/><rect x="142" y="68" width="32" height="26" rx="4"/></g>
+ <circle cx="95" cy="101" r="17" fill="#d5f66c"/>
+</g>
+ <path d="M291 -4H337L386 -37H478" fill="none" stroke="#d4e7ff" stroke-width="1.5"/><circle cx="291" cy="-4" r="5" fill="#d5f66c"/>
+ <text x="389" y="-49" font-size="19" font-weight="bold" fill="#f5f9ff">Событие</text>
+ <text x="389" y="-15" font-size="14" fill="#a4c1ff" font-family="monospace">02</text></g>
+<g transform="translate(54 117)">
+ <path d="M0 0 198 -91 396 0v9L198 100 0 9Z" fill="#0c2266" stroke="#719aff" stroke-width="1.5"/>
+ <path d="M0 0 198 -91 396 0 198 91Z" fill="url(#glass)" stroke="#a0c3ff" stroke-width="1.5"/>
+ <g transform="matrix(1 .46 -1 .46 198 -91)">
+<rect x="24" y="23" width="150" height="152" rx="7" stroke="#c7defe" stroke-width="2" fill="#152a68" fill-opacity=".55"/>
+ <path d="M40 41H110" stroke="white" stroke-width="7"/>
+ <g stroke="#bbd1ff" stroke-width="2" fill="none"><rect x="40" y="60" width="118" height="25" rx="4"/><rect x="40" y="133" width="118" height="25" rx="4"/></g>
+ <rect x="39" y="96" width="120" height="26" rx="4" fill="#d5f66c"/><path d="M48 109H114" stroke="#1a3373" stroke-width="5"/>
+</g>
+ <path d="M291 -4H337L386 -37H478" fill="none" stroke="#d4e7ff" stroke-width="1.5"/><circle cx="291" cy="-4" r="5" fill="#d5f66c"/>
+ <text x="389" y="-49" font-size="19" font-weight="bold" fill="#f5f9ff">Реквизит</text>
+ <text x="389" y="-15" font-size="14" fill="#a4c1ff" font-family="monospace">01</text></g>
+<path d="M329 147V357" stroke="#d5f66c" stroke-width="2.5" stroke-dasharray="5 5"/>
+<g fill="#d5f66c" stroke="#182e69" stroke-width="3"><circle cx="329" cy="147" r="7"/><circle cx="329" cy="252" r="7"/><circle cx="329" cy="357" r="7"/></g></g>
+</svg>
