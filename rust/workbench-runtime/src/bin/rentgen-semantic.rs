@@ -2,9 +2,8 @@
 //! source-list and source-read. The client never opens a project source tree.
 #![forbid(unsafe_code)]
 use base64::{engine::general_purpose::STANDARD, Engine};
-use rentgen_workbench_runtime::{
-    digest,
-    semantic::{hex, Capture, Entry, Failure, Query, Request, Result},
+use rentgen_workbench_runtime::semantic::{
+    hash, hex, scope, Capture, Entry, Failure, Query, Request, Result,
 };
 use serde::Deserialize;
 use std::{
@@ -51,21 +50,6 @@ struct Bytes {
     encoding: String,
     data: String,
 }
-fn hash(text: &str) -> Result<[u8; 32]> {
-    if text.len() != 64
-        || !text
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        return Err(Failure::InvalidSource);
-    }
-    let mut out = [0; 32];
-    for (i, b) in out.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).map_err(|_| Failure::InvalidSource)?;
-    }
-    Ok(out)
-}
-
 struct Core<'a> {
     python: &'a str,
     registry: &'a str,
@@ -228,7 +212,7 @@ fn run(args: &[String]) -> Result<()> {
         snapshot,
         deadline: Instant::now() + Duration::from_secs(1800),
     };
-    let scope = digest(format!("semantic-v1\0{registry}\0{project}").as_bytes());
+    let scope = scope(registry, project);
     let request = Request {
         cache: Path::new(cache),
         scope,

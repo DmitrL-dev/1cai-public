@@ -14,7 +14,29 @@ fn accepted(receipt: &Value, commit: &str, bytes: &[u8]) -> bool {
         && receipt["artifact_bindings"]["workbench_wasm_sha256"] == sha
 }
 
-fn notices() -> String {
+fn native_verified(editor: &Value, bench: &Value, commit: &str, bytes: &[u8]) -> bool {
+    let sha = format!("{:x}", Sha256::digest(bytes));
+    commit.len() == 40
+        && commit.bytes().all(|b| b.is_ascii_hexdigit())
+        && editor["source_commit"] == commit
+        && bench["source_commit"] == commit
+        && editor["accepted"] == true
+        && editor["exact_source_and_installed_bytes_verified"] == true
+        && editor["all_editor_process_trees_closed"] == true
+        && editor["phases"]["first"]["semantic_cold"] == true
+        && editor["phases"]["restart"]["semantic_reopen"] == true
+        && editor["phases"]["restart"]["semantic_delta"] == true
+        && editor["artifact_bindings"]["semantic_module_sha256"] == sha
+        && bench["semantic_module_sha256"] == sha
+        && bench["wheel_sha256"]
+            .as_str()
+            .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        && bench["wheel_sha256"] == editor["artifact_bindings"]["wheel_sha256"]
+        && bench["identical_results_and_images"] == true
+        && bench["installed_mcp_reopened_editor_index"] == true
+}
+
+fn notices(platform: &str, manifest_path: &str) -> String {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let output = Command::new(env!("CARGO"))
         .current_dir(&root)
@@ -24,9 +46,9 @@ fn notices() -> String {
             "--offline",
             "--format-version=1",
             "--filter-platform",
-            "wasm32-unknown-unknown",
+            platform,
             "--manifest-path",
-            "rust/workbench-runtime/Cargo.toml",
+            manifest_path,
         ])
         .output()
         .unwrap();
@@ -64,6 +86,26 @@ fn notices() -> String {
 }
 
 fn main() {
+    if let [mode, editor, measurements, commit, lib, out] =
+        env::args().skip(1).collect::<Vec<_>>().as_slice()
+    {
+        assert_eq!(mode, "semantic");
+        let read = |p: &str| serde_json::from_slice(&fs::read(p).unwrap()).unwrap();
+        let bytes = fs::read(lib).unwrap();
+        assert!(native_verified(
+            &read(editor),
+            &read(measurements),
+            commit,
+            &bytes
+        ));
+        let text = notices("x86_64-pc-windows-msvc", "rust/semantic-core/Cargo.toml");
+        assert!(text.contains("--- pyo3 0.29.0 ---"));
+        let out = Path::new(out);
+        fs::create_dir(out).unwrap();
+        fs::write(out.join("_rentgen_semantic.pyd"), bytes).unwrap();
+        fs::write(out.join("NOTICES.txt"), text).unwrap();
+        return;
+    }
     let [receipt, commit, wasm, out]: [String; 4] = env::args()
         .skip(1)
         .collect::<Vec<_>>()
@@ -75,7 +117,10 @@ fn main() {
         accepted(&receipt, &commit, &bytes),
         "Windows acceptance does not cover these bytes"
     );
-    let licenses = notices();
+    let licenses = notices(
+        "wasm32-unknown-unknown",
+        "rust/workbench-runtime/Cargo.toml",
+    );
     let out = Path::new(&out);
     fs::create_dir(out).unwrap();
     fs::write(out.join("workbench.wasm"), bytes).unwrap();
@@ -99,9 +144,32 @@ fn reject_substitution_or_incomplete_acceptance() {
 
 #[test]
 fn notice_inventory_uses_locked_dependencies() {
-    let text = notices();
+    let text = notices(
+        "wasm32-unknown-unknown",
+        "rust/workbench-runtime/Cargo.toml",
+    );
     assert!(text.contains("--- sha2 0.10.9 ---"));
     assert!(text.contains("--- simdutf8 0.1.5 ---"));
     assert!(text.contains("--- unicode-normalization 0.1.25 ---"));
     assert!(!text.contains(env!("CARGO_MANIFEST_DIR")));
+}
+
+#[test]
+fn native_bundle_needs_both_receipts_and_same_wheel() {
+    use serde_json::json;
+    let (commit, wheel) = ("a".repeat(40), "1".repeat(64));
+    let sha = format!("{:x}", Sha256::digest(b"module"));
+    let editor = json!({"accepted":true,"source_commit":commit,"exact_source_and_installed_bytes_verified":true,
+        "all_editor_process_trees_closed":true,"phases":{"first":{"semantic_cold":true},
+        "restart":{"semantic_reopen":true,"semantic_delta":true}},
+        "artifact_bindings":{"semantic_module_sha256":sha,"wheel_sha256":wheel}});
+    let mut probe = json!({"source_commit":commit,"semantic_module_sha256":sha,"wheel_sha256":wheel,
+        "identical_results_and_images":true,"installed_mcp_reopened_editor_index":true});
+    assert!(native_verified(&editor, &probe, &commit, b"module"));
+    assert!(!native_verified(&editor, &probe, &commit, b"replacement"));
+    probe["installed_mcp_reopened_editor_index"] = json!(false);
+    assert!(!native_verified(&editor, &probe, &commit, b"module"));
+    probe["installed_mcp_reopened_editor_index"] = json!(true);
+    probe["wheel_sha256"] = json!("2".repeat(64));
+    assert!(!native_verified(&editor, &probe, &commit, b"module"));
 }

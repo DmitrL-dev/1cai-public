@@ -153,6 +153,11 @@ def prepare(args):
     shutil.copyfile(args.wasm, wasm)
     profile = {"workbench_wasm_sha256": hashlib.sha256(wasm.read_bytes()).hexdigest(), "schema": 1, "core_version": importlib.metadata.version("rentgen-core"),
                "python": sys.executable, "registry": str(registry), "project_id": project}
+    if args.semantic:
+        lib, cache = root / "_rentgen_semantic.pyd", root / "semantic-cache"
+        shutil.copyfile(args.semantic, lib)
+        cache.mkdir()
+        profile["semantic"] = dict(module=str(lib), sha256=hashlib.sha256(lib.read_bytes()).hexdigest(), cache=str(cache))
     write(root / "profile.json", profile)
     write(root / "principal.json", asdict(current_local_principal()))
     from rentgen_core.authorization import OWNER_PERMISSIONS
@@ -171,6 +176,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("root", "scanner", "java-home", "jar", "wasm"):
         parser.add_argument("--" + name, required=True, type=Path)
+    parser.add_argument("--semantic", type=Path)
     try:
         result = prepare(parser.parse_args())
     except Exception as error:

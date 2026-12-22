@@ -29,6 +29,7 @@ pub struct Reply {
 struct Page {
     skip: usize,
     bytes: usize,
+    limit: usize,
     rows: Vec<Value>,
     more: bool,
 }
@@ -44,10 +45,10 @@ impl Page {
         }
         let v = row();
         let n = serde_json::to_vec(&v).map_err(|_| Failure::Limit)?.len();
-        if n > 1024 * 1024 {
+        if n > self.limit {
             return Err(Failure::Limit);
         }
-        if self.bytes + n > 1024 * 1024 {
+        if self.bytes + n > self.limit {
             self.more = true;
             return Ok(());
         }
@@ -70,12 +71,14 @@ pub(super) fn collect(
     index: &Index,
     forms: &BTreeMap<Key, Form>,
     mut counts: Counts,
-    active: impl Fn() -> bool,
+    source: &impl super::Capture,
 ) -> Result<Reply> {
+    let active = || source.active();
     let rev = index.revision();
     let mut page = Page {
         skip: request.offset,
         bytes: 0,
+        limit: source.page_bytes().min(1024 * 1024),
         rows: vec![],
         more: false,
     };

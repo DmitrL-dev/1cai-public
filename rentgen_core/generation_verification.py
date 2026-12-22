@@ -36,23 +36,7 @@ def verify_catalog_generation(ctx, generation_relpath, *, graph_reader_factory=N
             if tx.get_snapshot(catalog.snapshot.snapshot_id) != catalog:
                 raise CoreError("SNAPSHOT_CORRUPT", "Generation catalog binding changed")
 
-    if sys.platform == "win32":
-        from .sources import SnapshotReadLimits, SnapshotReadSession, SnapshotSources
-
-        sources = SnapshotSources(catalog.snapshot, ctx.state, ctx.principal,
-                                  ctx.state.path.parent / catalog.generation_relpath)
-        session = SnapshotReadSession(sources, SnapshotReadLimits(), expected_catalog=catalog)
-    else:
-        from ._posix_snapshot_session import PosixSnapshotLimits, open_posix_snapshot_session
-        from ._verified_graph import VerifiedGraphLimits
-
-        session = open_posix_snapshot_session(
-            state=ctx.state, principal=ctx.principal, snapshot=catalog.snapshot,
-            graph_reader_factory=graph_reader_factory,
-            limits=PosixSnapshotLimits(copied_byte_budget=2560 * 1024**2,
-                                       resident_byte_budget=4 * 1024**3),
-            graph_limits=VerifiedGraphLimits(image_buffer_budget=2 * 1024**3),
-            authorize_read=authorize, expected_catalog=catalog)
+    session = _catalog_session(ctx, catalog, graph_reader_factory, authorize)
     try:
         with session:
             pass
@@ -61,3 +45,24 @@ def verify_catalog_generation(ctx, generation_relpath, *, graph_reader_factory=N
     validation = session.validation_summary
     authorize()
     return GenerationVerification(catalog, validation)
+
+
+def _catalog_session(ctx, catalog, graph_reader_factory, authorize):
+    """Single verified pass bound to the complete authorized catalog entry."""
+    if sys.platform == "win32":
+        from .sources import SnapshotReadLimits, SnapshotReadSession, SnapshotSources
+
+        sources = SnapshotSources(catalog.snapshot, ctx.state, ctx.principal,
+                                  ctx.state.path.parent / catalog.generation_relpath)
+        return SnapshotReadSession(sources, SnapshotReadLimits(), expected_catalog=catalog)
+    else:
+        from ._posix_snapshot_session import PosixSnapshotLimits, open_posix_snapshot_session
+        from ._verified_graph import VerifiedGraphLimits
+
+        return open_posix_snapshot_session(
+            state=ctx.state, principal=ctx.principal, snapshot=catalog.snapshot,
+            graph_reader_factory=graph_reader_factory,
+            limits=PosixSnapshotLimits(copied_byte_budget=2560 * 1024**2,
+                                       resident_byte_budget=4 * 1024**3),
+            graph_limits=VerifiedGraphLimits(image_buffer_budget=2 * 1024**3),
+            authorize_read=authorize, expected_catalog=catalog)

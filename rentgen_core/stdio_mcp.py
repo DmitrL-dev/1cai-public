@@ -35,6 +35,7 @@ MAX_PROPOSAL_RESULT_BYTES = 131072
 MAX_PROPOSAL_ARGUMENT_BYTES = 24576
 _OUTPUT_SCOPE = "rentgenOutputScope"
 _DIFF_TOOL = "rentgen_snapshot_diff"
+_SEMANTIC_TOOL = "rentgen_semantic_query"
 
 
 def _object(properties, required=None):
@@ -312,6 +313,23 @@ _DESCRIPTIONS = {
 }
 TOOL_SCHEMAS.update(mcp_drafts.schemas(_object, _UUID, _HASH, _PROPOSAL_DOCUMENT))
 _DESCRIPTIONS.update(mcp_drafts.DESCRIPTIONS)
+# Keep the default installed tool catalog stable. The local operator must
+# explicitly pin one project, the native component and its private cache.
+_SCHEMAS = {
+    **TOOL_SCHEMAS,
+    _SEMANTIC_TOOL: _object({
+        **_PIN,
+        "query": {"type": "string", "maxLength": 11,
+                  "pattern": r"^(summary|definitions|module|references|dynamic|handlers)$"},
+        "path": {"type": "string", "minLength": 1, "maxLength": 4353},
+        "name": {"type": "string", "minLength": 1, "maxLength": 1024},
+        "offset": {"type": "integer", "minimum": 0, "maximum": 3_000_000},
+    }, ("project_id", "snapshot_id", "query")),
+}
+_DESCRIPTIONS[_SEMANTIC_TOOL] = (
+    "Read a pinned semantic page. definitions requires name, module requires "
+    "layer/path, references requires both. Dynamic candidates are hypotheses."
+)
 
 
 @dataclass(frozen=True)
@@ -324,6 +342,7 @@ class McpScope:
 
     project_id: str | None = None
     allowed_tools: frozenset[str] | None = None
+    semantic: tuple[Path, str, Path] | None = None
 
     def __post_init__(self):
         from .context import validate_project_id
@@ -340,23 +359,33 @@ class McpScope:
                 tools -= {"rentgen_project_list", "rentgen_capabilities"}
         elif (
             type(tools) not in {list, tuple, set, frozenset}
-            or not 1 <= len(tools) <= len(TOOL_SCHEMAS)
+            or not 1 <= len(tools) <= len(_SCHEMAS)
             or any(type(name) is not str for name in tools)
             or len(set(tools)) != len(tools)
-            or not set(tools) <= TOOL_SCHEMAS.keys()
+            or not set(tools) <= _SCHEMAS.keys()
             or (self.project_id is not None and "rentgen_project_list" in tools)
         ):
             raise ValueError(
                 "Expected unique known tools compatible with project scope"
             )
         object.__setattr__(self, "allowed_tools", frozenset(tools))
+        if _SEMANTIC_TOOL in tools:
+            if (self.project_id is None or type(self.semantic) is not tuple
+                    or len(self.semantic) != 3
+                    or not all(isinstance(p, Path) and p.is_absolute()
+                               for p in (self.semantic[0], self.semantic[2]))
+                    or type(self.semantic[1]) is not str
+                    or not re.fullmatch(_HASH["pattern"], self.semantic[1])):
+                raise ValueError("Semantic queries require a project, module, SHA-256 and cache")
+        elif self.semantic is not None:
+            raise ValueError("Semantic configuration requires explicit --allow-tool rentgen_semantic_query")
         if self.project_id is not None and any(
-            "project_id" not in TOOL_SCHEMAS[name]["required"] for name in tools
+            "project_id" not in _SCHEMAS[name]["required"] for name in tools
         ):
             raise ValueError("Project scope requires explicit project selectors")
 
     def require_tool(self, name):
-        if name not in TOOL_SCHEMAS:
+        if name not in _SCHEMAS:
             raise CoreError(
                 "UNKNOWN_TOOL", "Tool is not part of the local MCP allowlist"
             )
@@ -389,7 +418,7 @@ def _invalid(message="Tool arguments do not match the declared schema"):
 
 
 def _known_argument_fields():
-    pending = list(TOOL_SCHEMAS.values())
+    pending = list(_SCHEMAS.values())
     names = set()
     while pending:
         schema = pending.pop()
@@ -513,11 +542,13 @@ def _validate(value, schema, path=""):
 
 
 def validate_arguments(name, arguments, *, scope=None):
-    if name not in TOOL_SCHEMAS:
+    if name not in _SCHEMAS:
         raise CoreError("UNKNOWN_TOOL", "Tool is not part of the local MCP allowlist")
+    if name == _SEMANTIC_TOOL and type(scope) is not McpScope:
+        raise CoreError("MCP_TOOL_FORBIDDEN", "Semantic query requires an explicit startup scope")
     if scope is not None:
         scope.require_tool(name)
-    _validate(arguments, TOOL_SCHEMAS[name])
+    _validate(arguments, _SCHEMAS[name])
     if scope is not None:
         scope.require_project(arguments)
     if name in mcp_drafts.TOOLS:
@@ -788,7 +819,7 @@ def _family_limit(family):
         return MAX_RESULT_BYTES
     if family in {"proposal", "admin"}:
         return MAX_PROPOSAL_RESULT_BYTES
-    if family == "report":
+    if family in {"report", "semantic"}:
         return MAX_RESULT_BYTES
     raise ValueError("Unknown protected output family")
 
@@ -1067,6 +1098,14 @@ def _execute(
                 cancelled=cancelled,
             )
             return _diff_reply(runtime, principal, operation, request_id, protocol_request_id)
+        elif name == _SEMANTIC_TOOL:
+            family = "semantic"
+            permissions = frozenset({"project:read"})
+            proposal_context = runtime.state_context(
+                principal, arguments["project_id"], permissions=permissions)
+            value = runtime.semantic_query(proposal_context, arguments["snapshot_id"],
+                scope.semantic, arguments, cancelled=cancelled)
+            result = _ProposalToolResult(value, proposal_context, permissions, family)
         elif name in mcp_drafts.TOOLS:
             family = "draft"
             permissions = mcp_drafts.permissions(name)
@@ -1405,7 +1444,7 @@ def create_server(runtime, principal, *, cancellations=None, scope=None):
                     openWorldHint=False,
                 ),
             )
-            for name, schema in TOOL_SCHEMAS.items()
+            for name, schema in _SCHEMAS.items()
             if name in scope.allowed_tools and operation_supported(name)
         ]
 
@@ -1434,7 +1473,7 @@ def create_server(runtime, principal, *, cancellations=None, scope=None):
                     protocol_request_id=request_id,
                     scope=scope,
                     **({"cancelled": lambda: cancellations.active.get(request_id, False)}
-                       if name in {_DIFF_TOOL, "rentgen_capture"} else {}),
+                       if name in {_DIFF_TOOL, _SEMANTIC_TOOL, "rentgen_capture"} else {}),
                 ),
                 abandon_on_cancel=False,
                 limiter=limiter,
@@ -1544,6 +1583,7 @@ class _GuardedOutput:
                     "archive",
                     "owner_report",
                     "owner_reports",
+                    "semantic",
                 } & body.keys()
                 if type(body.get("draft")) is dict and "diagnostic" in body["draft"]:
                     draft_diagnostic = True
@@ -1566,10 +1606,10 @@ class _GuardedOutput:
                     "project_id",
                     "permissions",
                     "request_id",
-                } | ({"family"} if family in {"draft", "admin", "report"} else set())
+                } | ({"family"} if family in {"draft", "admin", "report", "semantic"} else set())
                 if (
                     type(scope) is not dict
-                    or family not in {"draft", "proposal", "admin", "report"}
+                    or family not in {"draft", "proposal", "admin", "report", "semantic"}
                     or set(scope) != expected_keys
                 ):
                     raise ValueError("Invalid internal output scope")
@@ -1580,6 +1620,7 @@ class _GuardedOutput:
                         and family != "proposal"
                     )
                     or ("archive" in protected_keys and family != "admin")
+                    or ("semantic" in protected_keys and family != "semantic")
                     or (
                         bool({"owner_report", "owner_reports"} & protected_keys)
                         and family != "report"
@@ -1600,7 +1641,7 @@ class _GuardedOutput:
                     )
                 elif family == "admin":
                     allowed = (["project:admin", "project:read"],)
-                elif family == "report":
+                elif family in {"report", "semantic"}:
                     allowed = (["project:read"],)
                 else:
                     allowed = (
@@ -1609,6 +1650,14 @@ class _GuardedOutput:
                     )
                 if type(permissions) is not list or permissions not in allowed:
                     raise ValueError("Invalid internal output permissions")
+                if family == "semantic" and ("semantic" in protected_keys or not result.get("isError")):
+                    if (malformed_text or len(payloads) != 2 or payloads[0] != payloads[1]
+                            or result.get("isError") or protected_keys != {"semantic"}
+                            or structured["request_id"] != request_id):
+                        raise ValueError("Invalid semantic output")
+                    binding = f"semantic-v1\0{self._runtime.registry_path}\0{scope['project_id']}"
+                    if structured["result"]["semantic"]["scope"] != hashlib.sha256(binding.encode()).hexdigest():
+                        raise ValueError("Semantic output belongs to a different project")
                 if (
                     "diagnostic" in protected_keys or draft_diagnostic
                 ) and "analysis:run" not in permissions:
@@ -1728,13 +1777,18 @@ def main(argv=None) -> int:
     parser.add_argument("--scanner-sha256")
     parser.add_argument("--project", action="append", metavar="PROJECT_UUID")
     parser.add_argument("--allow-tool", action="append", metavar="TOOL")
+    parser.add_argument("--semantic-module", type=Path)
+    parser.add_argument("--semantic-sha256")
+    parser.add_argument("--semantic-cache", type=Path)
     args = parser.parse_args(argv)
     if args.project is not None and len(args.project) != 1:
         parser.error("--project must be supplied exactly once")
     try:
+        semantic = args.semantic_module, args.semantic_sha256, args.semantic_cache
         scope = McpScope(
             project_id=args.project[0] if args.project else None,
             allowed_tools=args.allow_tool,
+            semantic=semantic if any(v is not None for v in semantic) else None,
         )
     except ValueError as exc:
         parser.error(str(exc))

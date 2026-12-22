@@ -117,6 +117,7 @@ def _parser():
         "membership-receipt",
         "capture",
         "source-list",
+        "semantic-query",
         "metadata-summary",
         "metadata-search",
         "metadata-object",
@@ -179,7 +180,16 @@ def _parser():
         command.add_argument("--identity-profile", type=Path, action=_Once)
         if name not in ("registry-init", "project-register", "project-list"):
             command.add_argument("--project", required=True, action=_Once)
-        if name == "export-analyze":
+        if name == "semantic-query":
+            command.add_argument("--snapshot", required=True, action=_Once)
+            command.add_argument("--semantic-module", type=Path, required=True, action=_Once)
+            command.add_argument("--semantic-sha256", required=True, action=_Once)
+            command.add_argument("--semantic-cache", type=Path, required=True, action=_Once)
+            command.add_argument("--query", required=True, action=_Once)
+            command.add_argument("--path", action=_Once)
+            command.add_argument("--name", action=_Once)
+            command.add_argument("--offset", type=int, default=0, action=_Once)
+        elif name == "export-analyze":
             command.add_argument("--archive", type=Path, required=True, action=_Once)
             command.add_argument("--archive-sha256", required=True, action=_Once)
             command.add_argument("--input-core", type=Path, required=True, action=_Once)
@@ -1314,6 +1324,7 @@ def _execute(args, *, proposal_scope=None):
             "metadata-summary",
             "metadata-search",
             "metadata-object",
+            "semantic-query",
         }
         else {"project:admin"}
         if args.command
@@ -1380,6 +1391,15 @@ def _execute(args, *, proposal_scope=None):
         else set()
     )
     ctx = runtime.state_context(principal, args.project, permissions=permissions)
+    if args.command == "semantic-query":
+        if proposal_scope is not None:
+            proposal_scope.context = ctx
+            proposal_scope.permissions = frozenset(permissions)
+        if not 0 <= args.offset <= 3_000_000:
+            raise CoreError("INVALID_QUERY_OPTIONS", "Invalid semantic offset")
+        value = runtime.semantic_query(ctx, args.snapshot,
+            (args.semantic_module, args.semantic_sha256, args.semantic_cache), vars(args))
+        return _ProposalCommandResult(value, ctx, frozenset(permissions))
     if args.command in {"generation-attribution", "generation-verify"}:
         permissions = frozenset({"project:read"})
         if proposal_scope is not None:

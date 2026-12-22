@@ -348,7 +348,7 @@ def inspect_generation(state_root, project, publication, images, scanner_sha256)
                 files=len(expected), source_files=len(images), counts=counts)
 
 
-def verify(wheel, scanner, scanner_sha256, output, expected_version, source_commit):
+def verify(wheel, scanner, scanner_sha256, output, expected_version, source_commit, semantic_module=None):
     host()  # Before input IO or output creation; never fake a Linux runtime.
     labels(expected_version, source_commit, scanner_sha256)
     wheel = Path(wheel).absolute()
@@ -516,6 +516,33 @@ print(json.dumps({'version':importlib.metadata.version('rentgen-core'),
     source.rename(workspace / "live-source-after-two")
     owned_scanner.rename(output / "scanner-after-two")
     require(not source.exists() and not owned_scanner.exists(), "Replay inputs were not made absent")
+    if semantic_module is not None:
+        image = read_regular(Path(semantic_module).absolute(), 32 * 1024**2)
+        library = output / "_rentgen_semantic.so"
+        copy_owned(library, image, 0o700)
+        cache = output / "semantic-cache"
+        cache.mkdir(mode=0o700)
+        arguments = [*selected, "--query", "references", "--path", "base/" + CALLEE,
+                     "--name", "Target", "--semantic-cache", cache, "--semantic-module", library]
+        cli("semantic-query", *arguments, "--semantic-sha256", "0" * 64, "--snapshot",
+            first["snapshot"]["snapshot_id"], expected=2, error_code="SEMANTIC_MODULE_UNAVAILABLE")
+        require(not list(cache.iterdir()), "Rejected native component reached the cache")
+        pages = []
+        for publication, scans, line, images in [(first, 2, 2, IMAGES), (first, 0, 2, IMAGES),
+                                                  (second, 1, 3, changed), (second, 0, 3, changed)]:
+            snapshot_id = publication["snapshot"]["snapshot_id"]
+            answer = cli("semantic-query", *arguments, "--semantic-sha256", sha(image),
+                         "--snapshot", snapshot_id)["semantic"]
+            require(answer["snapshot"] == snapshot_id and answer["scanned"] == scans
+                    and answer["reused"] == 2 - scans and len(answer["rows"]) == 1
+                    and answer["rows"][0]["kind"] == "site" and answer["rows"][0]["line"] == line
+                    and answer["rows"][0]["path"] == "base/" + CALLER
+                    and answer["rows"][0]["sha256"] == sha(images[CALLER])
+                    and answer["rows"][0]["binding"]["sha256"] == sha(images[CALLEE]),
+                    "Installed Rust semantic lookup differs")
+            pages.append(dict(snapshot_id=snapshot_id, scanned=scans, reused=2-scans, line=line))
+        save(output / "semantic.json", dict(schema=1, source_commit=source_commit, wheel_sha256=sha(wheel_raw),
+            module_sha256=sha(image), absent_live_and_scanner=True, refused_wrong_pin=True, pages=pages))
     require(capture(op1, original_head, head0) == first
             and cli("publication-receipt", *selected, "--operation-id", op1) == first, "Exact operation replay changed its durable receipt")
     forged = dict(first_refs[CALLER], raw_sha256="0" * 64)
@@ -573,6 +600,7 @@ def main(argv=None):
         parser.add_argument("--" + name, type=Path, required=True)
     for name in ("scanner-sha256", "expected-version", "source-commit"):
         parser.add_argument("--" + name, required=True)
+    parser.add_argument("--semantic-module", type=Path)
     arguments = parser.parse_args(argv)
     try:
         verify(**vars(arguments))

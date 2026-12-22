@@ -21,8 +21,8 @@ PHASE_FLAGS = {
     "peer": {"rust_navigation", "peer_overlap", "stale_refused"},
     "first": {"cancelled_before_edit", "rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
               "concurrent_cli", "stale_refused", "revoked_write_refused", "forged_handle_refused",
-              "crash_stage_committed", "snapshot_pinned_before_restart"},
-    "restart": {"rust_delta", "edt_navigation", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
+              "crash_stage_committed", "snapshot_pinned_before_restart", "semantic_cold"},
+    "restart": {"semantic_reopen", "semantic_delta", "rust_delta", "edt_navigation", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
                 "historical_draft_restored", "reconciled_unobserved_commit", "inspect_did_not_repeat_save",
                 "historical_bsl_bound", "source_unchanged"},
 }
@@ -31,7 +31,7 @@ PHASE_CHECKPOINTS = {"environment", "activation", "initial-inventories", "final-
     "first.concurrent-edit", "first.revocation", "first.unobserved-commit", "first.advance-head",
     "first.persist-selection", "first.handoff", "restart.handoff", "restart.process", "restart.snapshot",
     "restart.selection", "restart.current-head", "restart.historical-draft", "restart.intent-recovery",
-    "restart.receipt-replay", "restart.historical-bsl", "restart.source", "restart.edt"}
+    "restart.receipt-replay", "restart.historical-bsl", "restart.source", "restart.edt", "first.semantic", "restart.semantic"}
 PHASE_ERROR_CODES = {"ERR_ASSERTION", "ETIMEDOUT", "PROJECT_FORBIDDEN", "DRAFT_CONFLICT",
     "WORKBENCH_STATE_INVALID", "WORKBENCH_PROFILE_MISMATCH", "UNKNOWN_VIEW_HANDLE",
     "TRUST_REQUIRED", "EDITOR_PROFILE_REQUIRED", "WINDOWS_PROFILE_REQUIRED"}
@@ -154,7 +154,8 @@ def reduce_phase(value):
                "revoked_write_refused", "forged_handle_refused", "crash_stage_committed", "snapshot_pinned_before_restart",
                "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored", "historical_draft_restored",
                "reconciled_unobserved_commit", "inspect_did_not_repeat_save", "historical_bsl_bound", "source_unchanged",
-               "checkpoint", "open_us", "cancelled_before_edit", "rust_delta", "rust_navigation", "rust_reused", "peer_overlap", "edt_navigation"}
+               "checkpoint", "open_us", "cancelled_before_edit", "rust_delta", "rust_navigation", "rust_reused", "peer_overlap", "edt_navigation",
+               "semantic_cold", "semantic_reopen", "semantic_delta"}
     require(value.get("accepted") is True and value.get("runtime") == "actual_windows_electron_extension_host", "No positive real editor receipt")
     required = PHASE_FLAGS
     require(value.get("phase") in required and all(value.get(key) is True for key in required[value["phase"]]), "Incomplete real editor phase receipt")
@@ -333,7 +334,8 @@ def verify(args):
         copied = delivery.copy_interpreter(runtime)
         python = runtime / "python.exe"
         command([python, "-I", "-B", "-m", "ensurepip", "--default-pip"], output, evidence, "ensurepip")
-        command([python, "-I", "-B", "-m", "pip", "install", "--no-index", "--no-deps", "--only-binary=:all:", wheel], output, evidence, "install-core")
+        command([python, "-I", "-B", "-m", "pip", "install", "--no-index", "--require-hashes", "--only-binary=:all:",
+                 "--find-links", kit, "--find-links", kit / "wheels", "-r", kit / "mcp-requirements.lock"], output, evidence, "install-core")
         command([python, "-I", "-B", "-m", "pip", "check"], output, evidence, "pip-check")
         probe = delivery.direct_probe(python)
         require(probe["version"] == manifest["version"], "Installed Core version differs")
@@ -352,9 +354,12 @@ def verify(args):
         require(any("thirdpartynotices" in name.casefold() for name in editor_inventory), "Editor third-party notices missing")
         wasm = checkout / "rust/workbench-runtime/target/wasm32-unknown-unknown/release/rentgen_workbench_runtime.wasm"
         wasm_hash = digest(wasm)
+        semantic = checkout / "rust/semantic-core/target/release/_rentgen_semantic.dll"
+        semantic_hash = digest(semantic)
         profile = output / "profile"; profile.mkdir()
         command([python, "-I", "-B", HERE / "fixture.py", "--root", profile, "--scanner", kit / "bsl-scan.exe",
-                 "--wasm", wasm, "--java-home", roots[0], "--jar", downloads / "bsl.jar"], output, evidence, "prepare-fixture", timeout=240)
+                 "--wasm", wasm, "--semantic", semantic, "--java-home", roots[0], "--jar", downloads / "bsl.jar"], output, evidence, "prepare-fixture", timeout=240)
+        require(digest(profile / "_rentgen_semantic.pyd") == semantic_hash, "Unbound semantic module")
         settings = output / "editor-user/User"; settings.mkdir(parents=True)
         save(settings / "settings.json", {"update.mode": "none", "extensions.autoCheckUpdates": False,
             "extensions.autoUpdate": False, "extensions.ignoreRecommendations": True,
@@ -402,6 +407,7 @@ def verify(args):
         attempt("restart", receipt, acceptance)
         require(phases["first"]["process_id"] != phases["restart"]["process_id"], "Fresh Host not observed")
         require(digest(profile / "workbench.wasm") == wasm_hash, "Rust runtime changed")
+        require(digest(profile / "_rentgen_semantic.pyd") == semantic_hash == digest(semantic), "Semantic module changed")
         require(tree(output / "editor") == editor_inventory, "Pinned editor files changed")
         require(tree(output / "java") == java_inventory, "Pinned JDK input files changed")
         require(tree(profile / "local-app-data/Rentgen/runtimes") == native_before, "Installed BSL runtime files changed")
@@ -412,6 +418,7 @@ def verify(args):
         require(all(digest(runtime / name) == value for name, value in copied.items()), "Copied Python files changed")
         require(bind_checkout(checkout, args.expected_commit, args.trigger_head, vsix)["files"] == binding["files"], "Checkout changed during editor run")
         runtime_binding = {"schema": 1, "workbench_wasm_sha256": wasm_hash, "downloads": pins, "editor_files": len(editor_inventory),
+            "semantic_module_sha256": semantic_hash,
             "editor_exe_sha256": digest(editor), "jdk_input_files": len(java_inventory), "native_runtime_files": len(native_before),
             "kit_sha256": kit_sha, "wheel_sha256": digest(wheel), "scanner_sha256": digest(kit / "bsl-scan.exe"),
             "vsix_sha256": digest(vsix), "companion_files": len(extension_inventory), "installed_product_files": len(installed),

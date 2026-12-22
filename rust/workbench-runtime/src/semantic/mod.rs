@@ -54,6 +54,23 @@ pub fn hex(digest: Digest) -> String {
     }
     s
 }
+pub fn hash(text: &str) -> Result<Digest> {
+    if text.len() != 64
+        || !text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(Failure::InvalidSource);
+    }
+    let mut out = [0; 32];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).map_err(|_| Failure::InvalidSource)?;
+    }
+    Ok(out)
+}
+pub fn scope(registry: &str, project: &str) -> Digest {
+    digest(format!("semantic-v1\0{registry}\0{project}").as_bytes())
+}
 #[derive(Clone, Debug)]
 pub struct Entry {
     /// Original layer/relative_path, never opened as a local path by this crate.
@@ -68,6 +85,14 @@ pub trait Capture {
     fn authorize(&mut self) -> Result<()>;
     fn inventory(&mut self) -> Result<Vec<Entry>>;
     fn read(&mut self, entry: &Entry) -> Result<Vec<u8>>;
+    /// Complete the retained read and all exit checks before publishing any
+    /// derived facts. A paged client already closes every read separately.
+    fn finish(&mut self) -> Result<()> {
+        Ok(())
+    }
+    fn page_bytes(&self) -> usize {
+        1024 * 1024
+    }
     fn active(&self) -> bool {
         true
     }
@@ -219,7 +244,9 @@ impl Request<'_> {
         let rev = index
             .apply(index.revision(), changes, || source.active())?
             .revision;
-        let result = query::collect(self, &inventory, &index, &forms, counts, || source.active())?;
+        let result = query::collect(self, &inventory, &index, &forms, counts, source)?;
+        check(source)?;
+        source.finish()?;
         check(source)?;
         if publish {
             let mut out = store.start(self.snapshot);

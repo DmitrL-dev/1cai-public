@@ -140,11 +140,31 @@ async function proposal(cli, root, ref, text, label) {
     '--source-ref-json', refFile, '--replacement-file', replacement)).proposal;
 }
 
+async function semanticLookup(api, scenario, scanned) {
+  const page = await api.semanticPage('references', {path:'base/'+scenario.module, name:'Probe'});
+  assert.equal(page.snapshot, scenario.snapshot.snapshot_id);
+  assert.equal(page.scanned, scanned);
+  assert.equal(page.reused, 7 - scanned);
+  assert.equal(page.counts.linked, 3);
+  assert.equal(page.rows.length, 1);
+  const [row] = page.rows;
+  assert.equal(row.kind, 'handler');
+  assert.equal(row.module_sha256, scenario.ref.raw_sha256);
+  assert.throws(() => api.openSemantic({...row}), /SEMANTIC_LOCATION_UNAVAILABLE/);
+  await api.openSemantic(row);
+  const editor = vscode.window.activeTextEditor;
+  assert.equal(editor.selection.active.line, scanned === 1 ? 0 : 1);
+  assert.equal(sha(Buffer.from(editor.document.getText())), scenario.ref.raw_sha256);
+}
+
 async function phaseOne(api, config, scenario, root, report) {
   const cli = cliFor(config);
   checkpoint(report, 'first.snapshot');
   assert.deepEqual(api.selectedSnapshot(), scenario.snapshot);
   await api.selectSnapshot(scenario.snapshot);
+  checkpoint(report, 'first.semantic');
+  await semanticLookup(api, scenario, 7);
+  report.semantic_cold = true;
   checkpoint(report, 'first.metadata');
   const module = await moduleRow(api, scenario);
   report.opened_project = true; report.metadata_search = true;
@@ -335,6 +355,10 @@ async function phaseTwo(api, config, scenario, root, report) {
   for (const [i, current] of [scenario, {...scenario, snapshot:expected.newer_head.snapshot,
     ref:{...scenario.ref, snapshot:expected.newer_head.snapshot, raw_sha256:expected.current_source_sha256}}].entries()) {
     await api.selectSnapshot(current.snapshot);
+    checkpoint(report, 'restart.semantic');
+    await semanticLookup(api, current, i);
+    if (i) report.semantic_delta = true;
+    else report.semantic_reopen = true;
     for (const layer of ['base','addon']) {
       const mod = await moduleRow(api, current, layer);
       await vscode.commands.executeCommand('rentgen.openSelection', mod.token);

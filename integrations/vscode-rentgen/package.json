@@ -25,6 +25,7 @@
       {"view": "rentgen.drafts", "contents": "Сохранённые черновики появятся после подключения профиля Рентгена.", "when": "!rentgen.ready"}
     ],
     "commands": [
+      {"command":"rentgen.semanticSearch","title":"Рентген: найти объявление, вызовы и обработчики","icon":"$(references)","enablement":"rentgen.ready && rentgen.semanticAvailable"},
       {"command":"rentgen.refreshMetadata","title":"Рентген: обновить метаданные выбранного снимка","icon":"$(refresh)","enablement":"rentgen.ready && rentgen.metadataAvailable"},
       {"command":"rentgen.searchMetadata","title":"Рентген: найти объект метаданных","icon":"$(search)","enablement":"rentgen.ready && rentgen.metadataAvailable"},
       {"command":"rentgen.selectSnapshot","title":"Рентген: открыть точный снимок","icon":"$(history)","enablement":"rentgen.profileLoaded"},
@@ -64,6 +65,7 @@
       {"command":"rentgen.bslResult","when":"view == rentgen.drafts && rentgen.bslAvailable","group":"navigation@6"},
       {"command":"rentgen.editResult","when":"view == rentgen.drafts && rentgen.editAvailable","group":"navigation@5"},
       {"command": "rentgen.searchSources", "when": "view == rentgen.sources && rentgen.ready", "group": "navigation@1"},
+      {"command":"rentgen.semanticSearch","when":"view == rentgen.sources && rentgen.ready && rentgen.semanticAvailable","group":"navigation@3"},
       {"command": "rentgen.refreshSources", "when": "view == rentgen.sources && rentgen.ready", "group": "navigation@2"},
       {"command": "rentgen.draftStatus", "when": "view == rentgen.drafts && rentgen.ready", "group": "navigation@1"},
       {"command": "rentgen.refreshDrafts", "when": "view == rentgen.drafts && rentgen.ready", "group": "navigation@2"},

@@ -1,5 +1,5 @@
 'use strict';
-const {NATIVE_CORE_VERSIONS,PROFILE_CORE_VERSIONS}=require('./core-versions.cjs');
+const {NATIVE_CORE_VERSIONS,PROFILE_CORE_VERSIONS,SEMANTIC_CORE_VERSIONS}=require('./core-versions.cjs');
 const { createHash } = require('node:crypto');
 const { win32 } = require('node:path');
 const {PROFILE,validateBsl}=require('./bsl-result.cjs');
@@ -113,6 +113,15 @@ function profileConfig(value) {
     requireValue(typeof value.workbench_wasm_sha256 === 'string' && hash.test(value.workbench_wasm_sha256), 'INVALID_EDITOR_PROFILE');
     runtime.workbench_wasm_sha256 = value.workbench_wasm_sha256;
   }
+  if (Object.hasOwn(value, 'semantic')) {
+    const pin = value.semantic;
+    const local = path => typeof path === 'string' && /^[A-Za-z]:\\/.test(path) &&
+      !controls.test(path) && win32.normalize(path) === path;
+    requireValue(SEMANTIC_CORE_VERSIONS.includes(value.core_version) && local(pin?.module) &&
+      win32.basename(pin.module) === '_rentgen_semantic.pyd' && local(pin.cache) &&
+      typeof pin.sha256 === 'string' && hash.test(pin.sha256), 'INVALID_EDITOR_PROFILE');
+    runtime.semantic = Object.freeze({module:pin.module, sha256:pin.sha256, cache:pin.cache});
+  }
   return Object.freeze({ ...runtime, schema: 1, core_version: value.core_version, python: value.python, registry: value.registry, project_id: value.project_id, context_tokens });
 }
 function metadataEnvelope(value, selected, {objectRef = null, limit = 100, layer = null} = {}) {
@@ -217,6 +226,41 @@ function createClient(config, { execute, trusted = () => true }) {
   }
   return Object.freeze({
     dispose() { disposed = true; },
+    semanticAvailable: !!config.semantic,
+    async semantic(selected, query, {name, path, offset = 0} = {}) {
+      const pin = config.semantic;
+      requireValue(pin, 'SEMANTIC_MODULE_UNAVAILABLE');
+      selected = snapshot(selected, config.project_id);
+      requireValue(['summary','definitions','references','module','dynamic','handlers'].includes(query) &&
+        Number.isSafeInteger(offset) && offset >= 0 && offset <= 3000000, 'INVALID_SEARCH');
+      const args = ['--snapshot',selected.snapshot_id,'--semantic-module',pin.module,
+        '--semantic-sha256',pin.sha256,'--semantic-cache',pin.cache,'--query',query,'--offset',String(offset)];
+      for (const [key, value] of [['name',name],['path',path]]) {
+        if (value === undefined) continue;
+        requireValue(typeof value === 'string' && value.length > 0 && !controls.test(value) &&
+          Buffer.byteLength(value) <= (key === 'name' ? 1024 : 4353), 'INVALID_SEARCH');
+        args.push('--'+key+'='+value);
+      }
+      const {semantic} = await call('semantic-query', args);
+      const scope = createHash('sha256').update('semantic-v1\0'+config.registry+'\0'+config.project_id).digest('hex');
+      requireValue(semantic?.scope === scope && semantic.snapshot === selected.snapshot_id &&
+        semantic.profile === 'bsl-lexical-forms-v1', 'SOURCE_REF_MISMATCH');
+      const count = n => Number.isSafeInteger(n) && n >= 0;
+      requireValue(count(semantic.scanned) && count(semantic.reused) && Array.isArray(semantic.rows) &&
+        semantic.rows.length <= 200 && (semantic.next_offset === null ||
+          (semantic.rows.length > 0 && semantic.next_offset === offset + semantic.rows.length)));
+      for (const key of ['modules','definitions','sites','resolved','dynamic','forms','handlers','linked','unsupported','truncated_forms']) {
+        requireValue(count(semantic.counts?.[key]));
+      }
+      for (const row of semantic.rows) {
+        requireValue(['definition','site','hypothesis','handler'].includes(row?.kind) &&
+          typeof row.path === 'string' && !controls.test(row.path) && hash.test(row.sha256) &&
+          (row.name === null || typeof row.name === 'string') &&
+          (row.line === null || (count(row.line) && row.line > 0)) &&
+          (row.column === undefined || (count(row.column) && row.column > 0)));
+      }
+      return semantic;
+    },
     async navigationCapability() {
       const value = await call('capabilities', [], false);
       requireValue(value?.contract_version === 1 && value.platform === 'win32' &&

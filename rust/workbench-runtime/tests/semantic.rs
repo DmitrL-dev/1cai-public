@@ -45,8 +45,14 @@ struct Source {
     offline: bool,
     bad: bool,
     cancel: bool,
+    exit_error: bool,
+    closed: usize,
+    budget: Option<usize>,
 }
 impl Capture for Source {
+    fn page_bytes(&self) -> usize {
+        self.budget.unwrap_or(1024 * 1024)
+    }
     fn authorize(&mut self) -> Result<()> {
         self.checks += 1;
         if self.checks == self.refuse {
@@ -78,6 +84,13 @@ impl Capture for Source {
     fn active(&self) -> bool {
         !(self.cancel && self.reads > 0)
     }
+    fn finish(&mut self) -> Result<()> {
+        self.closed += 1;
+        if self.exit_error {
+            return Err(Failure::Access);
+        }
+        Ok(())
+    }
 }
 const API: &str = "base/CommonModules/Api/Ext/Module.bsl";
 const MAIN: &str = "base/a.bsl";
@@ -104,6 +117,56 @@ EndProcedure"#
     );
     src
 }
+#[test]
+fn byte_limited_pages_resume_without_losing_a_row_or_returning_a_stuck_cursor() {
+    let dir = Temp::new();
+    let mut source = sources();
+    let mut req = dir.request(Query::Module(MAIN));
+    let all = req.run(&mut source).unwrap().rows;
+    source.budget = Some(
+        all.iter()
+            .map(|r| serde_json::to_vec(r).unwrap().len())
+            .max()
+            .unwrap(),
+    );
+    let mut joined = Vec::new();
+    loop {
+        let page = req.run(&mut source).unwrap();
+        assert!(!page.rows.is_empty() && page.rows.len() < all.len());
+        joined.extend(page.rows);
+        if let Some(offset) = page.next_offset {
+            assert_eq!(offset, joined.len());
+            req.offset = offset;
+        } else {
+            break;
+        }
+    }
+    assert_eq!(joined, all);
+    source.budget = Some(1);
+    assert_eq!(req.run(&mut source).unwrap_err(), Failure::Limit);
+}
+
+#[test]
+fn failed_session_exit_hides_cold_and_warm_results_and_never_replaces_the_image() {
+    let dir = Temp::new();
+    let mut source = sources();
+    let req = dir.request(Query::Summary);
+    source.exit_error = true;
+    assert_eq!(req.run(&mut source).unwrap_err(), Failure::Access);
+    assert!(!dir.image().exists());
+    source.exit_error = false;
+    req.run(&mut source).unwrap();
+    let accepted = fs::read(dir.image()).unwrap();
+    source.exit_error = true;
+    source.offline = true;
+    assert_eq!(req.run(&mut source).unwrap_err(), Failure::Access);
+    source.offline = false;
+    source.files.remove(API);
+    assert_eq!(req.run(&mut source).unwrap_err(), Failure::Access);
+    assert_eq!(source.closed, 4);
+    assert_eq!(fs::read(dir.image()).unwrap(), accepted);
+}
+
 #[test]
 fn fresh_reader_matches_full_scan_and_removal_cannot_retain_a_binding() {
     let dir = Temp::new();

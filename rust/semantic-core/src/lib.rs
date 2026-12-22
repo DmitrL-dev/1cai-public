@@ -1,0 +1,228 @@
+//! Optional, in-process Rust consumer of one authorized Core read session.
+#![forbid(unsafe_code)]
+use pyo3::{prelude::*, types::PyBytes};
+use rentgen_workbench_runtime::{
+    path_key,
+    semantic::{hash, scope, Capture, Entry, Failure, Query, Request, Result},
+};
+use std::{
+    collections::HashMap,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+type Selection = (String, Option<String>, Option<String>, usize);
+type Hooks = (Py<PyAny>, Py<PyAny>, Py<PyAny>);
+
+/// The original, typed SourceRefs live exactly as long as this request. No
+/// guessed path can reach the reader, even through a corrupt on-disk image.
+struct Batch {
+    project: String,
+    snapshot: String,
+    session: Py<PyAny>,
+    exit: Py<PyAny>,
+    authorize: Py<PyAny>,
+    cancelled: Py<PyAny>,
+    refs: HashMap<String, Py<PyAny>>,
+    error: Option<PyErr>,
+    deadline: Instant,
+}
+
+fn invalid(py: Python<'_>, error: Failure) -> PyErr {
+    let (code, message) = match error {
+        Failure::InvalidQuery => (
+            "INVALID_QUERY_OPTIONS",
+            "Invalid semantic query or selection",
+        ),
+        Failure::InvalidSource | Failure::InvalidForm => (
+            "SEMANTIC_INVALID_SOURCE",
+            "Invalid source identity, encoding or form",
+        ),
+        Failure::Cancelled => ("OPERATION_INTERRUPTED", "Semantic query cancelled"),
+        Failure::Access => ("PROJECT_ACCESS_UNAVAILABLE", "Snapshot read unavailable"),
+        Failure::Busy => ("SEMANTIC_BUSY", "Semantic cache is busy"),
+        Failure::Limit => ("SEMANTIC_LIMIT_EXCEEDED", "Semantic query limit exceeded"),
+        Failure::Corrupt | Failure::Storage => {
+            ("SEMANTIC_CACHE_UNAVAILABLE", "Semantic cache unavailable")
+        }
+    };
+    py.import("rentgen_core.errors")
+        .and_then(|m| m.getattr("CoreError"))
+        .and_then(|class| class.call1((code, message)))
+        .map(PyErr::from_value)
+        .unwrap_or_else(|e| e)
+}
+
+impl Batch {
+    fn core<T>(
+        &mut self,
+        operation: impl FnOnce(&mut Self, Python<'_>) -> PyResult<T>,
+    ) -> Result<T> {
+        Python::attach(|py| operation(self, py)).map_err(|e| {
+            self.error = Some(e);
+            Failure::Access
+        })
+    }
+
+    fn entries(&mut self, py: Python<'_>) -> PyResult<Vec<Entry>> {
+        let rows = self.session.bind(py).call_method0("entries")?;
+        let len = rows.len()?;
+        if len > 100_000 {
+            return Err(invalid(py, Failure::Limit));
+        }
+        let mut files = Vec::with_capacity(len);
+        for row in rows.try_iter()? {
+            let row = row?;
+            let source = row.getattr("ref")?;
+            let pin = source.getattr("snapshot")?;
+            let layer: String = source.getattr("layer_id")?.extract()?;
+            let relative: String = source.getattr("relative_path")?.extract()?;
+            let path = format!("{layer}/{relative}");
+            if !pin.getattr("project_id")?.eq(self.project.as_str())?
+                || !pin.getattr("snapshot_id")?.eq(self.snapshot.as_str())?
+                || !pin.getattr("manifest_hash")?.eq(self.snapshot.as_str())?
+                || layer.contains('/')
+                || path_key(&path).is_err()
+                || self.refs.contains_key(&path)
+                || files.len() == len
+            {
+                return Err(invalid(py, Failure::InvalidSource));
+            }
+            let sha = hash(&source.getattr("raw_sha256")?.extract::<String>()?)
+                .map_err(|e| invalid(py, e))?;
+            let size = row.getattr("size_bytes")?.extract()?;
+            self.refs.insert(path.clone(), source.unbind());
+            files.push(Entry { path, sha, size });
+        }
+        if files.len() != len {
+            return Err(invalid(py, Failure::InvalidSource));
+        }
+        Ok(files)
+    }
+}
+
+impl Capture for Batch {
+    fn page_bytes(&self) -> usize {
+        // The SDK sends the same payload as structured JSON and escaped
+        // text in one 2 MiB frame. Leave room for quotes and the envelope.
+        512 * 1024
+    }
+
+    fn active(&self) -> bool {
+        Instant::now() < self.deadline
+            && Python::attach(|py| {
+                matches!(
+                    self.cancelled.call0(py).and_then(|v| v.extract::<bool>(py)),
+                    Ok(false)
+                )
+            })
+    }
+
+    fn authorize(&mut self) -> Result<()> {
+        self.core(|this, py| this.authorize.call0(py).map(drop))?;
+        if !self.active() {
+            return Err(Failure::Cancelled);
+        }
+        Ok(())
+    }
+
+    fn inventory(&mut self) -> Result<Vec<Entry>> {
+        self.core(|this, py| this.entries(py))
+    }
+
+    fn read(&mut self, entry: &Entry) -> Result<Vec<u8>> {
+        self.core(|this, py| {
+            let source = this
+                .refs
+                .get(&entry.path)
+                .ok_or_else(|| invalid(py, Failure::InvalidSource))?;
+            let raw = this
+                .session
+                .bind(py)
+                .call_method1("read_source", (source.bind(py),))?;
+            let data = raw.cast::<PyBytes>()?.as_bytes();
+            if data.len() != entry.size {
+                return Err(invalid(py, Failure::InvalidSource));
+            }
+            // Request also verifies the digest of these exact bytes.
+            Ok(data.to_owned())
+        })
+    }
+
+    fn finish(&mut self) -> Result<()> {
+        self.core(|this, py| {
+            this.refs.clear();
+            this.session.bind(py).call_method0("checkpoint")?;
+            this.exit.call0(py).map(drop)
+        })
+    }
+}
+
+fn selection(args: &Selection) -> Result<Query<'_>> {
+    let (command, path, name, offset) = args;
+    if *offset > 3_000_000
+        || path.as_deref().is_some_and(|p| path_key(p).is_err())
+        || name
+            .as_deref()
+            .is_some_and(|s| s.trim().is_empty() || s.len() > 1024 || s.contains('\0'))
+    {
+        return Err(Failure::InvalidQuery);
+    }
+    match (command.as_str(), path.as_deref(), name.as_deref()) {
+        ("summary", None, None) if *offset == 0 => Ok(Query::Summary),
+        ("handlers", None, None) => Ok(Query::Handlers),
+        ("dynamic", None, None) => Ok(Query::Dynamic),
+        ("module", Some(path), None) => Ok(Query::Module(path)),
+        ("definitions", None, Some(name)) => Ok(Query::Definitions(name)),
+        ("references", Some(path), Some(name)) => Ok(Query::References(path, name)),
+        _ => Err(Failure::InvalidQuery),
+    }
+}
+
+#[pyfunction]
+fn query(
+    py: Python<'_>,
+    paths: (String, String),
+    pin: (String, String),
+    args: Selection,
+    session: Py<PyAny>,
+    hooks: Hooks,
+) -> PyResult<String> {
+    let (registry, cache) = paths;
+    let (project, snapshot) = pin;
+    let (exit, authorize, cancelled) = hooks;
+    if !Path::new(&registry).is_absolute() || !Path::new(&cache).is_absolute() {
+        return Err(invalid(py, Failure::InvalidQuery));
+    }
+    let request = Request {
+        cache: Path::new(&cache),
+        scope: scope(&registry, &project),
+        snapshot: hash(&snapshot).map_err(|e| invalid(py, e))?,
+        query: selection(&args).map_err(|e| invalid(py, e))?,
+        offset: args.3,
+    };
+    let mut batch = Batch {
+        project,
+        snapshot,
+        session,
+        exit,
+        authorize,
+        cancelled,
+        refs: HashMap::new(),
+        error: None,
+        deadline: Instant::now() + Duration::from_secs(90),
+    };
+    // Stay on Core's owner thread. Other MCP calls can handle cancellation
+    // and permission changes while Rust parses, binds and serializes.
+    py.detach(|| {
+        let reply = request.run(&mut batch)?;
+        serde_json::to_string(&reply).map_err(|_| Failure::Limit)
+    })
+    .map_err(|e| batch.error.unwrap_or_else(|| invalid(py, e)))
+}
+
+#[pymodule]
+fn _rentgen_semantic(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add("ABI", 1_u32)?;
+    m.add_function(wrap_pyfunction!(query, m)?)
+}

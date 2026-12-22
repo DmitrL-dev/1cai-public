@@ -38,6 +38,60 @@ function fixture(storage=memory()) {
     read:uri=>provider.provideTextDocumentContent(uri),close:uri=>closed({uri}),
     trust:value=>{trusted=value;},dispose:()=>context.subscriptions.slice().reverse().forEach(item=>item.dispose())};
 }
+test('semantic navigation mints a single-snapshot result and maps Unicode scalars to UTF-16', async()=>{
+  const f=fixture();await f.views.initialize();
+  const row={kind:'site',path:'base/Call.bsl',sha256:'f'.repeat(64),line:2,column:3};
+  let seen,range;
+  f.client.semantic=async selected=>({rows:[row],snapshot:selected.snapshot_id});
+  f.client.source=async value=>{seen=value;return 'procedure\n😀ЯCall()';};
+  const open=f.vscode.workspace.openTextDocument;
+  f.vscode.workspace.openTextDocument=async uri=>{
+    const doc=await open(uri);
+    return {...doc,lineCount:2,lineAt:n=>({text:doc.text.split('\n')[n]})};
+  };
+  f.vscode.Range=class {constructor(...args){range=args;}};
+  const page=await f.views.semanticPage('references',{path:'base/api.bsl',name:'Call'});
+  assert.throws(()=>f.views.openSemantic({...row}),/SEMANTIC_LOCATION_UNAVAILABLE/);
+  await f.views.openSemantic(page.rows[0]);
+  assert.deepEqual(range,[1,3,1,3]);
+  assert.deepEqual(seen,{snapshot:snapshot('a'),layer_id:'base',relative_path:'Call.bsl',raw_sha256:row.sha256});
+  await f.views.selectSnapshot(snapshot('b'));
+  assert.throws(()=>f.views.openSemantic(row),/STALE_SEMANTIC_PAGE/);
+  assert.equal(f.shown.length,1);
+});
+test('semantic page never follows HEAD or a late A-B-A response, and checks trust again',async()=>{
+  const f=fixture();await f.views.initialize();
+  let deliver;
+  f.client.semantic=()=>new Promise(resolve=>{deliver=resolve;});
+  const pending=f.views.semanticPage('summary');
+  await f.views.selectSnapshot(snapshot('b'));await f.views.selectSnapshot(snapshot('a'));
+  deliver({rows:[]});await assert.rejects(pending,/STALE_SEMANTIC_PAGE/);
+  const changed=f.views.semanticPage('summary');
+  f.trust(false);deliver({rows:[]});await assert.rejects(changed,/TRUST_REQUIRED/);
+  assert.equal(f.state.headReads,1);
+});
+test('semantic picker follows a second page and opens the handler module instead of XML',async()=>{
+  const f=fixture();await f.views.initialize();
+  const queries=[];
+  f.client.semantic=async (selected,q,args)=>{
+    queries.push([q,args]);
+    if(q==='definitions')return {rows:[{kind:'definition',path:'base/Form.bsl',sha256:'d'.repeat(64),name:'work',line:2}],next_offset:null};
+    if(args.offset===0)return {rows:[{kind:'hypothesis',name:null,line:1,path:'base/m.bsl',sha256:'f'.repeat(64)}],next_offset:1};
+    return {rows:[{kind:'handler',path:'base/Form.xml',module:'base/Form.bsl',module_sha256:'d'.repeat(64),name:'work',line:2}],next_offset:null};
+  };
+  let current;
+  f.vscode.window.showQuickPick=async items=>items.find(item=>item.query==='references'||item.more||item.row?.kind==='handler')||items[0];
+  f.vscode.window.showInputBox=async()=>'Work';
+  f.vscode.Range=class{};
+  f.client.source=async value=>{current=value;return 'x\ny';};
+  const open=f.vscode.workspace.openTextDocument;
+  f.vscode.workspace.openTextDocument=async uri=>({...await open(uri),lineCount:2,lineAt:()=>({text:'y'})});
+  await f.commands.get('rentgen.semanticSearch')({path:'forged'});
+  assert.equal(current.relative_path,'Form.bsl');
+  assert.equal(current.raw_sha256,'d'.repeat(64));
+  assert.deepEqual(queries,[['definitions',{name:'Work',offset:0}],
+    ['references',{name:'Work',path:'base/Form.bsl',offset:0}],['references',{name:'Work',path:'base/Form.bsl',offset:1}]]);
+});
 test('second process restores exact historical snapshot and selected saved draft without reading newer head',async()=>{
   const storage=memory(),first=fixture(storage);await first.views.initialize();
   await first.views.openDraft(receipt(3));await first.workbench.drain();first.dispose();

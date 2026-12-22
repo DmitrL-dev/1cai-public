@@ -30,6 +30,7 @@ exports.activate = async context => {
   await vscode.commands.executeCommand('setContext', 'rentgen.ready', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.profileLoaded', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.metadataAvailable', false);
+  await vscode.commands.executeCommand('setContext', 'rentgen.semanticAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.repairAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.repairRunning', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.platformAvailable', false);
@@ -123,6 +124,7 @@ exports.activate = async context => {
       trusted:()=>vscode.workspace.isTrusted,cancel:()=>nativeRunner?.dispose()}),views,context,nativeAvailable);
     await vscode.commands.executeCommand('setContext', 'rentgen.ready', restorationError === null);
     await vscode.commands.executeCommand('setContext','rentgen.metadataAvailable',navigation.supported);
+    await vscode.commands.executeCommand('setContext','rentgen.semanticAvailable',client.semanticAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.repairAvailable',repairAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.platformAvailable',nativeAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.editAvailable',repairAvailable);

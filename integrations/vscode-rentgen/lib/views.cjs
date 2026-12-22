@@ -5,6 +5,7 @@ const {isDeepStrictEqual} = require('node:util');
 const { Page, Handles } = require('./state.cjs');
 const {sourceRef} = require('./core.cjs');
 const {ModuleIndex} = require('./module-index.cjs');
+const {semanticView} = require('./semantic-view.cjs');
 
 function createViews(vscode, client, context, {workbench = null, rustIndex = null, trusted = () => true, projectId = null} = {}) {
   const modules = rustIndex || new ModuleIndex();
@@ -214,6 +215,19 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
         const document = await vscode.workspace.openTextDocument(uri); check();
         if (!current()) {documents.delete(uri.authority); return null;}
         const options = {preview:false};
+        if (record.position) {
+          const line = record.position.line - 1;
+          if (line < 0 || line >= document.lineCount) throw new Error('STALE_SEMANTIC_PAGE');
+          // Core counts Unicode scalars. VS Code expects UTF-16 code units.
+          const text = document.lineAt(line).text;
+          let column = 1, offset = !line && text.startsWith('\ufeff') ? 1 : 0;
+          while (column < record.position.column && offset < text.length) {
+            offset += text.codePointAt(offset) > 0xffff ? 2 : 1;
+            column++;
+          }
+          if (column !== record.position.column) throw new Error('STALE_SEMANTIC_PAGE');
+          options.selection = new vscode.Range(line, offset, line, offset);
+        }
         if (record.handler) {
           const line = rustIndex ? location : modules.locate(record.ref, document.getText(), record.handler);
           if (line === undefined) throw new Error('INVALID_FORM_BINDING');
@@ -274,6 +288,16 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     }));
   }
   register('rentgen.openSelection', token => openSelection(token));
+  const semantic = semanticView(vscode, client, () => {
+    check();
+    return {snapshot:selected, generation:contextGeneration, source:selection?.kind === 'source' ? selection.ref : null};
+  }, async (ref, {line, column}) => {
+    if (!sameSnapshot(selected, ref.snapshot)) throw new Error('SOURCE_REF_MISMATCH');
+    const token = sourceHandles.add({kind:'source', ref, position:{line, column}});
+    try {return await openSelection(token);}
+    finally {sourceHandles.delete(token);}
+  });
+  register('rentgen.semanticSearch', () => semantic.search());
   register('rentgen.refreshSources', refreshSources);
   register('rentgen.selectSnapshot', selectSnapshot);
   register('rentgen.refreshDrafts', () => refreshDrafts());
@@ -325,6 +349,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
   refreshDrafts(); sourceDescription();
   // Read-only automation API uses the same providers and minted command handles.
   const api = Object.freeze({initialize, refreshSources, selectSnapshot, refreshDrafts, search, sources: loadSources, drafts: loadDrafts, history: loadHistory,
+    semanticPage:semantic.semanticPage, openSemantic:semantic.openSemantic,
     selectedSnapshot() {check(); return selected ? Object.freeze({...selected}) : null;},
     contextVersion() {check(); return contextGeneration;},
     workbenchSnapshot() {

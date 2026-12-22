@@ -5,9 +5,35 @@ from typing import Callable
 from uuid import uuid4
 
 from .context import Explicit, ProjectContext
+from .errors import CoreError
 from .registry import ProjectRegistry
 from .resolver import ContextResolver
 from .state import ProjectState
+
+
+def _semantic_module(path, sha256):
+    """An optional native component pinned by a trusted local operator."""
+    import hashlib
+    import importlib.util
+    import sys
+
+    error = CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Expected the pinned Rust semantic module")
+    try:
+        filename = "_rentgen_semantic.pyd" if sys.platform == "win32" else "_rentgen_semantic.so"
+        if (not path.is_absolute() or path.name != filename or path.is_symlink()
+                or not path.is_file() or not 0 < path.stat().st_size <= 32 * 1024**2):
+            raise error
+        with path.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != sha256:
+                raise error
+        spec = importlib.util.spec_from_file_location("_rentgen_semantic", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        if getattr(module, "ABI", None) != 1:
+            raise error
+        return module
+    except (OSError, ImportError) as exc:
+        raise error from exc
 
 
 @dataclass(frozen=True)
@@ -35,6 +61,52 @@ class LocalRuntime:
         ctx = self.state_context(principal, project_id)
         with ctx.state.transaction(principal) as tx:
             return tx.get_project_head()
+
+    def semantic_query(self, ctx, snapshot, config, args, *, cancelled=lambda: False):
+        """Own the existing Core session. Rust closes it before any cache commit."""
+        from contextlib import ExitStack
+        import json
+        from .capabilities import require_operation
+        from .generation_verification import _catalog_session
+        from .context import SnapshotRef
+        from rentgen_graph.snapshot_adapter import RentgenGraphReaderFactory
+
+        require_operation("semantic-query")
+        library, sha256, cache = config
+        pin = SnapshotRef(ctx.project_id, snapshot, snapshot)
+
+        def checkpoint():
+            if cancelled():
+                raise CoreError("OPERATION_INTERRUPTED", "Semantic query cancelled")
+
+        def binding():
+            checkpoint()
+            with ctx.state.transaction(ctx.principal) as tx:
+                tx.require_all({"project:read"})
+                return tx.get_snapshot(snapshot)
+
+        def authorize():
+            if binding() != catalog:
+                raise CoreError("SNAPSHOT_CORRUPT", "Snapshot catalog binding changed")
+
+        catalog = binding()
+        project = self.registry.get(ctx.project_id)
+        if catalog.snapshot != pin or project.state_root != ctx.state.path.parent:
+            raise CoreError("SOURCE_REF_MISMATCH", "Snapshot binding changed")
+        if (not self.registry_path.is_absolute() or not cache.is_absolute()
+                or cache.is_symlink() or not cache.is_dir()
+                or any(cache.resolve(strict=True).is_relative_to(root)
+                       for root in (project.source_root, project.state_root))):
+            raise CoreError("SEMANTIC_CACHE_UNAVAILABLE", "Expected an external private cache")
+        module = _semantic_module(library, sha256)
+        factory = self.graph_reader_factory or RentgenGraphReaderFactory()
+        with ExitStack() as stack:
+            session = stack.enter_context(_catalog_session(ctx, catalog, factory, checkpoint))
+            raw = module.query(
+                (str(self.registry_path), str(cache)), (ctx.project_id, snapshot),
+                (args["query"], args.get("path"), args.get("name"), args.get("offset", 0)),
+                session, (stack.close, authorize, cancelled))
+        return {"semantic": json.loads(raw)}
 
     def resolve(
         self,
