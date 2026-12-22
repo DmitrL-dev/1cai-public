@@ -67,6 +67,18 @@ explicit environment allowlist without GitHub, model, SSH or cloud credentials.
 The fixture keeps its read/admin permissions to restore its temporary permission
 change; it does not claim complete membership removal or Windows account isolation.
 
+### Independent module descriptors
+
+The owned fixture contains two different Document and Form UUID pairs at
+the same relative paths in separate layers. The editor compares the module
+and descriptors for the original selection, a saved draft, both snapshots
+after restart and the embedded EDT form. The acceptance gate requires
+`descriptor_identity`, `descriptor_reopened` and `edt_identity`. The installed
+SDK also reopens the editor's last snapshot and verifies both declarations.
+The packaging gate requires `installed_mcp_identity_matched` in addition to
+the earlier comparison records. These synthetic declarations never establish
+native platform identity or grant access to a database.
+
 ## Fixed public inputs and licenses
 
 The complete versions, byte sizes and SHA256 pins are in `inputs.py`.

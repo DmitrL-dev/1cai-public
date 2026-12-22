@@ -489,6 +489,7 @@ jobs:
           cp rust/workbench-runtime/examples/project.rs baseline/rust/workbench-runtime/examples/project.rs
           cargo +1.92.0 build --release --locked --manifest-path baseline/rust/workbench-runtime/Cargo.toml --example project
           cp rust/workbench-runtime/examples/persistent.rs page-control/rust/workbench-runtime/examples/persistent.rs
+          install -D -m 644 rust/workbench-runtime/examples/support/corpus.rs page-control/rust/workbench-runtime/examples/support/corpus.rs
           cargo +1.92.0 build --release --locked --manifest-path page-control/rust/workbench-runtime/Cargo.toml --example persistent
           cargo +1.92.0 build --release --locked --manifest-path rust/workbench-runtime/Cargo.toml --examples
           sha=8c2a054484eb243989825f74d56b6855c3618dfb
@@ -603,6 +604,36 @@ jobs:
             jq -e -s '.[0].read_modules > .[1].read_modules and .[0].read_bytes > .[1].read_bytes' \
               "measurements/pages-$trial-before.json" "measurements/pages-$trial-after.json"
           done
+          # Use all descriptors, including the separate form file excluded by the graph harness.
+          document=base/Documents/АктОбУничтоженииПерсональныхДанных
+          form="$document/Forms/ФормаДокумента"
+          module="$form/Ext/Form/Module.bsl"
+          hash_file() { sha256sum "data/$1" | cut -d' ' -f1; }
+          sha256sum "$new/identity" | sed "s|$GITHUB_WORKSPACE/||" > measurements/identity.sha256
+          for trial in 0 1 2 3 4 5; do
+            mkdir "identity-$trial"
+            order=(full cold warm)
+            if (( trial % 2 )); then order=(cold warm full); fi
+            for pass in "${order[@]}"; do
+              mode=identity-index
+              if [[ $pass == full ]]; then mode=identity-full; fi
+              dest="measurements/identity-$trial-$pass"
+              /usr/bin/time -f '%M' -o "$dest.kib" "$new/identity" data "identity-$trial" "$mode" "$module" > "$dest.json"
+              test "$(cat "$dest.kib")" -gt 0
+              jq -e --arg pass "$pass" --arg path "$module" --arg module "$(hash_file "$module")" \
+                --arg form "$(hash_file "$form.xml")" --arg owner "$(hash_file "$document.xml")" '
+                .operation_ms > 0 and .inventory_ms > 0 and
+                (.result | .profile == "module-identity-v1" and .coverage == "partial" and
+                  .materialization_allowed == false and .identities == 8367 and
+                  .scanned == (if $pass == "warm" then 2 else 3576 end) and .reused + .scanned == 3576 and
+                  .snapshot == .identity.snapshot and .identity.path == $path and
+                  .identity.sha256 == $module and .identity.object.sha256 == $form and .identity.owner.sha256 == $owner and
+                  .identity.object.uuid == "2f9d50bd-3e82-4321-81e6-2290b5a8a25e" and
+                  .identity.owner.uuid == "cb8ab5b6-876f-4aae-952f-2284bf0f539d")
+              ' "$dest.json" > /dev/null
+            done
+          done
+          jq -e -s 'length == 18 and (map(.result.identity) | unique | length) == 1' measurements/identity-*.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: semantic-corpus-measurements

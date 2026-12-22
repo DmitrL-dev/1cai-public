@@ -79,15 +79,22 @@ def write_sources(source):
         (module.parent.parent / "Form.xml").write_bytes(
             f'<Form><Events><Event name="OnOpen">{handler}</Event></Events></Form>'.encode())
         (root / "Documents/Order.xml").write_bytes((
-            '<MetaDataObject><Document uuid="6d493a08-e8f2-4c4b-a94b-0e5ef9e6133' + suffix + '">'
-            '<Properties><Name>Order</Name></Properties><ChildObjects><Attribute>'
+            '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">'
+            '<Document uuid="6d493a08-e8f2-4c4b-a94b-0e5ef9e6133' + suffix + '">'
+            '<Properties><Name>Order</Name></Properties><ChildObjects>'
+            '<Attribute uuid="9c0642aa-3bb0-48f0-81f2-362bab9205a' + suffix + '">'
             '<Properties><Name>DueDate</Name><Synonym><item><lang>ru</lang>'
             '<content>Срок поставки</content></item></Synonym></Properties>'
-            '</Attribute></ChildObjects></Document></MetaDataObject>').encode("utf-8"))
+            '</Attribute><Form>Item</Form></ChildObjects></Document></MetaDataObject>').encode("utf-8"))
+        (root / "Documents/Order/Forms/Item.xml").write_bytes((
+            '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">'
+            '<Form uuid="adc52bb8-354f-427a-9de7-0e6dc8114a0' + suffix + '">'
+            '<Properties><Name>Item</Name></Properties></Form></MetaDataObject>').encode())
     common = source / "base/CommonModules"
     common.mkdir()
     (common / "WorkbenchProbe.xml").write_bytes(
-        b'<MetaDataObject><CommonModule><Properties><Name>WorkbenchProbe</Name>'
+        b'<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">'
+        b'<CommonModule uuid="e907b315-5664-4ac4-b783-83cb92ddb542"><Properties><Name>WorkbenchProbe</Name>'
         b'</Properties></CommonModule></MetaDataObject>')
     (common / "WorkbenchProbe/Ext").mkdir(parents=True)
     (common / "WorkbenchProbe/Ext/Module.bsl").write_bytes(
@@ -105,7 +112,7 @@ def write_sources(source):
     (obj / "EdtProducts.mdo").write_bytes(
         b'<md:Catalog xmlns:md="http://g5.1c.ru/v8/dt/metadata/mdclass" '
         b'uuid="7990fb77-09a4-41f7-bc86-02482542b7cb"><name>EdtProducts</name>'
-        b'<forms><name>Item</name></forms></md:Catalog>')
+        b'<forms uuid="512b3395-962c-45c1-873c-999123d430c9"><name>Item</name></forms></md:Catalog>')
     (form / "Form.form").write_bytes(
         b'<form:Form xmlns:form="http://g5.1c.ru/v8/dt/form"><items><name>Code</name>'
         b'<handlers><event>AutoComplete</event><name>CodeChanged</name></handlers></items></form:Form>')
@@ -163,7 +170,8 @@ def prepare(args):
         shutil.copyfile(args.semantic, lib)
         cache.mkdir()
         profile["semantic"] = dict(module=str(lib), sha256=hashlib.sha256(lib.read_bytes()).hexdigest(),
-                                   cache=str(cache), source_batch=True, metadata_search=True, text_search=True)
+                                   cache=str(cache), source_batch=True, metadata_search=True,
+                                   text_search=True, module_identity=True)
     write(root / "profile.json", profile)
     write(root / "principal.json", asdict(current_local_principal()))
     from rentgen_core.authorization import OWNER_PERMISSIONS

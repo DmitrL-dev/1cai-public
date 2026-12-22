@@ -46,6 +46,7 @@ struct Working {
 #[serde(deny_unknown_fields)]
 struct Selection {
     source_ref: Source,
+    identity: Option<crate::module_identity::Binding>,
     draft: Option<Draft>,
     working: Option<Working>,
     expected_database_id: Option<String>,
@@ -304,6 +305,17 @@ fn assessment(input: &Selection, evidence: Option<&Observations>) -> Result<Valu
     }
     // Unsaved work does not rewrite the receipt for a saved revision.
     let editor_reasons = reasons.len();
+    if let Some(binding) = &input.identity {
+        if !binding.valid()
+            || binding.project_id != s.snapshot.project_id
+            || binding.snapshot != s.snapshot.snapshot_id
+            || binding.path != format!("{}/{}", s.layer_id, s.relative_path)
+            || binding.sha256 != s.raw_sha256
+        {
+            return Err(MISMATCH);
+        }
+        report["identity"] = json!(binding);
+    }
     if let Some(obs) = evidence {
         let source = &obs.source;
         if obs.schema != 1
@@ -325,6 +337,11 @@ fn assessment(input: &Selection, evidence: Option<&Observations>) -> Result<Valu
         if same {
             report["object_uuid"] = json!(source.object_uuid);
             report["source_format"] = json!(obs.source_format);
+            if input.identity.as_ref().is_some_and(|b| {
+                b.source_format != obs.source_format || b.object.uuid != source.object_uuid
+            }) {
+                reasons.push("descriptor_identity_differs");
+            }
         } else {
             reasons.push("source_identity_differs");
         }

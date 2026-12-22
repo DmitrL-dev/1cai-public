@@ -16,14 +16,18 @@ const reasons = {save_outcome_unknown:'Исход последнего сохр�
   applied_artifact_differs:'Применён другой артефакт.', applied_revision_differs:'Подтверждена другая версия исходника.',
   build_identity_differs:'Идентификатор объекта сборки отличается.',build_revision_differs:'Сборка использовала другие байты.',
   source_identity_differs:'Квитанции профиля относятся к другому объекту или снимку.',
+  descriptor_identity_differs:'UUID или формат объекта в описании снимка отличается от профиля.',
   source_revision_differs:'Сохранённый текст отличается от входа в профиле.'};
 
 function detail(result) {
   const origin = result.origin === 'draft' ? 'Черновик v'+result.revision : 'Исходник снимка';
   const identity = result.object_uuid ? 'Объект из профиля · '+result.source_format+' · '+result.object_uuid : '';
+  const observed = result.identity;
+  const descriptor = observed ? 'Описание в снимке · '+observed.object.path+' · UUID '+observed.object.uuid : '';
+  const owner = observed?.owner ? 'Владелец · '+observed.owner.path+' · UUID '+observed.owner.uuid : '';
   const saved = origin+' · SHA-256 '+result.saved_sha256;
   const artifact = result.backend ? ' · '+result.backend+' · '+result.artifact_id : '';
-  return [saved,identity,editor[result.editor],build[result.build]+artifact,applied[result.database],
+  return [saved,descriptor,owner,identity,editor[result.editor],build[result.build]+artifact,applied[result.database],
     ...result.reasons.map(reason => reasons[reason]),'Текущее состояние базы и исполнение в 1С не проверялись.']
     .filter(Boolean).join('\n');
 }
@@ -63,6 +67,11 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
       saved = draftText(exact,config.project_id,draft_id,revision);
       selection.draft = {draft_id,revision,operation_id,sha256:exact.proposal.replacement.raw_sha256};
     }
+    if (config.semantic?.module_identity) {
+      selection.identity = await client.moduleIdentity(ref);
+      check();
+      if (!selection.identity) throw new Error('SOURCE_REF_MISMATCH');
+    }
     if (bound.working) {
       const latest = await edit.revision(doc.uri.fsPath);
       check();
@@ -81,6 +90,9 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
     } catch (error) {
       const message = ({UNKNOWN_EDIT_DOCUMENT:'Откройте исходник снимка, версию черновика или его рабочую копию.',
         EDIT_BUFFER_CHANGED:'Документ изменился во время сверки. Повторите команду.',
+        SEMANTIC_INVALID_SOURCE:'Не удалось однозначно связать модуль с описанием в снимке.',
+        SEMANTIC_MODULE_UNAVAILABLE:'Для сверки описаний нужен совместимый модуль Core.',
+        SOURCE_REF_MISMATCH:'Ссылка на исходник или описание не соответствует выбранной версии.',
         WORKBENCH_BINDING_MISMATCH:'Квитанция не соответствует своим входным данным.',
         WORKBENCH_STATE_INVALID:'Проверьте формат данных и квитанций рабочего места.'})[error.message];
       void vscode.window.showErrorMessage(message || 'Не удалось проверить версии рабочего места.');

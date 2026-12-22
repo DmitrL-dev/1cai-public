@@ -284,6 +284,44 @@ fn metadata(
 }
 
 #[pyfunction]
+fn identity(
+    py: Python<'_>,
+    paths: (String, String),
+    pin: (String, String),
+    args: Selection,
+    layers: Vec<(String, String)>,
+    session: Py<PyAny>,
+    hooks: Hooks,
+) -> PyResult<String> {
+    use rentgen_workbench_runtime::semantic::identity::Request;
+    let (registry, cache) = paths;
+    let (query, Some(path), None, 0) = args else {
+        return Err(invalid(py, Failure::InvalidQuery));
+    };
+    if query != "identity"
+        || !Path::new(&registry).is_absolute()
+        || !Path::new(&cache).is_absolute()
+    {
+        return Err(invalid(py, Failure::InvalidQuery));
+    }
+    let project = pin.0.clone();
+    let request = Request {
+        cache: Path::new(&cache),
+        scope: scope(&registry, &project),
+        project: &project,
+        snapshot: hash(&pin.1).map_err(|e| invalid(py, e))?,
+        layers: &layers,
+        path: &path,
+    };
+    let mut batch = Batch::new(pin, session, hooks);
+    py.detach(|| {
+        let reply = request.run(&mut batch)?;
+        serde_json::to_string(&reply).map_err(|_| Failure::Limit)
+    })
+    .map_err(|e| batch.error.unwrap_or_else(|| invalid(py, e)))
+}
+
+#[pyfunction]
 fn sources(
     py: Python<'_>,
     registry: String,
@@ -312,6 +350,7 @@ fn _rentgen_semantic(m: &Bound<'_, PyModule>) -> PyResult<()> {
     #[cfg(unix)]
     m.add_class::<checkpoints::Checkpoints>()?;
     m.add_function(wrap_pyfunction!(metadata, m)?)?;
+    m.add_function(wrap_pyfunction!(identity, m)?)?;
     m.add_function(wrap_pyfunction!(sources, m)?)?;
     m.add_function(wrap_pyfunction!(query, m)?)
 }

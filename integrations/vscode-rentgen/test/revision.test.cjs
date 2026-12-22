@@ -77,6 +77,36 @@ async function runtime(t) {
   return {root,file,engine,config,open:(pin)=>loadIndex(root,sha(bytes),pin)};
 }
 
+test('a descriptor from Core is mandatory in the selected profile and binds before showing a receipt',
+  {skip:!wasm},async t=>{
+    const {engine,config}=await runtime(t);
+    const f=ui(engine,null,{...config,semantic:{module_identity:true}});
+    const binding={project_id:ref.snapshot.project_id,snapshot:ref.snapshot.snapshot_id,path:'main/'+ref.relative_path,
+      sha256:ref.raw_sha256,source_format:'designer_xml',encoding:'xml',owner:null,
+      object:{path:'main/CommonModules/Пример.xml',uuid:'22222222-2222-4222-8222-222222222222',
+        sha256:'c'.repeat(64),kind:'CommonModule',name:'Пример'}};
+    f.client.moduleIdentity=async target=>{assert.deepEqual(target,ref);return structuredClone(binding);};
+    const valid=await f.command();
+    assert.deepEqual(valid.identity,binding);
+    assert.equal(valid.receipts_match,true);
+    assert.equal(valid.live_verified,false);
+    assert.match(f.notes[0],/Пример\.xml/);
+    binding.object.uuid='22222222-2222-4222-8222-222222222223';
+    const stale=await f.command();
+    assert.equal(stale.build,'stale');
+    assert.equal(stale.receipts_match,false);
+    assert.match(f.notes[1],/UUID/);
+    binding.object.name='Other';
+    await assert.rejects(f.command(),/WORKBENCH_BINDING_MISMATCH/);
+    f.client.moduleIdentity=async()=>null;
+    await assert.rejects(f.command(),/SOURCE_REF_MISMATCH/);
+    f.client.moduleIdentity=async()=>{throw new Error('PROJECT_FORBIDDEN');};
+    await assert.rejects(f.command(),/PROJECT_FORBIDDEN/);
+    f.client.moduleIdentity=async()=>{f.doc.version++;return binding;};
+    await assert.rejects(f.command(),/EDIT_BUFFER_CHANGED/);
+    assert.equal(f.notes.length,2);
+  });
+
 test('durable navigation is an explicit option with a pinned runtime',()=>{
   assert.throws(()=>profileConfig({...profile,workbench_navigation:'durable-v1'}),/INVALID_EDITOR_PROFILE/);
   const pinned={...profile,workbench_wasm_sha256:sha('pinned')};

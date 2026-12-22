@@ -61,6 +61,29 @@ async function revision(api, origin, editor, saved) {
   return result;
 }
 
+function descriptor(result, ref) {
+  const {identity} = result;
+  const layer = ref.layer_id;
+  const edt = layer === 'edt';
+  const suffix = layer === 'base' ? '1' : '2';
+  assert.equal(identity.snapshot, ref.snapshot.snapshot_id);
+  assert.equal(identity.project_id, ref.snapshot.project_id);
+  assert.equal(identity.path, layer+'/'+ref.relative_path);
+  assert.equal(identity.sha256, ref.raw_sha256);
+  assert.equal(identity.source_format, edt ? 'edt' : 'designer_xml');
+  assert.equal(identity.encoding, edt ? 'mdo' : 'xml');
+  assert.equal(identity.object.kind,'Form');
+  assert.equal(identity.object.name,'Item');
+  assert.equal(identity.object.uuid, edt ? '512b3395-962c-45c1-873c-999123d430c9' :
+    'adc52bb8-354f-427a-9de7-0e6dc8114a0'+suffix);
+  assert.equal(identity.owner.uuid, edt ? '7990fb77-09a4-41f7-bc86-02482542b7cb' :
+    '6d493a08-e8f2-4c4b-a94b-0e5ef9e6133'+suffix);
+  const mdo = 'edt/Catalogs/EdtProducts/EdtProducts.mdo';
+  assert.equal(identity.owner.path, edt ? mdo : layer+'/Documents/Order.xml');
+  assert.equal(identity.object.path, edt ? mdo : layer+'/Documents/Order/Forms/Item.xml');
+  assert.equal(identity.object.sha256 === identity.owner.sha256,edt);
+}
+
 // Each barrier is an atomic directory creation in the new private CI profile.
 async function barrier(root, name, otherPhase) {
   for (let n = 0; n < 600; n++) {
@@ -252,7 +275,7 @@ async function phaseOne(api, config, scenario, root, report) {
   assert.equal(api.workbenchIndexStats().scans, 1);
   assert.ok(api.workbenchIndexStats().hits >= 4);
   report.rust_navigation = true;
-  await revision(api, 'snapshot', 'read_only', scenario.original_sha256);
+  descriptor(await revision(api, 'snapshot', 'read_only', scenario.original_sha256),scenario.ref);
   checkpoint(report, 'first.cancel');
   const sessionsBefore = await api.editSessions();
   const cancelled = vscode.commands.executeCommand('rentgen.editSource', module.token);
@@ -298,6 +321,8 @@ async function phaseOne(api, config, scenario, root, report) {
   const stale = await vscode.commands.executeCommand('rentgen.editDraft', row.token);
   const staleDocument = vscode.window.activeTextEditor.document;
   const clean = await revision(api, 'draft', 'clean', sha(Buffer.from(scenario.edited)));
+  descriptor(clean,scenario.ref);
+  report.descriptor_identity = true;
   assert.equal(clean.revision, 1);
   assert.equal(clean.save_operation_id, manual.operation_id);
   await replace(staleDocument, scenario.edited + '// stale local edit\r\n');
@@ -413,6 +438,7 @@ async function phaseTwo(api, config, scenario, root, report) {
   assert.equal(historicalDocument.getText(), scenario.edited);
   await vscode.window.showTextDocument(historicalDocument, {preview:false});
   const previous = await revision(api, 'draft', 'read_only', sha(Buffer.from(scenario.edited)));
+  descriptor(previous,scenario.ref);
   assert.equal(previous.revision, expected.manual.revision);
   assert.equal(previous.save_operation_id, expected.manual.operation_id);
   report.revision_reopened = true;
@@ -468,11 +494,13 @@ async function phaseTwo(api, config, scenario, root, report) {
       await vscode.commands.executeCommand('rentgen.openSelection', mod.token);
       assert.equal(vscode.window.activeTextEditor.selection.active.line, i && layer === 'base' ? 0 : 1);
       assert.equal(sha(Buffer.from(vscode.window.activeTextEditor.document.getText())), mod.ref.raw_sha256);
+      descriptor(await revision(api,'snapshot','read_only',mod.ref.raw_sha256),mod.ref);
     }
     assert.equal(api.workbenchIndexStats().scans, 2 + i);
   }
   assert.ok(api.workbenchIndexStats().hits >= 1);
   report.source_batch_compare = true;
+  report.descriptor_reopened = true;
   report.text_index = true;
   report.rust_delta = true;
   checkpoint(report,'restart.edt');
@@ -497,6 +525,8 @@ async function phaseTwo(api, config, scenario, root, report) {
   await vscode.commands.executeCommand('rentgen.openSelection',item.token);
   assert.equal(vscode.window.activeTextEditor.selection.active.line,2);
   assert.equal(sha(Buffer.from(vscode.window.activeTextEditor.document.getText())),item.ref.raw_sha256);
+  descriptor(await revision(api,'snapshot','read_only',item.ref.raw_sha256),item.ref);
+  report.edt_identity = true;
   report.edt_navigation = true;
 }
 

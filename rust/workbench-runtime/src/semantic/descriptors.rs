@@ -4,6 +4,7 @@ use super::{Failure, Result};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use xml::reader::{ParserConfig2, XmlEvent};
+pub(super) mod identity;
 
 pub(super) fn candidate(path: &str) -> Option<(&'static str, bool)> {
     if path == "Configuration.xml" {
@@ -26,50 +27,7 @@ pub(super) fn candidate(path: &str) -> Option<(&'static str, bool)> {
     } else {
         return None;
     };
-    let kind = match folder {
-        "Catalogs" => "Catalog",
-        "Documents" => "Document",
-        "InformationRegisters" => "InformationRegister",
-        "AccumulationRegisters" => "AccumulationRegister",
-        "AccountingRegisters" => "AccountingRegister",
-        "CalculationRegisters" => "CalculationRegister",
-        "Enums" => "Enum",
-        "ChartsOfAccounts" => "ChartOfAccounts",
-        "ChartsOfCharacteristicTypes" => "ChartOfCharacteristicTypes",
-        "ChartsOfCalculationTypes" => "ChartOfCalculationTypes",
-        "BusinessProcesses" => "BusinessProcess",
-        "Tasks" => "Task",
-        "DataProcessors" => "DataProcessor",
-        "Reports" => "Report",
-        "CommonModules" => "CommonModule",
-        "ExchangePlans" => "ExchangePlan",
-        "Constants" => "Constant",
-        "CommonForms" => "CommonForm",
-        "CommonCommands" => "CommonCommand",
-        "SettingsStorages" => "SettingsStorage",
-        "SessionParameters" => "SessionParameter",
-        "Roles" => "Role",
-        "CommonTemplates" => "CommonTemplate",
-        "FilterCriteria" => "FilterCriterion",
-        "EventSubscriptions" => "EventSubscription",
-        "ScheduledJobs" => "ScheduledJob",
-        "FunctionalOptions" => "FunctionalOption",
-        "FunctionalOptionsParameters" => "FunctionalOptionsParameter",
-        "DefinedTypes" => "DefinedType",
-        "Sequences" => "Sequence",
-        "DocumentJournals" => "DocumentJournal",
-        "CommandGroups" => "CommandGroup",
-        "CommonAttributes" => "CommonAttribute",
-        "Subsystems" => "Subsystem",
-        "WebServices" => "WebService",
-        "HTTPServices" => "HTTPService",
-        "ExternalDataSources" => "ExternalDataSource",
-        "IntegrationServices" => "IntegrationService",
-        "WSReferences" => "WSReference",
-        "XDTOPackages" => "XDTOPackage",
-        _ => return None,
-    };
-    Some((kind, edt))
+    Some((crate::module_identity::folder_kind(folder)?, edt))
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -86,9 +44,20 @@ pub(super) struct Descriptor {
     pub fields: Vec<Name>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Space {
+    #[default]
+    Bare,
+    Metadata,
+    Mdo,
+    Other,
+}
+
 #[derive(Default)]
 struct Node {
     tag: String,
+    space: Space,
+    attributes: u8,
     attr_name: Option<String>,
     uuid: Option<String>,
     text: String,
@@ -177,7 +146,7 @@ fn decode(raw: &[u8]) -> Result<Cow<'_, str>> {
     Ok(Cow::Borrowed(text.strip_prefix('\u{feff}').unwrap_or(text)))
 }
 
-fn tree(raw: &[u8]) -> Result<Node> {
+fn tree<const IDENTITY: bool>(raw: &[u8]) -> Result<Node> {
     let text = decode(raw)?;
     if text.contains("<!DOCTYPE") || text.contains('\0') {
         return Err(Failure::InvalidSource);
@@ -205,9 +174,22 @@ fn tree(raw: &[u8]) -> Result<Node> {
                 }
                 let mut n = Node {
                     tag: name.local_name,
+                    attributes: u8::try_from(attributes.len()).map_err(|_| Failure::Limit)?,
+                    space: match name.namespace.as_deref() {
+                        Some("http://v8.1c.ru/8.3/MDClasses") => Space::Metadata,
+                        Some("http://g5.1c.ru/v8/dt/metadata/mdclass") => Space::Mdo,
+                        None => Space::Bare,
+                        _ => Space::Other,
+                    },
                     ..Default::default()
                 };
                 for a in attributes {
+                    if IDENTITY
+                        && a.name.local_name.eq_ignore_ascii_case("uuid")
+                        && (a.name.namespace.is_some() || a.name.local_name != "uuid")
+                    {
+                        return Err(Failure::InvalidSource);
+                    }
                     if a.name.namespace.is_some() {
                         continue;
                     }
@@ -222,12 +204,16 @@ fn tree(raw: &[u8]) -> Result<Node> {
             }
             XmlEvent::Characters(s) | XmlEvent::CData(s) | XmlEvent::Whitespace(s) => {
                 if let Some(n) = stack.last_mut() {
-                    if n.is("name")
-                        || n.is("lang")
-                        || n.is("content")
-                        || n.is("key")
-                        || n.is("value")
-                    {
+                    let retain = if IDENTITY {
+                        matches!(n.tag.as_str(), "Name" | "name" | "Form")
+                    } else {
+                        n.is("name")
+                            || n.is("lang")
+                            || n.is("content")
+                            || n.is("key")
+                            || n.is("value")
+                    };
+                    if retain {
                         if n.text.len() + s.len() > 4096 {
                             return Err(Failure::Limit);
                         }
@@ -240,7 +226,7 @@ fn tree(raw: &[u8]) -> Result<Node> {
                 let direct = stack.len() == 1;
                 if let Some(parent) = stack.last_mut() {
                     // Drop unrelated subtrees as soon as they close.
-                    if direct || relevant(&n.tag) {
+                    if IDENTITY || direct || relevant(&n.tag) {
                         parent.items.push(n);
                     }
                 } else if root.replace(n).is_some() {
@@ -277,7 +263,7 @@ fn relevant(tag: &str) -> bool {
 }
 
 pub(super) fn parse(raw: &[u8], kind: &str, edt: bool) -> Result<Descriptor> {
-    let root = tree(raw)?;
+    let root = tree::<false>(raw)?;
     let node = if edt {
         if root.tag != kind
             || root.uuid.as_deref().is_none_or(str::is_empty)

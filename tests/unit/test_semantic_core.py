@@ -126,6 +126,98 @@ EDT = b"""<md:Catalog xmlns:md="http://g5.1c.ru/v8/dt/metadata/mdclass" uuid="76
 <name>Products</name><synonym><key>ru</key><value>Inventory</value></synonym>
 <attributes><name>PartNo</name></attributes></md:Catalog>"""
 
+FORM_MODULE = "Documents/Order/Forms/Item/Ext/Form/Module.bsl"
+OWNER_ID = "441eef26-f717-4189-a7f8-9aadfa29515a"
+FORM_ID = "7623fd04-b2a2-47d6-bd32-3f6ceff6a284"
+OWNER_XML = f"""<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
+<Document uuid="{OWNER_ID}"><Properties><Name>Order</Name></Properties>
+<ChildObjects><Form>Item</Form></ChildObjects></Document></MetaDataObject>""".encode()
+FORM_XML = f"""<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
+<Form uuid="{FORM_ID.upper()}"><Properties><Name>Item</Name></Properties>
+</Form></MetaDataObject>""".encode()
+FORM_MDO = f"""<md:Document xmlns:md="http://g5.1c.ru/v8/dt/metadata/mdclass"
+uuid="{OWNER_ID}"><name>Order</name><forms uuid="{FORM_ID.upper()}"><name>Item</name>
+</forms></md:Document>""".encode()
+FORM_BSL = b"Procedure Open()\r\nEndProcedure\r\n"
+
+
+@native
+@pytest.mark.parametrize("installed", [
+    ("designer_xml", {"Documents/Order.xml": OWNER_XML, "Documents/Order/Forms/Item.xml": FORM_XML,
+                      FORM_MODULE: FORM_BSL}),
+    ("edt", {"Documents/Order/Order.mdo": FORM_MDO, FORM_MODULE.replace("Ext/Form/", ""): FORM_BSL}),
+    ("edt", {"Documents/Order.xml": OWNER_XML, "Documents/Order/Forms/Item.xml": FORM_XML,
+             FORM_MODULE: FORM_BSL}),
+], indirect=True)
+def test_module_identity_binds_independent_descriptor_bytes_to_cli_and_mcp(installed, monkeypatch, capsys, request):
+    from rentgen_core import resolver
+    g, runtime, (lib, digest, cache) = installed
+    fmt, files = request.node.callspec.params["installed"]
+    module = next(path for path in files if path.endswith(".bsl"))
+    if sys.platform == "darwin":
+        monkeypatch.setattr(resolver, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(cli, "current_local_principal", lambda: g.principal)
+    path = "base/" + module
+    args = ["semantic-query", "--registry", str(runtime.registry_path), "--project", PROJECT,
+            "--snapshot", g.snapshot.snapshot_id, "--semantic-module", str(lib),
+            "--semantic-sha256", digest, "--semantic-cache", str(cache), "--query", "identity", "--path", path]
+    assert cli.main(args) == 0
+    page = json.loads(capsys.readouterr().out)["result"]["semantic"]
+    assert page["profile"] == "module-identity-v1"
+    assert page["coverage"] == "partial" and page["materialization_allowed"] is False
+    identity = page["identity"]
+    assert identity["source_format"] == fmt
+    assert identity["snapshot"] == g.snapshot.snapshot_id and identity["project_id"] == PROJECT
+    assert (identity["path"], identity["sha256"]) == (path, hashlib.sha256(FORM_BSL).hexdigest())
+    for key, value, kind in (("owner", OWNER_ID, "Document"), ("object", FORM_ID, "Form")):
+        obj = identity[key]
+        assert (obj["uuid"], obj["kind"]) == (value, kind)
+        assert obj["sha256"] == hashlib.sha256(files[obj["path"].removeprefix("base/")]).hexdigest()
+    mcp.validate_arguments(TOOL, ARGS | {"query": "identity", "path": path},
+                           scope=mcp.McpScope(PROJECT, [TOOL], (lib, digest, cache)))
+    reply = write(installed, sdk(installed, query="identity", path=path))
+    assert reply["result"]["semantic"]["identity"] == identity
+    for bad in ({"name": "Item"}, {"offset": 1}, {"metadata_type":"Form"}, {"layer":"base"}):
+        assert "error" in write(installed, sdk(installed, query="identity", path=path, **bad))
+    withheld = sdk(installed, query="identity", path=path)
+    with g.state.transaction(g.owner, write=True) as tx:
+        revoke_membership(tx, g.principal)
+    assert "error" in write(installed, withheld)
+    assert "error" in write(installed, sdk(installed, query="identity", path=path))
+
+
+@native
+@pytest.mark.parametrize("installed", [
+    ("unknown", {"Documents/Order.xml": OWNER_XML, "Documents/Order/Forms/Item.xml": FORM_XML,
+                 FORM_MODULE: FORM_BSL}),
+    ("designer_xml", {"Documents/Order.xml": OWNER_XML, "Documents/Order/Forms/Item.xml":
+                      FORM_XML.replace(FORM_ID.upper().encode(), OWNER_ID.encode()), FORM_MODULE: FORM_BSL}),
+    ("designer_xml", {"Documents/Order.xml": OWNER_XML.replace(b"Item", b"Other"),
+                      "Documents/Order/Forms/Item.xml": FORM_XML, FORM_MODULE: FORM_BSL}),
+], indirect=True)
+def test_module_identity_no_partial_result_for_ambiguous_or_unconfirmed_inputs(installed):
+    result = write(installed, sdk(installed, query="identity", path="base/" + FORM_MODULE))
+    assert "error" in result and "result" not in result
+
+
+@native
+@pytest.mark.parametrize("installed", [
+    (fmt, {"CommonModules/Caller/Ext/Module.bsl": FORM_BSL}) for fmt in ("unknown", "designer_xml")
+], indirect=True)
+def test_module_identity_cli_refuses_path_without_descriptor(installed, monkeypatch, capsys):
+    from rentgen_core import resolver
+    g, runtime, (lib, digest, cache) = installed
+    if sys.platform == "darwin":
+        monkeypatch.setattr(resolver, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(cli, "current_local_principal", lambda: g.principal)
+    args = ["semantic-query", "--registry", str(runtime.registry_path), "--project", PROJECT,
+            "--snapshot", g.snapshot.snapshot_id, "--semantic-module", str(lib),
+            "--semantic-sha256", digest, "--semantic-cache", str(cache), "--query", "identity",
+            "--path", "base/CommonModules/Caller/Ext/Module.bsl"]
+    assert cli.main(args) == 2
+    reply = json.loads(capsys.readouterr().out)
+    assert reply["error"]["code"] == "SEMANTIC_INVALID_SOURCE" and "result" not in reply
+
 
 @native
 @pytest.mark.parametrize("installed,term,kind", [
@@ -298,6 +390,67 @@ def test_literal_pages_share_verified_module_counts_across_cli_and_sdk(installed
         revoke_membership(tx, g.principal)
     assert "error" in write(installed, withheld)
     assert "error" in write(installed, sdk(installed, query="text", name=term, offset=200))
+
+
+@native
+@pytest.mark.parametrize("layer,expected_id", [
+    ("base","adc52bb8-354f-427a-9de7-0e6dc8114a01"),
+    ("addon","adc52bb8-354f-427a-9de7-0e6dc8114a02"),
+    ("edt","512b3395-962c-45c1-873c-999123d430c9"),
+])
+def test_installed_host_sources_have_matching_descriptors_in_real_scoped_sdk(
+        tmp_path, monkeypatch, make_generation, layer, expected_id):
+    """Read the actual editor test documents through independent CLI and SDK processes.
+
+    One POSIX layer per fixture. The installed host checks cross-layer selection.
+    """
+    from scripts.verification.editor_workbench.fixture import write_sources
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "scripts/verification/editor_workbench"))
+    from semantic_probe import sdk as through_stdio
+    source = tmp_path / "source"
+    write_sources(source)
+    root = source / layer
+    inputs = {file.relative_to(root).as_posix(): file.read_bytes() for file in root.rglob("*") if file.is_file()}
+    fmt = "edt" if layer == "edt" else "designer_xml"
+    g, runtime, (lib, digest, cache) = owned_installation(tmp_path, monkeypatch, make_generation, (fmt, inputs))
+    module = next(key for key in inputs if "/Forms/" in key and key.endswith("Module.bsl"))
+    path = "base/" + module
+    pin = g.snapshot.snapshot_id
+    opts = ["--registry", str(runtime.registry_path), "--semantic-module", str(lib),
+            "--semantic-sha256", digest, "--semantic-cache", str(cache)]
+    cli_args = ["semantic-query", "--project", PROJECT, "--snapshot", pin, "--query", "identity",
+                "--path", path, *opts]
+    def invoke(*args):
+        proc = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", private_launcher(tmp_path), *args],
+                              cwd=tmp_path, capture_output=True, check=True, timeout=60)
+        assert not proc.stderr
+        return json.loads(proc.stdout)["result"]
+
+    first = invoke(*cli_args)["semantic"]
+    assert (first["scanned"], first["reused"]) == ({"base": 3, "addon": 2, "edt": 2}[layer], 0)
+    assert first["identity"]["object"]["uuid"] == expected_id
+    assert first["identity"]["sha256"] == hashlib.sha256(inputs[module]).hexdigest()
+    assert first["identities"] == (4 if layer == "base" else 3)
+    term = "EdtProducts" if layer == "edt" else "Срок поставки"
+    common = ["--project", PROJECT, "--snapshot", pin]
+    old = invoke("metadata-search", *common, *opts[:2], "--query", term)
+    page = invoke("semantic-query", *common, *opts, "--query", "metadata", "--name", term)["semantic"]
+    assert page["completeness"] == "supported_layer_inventory"
+    assert page["scanned"] == (1 if layer == "addon" else 2)
+    assert old["total_matches"] == page["total_matches"] == 1
+    row, expected = page["rows"][0], old["objects"][0]
+    assert row["path"] == "base/" + expected["source_ref"]["relative_path"]
+    assert row["sha256"] == expected["source_ref"]["raw_sha256"]
+    for key in ("type", "name", "synonym", "observed_uuid", "uuid_status", "matched_field"):
+        assert row.get(key) == expected.get(key)
+
+    async def run():
+        async with asyncio.timeout(90):
+            return await through_stdio([PROJECT,pin,path,*opts], identity=True,
+                                       entrypoint=[str(private_launcher(tmp_path,server=True))])
+    reopened = asyncio.run(run())
+    parsed = 1 if layer == "edt" else 2
+    assert reopened == first | {"scanned": parsed, "reused": first["scanned"] - parsed}
 
 
 @native

@@ -6,6 +6,7 @@ use sha2::{Digest as _, Sha256};
 use std::collections::BTreeSet;
 use unicode_normalization::UnicodeNormalization;
 mod edt;
+pub mod module_identity;
 mod scan;
 
 pub fn key(input: &str) -> Key {

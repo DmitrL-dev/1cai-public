@@ -99,6 +99,7 @@ impl Artifacts<'_> {
             || semantic["schema"] != 1
             || semantic["refused_wrong_pin"] != true
             || semantic["refused_mixed_snapshots"] != true
+            || semantic["refused_unverified_module_identity"] != true
             || semantic["absent_live_and_scanner"] != true
             || semantic["batches"]
                 != json!([
@@ -208,6 +209,7 @@ fn linux_evidence_is_bound_to_both_snapshots_and_executables() {
         "first":{"snapshot_id":first},"second":{"snapshot_id":second}});
     let mut page = json!({"schema":1,"source_commit":commit,"module_sha256":hash(inputs.module),
         "wheel_sha256":hash(inputs.wheel),"absent_live_and_scanner":true,"refused_mixed_snapshots":true,
+        "refused_unverified_module_identity":true,
         "refused_wrong_pin":true,"batches":[{"snapshot_id":first,"files":4,"total_bytes":314},
         {"snapshot_id":second,"files":2,"total_bytes":127}],"pages":[]});
     for (i, scans) in [2, 0, 1, 0].into_iter().enumerate() {
@@ -241,6 +243,12 @@ fn linux_evidence_is_bound_to_both_snapshots_and_executables() {
     let a = receipt(&["before", "after"]);
     let b = receipt(&["before", "cold", "reopen"]);
     assert!(inputs.verified(&capture, &page, &a, &b));
+    let mut missing = page.clone();
+    missing
+        .as_object_mut()
+        .unwrap()
+        .remove("refused_unverified_module_identity");
+    assert!(!inputs.verified(&capture, &missing, &a, &b));
     assert!(!inputs.verified(&capture, &page, &b, &a));
     inputs.module = b"changed";
     assert!(!inputs.verified(&capture, &page, &a, &b));

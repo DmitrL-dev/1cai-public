@@ -5,6 +5,7 @@ mod batch;
 mod codec;
 mod descriptors;
 mod forms;
+pub mod identity;
 pub mod metadata;
 mod query;
 mod store;

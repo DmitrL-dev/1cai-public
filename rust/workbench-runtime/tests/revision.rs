@@ -21,6 +21,54 @@ fn rehash(row: &mut Value) {
     row["transition_id"] = json!(id);
 }
 #[test]
+fn module_identity_rechecks_source_and_disagrees_with_a_consistent_foreign_receipt() {
+    let (mut input, obs) = sample();
+    let s = &obs["source"];
+    let binding = json!({"project_id":s["project_id"],"snapshot":s["snapshot_id"],
+        "path":"main/CommonModules/Пример/Ext/Module.bsl","sha256":s["saved_sha256"],
+        "encoding":"xml","source_format":"designer_xml","owner":null,
+        "object":{"kind":"CommonModule","name":"Пример","uuid":s["object_uuid"],
+            "path":"main/CommonModules/Пример.xml","sha256":"f".repeat(64)}});
+    input["identity"] = binding.clone();
+    let result = check(&input, &obs);
+    assert_eq!(result["identity"], binding);
+    assert_eq!(result["receipts_match"], true);
+    assert_eq!(result["live_verified"], false);
+    let absent = compare(input.to_string().as_bytes(), b"").unwrap();
+    assert_eq!(absent["identity"], binding);
+    assert_eq!(absent["build"], "unobserved");
+    for (key, value) in [
+        ("project_id", json!("cccccccc-cccc-4ccc-8ccc-cccccccccccc")),
+        ("snapshot", json!("c".repeat(64))),
+        ("path", json!("addon/CommonModules/Пример/Ext/Module.bsl")),
+        ("sha256", json!("d".repeat(64))),
+    ] {
+        let mut bad = input.clone();
+        bad["identity"][key] = value;
+        assert!(compare(bad.to_string().as_bytes(), b"").is_err());
+    }
+    for (key, value) in [
+        ("path", json!("main/CommonModules/Другой.xml")),
+        ("name", json!("Другой")),
+        ("kind", json!("Form")),
+        ("uuid", json!("00000000-0000-0000-0000-000000000000")),
+    ] {
+        let mut bad = input.clone();
+        bad["identity"]["object"][key] = value;
+        assert!(compare(bad.to_string().as_bytes(), b"").is_err());
+    }
+    input["identity"]["object"]["uuid"] = json!("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    let other = check(&input, &obs);
+    assert_eq!(other["reasons"], json!(["descriptor_identity_differs"]));
+    assert_eq!(other["build"], "stale");
+    assert_eq!(other["database"], "stale");
+    assert_eq!(other["receipts_match"], false);
+    assert!(other.get("artifact_id").is_none());
+    input["identity"] = binding;
+    input["identity"]["source_format"] = json!("edt");
+    assert_eq!(check(&input, &obs)["receipts_match"], false);
+}
+#[test]
 fn exact_python_receipts_refer_to_a_saved_revision_only() {
     let (input, mut obs) = sample();
     let result = check(&input, &obs);

@@ -8,57 +8,10 @@ use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
-struct Corpus {
-    root: PathBuf,
-    entries: Vec<Entry>,
-}
-impl Corpus {
-    fn walk(&mut self, root: &Path) {
-        assert!(root.symlink_metadata().unwrap().is_dir());
-        for item in fs::read_dir(root).unwrap() {
-            let item = item.unwrap();
-            let path = item.path();
-            let kind = item.file_type().unwrap();
-            if kind.is_dir() {
-                self.walk(&path);
-                continue;
-            }
-            assert!(kind.is_file());
-            let name = path
-                .strip_prefix(&self.root)
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .replace('\\', "/");
-            if name.ends_with(".bsl")
-                || name == "base/Configuration.xml"
-                || name.ends_with("/Ext/Form.xml")
-                || name.ends_with("/Form.form")
-                || (name.ends_with(".xml") && name.split('/').count() == 3)
-                || name.ends_with(".mdo")
-            {
-                assert!(item.metadata().unwrap().len() <= 16 * 1024 * 1024);
-                let bytes = fs::read(path).unwrap();
-                self.entries.push(Entry {
-                    path: name,
-                    sha: digest(&bytes),
-                    size: bytes.len(),
-                });
-            }
-        }
-    }
-}
-impl Capture for Corpus {
-    fn authorize(&mut self) -> Result<()> {
-        Ok(())
-    }
-    fn inventory(&mut self) -> Result<Vec<Entry>> {
-        Ok(self.entries.clone())
-    }
-    fn read(&mut self, entry: &Entry) -> Result<Vec<u8>> {
-        Ok(fs::read(self.root.join(&entry.path))?)
-    }
-}
+#[path = "support/corpus.rs"]
+mod corpus;
+use corpus::Corpus;
+
 fn main() {
     let args: Vec<_> = env::args_os().skip(1).collect();
     assert!(
@@ -73,7 +26,7 @@ fn main() {
         root: root.clone(),
         entries: vec![],
     };
-    corpus.walk(&root);
+    corpus.walk(&root, false);
     corpus.entries.sort_by(|a, b| a.path.cmp(&b.path));
     let mut h = Sha256::new();
     for e in &corpus.entries {

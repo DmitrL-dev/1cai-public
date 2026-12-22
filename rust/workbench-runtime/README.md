@@ -32,8 +32,15 @@ match even if the receipts for the saved version agree.
 
 [Rust](src/revision.rs) checks the Core receipt identifiers against compact,
 sorted UTF-8 JSON and compares the actual project, snapshot, layer, path
-and saved bytes with the observation. Object UUID and source format are
-claims from the profile. The command cannot verify their live provenance.
+and saved bytes with the observation. In a legacy profile the object UUID
+and source format come only from that observation. With `semantic.module_identity`
+enabled, the selection also has to carry [independent descriptor evidence](../semantic-core/README.md#объект-модуля)
+from the selected Core snapshot. For a form module the subject is the
+form itself and the containing object is reported separately. The WASM
+checks the original module reference, descriptor paths, types and names.
+A different UUID or source format invalidates alignment with a build or
+readback. A malformed or mismatched source binding rejects the comparison.
+The command cannot verify live provenance.
 `live_verified` is always false. There is no execution or retry.
 Run `cargo test --locked --test revision`, then run
 `tests/unit/test_workbench_state.py` from the root for Core interoperability.

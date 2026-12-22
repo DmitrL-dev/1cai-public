@@ -54,7 +54,7 @@
 | `PORT-GATE-01` (часть) | Раздел `components` в capability report; GUI проверяет его до чтения входов | `platform`: фактический отказ на macOS |
 | `ANALYZER-01` (часть) | SARIF принимается только от заявленного анализатора и версии; unit-контракты BSL-LS проверяют unavailable/partial и точные source/candidate hashes | `decision`: Sonar/Vanessa; полная приёмка адаптеров остаётся отдельной |
 | `OWNER-NOTIFY-01` (часть) | [Durable journal и явный foreground host](NOTIFICATION-DELIVERY.md) сохраняют backoff/unknown outcome, ограничивают циклы и восстанавливают принятый ack без resend; schema 2/3 factory связывает очередь с текущими правами и lifetime worker | `dev`: установленный SCM-сценарий доставки; `decision`: production endpoint/secret provisioning; source-контракты не подтверждают live endpoint, hard termination или power-loss |
-| `IDE-SC-24` (часть) | Неизвестный исход [metadata](METADATA-LIVE-APPLY.md) и [BSL live-операции](PROPOSAL-LIVE-APPLY.md) сохраняет `live_source_written=null`. [Platform CLI](PROPOSAL-PLATFORM-CHECK.md) заранее выдаёт ID. Обрыв до запроса не вызывает повтор. В ветке [восстановление проверок](../../integrations/vscode-rentgen/README.md#прерывание-и-восстановление-в-рабочей-ветке) различает отмену до передачи команды, потерю ответа и поздний результат | `dev`. Проверить установленный BSL после прерывания, остальные операции, нативную компиляцию и тесты. Для архивирования нужно доказательство отсутствия активного исполнителя. Полный критерий открыт |
+| `IDE-SC-24` (часть) | Неизвестный исход [metadata](METADATA-LIVE-APPLY.md) и [BSL live-операции](PROPOSAL-LIVE-APPLY.md) сохраняет `live_source_written=null`. [Platform CLI](PROPOSAL-PLATFORM-CHECK.md) заранее выдаёт ID. Обрыв до запроса не вызывает повтор. В ветке [восстановление проверок](../../integrations/vscode-rentgen/README.md#прерывание-и-восстановление-в-рабочей-ветке) различает отмену до передачи команды, потерю ответа и поздний результат | `dev`. [Установленный BSL](INDEX-MEASUREMENTS.md#перелистывание-и-прерывание-в-ci) после запроса отмены восстановил неизвестный исход без новой отправки. Проверить остальные операции, нативную компиляцию и тесты. Для архивирования нужно доказательство отсутствия активного исполнителя. Полный критерий открыт |
 | `PORT-RETAINED-01` (часть) | [Linux retained metadata navigation и source reads для ручных drafts](PORTABLE-CORE.md) используют проверенные POSIX sessions с повторной авторизацией и ограниченными входами | `platform`: macOS; остальные retained-потребители и полный cross-OS lifetime/security scope остаются открытыми |
 | `IDE-SC-08`, `IDE-SC-09`, `IDE-SC-17` (часть) | Preview rename сохраняет посторонние UUID/name; BSL Problems указывают закреплённый analyzer profile без автоматических правок; синтетические preview/merge/workspace проверки сохраняют binary bytes | Полные IDE-сценарии переименования/диагностики и native MXL-печать остаются открытыми |
 | `SNAP-OBS-02` (часть) | [Observer](OBSERVER.md) сохраняет пропуски и регрессии часов для CLI и capture-службы schema 1/3, включая перезапуск; kill-тесты покрывают открытые транзакции polling/report/findings | Kill во время самого COMMIT/fsync и полный lifecycle не квалифицированы; schema 2 без capture использует отдельный scheduler journal |
@@ -125,8 +125,11 @@
 проверки на независимых проектах и точных поставляемых артефактах.
 В рабочей ветке [сверка версий](../../rust/workbench-runtime/README.md#comparing-a-saved-revision)
 связывает редактор и сохранённую ревизию с квитанциями сборки и применения.
-Проверить установленные артефакты, независимое получение UUID и происхождение
-данных. Нативное чтение целевой базы и проверка запущенной версии открыты.
+Для модулей из поддерживаемых путей [сверяем UUID](INDEX-MEASUREMENTS.md#проверка-владельца-формы)
+в выбранном слое по отдельным описаниям объекта и формы. Требуется
+проверить это в установленных артефактах, привязать подтверждения к источнику
+и исключить расхождения между окнами. Нативное чтение целевой базы
+и проверка запущенной версии открыты.
 
 Доступная очередь реализации и проверок без стенда включает
 `SNAP-READ-01` (полный Windows suite и остальные потребители сессий),

@@ -83,6 +83,7 @@ class LocalRuntime:
         library, sha256, cache = config
         pin = SnapshotRef(ctx.project_id, snapshot, snapshot)
         metadata = operation == "semantic-query" and args["query"] == "metadata"
+        module_identity = operation == "semantic-query" and args["query"] == "identity"
         if operation == "semantic-query" and (
                 metadata and args.get("path") is not None or not metadata and (
                     args.get("layer") is not None or args.get("metadata_type") is not None)):
@@ -96,7 +97,7 @@ class LocalRuntime:
             checkpoint()
             with ctx.state.transaction(ctx.principal) as tx:
                 tx.require_all({"project:read"})
-                return tx.get_snapshot(snapshot), tx.get_snapshot_layers(snapshot) if metadata else ()
+                return tx.get_snapshot(snapshot), tx.get_snapshot_layers(snapshot) if metadata or module_identity else ()
 
         def authorize():
             if binding() != (catalog, layers):
@@ -118,6 +119,8 @@ class LocalRuntime:
             raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Source batches require a compatible module")
         if metadata and not callable(getattr(module, "metadata", None)):
             raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Metadata search requires a compatible module")
+        if module_identity and not callable(getattr(module, "identity", None)):
+            raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Module identity requires a compatible module")
         factory = self.graph_reader_factory or RentgenGraphReaderFactory()
         with ExitStack() as stack:
             # Older ABI 1 builds and Windows keep their existing per-check connections.
@@ -133,6 +136,11 @@ class LocalRuntime:
             identity = ctx.project_id, snapshot
             if operation == "source-batch":
                 raw = module.sources(str(self.registry_path), identity, args, (mcp, cli_id), session, hooks)
+            elif module_identity:
+                raw = module.identity(
+                    (str(self.registry_path), str(cache)), identity,
+                    (args["query"], args.get("path"), args.get("name"), args.get("offset", 0)),
+                    [(layer.layer_id, layer.source_format) for layer in layers], session, hooks)
             elif metadata:
                 raw = module.metadata(
                     (str(self.registry_path), str(cache)), identity,

@@ -535,6 +535,11 @@ print(json.dumps({'version':importlib.metadata.version('rentgen-core'),
         native_args = [*selected, "--semantic-module", library, "--semantic-sha256", sha(image)]
         for publication, refs, images in [(first, first_refs, IMAGES), (second, second_refs, changed)]:
             snapshot_id = publication["snapshot"]["snapshot_id"]
+            # No module declaration was captured for this path. Even a valid
+            # source and graph must not manufacture an owner observation.
+            cli("semantic-query", *native_args, "--snapshot", snapshot_id, "--semantic-cache", cache,
+                "--query", "identity", "--path", "base/" + CALLER,
+                expected=2, error_code="SEMANTIC_INVALID_SOURCE")
             requested = [refs[key] for key in sorted(refs, reverse=True)]
             page = cli("source-batch", *native_args, "--snapshot", snapshot_id,
                        "--refs", json.dumps(requested))["source_batch"]
@@ -614,7 +619,7 @@ print(json.dumps({'version':importlib.metadata.version('rentgen-core'),
                               text_hits=literal["total_matches"], text_read_modules=literal["read_modules"]))
         save(output / "semantic.json", dict(schema=1, source_commit=source_commit, wheel_sha256=sha(wheel_raw),
             module_sha256=sha(image), absent_live_and_scanner=True, refused_wrong_pin=True, pages=pages,
-            batches=batches, refused_mixed_snapshots=True))
+            batches=batches, refused_mixed_snapshots=True, refused_unverified_module_identity=True))
     require(capture(op1, original_head, head0) == first
             and cli("publication-receipt", *selected, "--operation-id", op1) == first, "Exact operation replay changed its durable receipt")
     forged = dict(first_refs[CALLER], raw_sha256="0" * 64)

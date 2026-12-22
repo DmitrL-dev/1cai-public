@@ -14,6 +14,39 @@ const valid = {
   rows:[{kind:'definition',path:'base/a.bsl',sha256:'d'.repeat(64),line:3,name:'work'}],
 };
 
+test('module identity requires pinned independent observations for the exact source and layer', async()=>{
+  const semantic={...pin,module_identity:true}, workbench_wasm_sha256='b'.repeat(64);
+  assert.throws(()=>profileConfig({...config,semantic}),/INVALID_EDITOR_PROFILE/);
+  assert.throws(()=>profileConfig({...config,workbench_wasm_sha256,semantic:{...semantic,module_identity:1}}),/INVALID_EDITOR_PROFILE/);
+  const cfg=profileConfig({...config,workbench_wasm_sha256,semantic});
+  assert.equal(cfg.semantic.module_identity,true);
+  const ref={snapshot:selected,layer_id:'base',relative_path:'CommonModules/Пример/Ext/Module.bsl',raw_sha256:'d'.repeat(64)};
+  const identity={path:'base/'+ref.relative_path,sha256:ref.raw_sha256,snapshot:selected.snapshot_id,project_id,
+    source_format:'designer_xml',encoding:'xml',owner:null,
+    object:{kind:'CommonModule',name:'Пример',uuid:project_id,path:'base/CommonModules/Пример.xml',sha256:'1'.repeat(64)}};
+  const page={scope:valid.scope,snapshot:valid.snapshot,profile:'module-identity-v1',coverage:'partial',identities:1,
+    materialization_allowed:false,identity,scanned:1,reused:0};
+  let answer=page;
+  const client=createClient(cfg,{execute:async(exe,args)=>{
+    assert.equal(exe,config.python);
+    assert.deepEqual(args,['-I','-m','rentgen_core','semantic-query','--registry',config.registry,'--project',project_id,
+      '--snapshot',valid.snapshot,'--semantic-module',pin.module,'--semantic-sha256',pin.sha256,'--semantic-cache',pin.cache,
+      '--query','identity','--path',identity.path]);
+    return {code:0,stdout:Buffer.from(JSON.stringify({result:{semantic:answer}}))};
+  }});
+  const result=await client.moduleIdentity(ref);
+  assert.deepEqual(result,identity);
+  assert.ok(Object.isFrozen(result.object));
+  for(const change of [{profile:'metadata-descriptors-v1'},{scope:'a'.repeat(64)},{snapshot:'b'.repeat(64)},
+    {materialization_allowed:true},{coverage:'complete'},{identity:null},{scanned:0},{reused:-1},{identities:0},
+    ...[{snapshot:'b'.repeat(64)},{project_id:'wrong'},{path:'addon/'+ref.relative_path},{sha256:'e'.repeat(64)}]
+      .map(binding=>({identity:{...identity,...binding}}))]){
+    answer={...page,...change};
+    await assert.rejects(client.moduleIdentity(ref),/SOURCE_REF_MISMATCH/);
+  }
+  await assert.rejects(createClient(config,{execute:async()=>assert.fail()}).moduleIdentity(ref),/SEMANTIC_MODULE_UNAVAILABLE/);
+});
+
 test('source batch binds every row, order, bytes, scope and selected snapshot before returning text', async()=>{
   const contents = [Buffer.from('\ufeffПроцедура Регистр()\r\n'),Buffer.from('x'.repeat(640*1024))];
   const refs = contents.map((data,i)=>({snapshot:selected,layer_id:i?'addon':'base',relative_path:'Модуль.bsl',

@@ -329,6 +329,9 @@ fn main() {
             && receipt["accepted"] == true
             && receipt["exact_source_and_installed_bytes_verified"] == true
             && receipt["phases"]["first"]["semantic_cold"] == true
+            && receipt["phases"]["first"]["descriptor_identity"] == true
+            && receipt["phases"]["restart"]["descriptor_reopened"] == true
+            && receipt["phases"]["restart"]["edt_identity"] == true
             && receipt["phases"]["restart"]["semantic_reopen"] == true
             && receipt["phases"]["restart"]["semantic_delta"] == true
             && receipt["phases"]["restart"]["source_batch_compare"] == true
@@ -503,6 +506,28 @@ fn main() {
         launcher("sdk", &sdk) == answers[3],
         "Installed SDK did not reuse the editor's last snapshot"
     );
+    let identity = launcher("identity-sdk", &sdk);
+    let binding = &identity["identity"];
+    assert!(
+        identity["profile"] == "module-identity-v1"
+            && identity["scope"] == hex(scope(registry, project))
+            && identity["snapshot"] == second
+            && identity["coverage"] == "partial"
+            && identity["materialization_allowed"] == false
+            && identity["identities"] == 4
+            && identity["scanned"] == 2
+            && identity["reused"] == 1
+            && binding["project_id"] == project
+            && binding["snapshot"] == second
+            && binding["path"] == TARGET
+            && binding["sha256"] == changed
+            && binding["source_format"] == "designer_xml"
+            && binding["object"]["path"] == "base/Documents/Order/Forms/Item.xml"
+            && binding["object"]["uuid"] == "adc52bb8-354f-427a-9de7-0e6dc8114a01"
+            && binding["owner"]["path"] == "base/Documents/Order.xml"
+            && binding["owner"]["uuid"] == "6d493a08-e8f2-4c4b-a94b-0e5ef9e61331",
+        "Installed SDK did not recheck both module descriptors"
+    );
     sdk[2] = "Probe";
     let hits = launcher("text-sdk", &sdk);
     let row = &hits["rows"][0];
@@ -544,7 +569,7 @@ fn main() {
         "scope":"installed Windows CPython, four modules and three forms, page of references, shared OS cache",
         "measurement":"process creation to drained Job, peak Windows Job committed bytes over full tree, alternating order",
         "two_sources":"base and extension, same relative path, identical bytes by SourceRef, sum time and max peak of sequential Jobs",
-        "installed_mcp_batch_matched":true,"installed_mcp_text_matched":true,
+        "installed_mcp_batch_matched":true,"installed_mcp_text_matched":true,"installed_mcp_identity_matched":true,
         "metadata":"Legacy metadata-search versus the persistent descriptor index, five descriptors across three layers",
         "session_counts":counts,"installed_mcp_metadata_matched":true,
         "identical_results_and_images":true,"installed_mcp_reopened_editor_index":true,

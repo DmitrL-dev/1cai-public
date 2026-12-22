@@ -529,6 +529,202 @@ fn designer(owner: &str, uuid: &str) -> String {
     )
 }
 const DOC: &str = "base/Documents/Order.xml";
+#[test]
+fn saved_edt_metadata_describes_the_same_form_as_inventory_v2() {
+    // The existing EDT fixture has no BSL. Attach a test module without
+    // changing the descriptor, owner or implementation form.
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../packaging/fixtures/edt-metadata-v1/created");
+    let dir = Temp::new();
+    let layers = [("base".into(), "edt".into())];
+    let mut request = identity_request(&dir, &layers);
+    request.path = "base/Catalogs/Products/Forms/ItemForm/Ext/Form/Module.bsl";
+    let mut src = Source::default();
+    for name in [
+        "Configuration.xml",
+        "Languages/Russian.xml",
+        "Catalogs/Products.xml",
+        "Catalogs/Products/Forms/ItemForm.xml",
+        "Catalogs/Products/Forms/ItemForm/Ext/Form.xml",
+    ] {
+        src.files.insert(
+            format!("base/{name}"),
+            fs::read_to_string(base.join(name)).unwrap(),
+        );
+    }
+    src.files
+        .insert(request.path.into(), "// controlled module\n".into());
+    let page = request.run(&mut src).unwrap();
+    assert_eq!((page.scanned, page.identities), (4, 5));
+    assert_eq!(
+        page.identity.object.uuid,
+        "44821c5c-7eaf-4b40-ba04-dc79e0c71268"
+    );
+    assert_eq!(
+        page.identity.owner.unwrap().uuid,
+        "fb28b18e-d2a3-4f48-8390-c0d609c9e7c0"
+    );
+}
+const ITEM: &str = "base/Documents/Order/Forms/Item.xml";
+const FORM_MODULE: &str = "base/Documents/Order/Forms/Item/Ext/Form/Module.bsl";
+const ITEM_ID: &str = "adc52bb8-354f-427a-9de7-0e6dc8114a01";
+const DOCUMENT_ID: &str = "6d493a08-e8f2-4c4b-a94b-0e5ef9e61331";
+
+fn identity_sources() -> Source {
+    let mut src = Source::default();
+    let xml = |kind: &str, name: &str, id: &str, children: &str| {
+        format!(
+            r#"<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses"><{kind} uuid="{id}"><Properties><Name>{name}</Name></Properties><ChildObjects>{children}</ChildObjects></{kind}></MetaDataObject>"#
+        )
+    };
+    src.files.insert(
+        DOC.into(),
+        xml("Document", "Order", DOCUMENT_ID, "<Form>Item</Form>"),
+    );
+    src.files
+        .insert(ITEM.into(), xml("Form", "Item", ITEM_ID, ""));
+    src.files.insert(FORM_MODULE.into(), "// форма\r\n".into());
+    src.files.insert(
+        "base/CommonModules/Api.xml".into(),
+        xml(
+            "CommonModule",
+            "Api",
+            "9c0642aa-3bb0-48f0-81f2-362bab9205a1",
+            "",
+        ),
+    );
+    src.files.insert(API.into(), "// API".into());
+    // The very same UUID in another layer must not participate.
+    src.files.insert(ADDON.into(), src.files[DOC].clone());
+    src
+}
+
+fn identity_request<'a>(dir: &'a Temp, layers: &'a [(String, String)]) -> identity::Request<'a> {
+    identity::Request {
+        project: "11111111-1111-4111-8111-111111111111",
+        scope: [2; 32],
+        snapshot: [3; 32],
+        cache: &dir.0,
+        layers,
+        path: FORM_MODULE,
+    }
+}
+
+#[test]
+fn identity_reopens_only_nonselected_declarations_and_detects_changed_owners() {
+    let dir = Temp::new();
+    let layers = [
+        ("base".into(), "designer_xml".into()),
+        ("addon".into(), "designer_xml".into()),
+    ];
+    let mut request = identity_request(&dir, &layers);
+    let mut src = identity_sources();
+    let first = request.run(&mut src).unwrap();
+    assert_eq!(
+        (first.scanned, first.reused, first.identities, src.reads),
+        (3, 0, 3, 4)
+    );
+    assert_eq!(first.identity.object.uuid, ITEM_ID);
+    assert_eq!(first.identity.owner.unwrap().uuid, DOCUMENT_ID);
+    src.reads = 0;
+    let warm = request.run(&mut src).unwrap();
+    assert_eq!((warm.scanned, warm.reused, src.reads), (2, 1, 3));
+    assert_eq!(
+        serde_json::to_value(warm.identity).unwrap(),
+        serde_json::to_value(request.full_scan(&mut src).unwrap().identity).unwrap()
+    );
+    let file = fs::read_dir(&dir.0)
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .find(|p| p.extension().is_some_and(|s| s == "rgs"))
+        .unwrap();
+    let image = fs::read(&file).unwrap();
+    assert!(!image.windows(7).any(|p| p == b"<Form>I"));
+    fs::write(&file, b"short").unwrap();
+    assert_eq!(request.run(&mut src).unwrap().scanned, 3);
+    assert_eq!(fs::read(&file).unwrap(), image);
+    request.path = API;
+    let api = request.run(&mut src).unwrap();
+    assert!(api.identity.owner.is_none());
+    assert_eq!((api.scanned, api.reused), (1, 2));
+    request.path = FORM_MODULE;
+    request.snapshot = [4; 32];
+    let replacement = "6d493a08-e8f2-4c4b-a94b-0e5ef9e61333";
+    src.files
+        .insert(DOC.into(), src.files[DOC].replace(DOCUMENT_ID, replacement));
+    let updated = request.run(&mut src).unwrap();
+    assert_eq!(updated.identity.owner.unwrap().uuid, replacement);
+    let changed = fs::read(&file).unwrap();
+    let api = "base/CommonModules/Api.xml";
+    src.files.insert(
+        api.into(),
+        src.files[api].replace(
+            "9c0642aa-3bb0-48f0-81f2-362bab9205a1",
+            &ITEM_ID.to_uppercase(),
+        ),
+    );
+    assert!(matches!(request.run(&mut src), Err(Failure::InvalidSource)));
+    assert_eq!(fs::read(&file).unwrap(), changed);
+    src.files.remove(api);
+    assert_eq!(request.run(&mut src).unwrap().identities, 2);
+    src.files.remove(ITEM);
+    assert!(matches!(request.run(&mut src), Err(Failure::InvalidSource)));
+}
+
+#[test]
+fn identity_refuses_layer_aliases_mixed_formats_missing_relations_and_unverified_bytes() {
+    let dir = Temp::new();
+    let layers = [
+        ("base".into(), "edt".into()),
+        ("addon".into(), "unknown".into()),
+    ];
+    let request = identity_request(&dir, &layers);
+    let mut src = identity_sources();
+    let correct = src.files[DOC].clone();
+    for (path, data) in [
+        ("base/Documents/Order/Order.mdo", String::new()),
+        ("base/Documents/ORDER.xml", correct.clone()),
+        ("base/Unknown/Other.xml", correct.clone()),
+        ("base/Unknown/Other.mdo", correct.clone()),
+        ("base/Documents/Broken.xml", "<!DOCTYPE Bad><Bad/>".into()),
+    ] {
+        src.files.insert(path.into(), data);
+        assert!(matches!(request.run(&mut src), Err(Failure::InvalidSource)));
+        src.files.remove(path);
+    }
+    for changed in [
+        correct.replace("<Form>Item</Form>", ""),
+        correct.replace("Item", "Other"),
+        correct.replace("Order", "Case"),
+        correct.replace("MDClasses", "Other"),
+    ] {
+        src.files.insert(DOC.into(), changed);
+        assert!(matches!(request.run(&mut src), Err(Failure::InvalidSource)));
+    }
+    src.files.insert(DOC.into(), correct);
+    src.bad = true;
+    assert!(matches!(request.run(&mut src), Err(Failure::InvalidSource)));
+    src.bad = false;
+    src.exit_error = true;
+    assert!(matches!(request.run(&mut src), Err(Failure::Access)));
+    src.exit_error = false;
+    src.refuse = src.checks + 2;
+    assert!(matches!(request.run(&mut src), Err(Failure::Access)));
+    assert!(!fs::read_dir(&dir.0).unwrap().any(|f| f
+        .unwrap()
+        .path()
+        .extension()
+        .is_some_and(|s| s == "rgs")));
+    src.refuse = 0;
+    request.run(&mut src).unwrap();
+    src.refuse = src.checks + 2;
+    assert!(matches!(request.run(&mut src), Err(Failure::Access)));
+    src.refuse = 0;
+    src.reads = 0;
+    src.cancel = true;
+    assert!(matches!(request.run(&mut src), Err(Failure::Cancelled)));
+}
+
 const ADDON: &str = "addon/Documents/Order.xml";
 const MDO: &str = "edt/Catalogs/Test/Test.mdo";
 fn descriptors() -> Source {
