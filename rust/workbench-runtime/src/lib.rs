@@ -10,6 +10,7 @@ mod edt;
 pub mod git_binding;
 pub mod module_identity;
 mod scan;
+pub use scan::constructor::{constructor_hint, ConstructorHint, TypeLiteral};
 
 pub fn key(input: &str) -> Key {
     folded(input).into()

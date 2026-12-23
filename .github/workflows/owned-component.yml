@@ -7,6 +7,8 @@ on:
     paths:
       - .github/workflows/owned-component.yml
       - rust/platform-research/**
+      - rust/workbench-runtime/src/scan/constructor.rs
+      - rust/workbench-runtime/tests/constructor.rs
 
 permissions:
   contents: read
@@ -32,6 +34,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           grep -F "pub const PROFILE: &str = \"$ZWORD_REVISION\";" src/diff.rs
           rustup toolchain install 1.92.0 --profile minimal
+          cargo +1.92.0 test --locked --manifest-path ../workbench-runtime/Cargo.toml --test constructor
           cargo +1.92.0 test --locked --all-targets
           cargo +1.92.0 build --locked --release --example owned
           mkdir -p "$RUNNER_TEMP/case"/{old,new} "$RUNNER_TEMP/engine"
@@ -71,9 +74,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          docker pull ubuntu:24.04
-          image="$(docker image inspect ubuntu:24.04 --format '{{index .RepoDigests 0}}')"
-          test -n "$image"
+          image=ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+          docker pull "$image"
           hash_owned_input() { sha256sum "$1" | cut -d ' ' -f 1; }
           engine="$(hash_owned_input "$RUNNER_TEMP/engine/zword")"
           probe="$(hash_owned_input "$RUNNER_TEMP/case/probe")"

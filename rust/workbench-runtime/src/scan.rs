@@ -5,6 +5,7 @@ use rentgen_workbench_index::{
 };
 use std::collections::HashMap;
 pub(crate) mod blocks;
+pub(crate) mod constructor;
 mod dynamic;
 
 struct Token<'a> {

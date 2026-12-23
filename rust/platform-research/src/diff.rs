@@ -66,6 +66,35 @@ pub struct Comparison {
     pub view: View,
     pub inferred: Vec<String>,
     pub partial_causes: usize,
+    pub partial_codes: Vec<String>,
+}
+
+// Keep only the pinned engine's documented cause keys. Free text from an
+// engine reply must never enter the public report.
+fn cause_codes(reasons: &[String]) -> Result<Vec<String>, Error> {
+    let mut codes = Vec::new();
+    for reason in reasons {
+        let (code, detail) = reason.split_once(':').ok_or(Error::Schema)?;
+        if detail.trim().is_empty()
+            || !matches!(
+                code,
+                "old_function_index_partial"
+                    | "new_function_index_partial"
+                    | "old_unreadable_functions"
+                    | "new_unreadable_functions"
+                    | "old_truncated_functions"
+                    | "new_truncated_functions"
+                    | "old_skipped_functions"
+                    | "new_skipped_functions"
+                    | "work_bound_reached"
+            )
+            || codes.iter().any(|v: &String| v == code)
+        {
+            return Err(Error::Schema);
+        }
+        codes.push(code.to_owned());
+    }
+    Ok(codes)
 }
 
 pub fn listing(
@@ -94,7 +123,6 @@ pub fn listing(
             (page.status.as_str(), page.partial.is_empty()),
             ("complete", true) | ("partial", false)
         )
-        || page.partial.iter().any(|s| s.trim().is_empty())
     {
         return Err(Error::Schema);
     }
@@ -130,6 +158,7 @@ pub fn listing(
         view,
         inferred,
         partial_causes: page.partial.len(),
+        partial_codes: cause_codes(&page.partial)?,
     })
 }
 
@@ -170,8 +199,17 @@ mod tests {
         assert_eq!(parse(&row).unwrap().partial_causes, 0);
         row["status"] = json!("partial");
         assert_eq!(parse(&row), Err(Error::Schema));
-        row["partial"] = json!(["undecoded"]);
+        row["partial"] = json!(["unknown: anything"]);
+        assert_eq!(parse(&row), Err(Error::Schema));
+        row["partial"] = json!(["old_function_index_partial: untrusted detail"]);
         assert_eq!(parse(&row).unwrap().partial_causes, 1);
+        assert_eq!(
+            parse(&row).unwrap().partial_codes,
+            ["old_function_index_partial"]
+        );
+        let mut repeated = row.clone();
+        repeated["partial"] = json!(["new_skipped_functions: 1", "new_skipped_functions: 2"]);
+        assert_eq!(parse(&repeated), Err(Error::Schema));
         for key in ["offset", "next_offset", "total"] {
             let mut bad = row.clone();
             bad[key] = json!(2);

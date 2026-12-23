@@ -117,6 +117,7 @@ mod linux {
                 let changed = probe(&old, &new, NEW, View::Changed);
                 let identical = probe(&old, &new, NEW, View::Identical);
                 assert_eq!(changed.diff_id, identical.diff_id);
+                assert_eq!(changed.partial_codes, identical.partial_codes);
                 assert_eq!(json!(changed.inferred), expected["changed"]);
                 assert_eq!(json!(identical.inferred), expected["identical"]);
                 vec![changed, identical]
@@ -126,6 +127,7 @@ mod linux {
                 assert_eq!(json!(control.inferred), expected["same_file_changed"]);
                 let equal = probe(&old, &old, OLD, View::Identical);
                 assert_eq!(equal.diff_id, control.diff_id);
+                assert_eq!(equal.partial_codes, control.partial_codes);
                 assert_eq!(
                     equal.inferred,
                     ["rentgen_delivery_days", "rentgen_delivery_fee"]
