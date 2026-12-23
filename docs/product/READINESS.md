@@ -12,6 +12,12 @@
 добавлены во [все восемь этапов](../../ROADMAP.md#zword-и-исследование-платформы-1с).
 Адаптер, проверка модулей 1С и прогноз последствий обновлений ещё не реализованы.
 Состав опубликованной пары и перечень поддержанных операций не менялись.
+На [`800abe0`](https://github.com/DmitrL-dev/1cai-public/commit/800abe052e795f4f5e2a4523e640a9d49f816ccf)
+прошли [Windows](https://github.com/DmitrL-dev/1cai-public/actions/runs/51451244115),
+[Linux](https://github.com/DmitrL-dev/1cai-public/actions/runs/51451244141),
+[GUI](https://github.com/DmitrL-dev/1cai-public/actions/runs/51451244091),
+[диагностическое ядро](https://github.com/DmitrL-dev/1cai-public/actions/runs/51451244108)
+и [сайт](https://github.com/DmitrL-dev/1cai-public/actions/runs/51451244116).
 
 **Проверки исходников.** На [`1cb9b64`](https://github.com/DmitrL-dev/1cai-public/commit/1cb9b64dcb0196e09afd257acda58222d84b4070)
 успешно завершились [проверки продукта](https://github.com/DmitrL-dev/1cai-public/actions/runs/51303545245),

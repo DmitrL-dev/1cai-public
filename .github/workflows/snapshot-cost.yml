@@ -1,0 +1,99 @@
+name: Snapshot read and draft measurements
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, codex/stage1-workbench]
+    paths:
+      - .github/workflows/snapshot-cost.yml
+      - tests/unit/test_native_snapshot_cost.py
+      - tests/unit/test_git_module_review_cost.py
+      - rust/semantic-core/**
+      - rentgen_core/_posix_snapshot_session.py
+      - rentgen_core/draft_editing.py
+
+permissions:
+  contents: read
+
+jobs:
+  snapshot:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      CONTROL: f73f274d98509ef25e152fe04df1ec26f4736d3a
+      PYTHONUTF8: '1'
+      PYO3_BUILD_EXTENSION_MODULE: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: current
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: control
+          ref: ${{ env.CONTROL }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12.10'
+      - name: Verify source and build the candidate module
+        working-directory: current
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C ../control rev-parse HEAD)" = "$CONTROL"
+          test -f ../control/rentgen_core/cli.py
+          rustup toolchain install 1.92.0 --profile minimal
+          python -m pip install -r requirements-test.txt
+          export PYO3_PYTHON="$(command -v python)"
+          cargo +1.92.0 build --release --locked --manifest-path rust/semantic-core/Cargo.toml --target-dir "$RUNNER_TEMP/target"
+          extension=so
+          if [[ "$RUNNER_OS" == macOS ]]; then extension=dylib; fi
+          install -m 700 "$RUNNER_TEMP/target/release/lib_rentgen_semantic.$extension" "$RUNNER_TEMP/_rentgen_semantic.so"
+          echo "RENTGEN_SEMANTIC_MODULE=$RUNNER_TEMP/_rentgen_semantic.so" >> "$GITHUB_ENV"
+          echo "RENTGEN_CHECKPOINT_CONTROL_ROOT=$GITHUB_WORKSPACE/control" >> "$GITHUB_ENV"
+      - name: Compare six alternating pairs on the same 1024 files
+        working-directory: current
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pytest -q -s --basetemp="$RUNNER_TEMP/pairs" \
+            tests/unit/test_native_snapshot_cost.py::test_same_cli_read_and_saved_bytes_on_a_full_snapshot
+          # pytest also creates a "current" symlink to its test directory.
+          report="$(find "$RUNNER_TEMP/pairs" -type f -name snapshot-facade-pairs.json)"
+          test -f "$report"
+          digest="$(shasum -a 256 "$RENTGEN_SEMANTIC_MODULE" | cut -d ' ' -f 1)"
+          jq -e --arg lib "$digest" '
+            .files == 1024 and .library == $lib and (.samples | length) == 12 and
+            ([.samples[] | [.trial,.name]] == [range(1;7) as $i |
+              (if $i % 2 == 1 then "before","after" else "after","before" end) | [$i,.]]) and
+            all(.samples[] | (.calls.read,.calls.save); .ns > 0 and .rss_bytes > 0)
+          ' "$report"
+          jq --arg before "$CONTROL" --arg after "$GITHUB_SHA" --arg tree "$(git rev-parse HEAD^{tree})" \
+            --arg run "$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" --arg os "$RUNNER_OS" --arg arch "$RUNNER_ARCH" \
+            --arg image "$ImageVersion" --arg python "$(python -V)" --arg rust "$(rustc +1.92.0 -V)" \
+            --arg git "$(git --version)" '. + {before:$before,after:$after,tree:$tree,run:$run,
+              os:$os,arch:$arch,image:$image,python:$python,rust:$rust,git:$git}' \
+            "$report" > ../snapshot-facade-pairs.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: snapshot-1024-${{ runner.os }}-${{ runner.arch }}
+          path: snapshot-facade-pairs.json
+          if-no-files-found: error
+      - name: Check the separate three-tree draft under background I/O policy
+        if: runner.os == 'macOS'
+        working-directory: current
+        env:
+          RENTGEN_CHECKPOINT_STRESS: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          taskpolicy -b nice -n 16 python -m pytest -q -s \
+            tests/unit/test_native_snapshot_cost.py::test_large_draft_under_repeated_io_checks \
+            | tee "$RUNNER_TEMP/stress.log"
+          grep -Eq 'same tree [0-9a-f]+ inputs ' "$RUNNER_TEMP/stress.log"
