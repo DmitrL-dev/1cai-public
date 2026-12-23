@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "before": "old/delivery.so",
+  "after": "new/delivery.so",
+  "changed": ["rentgen_delivery_days"],
+  "identical": ["rentgen_delivery_fee"],
+  "same_file_changed": [],
+  "bsl": {
+    "line": 8,
+    "method": "РассчитатьСрок",
+    "candidates": ["ОбычнаяДоставка", "ЭкспрессДоставка"],
+    "confirmed": null
+  }
+}

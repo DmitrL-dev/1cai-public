@@ -1,0 +1,119 @@
+name: Owned component comparison
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, codex/stage1-workbench]
+    paths:
+      - .github/workflows/owned-component.yml
+      - rust/platform-research/**
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      ZWORD_REVISION: 9c1c018516588125ae42fa8869b19bb490ae880b
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          path: current
+      - name: Run Rust contracts and freeze two same-name inputs before analysis
+        working-directory: current/rust/platform-research
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          grep -F "pub const PROFILE: &str = \"$ZWORD_REVISION\";" src/diff.rs
+          rustup toolchain install 1.92.0 --profile minimal
+          cargo +1.92.0 test --locked --all-targets
+          cargo +1.92.0 build --locked --release --example owned
+          mkdir -p "$RUNNER_TEMP/case"/{old,new} "$RUNNER_TEMP/engine"
+          install -m 755 target/release/examples/owned "$RUNNER_TEMP/case/probe"
+          cp fixtures/expected.json "$RUNNER_TEMP/expected.json"
+          for version in old new; do
+            flags=()
+            if [[ "$version" == new ]]; then flags=(--cfg revised); fi
+            rustc +1.92.0 --edition 2021 "${flags[@]}" --test fixtures/delivery.rs -o "$RUNNER_TEMP/test-$version"
+            "$RUNNER_TEMP/test-$version"
+            lib="$RUNNER_TEMP/case/$version/delivery.so"
+            rustc +1.92.0 --edition 2021 "${flags[@]}" --crate-type cdylib -C panic=abort \
+              -C opt-level=2 -C link-arg=-nostdlib fixtures/delivery.rs -o "$lib"
+            sha256sum "$lib" | cut -d ' ' -f 1 > "$lib.sha256"
+            nm -D --defined-only "$lib" | awk '{print $3}' | sort > "$RUNNER_TEMP/$version.exports"
+            jq -r '.identical + .changed | sort | .[]' "$RUNNER_TEMP/expected.json" | diff - "$RUNNER_TEMP/$version.exports"
+          done
+          if cmp -s "$RUNNER_TEMP/case/"{old,new}/delivery.so; then exit 1; fi
+          sha256sum fixtures/{MANIFEST.XML,expected.json,delivery.rs,ambiguous.bsl}
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: DmitrL-dev/zword
+          ref: ${{ env.ZWORD_REVISION }}
+          path: engine-source
+          persist-credentials: false
+      - name: Build the pinned upstream CLI separately
+        working-directory: engine-source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$ZWORD_REVISION"
+          test "$(git rev-parse HEAD:Cargo.lock)" = be7df56423f9913a64c0927666315fe62c3a7ad0
+          rustup toolchain install 1.98.1 --profile minimal
+          cargo +1.98.1 build --locked --release --bin zword
+          install -m 755 target/release/zword "$RUNNER_TEMP/engine/zword"
+      - name: Compare in disposable containers without network or project access
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker pull ubuntu:24.04
+          image="$(docker image inspect ubuntu:24.04 --format '{{index .RepoDigests 0}}')"
+          test -n "$image"
+          hash_owned_input() { sha256sum "$1" | cut -d ' ' -f 1; }
+          engine="$(hash_owned_input "$RUNNER_TEMP/engine/zword")"
+          probe="$(hash_owned_input "$RUNNER_TEMP/case/probe")"
+          rows="$RUNNER_TEMP/rows.jsonl"
+          run_owned_probe() {
+            local mode="$1" trial="$2"
+            local mounts=()
+            if [[ "$mode" != bare ]]; then mounts=(-v "$RUNNER_TEMP/engine:/engine:ro"); fi
+            docker run --rm --network none --read-only --security-opt no-new-privileges \
+              --cap-drop ALL --pids-limit 64 --memory 512m --cpus 2 --user 65534:65534 \
+              --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777 \
+              -v "$RUNNER_TEMP/case:/case:ro" "${mounts[@]}" "$image" \
+              /usr/bin/timeout --kill-after=2s 40s /case/probe "$mode" \
+              | jq -ce --arg mode "$mode" --argjson trial "$trial" \
+                'select(.mode == $mode) | . + {trial:$trial}' >> "$rows"
+          }
+          run_owned_probe rejected 0
+          run_owned_probe same 0
+          for trial in {1..6}; do
+            modes=(bare idle diff)
+            if (( trial % 2 == 0 )); then modes=(diff idle bare); fi
+            for mode in "${modes[@]}"; do run_owned_probe "$mode" "$trial"; done
+          done
+          test "$(hash_owned_input "$RUNNER_TEMP/engine/zword")" = "$engine"
+          test "$(hash_owned_input "$RUNNER_TEMP/case/probe")" = "$probe"
+          jq -se --arg sha "$GITHUB_SHA" --arg tree "$(git -C current rev-parse HEAD^{tree})" \
+            --arg pin "$ZWORD_REVISION" --arg engine "$engine" --arg probe "$probe" --arg image "$image" \
+            --arg run "$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" --arg oracle "$(hash_owned_input "$RUNNER_TEMP/expected.json")" \
+            --arg runner "$ImageVersion" --arg rust "$(rustc +1.92.0 -V)" --arg upstream "$(rustc +1.98.1 -V)" '
+            select(length == 20 and all(.[]; .profile == $pin) and
+              (map([.old,.new]) | unique | length) == 1 and
+              ([.[] | select(.mode == "diff") | .pages] | unique | length) == 1 and
+              ([.[2:][].mode] == [range(3) | "bare","idle","diff","diff","idle","bare"])) |
+            {schema:1,source:$sha,tree:$tree,zword:$pin,engine_sha256:$engine,probe_sha256:$probe,
+             container:$image,run:$run,expected_sha256:$oracle,runner:$runner,rust:$rust,upstream_rust:$upstream,
+             old:.[0].old,new:.[0].new,control:.[1].pages,comparison:.[4].pages,
+             samples:map(del(.old,.new,.pages,.profile,.schema))}
+          ' "$rows" > owned-component.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: owned-component-linux-x64
+          path: owned-component.json
+          if-no-files-found: error

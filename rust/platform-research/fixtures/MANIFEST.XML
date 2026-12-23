@@ -1,0 +1,3 @@
+<bundle xmlns="http://v8.1c.ru/8.2/addin/bundle" name="Delivery">
+  <component os="Linux" arch="x86_64" type="native" path="delivery.so"/>
+</bundle>
