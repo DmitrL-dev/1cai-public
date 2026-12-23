@@ -190,6 +190,7 @@ BSL, платформа и тесты требуют своей подготов
 | :--- | :--- |
 | Следить за изменением папки выгрузки | [Наблюдатель исходников](product/OBSERVER.md) |
 | Разбирать изменения и находки Git | [Наблюдатель Git](product/GIT-WATCHER.md), [находки](product/GIT-FINDINGS.md), [BSL-анализатор](product/GIT-BSL-ANALYZER.md) |
+| Найти модуль после переименования | [Где нажать](../integrations/vscode-rentgen/README.md#куда-переместили-модуль) · [Конфликт путей](product/THREE-WAY-UPDATES.md#поиск-перенесённого-модуля-по-uuid) · [Запрос CLI](../rust/semantic-core/README.md#поиск-по-uuid-после-переименования) |
 | Сравнить UUID форм и их владельцев | [Как открыть модуль](../integrations/vscode-rentgen/README.md#объект-и-владелец-модуля-в-плане-git) · [Что значат различия](product/THREE-WAY-UPDATES.md#объект-по-пути-модуля) · [Время и память](product/INDEX-MEASUREMENTS.md#сверка-объекта-модуля) |
 | Связать Git и снимок с подтверждениями | [Привязка Git к снимку](product/GIT-SNAPSHOT-EVIDENCE.md) |
 | Сохранить доработки при обновлении | [Три снимка Git](product/THREE-WAY-UPDATES.md#проверка-трёх-снимков-git), [список в редакторе](../integrations/vscode-rentgen/README.md#сравнение-трёх-снимков-git), [команды CLI](../rust/semantic-core/README.md#план-по-трём-снимкам) |

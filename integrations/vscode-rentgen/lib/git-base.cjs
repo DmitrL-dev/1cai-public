@@ -108,8 +108,10 @@ function createGitBase(vscode, context, {config,client,views,rustIndex}) {
       check();
       if (!head.snapshot) throw new Error('HEAD_CONFLICT');
       const interactive=supplied===undefined;
-      if (requested!==undefined && (interactive || !['cursor,path,plan_id','path,plan_id'].includes(
-          Object.keys(requested??{}).sort().join(',')))) throw new Error('GIT_PLAN_SELECTION_MISMATCH');
+      const requestedKeys=requested?.follow_moves===true?
+        ['cursor,follow_moves,path,plan_id','follow_moves,path,plan_id']:['cursor,path,plan_id','path,plan_id'];
+      if (requested!==undefined && (interactive || !requestedKeys.includes(Object.keys(requested??{}).sort().join(','))))
+        throw new Error('GIT_PLAN_SELECTION_MISMATCH');
       if (interactive) {
         supplied={};
         for (const [key,prompt] of [
@@ -131,7 +133,8 @@ function createGitBase(vscode, context, {config,client,views,rustIndex}) {
       const selection={project_id:config.project_id,base_snapshot,base_commit,tip_commit,
         snapshot:head.snapshot.snapshot_id,git_sha256:git.sha256,head};
       let cursor=requested?.cursor;
-      let module=requested && {path:requested.path,plan_id:requested.plan_id};
+      let module=requested && {path:requested.path,plan_id:requested.plan_id,
+        ...(requested.follow_moves===true?{follow_moves:true}:{})};
       for (;;) {
         const observed=await client.gitFiles(local,head.snapshot,pins,cursor,module);
         check();
@@ -144,6 +147,15 @@ function createGitBase(vscode, context, {config,client,views,rustIndex}) {
           if (!correlation.module_review || !correlation.module_display) throw new Error('GIT_BASE_MISMATCH');
           if (!interactive) return Object.freeze({git_base:observed.git_base,correlation});
           const {message,detail}=correlation.module_display;
+          const review=correlation.module_review;
+          if (!module.follow_moves && review.state==='presence_changed' && review.base) {
+            const follow='Найти по UUID';
+            const choice=await vscode.window.showInformationMessage(message,{modal:true,detail},follow);
+            check();
+            if (choice!==follow) return;
+            module={...module,follow_moves:true};
+            continue;
+          }
           await vscode.window.showInformationMessage(message,{modal:true,detail});
           return;
         }

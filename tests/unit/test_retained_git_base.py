@@ -48,7 +48,8 @@ def build_pair(tmp_path, monkeypatch, make_generation, algorithm="sha1", extra=N
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     first, runtime, config = owned_installation(tmp_path, monkeypatch, make_generation, (source_format, extra))
     new = first.contents[MODULE].replace(b"Callee.Target();", b"// change\nCallee.Target();")
-    second = make_generation(extra={**extra, MODULE: new, **(incoming or {})}, source_format=source_format)
+    next_files = {**extra, MODULE: new, **(incoming or {})}
+    second = make_generation(extra={k: v for k, v in next_files.items() if v is not None}, source_format=source_format)
     shutil.copytree(second.path, first.root / second.catalog.generation_relpath)
     with first.state.transaction(first.owner, write=True) as tx:
         grant_membership(tx, first.principal, {"project:read", "analysis:run"})
@@ -74,6 +75,11 @@ def build_pair(tmp_path, monkeypatch, make_generation, algorithm="sha1", extra=N
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(raw)
         invoke("add", ".")
+        if g is second:
+            missing = sorted(set(first.contents) - set(second.contents))
+            if missing:
+                # Leave old files in this synthetic worktree, remove them only in the tip tree.
+                invoke("rm", "--cached", "--", *missing)
         invoke("commit", "-m", title)
         return invoke("rev-parse", "HEAD")
 

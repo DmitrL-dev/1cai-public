@@ -439,11 +439,12 @@ function createClient(config, { execute, trusted = () => true }) {
       const extra=[];
       if (module!==undefined) {
         const {path,plan_id}=module??{};
-        requireValue(Object.keys(module??{}).sort().join(',')==='path,plan_id' &&
+        const follow=module?.follow_moves===true;
+        requireValue(Object.keys(module??{}).sort().join(',')===(follow?'follow_moves,path,plan_id':'path,plan_id') &&
           typeof path==='string' && path.endsWith('.bsl') && Buffer.byteLength(path)<=4096 &&
           !controls.test(path) && !path.includes('\\') && path.split('/').every(s=>s && s!=='.' && s!=='..') &&
           typeof plan_id==='string' && hash.test(plan_id),'GIT_PLAN_SELECTION_MISMATCH');
-        extra.push('--plan-module='+path,'--expect-plan-id',plan_id);
+        extra.push((follow?'--follow-plan-module=':'--plan-module=')+path,'--expect-plan-id',plan_id);
       }
       const observed=await call('snapshot-git-base', [
         '--base-snapshot',base_snapshot,'--current-snapshot',local.snapshot_id,'--snapshot',head.snapshot_id,

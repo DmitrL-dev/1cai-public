@@ -1,0 +1,167 @@
+{
+  "schema": 1,
+  "scope": "retained-module-move-cli-pairs-v1",
+  "platform": "macOS arm64",
+  "python": "3.12.13",
+  "rust": "1.92.0",
+  "control_commit": "1ecc2a3082e2c3eb19552dd48cf188b94f6a3019",
+  "control": "38166296fd2f238f713347a1593a426cd79424e0234dc3f601ddd6234359e921",
+  "git": "34129c71a01a74f7f3b2443521519b2e5447553fa187f5fcafaaf8c42cc192e2",
+  "tracked_files_per_snapshot": 1024,
+  "installed": false,
+  "native_1c": false,
+  "series": [
+    {
+      "run": 1,
+      "current": "ae6f9ab376cb10d3db3a5507ecfa8fc2d338391c944377f47283dc303a88e03c",
+      "evidence_id": "f63b05ff57d2c48c6cfd4eac03e5e6605bec176e2ff6b060d219d39a9769a6eb",
+      "plan_id": "9c9f9d910839d84f8cdb69a36822a6b010ff8a12d09ed6ae056ddc0f1d227826",
+      "source_format": "designer_xml",
+      "changed": 139,
+      "reviews": {
+        "old_path": "d6e1f72cbc44abc6c33d8bead34718c4bb598cd1b8f7e1c6cd29ba95c58fef00",
+        "new_path": "b79d8ce520c6c4bde29c596e70d02ec6cf758af1d46dd452c00cd35fdb1a8a22",
+        "follow": "ff61fe2eebb208d31308d6067ebaeb192f95b41dd26c02fd5610a592f8e0db0e"
+      },
+      "input_ids": [
+        "ce4111ee990f135f242d887e21ee2bdc2be92849ca223719708bc02ad58fe3e4",
+        "ef4457ef240d797525f103941ac9a1be204ab02c6c102b812fe04130651bbaa5",
+        "7b9b5f9b22ca8e3e9d53c646ac0c2391edf834b8c5daefb1b2446db629947d11"
+      ],
+      "samples": [
+        {"trial":1,"name":"before","calls":[{"ns":4758376042,"rss_bytes":53952512},{"ns":5791811959,"rss_bytes":52854784}]},
+        {"trial":1,"name":"plain","calls":[{"ns":4850425375,"rss_bytes":53968896},{"ns":7396530291,"rss_bytes":49512448}]},
+        {"trial":1,"name":"follow","calls":[{"ns":7350914875,"rss_bytes":54312960}]},
+        {"trial":2,"name":"before","calls":[{"ns":6968128666,"rss_bytes":54034432},{"ns":6688951125,"rss_bytes":53149696}]},
+        {"trial":2,"name":"follow","calls":[{"ns":5623606042,"rss_bytes":54018048}]},
+        {"trial":2,"name":"plain","calls":[{"ns":4429806875,"rss_bytes":53690368},{"ns":3522634625,"rss_bytes":52543488}]},
+        {"trial":3,"name":"plain","calls":[{"ns":3468202584,"rss_bytes":53182464},{"ns":3575776750,"rss_bytes":52822016}]},
+        {"trial":3,"name":"before","calls":[{"ns":6246989584,"rss_bytes":49823744},{"ns":3781816166,"rss_bytes":53460992}]},
+        {"trial":3,"name":"follow","calls":[{"ns":5777451792,"rss_bytes":53198848}]},
+        {"trial":4,"name":"plain","calls":[{"ns":4516845042,"rss_bytes":52166656},{"ns":5783012583,"rss_bytes":52494336}]},
+        {"trial":4,"name":"follow","calls":[{"ns":7523982583,"rss_bytes":52477952}]},
+        {"trial":4,"name":"before","calls":[{"ns":6204058291,"rss_bytes":53460992},{"ns":7201945291,"rss_bytes":52854784}]},
+        {"trial":5,"name":"follow","calls":[{"ns":7325115250,"rss_bytes":51970048}]},
+        {"trial":5,"name":"before","calls":[{"ns":5015578875,"rss_bytes":54493184},{"ns":3708431875,"rss_bytes":52740096}]},
+        {"trial":5,"name":"plain","calls":[{"ns":3599863959,"rss_bytes":53608448},{"ns":5000417375,"rss_bytes":53182464}]},
+        {"trial":6,"name":"follow","calls":[{"ns":6378126958,"rss_bytes":53886976}]},
+        {"trial":6,"name":"plain","calls":[{"ns":6082309084,"rss_bytes":53706752},{"ns":6297173042,"rss_bytes":53821440}]},
+        {"trial":6,"name":"before","calls":[{"ns":6144711750,"rss_bytes":54181888},{"ns":6702872000,"rss_bytes":53084160}]}
+      ]
+    },
+    {
+      "run": 1,
+      "current": "ae6f9ab376cb10d3db3a5507ecfa8fc2d338391c944377f47283dc303a88e03c",
+      "evidence_id": "d077366f89227ac7a5cbd468c6c925954a590dcce31edc20b234727028963287",
+      "plan_id": "408925f65b4f7bbabc8970152ff9c7a849ae39f4c118542f0b90953550cf1638",
+      "source_format": "edt",
+      "changed": 137,
+      "reviews": {
+        "old_path": "e2d3e5a4ec546b6452ad70e92e578032fc5eac0049dcade1bc5a99e5061c034d",
+        "new_path": "ae315086a62fb695fcbacd766fc47d202d5fb0a37029d60152fe2ec526a78ee4",
+        "follow": "851101c8f664ee0d20b41f8abcfdf48e2e65a62e899e0f4a7f8cd2e722a19747"
+      },
+      "input_ids": [
+        "d4e30cee2bb68ad6a6d2db40b115e1f2388dcc84f67ac42796375c9ff019cc3c",
+        "1d675caef17fe8f7b37c0ee963c2d9bdf865a48c453c1c7efd091cb8ffcc5ba8",
+        "192588858791dc2981d2f3a5ef99e587c27790b35f102c2da70721418a88c763"
+      ],
+      "samples": [
+        {"trial":1,"name":"before","calls":[{"ns":11656921917,"rss_bytes":48496640},{"ns":7160426625,"rss_bytes":53608448}]},
+        {"trial":1,"name":"plain","calls":[{"ns":8522279000,"rss_bytes":51609600},{"ns":10939375875,"rss_bytes":49577984}]},
+        {"trial":1,"name":"follow","calls":[{"ns":10314620209,"rss_bytes":50905088}]},
+        {"trial":2,"name":"before","calls":[{"ns":8743676208,"rss_bytes":52150272},{"ns":7690300625,"rss_bytes":52281344}]},
+        {"trial":2,"name":"follow","calls":[{"ns":8258384167,"rss_bytes":52084736}]},
+        {"trial":2,"name":"plain","calls":[{"ns":5621164167,"rss_bytes":52641792},{"ns":3449603042,"rss_bytes":53444608}]},
+        {"trial":3,"name":"plain","calls":[{"ns":4062924000,"rss_bytes":53116928},{"ns":3669191333,"rss_bytes":52690944}]},
+        {"trial":3,"name":"before","calls":[{"ns":3844832417,"rss_bytes":52412416},{"ns":4465593292,"rss_bytes":53198848}]},
+        {"trial":3,"name":"follow","calls":[{"ns":3710753750,"rss_bytes":54083584}]},
+        {"trial":4,"name":"plain","calls":[{"ns":3661248667,"rss_bytes":53542912},{"ns":4814244917,"rss_bytes":52641792}]},
+        {"trial":4,"name":"follow","calls":[{"ns":5591518542,"rss_bytes":53624832}]},
+        {"trial":4,"name":"before","calls":[{"ns":4710824792,"rss_bytes":53411840},{"ns":3317942458,"rss_bytes":52625408}]},
+        {"trial":5,"name":"follow","calls":[{"ns":3785249834,"rss_bytes":53100544}]},
+        {"trial":5,"name":"before","calls":[{"ns":4530727708,"rss_bytes":54067200},{"ns":4653663042,"rss_bytes":53788672}]},
+        {"trial":5,"name":"plain","calls":[{"ns":3144161459,"rss_bytes":55394304},{"ns":3074609500,"rss_bytes":54411264}]},
+        {"trial":6,"name":"follow","calls":[{"ns":3067408125,"rss_bytes":55197696}]},
+        {"trial":6,"name":"plain","calls":[{"ns":4795770917,"rss_bytes":52543488},{"ns":3715954125,"rss_bytes":52396032}]},
+        {"trial":6,"name":"before","calls":[{"ns":6390629250,"rss_bytes":54067200},{"ns":5938161750,"rss_bytes":53018624}]}
+      ]
+    },
+    {
+      "run": 2,
+      "current": "86bcafce4cc36f78952a222c273be91733083297552abf73e701365e64a59d15",
+      "evidence_id": "5ba32f4dc32197b0eefee6e3facf6d4d2ae8fd8d6e6347ae1b23187b94ed0756",
+      "plan_id": "97f8bae3de890fad3e8db026a7b58bcd4c93f9b11bc2b2483e98b561b366fac8",
+      "source_format": "designer_xml",
+      "changed": 139,
+      "reviews": {
+        "old_path": "993f131df2f78c602849e37a19daa04460aa0984ef4a1154d4a2c7b6b2bfa2cd",
+        "new_path": "e369cebb65eadc1c5153020708d6a83ebfc2d0924773781d86fa2447e4d0f1b9",
+        "follow": "128d61602dad941f87449b96a6b0ca6ec9177e8e5a44d52f8ff1692c6bbd1dcb"
+      },
+      "input_ids": [
+        "ce4111ee990f135f242d887e21ee2bdc2be92849ca223719708bc02ad58fe3e4",
+        "ef4457ef240d797525f103941ac9a1be204ab02c6c102b812fe04130651bbaa5",
+        "7b9b5f9b22ca8e3e9d53c646ac0c2391edf834b8c5daefb1b2446db629947d11"
+      ],
+      "samples": [
+        {"trial":1,"name":"before","calls":[{"ns":5488033875,"rss_bytes":53215232},{"ns":3773782125,"rss_bytes":52690944}]},
+        {"trial":1,"name":"plain","calls":[{"ns":5539584584,"rss_bytes":51101696},{"ns":3682448500,"rss_bytes":52625408}]},
+        {"trial":1,"name":"follow","calls":[{"ns":4020365459,"rss_bytes":53657600}]},
+        {"trial":2,"name":"before","calls":[{"ns":6926800000,"rss_bytes":51494912},{"ns":8568177083,"rss_bytes":48693248}]},
+        {"trial":2,"name":"follow","calls":[{"ns":5141485209,"rss_bytes":52232192}]},
+        {"trial":2,"name":"plain","calls":[{"ns":4856540958,"rss_bytes":53051392},{"ns":4976315916,"rss_bytes":51757056}]},
+        {"trial":3,"name":"plain","calls":[{"ns":3721892792,"rss_bytes":53772288},{"ns":3704888250,"rss_bytes":51789824}]},
+        {"trial":3,"name":"before","calls":[{"ns":4634431375,"rss_bytes":53362688},{"ns":4689835000,"rss_bytes":52461568}]},
+        {"trial":3,"name":"follow","calls":[{"ns":3214084333,"rss_bytes":53526528}]},
+        {"trial":4,"name":"plain","calls":[{"ns":2923956208,"rss_bytes":55033856},{"ns":2913791375,"rss_bytes":54525952}]},
+        {"trial":4,"name":"follow","calls":[{"ns":3093802125,"rss_bytes":53362688}]},
+        {"trial":4,"name":"before","calls":[{"ns":2830154833,"rss_bytes":55394304},{"ns":2823105709,"rss_bytes":54837248}]},
+        {"trial":5,"name":"follow","calls":[{"ns":2826858583,"rss_bytes":55328768}]},
+        {"trial":5,"name":"before","calls":[{"ns":3283226250,"rss_bytes":53903360},{"ns":3733628333,"rss_bytes":52953088}]},
+        {"trial":5,"name":"plain","calls":[{"ns":3617318042,"rss_bytes":53788672},{"ns":2863326125,"rss_bytes":54362112}]},
+        {"trial":6,"name":"follow","calls":[{"ns":3622902667,"rss_bytes":52543488}]},
+        {"trial":6,"name":"plain","calls":[{"ns":3487330208,"rss_bytes":51953664},{"ns":11894786416,"rss_bytes":47136768}]},
+        {"trial":6,"name":"before","calls":[{"ns":4294349792,"rss_bytes":53215232},{"ns":3244209500,"rss_bytes":53706752}]}
+      ]
+    },
+    {
+      "run": 2,
+      "current": "86bcafce4cc36f78952a222c273be91733083297552abf73e701365e64a59d15",
+      "evidence_id": "504623ea453787247a8997fd42b38f0255b07b618b742672692ee947ff346a9b",
+      "plan_id": "e078160e9cfc52ab0cb3b314efee6f6cf8efaff297668c1a19f7a3375ce9b76b",
+      "source_format": "edt",
+      "changed": 137,
+      "reviews": {
+        "old_path": "cb7fb4803187573e0e43b15002eaa274113f5482bbe460da3d95541eb45a60ea",
+        "new_path": "3a420d51c9b39cdfa28d839db453122a08bcf36fee56b5dbaa86931fc301661f",
+        "follow": "49099a3351485bb402ee96614f54405a4bdbb4df1d67638353f864e6313481e6"
+      },
+      "input_ids": [
+        "d4e30cee2bb68ad6a6d2db40b115e1f2388dcc84f67ac42796375c9ff019cc3c",
+        "1d675caef17fe8f7b37c0ee963c2d9bdf865a48c453c1c7efd091cb8ffcc5ba8",
+        "192588858791dc2981d2f3a5ef99e587c27790b35f102c2da70721418a88c763"
+      ],
+      "samples": [
+        {"trial":1,"name":"before","calls":[{"ns":5530583584,"rss_bytes":50954240},{"ns":4937533375,"rss_bytes":52953088}]},
+        {"trial":1,"name":"plain","calls":[{"ns":6210112333,"rss_bytes":50806784},{"ns":5020250166,"rss_bytes":53198848}]},
+        {"trial":1,"name":"follow","calls":[{"ns":5585848750,"rss_bytes":53035008}]},
+        {"trial":2,"name":"before","calls":[{"ns":10049081291,"rss_bytes":50610176},{"ns":7080211208,"rss_bytes":47988736}]},
+        {"trial":2,"name":"follow","calls":[{"ns":6990808625,"rss_bytes":50675712}]},
+        {"trial":2,"name":"plain","calls":[{"ns":3739286584,"rss_bytes":53788672},{"ns":4122964750,"rss_bytes":52264960}]},
+        {"trial":3,"name":"plain","calls":[{"ns":4613124209,"rss_bytes":54362112},{"ns":6184899583,"rss_bytes":52658176}]},
+        {"trial":3,"name":"before","calls":[{"ns":3613409542,"rss_bytes":53428224},{"ns":3542016458,"rss_bytes":54427648}]},
+        {"trial":3,"name":"follow","calls":[{"ns":3060865084,"rss_bytes":54149120}]},
+        {"trial":4,"name":"plain","calls":[{"ns":3203527375,"rss_bytes":54083584},{"ns":2907126667,"rss_bytes":54411264}]},
+        {"trial":4,"name":"follow","calls":[{"ns":2967956916,"rss_bytes":55017472}]},
+        {"trial":4,"name":"before","calls":[{"ns":3287854209,"rss_bytes":53362688},{"ns":3073463416,"rss_bytes":54444032}]},
+        {"trial":5,"name":"follow","calls":[{"ns":3260997125,"rss_bytes":55181312}]},
+        {"trial":5,"name":"before","calls":[{"ns":2962256833,"rss_bytes":55066624},{"ns":3359527334,"rss_bytes":54099968}]},
+        {"trial":5,"name":"plain","calls":[{"ns":4864601500,"rss_bytes":51871744},{"ns":6339123250,"rss_bytes":50577408}]},
+        {"trial":6,"name":"follow","calls":[{"ns":9954345083,"rss_bytes":50823168}]},
+        {"trial":6,"name":"plain","calls":[{"ns":10453937041,"rss_bytes":49774592},{"ns":6756708458,"rss_bytes":50167808}]},
+        {"trial":6,"name":"before","calls":[{"ns":5529095917,"rss_bytes":51281920},{"ns":4862464917,"rss_bytes":53968896}]}
+      ]
+    }
+  ]
+}

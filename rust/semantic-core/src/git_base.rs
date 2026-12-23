@@ -498,6 +498,7 @@ pub(super) fn git_base<'py>(
         body["current"] = current;
     }
     let mut selected_side = None;
+    let mut pages = vec![];
     if let (Some((pin, commit, cursor)), Some(mut plan)) = (&third, inventory) {
         let local = probe.observe(&project, pin, commit, &trees[2], 3, Some(&mut plan))?;
         if local.roots != left.roots {
@@ -508,9 +509,16 @@ pub(super) fn git_base<'py>(
         body["tracked_files_verified"] = json!(true);
         body["current"] = local.row;
         selected_side = local.side;
-        body["plan"] = plan
-            .page(&body, cursor.as_deref())
+        let related = probe
+            .review
+            .as_ref()
+            .map(|r| r.related([&selected_side, &right.side]))
+            .unwrap_or_default();
+        let (primary, extra) = plan
+            .page_with_moves(&body, cursor.as_deref(), &related)
             .map_err(|code| failure(py, code))?;
+        body["plan"] = primary;
+        pages = extra;
     }
     if probe.history(&base, &tip, current)? != trees {
         return Err(failure(py, "GIT_HEAD_CHANGED"));
@@ -519,7 +527,7 @@ pub(super) fn git_base<'py>(
     let mut result = json!({});
     if let Some(review) = &probe.review {
         result["module_review"] =
-            review.complete(py, &body, [left.side, selected_side, right.side])?;
+            review.complete(py, &body, [left.side, selected_side, right.side], &pages)?;
     }
     result["git_base"] = body;
     probe.check()?;

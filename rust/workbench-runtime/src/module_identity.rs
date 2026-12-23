@@ -159,7 +159,7 @@ pub(crate) fn valid_uuid(s: &str) -> bool {
     uuid(s) && s != "00000000-0000-0000-0000-000000000000"
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Object {
     pub path: String,
@@ -179,7 +179,7 @@ impl Object {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Binding {
     pub project_id: String,

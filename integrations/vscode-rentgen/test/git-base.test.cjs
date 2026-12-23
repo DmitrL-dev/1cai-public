@@ -70,7 +70,8 @@ test('one checked page selection is a path and plan ID, never extra Git argument
   }});
   for (const bad of [null,{},{...choice,write:true},{...choice,path:'/Bad.bsl'},
       {...choice,plan_id:'HEAD'},{...choice,path:'../A.bsl'},{...choice,path:'Bad.xml'},
-      {...choice,path:'\0.bsl'},{...choice,path:'я'.repeat(2048)+'.bsl'}])
+      {...choice,path:'\0.bsl'},{...choice,path:'я'.repeat(2048)+'.bsl'},
+      {...choice,follow_moves:false},{...choice,follow_moves:1},{...choice,follow_moves:null}])
     await assert.rejects(client.gitFiles(local,current,filePins,token,bad),/GIT_PLAN_SELECTION_MISMATCH/);
   assert.equal(calls.length,0);
   await assert.rejects(client.gitFiles(local,current,filePins,token,choice),/GIT_BASE_MISMATCH/);
@@ -81,6 +82,9 @@ test('one checked page selection is a path and plan ID, never extra Git argument
   assert.equal(args.filter(x=>x==='--plan-module='+choice.path).length,1);
   assert.equal(args[args.indexOf('--expect-plan-id')+1],choice.plan_id);
   assert.equal(args[args.indexOf('--plan-cursor')+1],token);
+  await client.gitFiles(local,current,filePins,token,{...choice,follow_moves:true});
+  assert.equal(calls.at(-1).filter(v=>v==='--follow-plan-module='+choice.path).length,1);
+  assert.equal(calls.at(-1).some(v=>v.startsWith('--plan-module=')),false);
   await assert.rejects(client.gitFiles(local,current,filePins,token),/GIT_BASE_MISMATCH/);
 });
 
@@ -126,7 +130,11 @@ function fileUi(options={}) {
         return pages.length===1?items.at(-1):undefined;
       },
       showErrorMessage(text){errors.push(text);},
-      showInformationMessage(...args){details.push(args);},
+      showInformationMessage(...args){
+        details.push(args);
+        if (options.switchOnFollow) generation++;
+        if (options.follow) return args[2];
+      },
     }};
   const views={selectedSnapshot:()=>local,contextVersion:()=>generation};
   const rustIndex={correlateGitBase(){throw Error('WRONG_PROOF');}};
@@ -140,8 +148,12 @@ function fileUi(options={}) {
     assert.equal(r.selection.git_sha256,git.sha256);
     if (r.module) {
       assert.equal(r.cursor,token);
-      assert.deepEqual(r.module,choice);
+      const moved=Boolean(options.directFollow || (options.follow && calls.length===4));
+      assert.deepEqual(r.module,moved?{...choice,follow_moves:true}:choice);
       assert.deepEqual(report,{git_base:{cursor:token},module_review:{write_allowed:false}});
+      if (options.absent)
+        return {module_review:{...report.module_review,state:moved?'path_changed':'presence_changed',
+          base:options.added?null:{}},module_display:{message:moved?'Перемещение':'Нет пути',detail:'Сверено'}};
       return {module_review:report.module_review,module_display:{message:'Проверено',detail:'Владелец · Document.Order'}};
     }
     assert.equal(r.cursor,report.cursor);
@@ -156,7 +168,8 @@ function fileUi(options={}) {
       calls.push(cursor);
       if (module) {
         if (options.gone) generation++;
-        assert.deepEqual(module,choice);
+        assert.deepEqual(module,options.directFollow || (options.follow && calls.length===4)?
+          {...choice,follow_moves:true}:choice);
         return {git_base:{cursor},module_review:{write_allowed:false}};
       }
       return {cursor,plan:{items:[{path:choice.path}]}};
@@ -182,6 +195,31 @@ test('a pick rechecks the same page, raw module and plan before displaying retai
   assert.deepEqual(direct.calls,[token]);
   assert.equal(direct.details.length,0);
   await assert.rejects(direct.run(filePins,{...choice,repo:'/other'}),/GIT_PLAN_SELECTION_MISMATCH/);
+  assert.equal(direct.calls.length,1);
+});
+
+test('follow an ancestor only after a confirmed missing path and repeat the same verified selection',async()=>{
+  const missing={absent:true,inspect:true};
+  const ui=fileUi({...missing,follow:true});
+  await ui.run();
+  assert.deepEqual(ui.calls,[undefined,token,token,token]);
+  assert.deepEqual(ui.details,[['Нет пути',{modal:true,detail:'Сверено'},'Найти по UUID'],
+    ['Перемещение',{modal:true,detail:'Сверено'}]]);
+  for(const extra of [{},{added:true,follow:true}]){
+    const cancelled=fileUi({...missing,...extra});
+    await cancelled.run();
+    assert.equal(cancelled.calls.length,3);
+    assert.equal(cancelled.details[0].length,extra.added?2:3);
+  }
+  const stale=fileUi({...missing,follow:true,switchOnFollow:true});
+  await assert.rejects(stale.run(),/HEAD_CONFLICT/);
+  assert.equal(stale.calls.length,3);
+  const direct=fileUi({...missing,directFollow:true});
+  const page=await direct.run(filePins,{...choice,cursor:token,follow_moves:true});
+  assert.equal(page.correlation.module_review.state,'path_changed');
+  assert.equal(direct.details.length,0);
+  for(const invalid of [false,1,'yes',null])
+    await assert.rejects(direct.run(filePins,{...choice,cursor:token,follow_moves:invalid}),/GIT_PLAN_SELECTION_MISMATCH/);
   assert.equal(direct.calls.length,1);
 });
 

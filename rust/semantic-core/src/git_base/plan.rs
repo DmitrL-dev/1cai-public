@@ -74,7 +74,20 @@ impl Inventory {
         files::check_paths(self.paths.keys().map(String::as_str))
     }
 
-    pub(super) fn page(self, evidence: &Value, cursor: Option<&str>) -> Result<Value> {
+    #[cfg(test)]
+    fn page(self, evidence: &Value, cursor: Option<&str>) -> Result<Value> {
+        self.page_with_moves(evidence, cursor, &[]).map(|v| v.0)
+    }
+    pub(super) fn page_with_moves(
+        self,
+        evidence: &Value,
+        cursor: Option<&str>,
+        related: &[String],
+    ) -> Result<(Value, Vec<Value>)> {
+        if related.len() > 2 {
+            return Err(INVALID);
+        }
+        let mut witnesses = Vec::new();
         self.check_paths()?;
         let mut digest = Sha256::new()
             .chain_update(b"retained-git-plan-v3\0")
@@ -129,6 +142,12 @@ impl Inventory {
                 page_hashes.push(files::page_hash(&rows));
                 if emitted - rows.len() == offset {
                     std::mem::swap(&mut items, &mut rows);
+                } else if !related.is_empty()
+                    && rows
+                        .iter()
+                        .any(|row| related.iter().any(|path| row["path"] == *path))
+                {
+                    witnesses.push(json!({"offset":emitted-rows.len(),"items":rows}));
                 }
                 rows.clear();
             }
@@ -138,12 +157,13 @@ impl Inventory {
             return Err(CURSOR);
         }
         let next = offset + items.len();
-        Ok(
+        Ok((
             json!({"plan_id":id,"inventory_id":inventory_id,"page_hashes":page_hashes,
             "total_paths":self.paths.len(),"changed_paths":changed,
             "status":if conflicted {"conflict"} else {"review"},"counts":totals,
             "items":items,"offset":offset,"next_cursor":(next<changed).then(||format!("{id}:{next}"))}),
-        )
+            witnesses,
+        ))
     }
 }
 

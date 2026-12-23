@@ -523,6 +523,36 @@ if ($item) {
 [Что означают различия](../../docs/product/THREE-WAY-UPDATES.md#объект-по-пути-модуля) ·
 [Время и память](../../docs/product/INDEX-MEASUREMENTS.md#сверка-объекта-модуля)
 
+### Поиск по UUID после переименования
+
+При `presence_changed` и наличии `$review.base` повторите запрос с той же
+страницы. Нужен модуль с `GIT_MODULE_MOVES_SCHEMA=1`. Выберите один ключ
+из `--plan-module` и `--follow-plan-module`. Пример использует переменные
+из цикла выше до смены `$cursor`.
+
+~~~powershell
+if ($item -and $review.state -eq 'presence_changed' -and $null -ne $review.base) {
+    $pick = @("--follow-plan-module=$($item.path)", '--expect-plan-id', $report.plan.plan_id)
+    $answer = & $python -I -B -X utf8 -m rentgen_core snapshot-git-base @binding @sides @cursor @pick
+    if ($LASTEXITCODE -ne 0) { throw "Git module lookup failed" }
+    $move = ($answer | ConvertFrom-Json).result.module_review
+    if ($move.scope -ne 'git-module-review-v2' -or $move.evidence_id -ne $report.evidence_id) {
+        throw "Selected page changed"
+    }
+    $move | Select-Object state, action, descriptors_match, review_id
+    $move.locations | Select-Object base, current, upstream
+}
+~~~
+
+В `locations` находятся пути от корня Git. `null` означает отсутствие
+подтверждённой версии. Каждый найденный вход имеет свой `module_input_id`.
+Если адрес попал на другую страницу, `move_pages` содержит её смещение
+и строки. Таких страниц не более двух. WASM сверяет их содержимое с
+`page_hashes` исходного плана и проверяет привязки каждого модуля.
+Исходная страница, идентификатор плана и формат обычного ответа сохраняются.
+[Разбор конфликтов](../../docs/product/THREE-WAY-UPDATES.md#поиск-перенесённого-модуля-по-uuid)
+выполняется в режиме чтения. Для поиска не нужен путь в рабочей копии.
+
 ## Чтение нескольких исходников
 
 Для `source-batch` передайте `--registry`, `--project`, `--snapshot`,

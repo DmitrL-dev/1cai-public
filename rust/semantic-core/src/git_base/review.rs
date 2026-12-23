@@ -14,6 +14,11 @@ pub(super) const STALE: &str = "GIT_PLAN_SELECTION_MISMATCH";
 
 pub(super) struct Review {
     choice: Choice,
+    origin: std::cell::OnceCell<(
+        rentgen_workbench_runtime::module_identity::Binding,
+        String,
+        String,
+    )>,
     // Catalog order (base, upstream, current), bound by every Probe::check.
     layers: [Vec<(String, String, String)>; 3],
 }
@@ -21,8 +26,24 @@ pub(super) struct Review {
 impl Review {
     pub(super) fn parse(initial: &Bound<'_, PyAny>, args: &Bound<'_, PyAny>) -> PyResult<Self> {
         let bad = || failure(initial.py(), INVALID);
-        let (path, plan_id) = args.extract().map_err(|_| bad())?;
-        let choice = Choice { path, plan_id };
+        let choice = if let Ok((path, plan_id)) = args.extract::<(String, String)>() {
+            Choice {
+                path,
+                plan_id,
+                follow_moves: None,
+            }
+        } else {
+            let (path, plan_id, mode): (String, String, String) =
+                args.extract().map_err(|_| bad())?;
+            if mode != "follow" {
+                return Err(bad());
+            }
+            Choice {
+                path,
+                plan_id,
+                follow_moves: Some(true),
+            }
+        };
         if !choice.valid() {
             return Err(bad());
         }
@@ -30,16 +51,32 @@ impl Review {
             .get_item(4)
             .and_then(|rows| rows.extract())
             .map_err(|_| bad())?;
-        Ok(Self { choice, layers })
+        Ok(Self {
+            choice,
+            layers,
+            origin: std::cell::OnceCell::new(),
+        })
     }
 
+    pub(super) fn related(&self, sides: [&Option<Side>; 2]) -> Vec<String> {
+        if self.choice.follow_moves != Some(true) {
+            return vec![];
+        }
+        sides
+            .into_iter()
+            .flatten()
+            .filter_map(Side::repository_path)
+            .filter(|path| path != &self.choice.path)
+            .collect()
+    }
     pub(super) fn complete(
         &self,
         py: Python<'_>,
         body: &Value,
         sides: [Option<Side>; 3],
+        pages: &[Value],
     ) -> PyResult<Value> {
-        module::observe(body, &self.choice, sides).map_err(|_| failure(py, STALE))
+        module::observe_pages(body, &self.choice, sides, pages).map_err(|_| failure(py, STALE))
     }
 
     pub(super) fn roots(&self, session: &Bound<'_, PyAny>, slot: usize) -> PyResult<Roots> {
@@ -106,6 +143,23 @@ impl Review {
                 size,
             });
         }
+        let base = input.slot == 1;
+        let follow = self.choice.follow_moves == Some(true);
+        let moved = follow && target.is_none();
+        if moved {
+            if base {
+                return Err(failure(py, STALE));
+            }
+            let (origin, root, kind) = self.origin.get().ok_or_else(bad)?;
+            let layer = origin.path.split_once('/').ok_or_else(bad)?.0;
+            if roots.get(layer) == Some(root)
+                && layers
+                    .iter()
+                    .any(|(id, k, f)| id == layer && k == kind && f == &origin.source_format)
+            {
+                target = Some((origin.path.clone(), root.clone(), kind.clone()));
+            }
+        }
         let Some((path, layer_root, layer_kind)) = target else {
             // No input to identify on this side. All remaining Git blobs must
             // still participate in the proof, including the mode of each file.
@@ -130,24 +184,38 @@ impl Review {
         };
         // verify_inputs bypasses the on-disk semantic cache. No source-set
         // certificate is exported for a Git listing excluding .git metadata.
-        let reply = semantic::identity::Request {
+        let request = semantic::identity::Request {
             project: &project,
             scope: [0; 32],
             snapshot,
             cache: Path::new(""),
             layers: &formats,
             path: &path,
-        }
-        .verify_inputs(&mut capture)
-        .map_err(|e| {
+        };
+        let result = if moved {
+            request.locate_moved(&self.origin.get().ok_or_else(bad)?.0, &mut capture)
+        } else {
+            request
+                .verify_inputs(&mut capture)
+                .map(|reply| Some((reply.identity, reply.module_input_id)))
+        };
+        let Some((identity, module_input_id)) = result.map_err(|e| {
             capture.error.take().unwrap_or_else(|| match e {
                 Failure::Cancelled => failure(py, "OPERATION_INTERRUPTED"),
                 _ => bad(),
             })
-        })?;
+        })?
+        else {
+            return Ok(None);
+        };
+        if follow && base {
+            self.origin
+                .set((identity.clone(), layer_root.clone(), layer_kind.clone()))
+                .map_err(|_| bad())?;
+        }
         Ok(Some(Side {
-            identity: reply.identity,
-            module_input_id: reply.module_input_id,
+            identity,
+            module_input_id,
             layer_root,
             layer_kind,
         }))
