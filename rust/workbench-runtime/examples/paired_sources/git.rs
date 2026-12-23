@@ -1,5 +1,5 @@
-//! Reproduce both retained versions and the saved draft after all timed
-//! preview reads. The re-created source directory contains only .git.
+//! Compare a saved draft and an independently captured third version after
+//! all preview reads. The re-created source directory contains only .git.
 use super::{
     digest,
     fixture_history::Fixture,
@@ -8,7 +8,35 @@ use super::{
     preview_module::module,
     Path, Value,
 };
-use rentgen_workbench_runtime::git_binding::correlate_plan;
+use rentgen_workbench_runtime::git_binding::{correlate_plan, files};
+
+fn paired(
+    inputs: [&[&str]; 2],
+    mut call: impl FnMut(&str, &[&str]) -> (u128, u64, Value),
+) -> ([Value; 2], Value) {
+    let mut reports = [Value::Null, Value::Null];
+    let mut samples = Vec::with_capacity(2 * super::TRIALS);
+    for trial in 0..super::TRIALS {
+        for slot in [trial % 2, 1 - trial % 2] {
+            let (elapsed, rss, mut result) = call("snapshot-git-base", inputs[slot]);
+            let row = result["git_base"].take();
+            assert!(row["tracked_files_verified"] == true && elapsed > 0 && rss > 0);
+            if trial == 0 {
+                reports[slot] = row;
+            } else {
+                assert_eq!(reports[slot], row);
+            }
+            let path = ["before", "after"][slot];
+            samples.push(json!({"trial":trial,"path":path,"processes":1,
+                "elapsed_us":elapsed,"peak_rss_bytes":rss,"evidence_id":reports[slot]["evidence_id"]}));
+        }
+    }
+    let medians = super::summarize(&samples, &["before", "after"]);
+    (
+        reports,
+        json!({"scope":"saved-draft-and-third-snapshot-v1","samples":samples,"medians":medians}),
+    )
+}
 
 fn history(root: &Path, git: &str) -> (Fixture, String, String, String) {
     assert!(root.is_absolute() && root.symlink_metadata().unwrap().is_dir());
@@ -47,7 +75,9 @@ pub(super) fn verify(
     header: &Value,
     plan: &Value,
     [git, sha]: [String; 2],
+    snapshot: &Value,
     mut call: impl FnMut(&str, &[&str]) -> (u128, u64, Value),
+    mut denial: impl FnMut(&[&str], &str, &str),
 ) -> Value {
     assert!(cfg!(target_os = "linux") && Path::new(&git).is_absolute());
     assert_eq!(hex(digest(&fs::read(&git).unwrap())), sha);
@@ -92,6 +122,19 @@ pub(super) fn verify(
         );
     }
     assert_eq!(before, unchanged(&repo, &tip));
+    let current_id = snapshot["snapshot_id"].as_str().unwrap();
+    let mut three = args.clone();
+    let selection = |id| {
+        [
+            "--current-commit",
+            current.as_str(),
+            "--current-snapshot",
+            id,
+        ]
+    };
+    let mut wrong = args.clone();
+    wrong.extend(selection(pin("base")));
+    three.extend(selection(current_id));
     args.extend([
         "--draft-commit",
         &current,
@@ -100,8 +143,35 @@ pub(super) fn verify(
         "--revision",
         "1",
     ]);
-    let (merge_us, merge_rss, res) = call("snapshot-git-base", &args);
-    let merged = &res["git_base"];
+    let ([merged, report], timing) = paired([&args, &three], &mut call);
+    let file_request = json!({"selection":{"project_id":header["head"]["project_id"],"head":header["head"],
+        "base_snapshot":pin("base"),"snapshot":pin("upstream"),"git_sha256":sha,
+        "base_commit":base,"tip_commit":tip},"current_snapshot":current_id,"current_commit":current});
+    let file_link = files::correlate(
+        file_request.to_string().as_bytes(),
+        report.to_string().as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(report["current"]["snapshot"], *snapshot);
+    assert_eq!(
+        report["plan"]["counts"],
+        json!({"conflict":1,"same_change":0,"take_upstream":0,
+        "unchanged":1,"keep_current":0})
+    );
+    assert_eq!(report["plan"]["items"][0]["path"], MODULE);
+    assert_eq!(
+        report["plan"]["items"][0]["current"]["sha256"],
+        header["draft"]["sha256"]
+    );
+    for key in ["commit", "tree", "object_format", "files"] {
+        assert_eq!(report["current"][key], merged["current"][key]);
+    }
+    assert_ne!(file_link["plan_id"], plan["plan_id"]);
+    denial(&wrong, "profile", "GIT_TREE_MISMATCH");
+    denial(&three, "reader", "PROJECT_FORBIDDEN");
+    let cursor = format!("{}:128", file_link["plan_id"].as_str().unwrap());
+    three.extend(["--plan-cursor", &cursor]);
+    denial(&three, "profile", "GIT_PLAN_CURSOR_INVALID");
     request["draft_commit"] = json!(current);
     let link = correlate_plan(
         request.to_string().as_bytes(),
@@ -113,13 +183,18 @@ pub(super) fn verify(
     assert_eq!(merged["current"]["draft"], header["draft"]);
     for field in ["base", "upstream", "head", "merge_base", "git_sha256"] {
         assert_eq!(proof[field], merged[field]);
+        assert_eq!(proof[field], report[field]);
     }
     assert!(call("project-head", &[]).2 == header["head"]);
     assert_eq!(before, unchanged(&repo, &tip));
     assert!(!root.join("bsl-scan").try_exists().unwrap());
     assert_eq!(hex(digest(&fs::read(&git).unwrap())), sha);
     json!({"observation":proof,"correlation":comparison,"index_unchanged":true,
-        "merge":{"observation":merged,"correlation":link,"elapsed_us":merge_us,"peak_rss_bytes":merge_rss},
+        "merge":{"observation":merged,"correlation":link,
+            "elapsed_us":timing["medians"]["before"]["elapsed_us"],
+            "peak_rss_bytes":timing["medians"]["before"]["peak_rss_bytes"]},
+        "files":{"observation":report,"correlation":file_link,"current_snapshot":snapshot,"timing":timing,
+            "refusals":["GIT_TREE_MISMATCH","PROJECT_FORBIDDEN","GIT_PLAN_CURSOR_INVALID"]},
         "working_files":0,"elapsed_us":elapsed,"peak_rss_bytes":rss})
 }
 
@@ -163,4 +238,36 @@ fn all_three_trees_are_complete_without_restoring_the_working_files() {
         base
     );
     assert_eq!(unchanged(&repo, &tip), before);
+}
+
+#[test]
+fn measures_both_orders_and_refuses_drift_even_in_the_last_process() {
+    let paths: [&[&str]; 2] = [&["--draft-id"], &["--current-snapshot"]];
+    let run = |drift: bool| {
+        let mut attempt = 0;
+        paired(paths, |name, args| {
+            assert_eq!(name, "snapshot-git-base");
+            let slot = (attempt / 2 + attempt) % 2;
+            assert_eq!(args, paths[slot]);
+            attempt += 1;
+            (
+                attempt as u128 * 100,
+                42 + slot as u64,
+                json!({"git_base":{
+                    "tracked_files_verified":true, "evidence_id":slot,
+                    "changed":drift && attempt==super::TRIALS*2
+                }}),
+            )
+        })
+    };
+    let (reports, timing) = run(false);
+    assert_eq!(reports[0]["evidence_id"], 0);
+    assert_eq!(reports[1]["evidence_id"], 1);
+    assert_eq!(timing["samples"].as_array().unwrap().len(), 12);
+    assert_eq!(
+        timing["medians"],
+        json!({"before":{"elapsed_us":650,"peak_rss_bytes":42},
+        "after":{"elapsed_us":650,"peak_rss_bytes":43}})
+    );
+    assert!(std::panic::catch_unwind(|| run(true)).is_err());
 }

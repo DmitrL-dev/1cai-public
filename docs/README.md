@@ -11,6 +11,7 @@
 | Разобраться, для какой версии подтверждена точка останова | [Сверка сеанса и исходника](product/BREAKPOINTS.md) · [Проверка на стенде](product/BREAKPOINTS.md#проверка-на-лицензированном-стенде) |
 | Увидеть результаты разработки | [Замеры поиска](product/WORKBENCH.md#поиск-и-проверка-версии) · [Сравнение редакторов](product/WORKBENCH.md#возврат-в-редактор) · [Статус выпусков](product/READINESS.md) |
 | Проверить стоимость сравнения трёх версий | [Цепочки каталогов в Rust](product/INDEX-MEASUREMENTS.md#проверка-каталогов-в-rust) · [Установленный комплект Windows](product/INDEX-MEASUREMENTS.md#проверки-main-на-b7954af) |
+| Сопоставить сравнение файлов и функций | [Один модуль с двумя правками](../rust/semantic-core/README.md#проверка-трёх-снимков-в-установленном-linux-core) · [Проверка Linux](product/INDEX-MEASUREMENTS.md#проверка-комплекта-linux) |
 | Разобраться в устройстве и помочь | [Архитектура](../ARCHITECTURE.md) · [Реестр](product/FULL-FINAL-PLAN.md) · [Участие](../CONTRIBUTING.md) |
 
 Для проверки рабочей ветки начните с [точки продолжения](product/CONTINUATION.md).

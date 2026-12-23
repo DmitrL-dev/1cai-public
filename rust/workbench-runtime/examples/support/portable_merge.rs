@@ -50,13 +50,16 @@ pub(super) fn verified(page: &Value) -> bool {
                 || row["files"] != 2
                 || row["git_metadata_files"] != 0
         })
-        || pair["head"]["revision"] != 2
+        || pair["head"]["revision"] != 3
         || pair["head"]["source_revision"] != 1
         || pair["base"]["object_format"] != "sha1"
     {
         return false;
     }
     let sources = texts();
+    if !super::files::verified(git, &sources) {
+        return false;
+    }
     let input = header(
         &pair["base"]["snapshot"],
         &pair["head"],
@@ -77,6 +80,39 @@ pub(super) fn verified(page: &Value) -> bool {
 }
 
 #[cfg(test)]
+#[test]
+fn a_draft_or_another_capture_cannot_substitute_for_a_three_snapshot_run() {
+    let mut page = json!({"base":"a".repeat(64),"upstream":"b".repeat(64),
+        "candidate_sha256":super::hash(crate::preview_module::module(true,true).as_bytes())});
+    synthetic(&mut page);
+    assert!(verified(&page));
+    let mut missing = page.clone();
+    missing["git"].as_object_mut().unwrap().remove("files");
+    assert!(!verified(&missing));
+    for path in [
+        "/git/files/current_snapshot",
+        "/git/files/observation/current/snapshot",
+        "/git/files/observation/plan/inventory_id",
+        "/git/files/correlation/plan_id",
+        "/git/files/observation/plan/items/0/path",
+        "/git/files/observation/plan/items/0/action",
+        "/git/files/observation/tracked_files_verified",
+        "/git/files/observation/write_allowed",
+        "/git/files/refusals",
+        "/git/files/cache_unchanged",
+        "/git/files/timing/samples/4/elapsed_us",
+        "/git/files/timing/samples/6/evidence_id",
+        "/git/files/timing/samples/7/path",
+        "/git/files/timing/medians/before/peak_rss_bytes",
+        "/git/files/timing/samples/1/peak_rss_bytes",
+    ] {
+        let mut altered = page.clone();
+        *altered.pointer_mut(path).unwrap() = Value::Null;
+        assert!(!verified(&altered), "{path}");
+    }
+}
+
+#[cfg(test)]
 fn seal(report: &mut Value) {
     report.as_object_mut().unwrap().remove("evidence_id");
     report["evidence_id"] = json!(super::hash(report.to_string().as_bytes()));
@@ -85,18 +121,19 @@ fn seal(report: &mut Value) {
 #[cfg(test)]
 pub(super) fn synthetic(page: &mut Value) {
     let project = "cb9ff9cf-5daa-4669-94a2-d03c7427928a";
+    let sources = texts();
     let tree = |name: &str, id: &str| {
         json!({
         "snapshot":{"project_id":project,"snapshot_id":page[name],"manifest_hash":page[name]},
         "commit":id.repeat(40),"tree":"c".repeat(40),"object_format":"sha1",
         "files":2,"git_metadata_files":0,"tree_entries_outside_snapshot":0,
-        "tree_entries_outside_layers":0,"source_digest":"7".repeat(64)})
+        "tree_entries_outside_layers":0,"source_digest":super::files::source_id(project,
+             &sources[if name=="base" {0} else {2}])})
     };
     let base = tree("base", "1");
     let tip = tree("upstream", "2");
     let head =
-        json!({"project_id":project,"snapshot":tip["snapshot"],"revision":2,"source_revision":1});
-    let sources = texts();
+        json!({"project_id":project,"snapshot":tip["snapshot"],"revision":3,"source_revision":1});
     let input = header(&base["snapshot"], &head, &json!("a".repeat(64)), &sources);
     let replay = preview(input.to_string().as_bytes(), sources.concat().as_bytes()).unwrap();
     let plan = &replay["plan"];
@@ -118,6 +155,7 @@ pub(super) fn synthetic(page: &mut Value) {
     page["git"] = json!({"working_files":0,"index_unchanged":true,
         "observation":pair,"elapsed_us":10,"peak_rss_bytes":20,"correlation":correlation(&pair,plan,false).unwrap(),
         "merge":{"observation":side,"elapsed_us":11,"peak_rss_bytes":21,"correlation":correlation(&side,plan,true).unwrap()}});
+    super::files::synthetic(&mut page["git"], &sources);
 }
 
 #[test]

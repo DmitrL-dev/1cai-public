@@ -1,5 +1,5 @@
 //! Replay the complete sequence of retained reads used by previewBslUpdate.
-//! Only the private, generated two-snapshot fixture is accepted.
+//! Only a private generated fixture with two or three retained snapshots is accepted.
 use super::{
     digest, fs, hex, json, measure, scope, summarize, Engine, Path, Value, STANDARD, TRIALS,
 };
@@ -80,7 +80,7 @@ pub(super) fn run(
     previous: Option<(String, String, String)>,
     scanner: Option<String>,
     bindings: bool,
-    git: Option<[String; 2]>,
+    git: Option<([String; 2], Value)>,
 ) {
     let [python, launcher, library, hash, root]: [String; 5] = args.try_into().unwrap();
     let installed = scanner.is_some();
@@ -320,7 +320,7 @@ pub(super) fn run(
         report["input_comparison"] = comparison;
         report["source_sets"] = sets;
     }
-    if let Some(pins) = git {
+    if let Some((pins, current)) = git {
         assert!(installed && prior == "installed" && launcher == "installed");
         report["access"] = super::access::verify(
             &python,
@@ -331,18 +331,50 @@ pub(super) fn run(
             &library,
             &hash,
         );
-        report["git"] = super::git::verify(root, &header, plan, pins, |cmd, args| {
-            let mut params = args.to_vec();
-            if cmd == "snapshot-git-base" {
-                params.extend([
+        let cache_before = super::access::cache_digest(&caches[1]);
+        report["git"] = super::git::verify(
+            root,
+            &header,
+            plan,
+            pins,
+            &current,
+            |cmd, args| {
+                let mut params = args.to_vec();
+                if cmd == "snapshot-git-base" {
+                    params.extend([
+                        "--semantic-module",
+                        library.as_str(),
+                        "--semantic-sha256",
+                        hash.as_str(),
+                    ]);
+                }
+                measure(&python, &launcher, cmd, &common, &params)
+            },
+            |args, profile, reason| {
+                let mut params = vec![
+                    "--registry",
+                    registry,
+                    "--project",
+                    project,
                     "--semantic-module",
                     library.as_str(),
                     "--semantic-sha256",
                     hash.as_str(),
-                ]);
-            }
-            measure(&python, &launcher, cmd, &common, &params)
-        });
+                ];
+                params.extend_from_slice(args);
+                super::capture::installed(
+                    &python,
+                    root,
+                    profile,
+                    "snapshot-git-base",
+                    &params,
+                    None,
+                    Some(reason),
+                );
+            },
+        );
+        assert_eq!(cache_before, super::access::cache_digest(&caches[1]));
+        report["git"]["files"]["cache_unchanged"] = json!(true);
     }
     println!("{report}");
 }

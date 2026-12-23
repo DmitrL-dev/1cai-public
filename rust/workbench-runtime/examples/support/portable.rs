@@ -3,6 +3,8 @@
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
+#[path = "portable_files.rs"]
+mod files;
 #[path = "portable_merge.rs"]
 mod merge;
 
@@ -101,6 +103,7 @@ fn verified_preview(page: &Value) -> bool {
             .iter()
             .all(|side| reads[side] == expected_read(page, side))
         && comparison["head"]["snapshot"]["snapshot_id"] == page["upstream"]
+        && comparison["head"] == page["git"]["observation"]["head"]
         && comparison["head_sha256"] == reads["upstream"]["saved_sha256"]
         && comparison["object_matches"] == true
         && access["scope"] == "linux-two-profiles-one-uid-v1"
@@ -135,7 +138,7 @@ fn preview_receipts(page: &mut Value) {
         "write_allowed":false,"live_verified":false,"module_matches":false,"inputs_match":false,
         "other_files_match":true,"object_matches":true,"descriptors_match":true,"same_snapshot":false,
         "head_sha256":page["verified_inputs"]["upstream"]["saved_sha256"],
-        "head":{"snapshot":{"snapshot_id":page["upstream"]}},
+        "head":page["git"]["observation"]["head"],
         "selected_inputs_id":page["build_inputs"]["draft"],"head_inputs_id":page["build_inputs"]["upstream"]});
     page["breakpoint_replay"] = debug;
     let read = json!({"draft_sha256":page["verified_inputs"]["draft"]["saved_sha256"],"module_input_id":page["module_inputs"]["base"]});

@@ -8,6 +8,8 @@ pub(super) fn denied(bytes: &[u8], code: &str) -> bool {
         "PROJECT_FORBIDDEN" => "Project permissions are insufficient",
         "MEMBERSHIP_CONFLICT" => "Project access changed",
         "MEMBERSHIP_SELF_LOCKOUT" => "An administrator cannot remove its own access",
+        "GIT_TREE_MISMATCH" => "A retained source or layer does not match the specified Git tree",
+        "GIT_PLAN_CURSOR_INVALID" => "Expected a continuation of the same verified plan",
         _ => return false,
     };
     if bytes.len() > 512 {
@@ -30,7 +32,7 @@ pub(super) fn denied(bytes: &[u8], code: &str) -> bool {
         && frame == json!({"error":{"code":code,"message":message,"request_id":id,"details":{}}})
 }
 
-fn cache_digest(dir: &Path) -> [u8; 32] {
+pub(super) fn cache_digest(dir: &Path) -> [u8; 32] {
     let mut files = fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().path())

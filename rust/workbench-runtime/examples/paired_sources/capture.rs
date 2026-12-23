@@ -75,7 +75,13 @@ pub(super) fn installed(
     envelope["result"].take()
 }
 
-pub(super) fn prepare(python: &str, root: &Path, scanner: &str, sha: &str) {
+pub(super) fn prepare(
+    python: &str,
+    root: &Path,
+    scanner: &str,
+    sha: &str,
+    three: bool,
+) -> Option<Value> {
     assert!(cfg!(target_os = "linux") && root.is_absolute() && Path::new(python).is_absolute());
     let scanner = Path::new(scanner);
     assert!(
@@ -207,14 +213,25 @@ pub(super) fn prepare(python: &str, root: &Path, scanner: &str, sha: &str) {
             && receipt["operation_id"] == OPERATION_ID
             && receipt["proposal_content_id"] == proposal["proposal"]["content_id"]
     );
+    // Capture exactly the saved bytes in a separate immutable generation.
+    // The draft remains bound to the first capture, including its original receipt.
+    let current = three.then(|| {
+        capture(
+            &texts[1],
+            &first["head"],
+            "c627a452-00c2-41bd-b7d5-643283330edd",
+        )
+    });
+    let previous = current.as_ref().unwrap_or(&first);
     let second = capture(
         &texts[2],
-        &first["head"],
+        &previous["head"],
         "e596a751-0a83-4fb3-91be-e54fa87c196f",
     );
     assert!(
         first["head"]["revision"] == 1
-            && second["head"]["revision"] == 2
+            && previous["head"]["revision"] == 1 + u64::from(three)
+            && second["head"]["revision"] == 2 + u64::from(three)
             && second["head"]["source_revision"] == 1
     );
     let header = preview_fixture::header(
@@ -227,4 +244,10 @@ pub(super) fn prepare(python: &str, root: &Path, scanner: &str, sha: &str) {
     fs::rename(&source, root.join("removed-source")).unwrap();
     fs::rename(&owned, root.join("removed-scanner")).unwrap();
     assert!(!source.try_exists().unwrap() && !owned.try_exists().unwrap());
+    current.map(|entry| {
+        let pin = &entry["snapshot"];
+        assert!(pin != &first["snapshot"] && pin != &second["snapshot"]);
+        assert_eq!(pin["project_id"], project);
+        pin.clone()
+    })
 }

@@ -140,13 +140,14 @@ fn main() {
         let [python, library, hash, root, scanner, scanner_sha]: [String; 6] =
             args.try_into().unwrap();
         assert_eq!(hex(digest(&fs::read(&library).unwrap())), hash);
-        capture::prepare(&python, Path::new(&root), &scanner, &scanner_sha);
+        let current = capture::prepare(&python, Path::new(&root), &scanner, &scanner_sha, with_git);
+        assert_eq!(git.is_some(), current.is_some());
         return preview::run(
             vec![python, "installed".into(), library, hash, root],
             None,
             Some(scanner_sha),
             false,
-            git,
+            git.zip(current),
         );
     }
     let metadata = args.first().is_some_and(|s| s == "--metadata");
