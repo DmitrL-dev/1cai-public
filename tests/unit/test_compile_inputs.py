@@ -50,7 +50,11 @@ def compile_case(tmp_path, monkeypatch, capsys, make_generation):
     def invoke(*arguments, failed=False):
         status = cli.main([*arguments, *common])
         out = capsys.readouterr()
-        assert not out.err
+        if out.err and arguments[0] == "proposal-platform-check":
+            assert json.loads(out.err) == {"recovery":{
+                "project_id":PROJECT, "operation_id":arguments[arguments.index("--operation-id")+1]}}
+        else:
+            assert not out.err
         reply = json.loads(out.out)
         assert (status != 0) == failed, reply.get("error")
         if failed:
@@ -83,7 +87,7 @@ def compile_case(tmp_path, monkeypatch, capsys, make_generation):
     pins = ["--verify-draft-id", draft, "--revision", "1", "--platform-sha256", fixtures.EXE_HASH,
             "--semantic-module", str(lib), "--semantic-sha256", digest]
     return SimpleNamespace(invoke=invoke, g=g, run=run, receipt=receipt, args=args, pins=pins,
-                           cache=cache, registry=runtime.registry_path)
+                           cache=cache, registry=runtime.registry_path, replacement=replacement)
 
 
 @native
@@ -103,6 +107,72 @@ def test_cli_compares_one_retained_run_with_saved_bytes_and_preserves_legacy_res
     assert c.invoke(*c.args) == original and not list(c.cache.iterdir())
     for i in range(0, len(c.pins), 2):
         assert c.invoke(*c.args, *c.pins[:i], *c.pins[i+2:], failed=True) == "INVALID_ARGUMENT"
+
+
+def _ticket(receipt, run):
+    fields = {k: receipt[k] for k in ("draft_id", "revision", "operation_id")}
+    expected = dict(schema=1, kind="rentgen.saved-compile-request", project_id=PROJECT, run_id=run.name,
+                    platform_executable_sha256=fixtures.EXE_HASH, source_ref=receipt["source_ref"],
+                    proposal_content_id=receipt["proposal_content_id"], **fields)
+    return dict(schema=1, binding_id=sha256(canonical_bytes(expected)), **fields)
+
+
+@native
+def test_save_bound_launch_only_replays_its_exact_receipt(compile_case, tmp_path, monkeypatch):
+    """No executable or infobase. Only an already published comparison can be replayed."""
+    from rentgen_core import platform_check as controller
+
+    c = compile_case
+    def refuse(*args, **kwargs):
+        pytest.fail("a replay must stop before accessing the executor or reserving a new run")
+    monkeypatch.setattr(controller,"reserve_run",refuse)
+    monkeypatch.setattr(windows,"pinned_retained",refuse)
+    monkeypatch.setattr(controller.NativePlatform,"check",refuse)
+    request_file, report_file = c.run / "request.json", c.run / "report.json"
+    request = json.loads(request_file.read_bytes())
+    report = json.loads(report_file.read_bytes())
+    initial = c.receipt
+    draft, op = initial["draft_id"], initial["operation_id"]
+    snapshot = initial["source_ref"]["snapshot"]["snapshot_id"]
+    executable = request["input"]["platform_executable"]
+    assert not Path(executable).exists()
+    ticket = _ticket(initial, c.run)
+    strict = ["--save-operation-id",op]
+    launch = ["proposal-platform-check", "--operation-id",c.run.name, "--snapshot",snapshot,
+              "--platform",executable,"--platform-sha256",fixtures.EXE_HASH,
+              "--proposal-json",str(tmp_path/"save.json")]
+    selection = ["--bind-draft-id",draft,"--revision","1",*strict,*c.pins[6:]]
+    assert c.invoke(*c.args,*strict,failed=True) == "INVALID_ARGUMENT"
+    assert c.invoke(*c.args,*c.pins,*strict,failed=True) == "SOURCE_REF_MISMATCH"
+    assert c.invoke(*launch,*selection,failed=True) == "PLATFORM_RUN_CONFLICT"
+    for i in range(0,len(selection),2):
+        assert c.invoke(*launch,*selection[:i],*selection[i+2:],failed=True) == "INVALID_ARGUMENT"
+    request["input"].update(profile="native-compile-v2",saved_draft=ticket)
+    request_file.write_bytes(canonical_bytes(request))
+    assert c.invoke(*c.args,failed=True)=="PLATFORM_RUN_CORRUPT"
+    report["saved_draft"] = ticket
+    fixtures.seal(report_file,report)
+    assert c.invoke(*launch,*selection) == report
+    assert c.invoke(*launch,failed=True)=="PLATFORM_RUN_CONFLICT"
+    proof = c.invoke(*c.args,*c.pins,*strict)["compile_inputs"]
+    assert proof["binding_id"]==ticket["binding_id"] and proof["draft_binding"]=="saved_operation"
+    assert c.invoke(*c.args,*c.pins)["compile_inputs"]==proof
+    assert proof["build"]==proof["database"]=="unobserved"
+    assert proof["live_verified"] is proof["write_allowed"] is False
+    second = c.invoke("draft-save","--snapshot",snapshot,"--draft-id",draft,"--operation-id",str(uuid4()),
+        "--expected-revision","1","--proposal-json",str(tmp_path/"save.json"),"--title","Форма")
+    assert second["proposal_content_id"]==initial["proposal_content_id"] and second["revision"]==2
+    other = second["operation_id"]
+    assert c.invoke(*launch,*selection[:5],other,*selection[6:],failed=True)=="SOURCE_REF_MISMATCH"
+    assert c.invoke(*launch,*selection[:3],"2","--save-operation-id",other,*selection[6:],
+                    failed=True)=="PLATFORM_RUN_CONFLICT"
+    assert c.invoke(*c.args,*c.pins[:3],"2",*c.pins[4:],failed=True)=="SOURCE_REF_MISMATCH"
+    assert c.invoke(*c.args,*c.pins,"--save-operation-id",other,failed=True)=="SOURCE_REF_MISMATCH"
+    assert c.invoke(*c.args,*c.pins,*strict)["compile_inputs"]==proof
+    assert not Path(executable).exists()
+    report["saved_draft"] = dict(ticket,revision=2,operation_id=other)
+    fixtures.seal(report_file,report)
+    assert c.invoke(*c.args,failed=True)=="PLATFORM_RUN_CORRUPT"
 
 
 @native
@@ -171,7 +241,8 @@ raise SystemExit(cli.main(sys.argv[1:]))
 @pytest.mark.skipif(sys.platform != "darwin" or not all(os.environ.get(key) for key in (
     "RENTGEN_TEST_PAIRED_SOURCES", "RENTGEN_TEST_PRIOR_CORE", "RENTGEN_TEST_PRIOR_MODULE")),
     reason="Private two-version Darwin timing with synthetic retained records")
-def test_retained_report_cost(compile_case, tmp_path, capsys):
+@pytest.mark.parametrize("saved", [False, True], ids=["ordinary", "saved"])
+def test_retained_report_cost(compile_case, tmp_path, capsys, saved):
     c = compile_case
     root = Path(os.environ["RENTGEN_TEST_PRIOR_CORE"])
     prior = Path(os.environ["RENTGEN_TEST_PRIOR_MODULE"])
@@ -179,12 +250,25 @@ def test_retained_report_cost(compile_case, tmp_path, capsys):
     assert prior.is_absolute() and prior.name == "_rentgen_semantic.so"
     launcher = _launcher(tmp_path / "old.py", root)
     current = _launcher(tmp_path / "new.py", Path(__file__).resolve().parents[2])
+    extra = []
+    if saved:
+        run = fixtures.record(c.g.root, c.g.principal, c.receipt, c.g.contents, c.replacement, diagnostics=True)
+        ticket = _ticket(c.receipt, run)
+        request = json.loads((run / "request.json").read_bytes())
+        request["input"].update(profile="native-compile-v2", saved_draft=ticket)
+        (run / "request.json").write_bytes(canonical_bytes(request))
+        report = json.loads((run / "report.json").read_bytes())
+        fixtures.seal(run / "report.json", dict(report, saved_draft=ticket))
+        extra = ["--saved-run", run.name, ticket["operation_id"], ticket["binding_id"]]
     result = subprocess.run([os.environ["RENTGEN_TEST_PAIRED_SOURCES"], "--sessions", launcher, prior,
         sha256(prior.read_bytes()), "--compile-checks", sys.executable, current, c.registry,
-        c.pins[7], c.pins[9], PROJECT, c.run.name, c.receipt["draft_id"], fixtures.EXE_HASH],
+        c.pins[7], c.pins[9], PROJECT, c.run.name, c.receipt["draft_id"], fixtures.EXE_HASH, *extra],
         check=True, capture_output=True, timeout=360, cwd=tmp_path)
     data = json.loads(result.stdout)
-    assert not result.stderr and data["method"] == "synthetic-compile-inputs-v1"
+    assert not result.stderr and data["method"] == ("synthetic-saved-compile-v1" if saved else "synthetic-compile-inputs-v1")
+    if saved:
+        assert data["prior_sha256"] == sha256(prior.read_bytes())
+        assert set(data["medians"]) == {"before", "legacy", "bound"}
     assert data["native_executed"] is data["installed"] is False
     assert data["module_sha256"] == c.pins[9] and data["files"] == len(c.g.contents)
     assert len(data["samples"]) == 18 and len({tuple(s["path"] for s in data["samples"][i:i+3])

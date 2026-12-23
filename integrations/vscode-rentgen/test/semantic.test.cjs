@@ -47,6 +47,39 @@ test('compile comparison pins run, draft and binary in one read and rejects rebo
     value={...answer,...invalid};
     await assert.rejects(client.compileInputs(params),/PLATFORM_RESULT_MISMATCH/);
   }
+  const bound=createClient({...config,semantic:{...pin,module_identity:true,compile_save:true},
+    workbench_wasm_sha256:'b'.repeat(64)},{execute});
+  const savedDraft={schema:1,draft_id:receipt.draft_id,operation_id:receipt.operation_id,
+    revision:receipt.revision,binding_id:'6'.repeat(64)};
+  const strict={...params,bind_save:true,savedDraft};
+  value=answer;
+  assert.deepEqual(await bound.compileInputs(params),answer); // v1 history survives a profile update
+  await assert.rejects(bound.compileInputs(strict),/PLATFORM_RESULT_MISMATCH/);
+  await assert.rejects(bound.compileInputs({...strict,savedDraft:undefined}),/PLATFORM_REQUEST_INVALID/);
+  await assert.rejects(bound.compileInputs({...strict,savedDraft:{...savedDraft,operation_id:id}}),/PLATFORM_REQUEST_INVALID/);
+  value={...answer,draft_binding:'saved_operation',binding_id:savedDraft.binding_id};
+  assert.deepEqual(await bound.compileInputs(strict),value);
+  assert.deepEqual(calls.at(-1).slice(-2),['--save-operation-id',receipt.operation_id]);
+  await assert.rejects(bound.compileInputs(params),/PLATFORM_RESULT_MISMATCH/);
+  value={...value,binding_id:'7'.repeat(64)};
+  await assert.rejects(bound.compileInputs(strict),/PLATFORM_RESULT_MISMATCH/);
+  const run={id,ref:receipt.source_ref,contentId:receipt.proposal_content_id,platformHash,
+    platform:'C:\\kit\\1cv8.exe',proposal:'C:\\state\\proposal.json'};
+  const report={run_id:id,source_ref:receipt.source_ref,proposal_content_id:run.contentId,
+    platform_executable_sha256:platformHash};
+  let payload=report;
+  const writer=createClient({...config,semantic:{...pin,module_identity:true,compile_save:true},
+    workbench_wasm_sha256:'b'.repeat(64)},{execute:async(_,args)=>{
+      calls.push(args.slice(3));return {code:0,stdout:Buffer.from(JSON.stringify({result:payload}))};
+    }});
+  await assert.rejects(writer.platformCheck(run),/PLATFORM_REQUEST_INVALID/);
+  await assert.rejects(writer.platformCheck({...run,savedDraft}),/PLATFORM_RESULT_MISMATCH/);
+  payload={...report,saved_draft:{...savedDraft,operation_id:id}};
+  await assert.rejects(writer.platformCheck({...run,savedDraft}),/PLATFORM_RESULT_MISMATCH/);
+  payload={...report,saved_draft:savedDraft};
+  assert.deepEqual(await writer.platformCheck({...run,savedDraft}),payload);
+  assert.deepEqual(calls.at(-1).slice(-10),['--bind-draft-id',receipt.draft_id,'--revision','2',
+    '--save-operation-id',receipt.operation_id,'--semantic-module',pin.module,'--semantic-sha256',pin.sha256]);
 });
 
 test('startup discovery shares an in-flight read only and evaluates each group independently',async()=>{
@@ -77,7 +110,8 @@ test('module identity requires pinned independent observations for the exact sou
   assert.throws(()=>profileConfig({...config,workbench_wasm_sha256,semantic:{...semantic,module_identity:1}}),/INVALID_EDITOR_PROFILE/);
   const cfg=profileConfig({...config,workbench_wasm_sha256,semantic});
   assert.equal(cfg.semantic.module_identity,true);
-  for (const invalid of [{module_source:true},{module_source:true,module_identity:false},
+  for (const invalid of [{compile_save:true},{compile_save:'true',module_identity:true},
+    {module_source:true},{module_source:true,module_identity:false},
     {module_source:'true',module_identity:true}]) {
     assert.throws(()=>profileConfig({...config,workbench_wasm_sha256,semantic:{...pin,...invalid}}),/INVALID_EDITOR_PROFILE/);
   }

@@ -7,6 +7,45 @@ fn snapshot() -> Value {
 }
 
 #[test]
+fn delayed_activation_never_authorizes_a_second_show_over_the_active_editor() {
+    use rentgen_workbench_runtime::persistence::wait_for_focus;
+    let row = json!({"acknowledged":true,"prior_unchanged":true,"activity":false,
+        "focus":{"initial":true,"focused":true,"selected":true,"interrupted":true,
+            "requested":false,"active":"other","visible":"target"}});
+    assert_eq!(wait_for_focus(row.to_string().as_bytes()), Ok(true));
+    assert_eq!(
+        restore_focus(row["focus"].to_string().as_bytes()),
+        Ok("WORKBENCH_FOCUS_ELSEWHERE")
+    );
+    for (pointer, value) in [
+        ("/acknowledged", json!(false)),
+        ("/prior_unchanged", json!(false)),
+        ("/activity", json!(true)),
+        ("/focus/initial", json!(false)),
+        ("/focus/selected", json!(false)),
+        ("/focus/interrupted", json!(false)),
+        ("/focus/focused", json!(false)),
+        ("/focus/visible", json!("none")),
+        ("/focus/visible", json!("replaced")),
+        ("/focus/active", json!("target")),
+        ("/focus/active", json!("none")),
+        ("/focus/requested", json!(true)),
+    ] {
+        let mut changed = row.clone();
+        *changed.pointer_mut(pointer).unwrap() = value;
+        assert_eq!(
+            wait_for_focus(changed.to_string().as_bytes()),
+            Ok(false),
+            "{pointer}"
+        );
+    }
+    let mut malformed = row;
+    malformed["uri"] = json!("ignored");
+    assert!(wait_for_focus(malformed.to_string().as_bytes()).is_err());
+    assert!(wait_for_focus(&[b' '; 513]).is_err());
+}
+
+#[test]
 fn only_one_focus_request_on_an_uninterrupted_selected_visible_source() {
     let sample = json!({"initial":true,"focused":true,"selected":true,"interrupted":false,
         "requested":false,"active":"none","visible":"target"});

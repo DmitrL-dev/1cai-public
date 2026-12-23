@@ -307,8 +307,15 @@ fn native_bundle_needs_both_receipts_and_same_wheel() {
         "/verified_draft/verification/bytes",
         "/input_comparison/other_files_match",
         "/compile_inputs/proof/evidence",
+        "/compile_inputs/proof/operation_id",
+        "/compile_inputs/proof/run_id",
+        "/compile_inputs/proof/draft_binding",
+        "/compile_inputs/proof/binding_id",
+        "/compile_inputs/legacy/report_sha256",
+        "/compile_inputs/legacy/baseline_input_sha256",
+        "/compile_inputs/legacy/draft_binding",
         "/compile_inputs/native_executed",
-        "/compile_inputs/samples/1/verified",
+        "/compile_inputs/samples/1/path",
         "/compile_inputs/samples/2/peak_job_bytes",
     ] {
         let mut wrong = probe.clone();
@@ -318,6 +325,14 @@ fn native_bundle_needs_both_receipts_and_same_wheel() {
             "{pointer}"
         );
     }
+    let mut wrong = probe.clone();
+    for name in ["proof", "legacy"] {
+        wrong["compile_inputs"][name]["baseline_input_sha256"] = json!("e".repeat(64));
+    }
+    assert!(!native_verified(&editor, &wrong, &commit, b"module"));
+    let mut wrong = probe.clone();
+    wrong["compile_inputs"]["proof"]["binding_id"] = json!("a".repeat(64));
+    assert!(!native_verified(&editor, &wrong, &commit, b"module"));
     let mut wrong = probe.clone();
     wrong["git_proof"]["plan_id"] = json!("a".repeat(64));
     assert!(!native_verified(&editor, &wrong, &commit, b"module"));

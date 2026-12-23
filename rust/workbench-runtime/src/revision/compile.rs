@@ -1,7 +1,7 @@
 //! Read-only binding of a retained Designer comparison to a saved proposal.
-//! A native-compile-v1 request pins proposal content, not a draft operation.
+//! A v1 request pins proposal content. A v2 request pins the exact save too.
 //! A check of these inputs is neither a build nor evidence of application.
-use super::{draft_input_id, hash, id, uuid, Draft, Source};
+use super::{compile_save, draft_input_id, hash, id, uuid, Draft, Source};
 use crate::{
     digest,
     semantic::{self, check, hex, identity, Capture, Entry, Failure, Result},
@@ -44,6 +44,37 @@ fn canonical(bytes: &[u8], limit: usize) -> Result<Value> {
 
 fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
     value[key].as_str().ok_or(Failure::InvalidSource)
+}
+
+/// Upgrade the Core-created input only when the authorized receipt matches
+/// the caller's independent selection and the parsed proposal.
+pub fn bind_launch(
+    project: &str,
+    snapshot: &str,
+    run: &str,
+    selected: (&str, u64, &str),
+    receipt: &[u8],
+    input: &[u8],
+) -> Result<Value> {
+    let receipt = canonical(receipt, 32768)?;
+    let mut input = canonical(input, 65536)?;
+    let executable = text(&input, "platform_executable_sha256")?;
+    require(
+        receipt["draft_id"] == selected.0
+            && receipt["revision"] == selected.1
+            && receipt["operation_id"] == selected.2
+            && receipt["source_ref"]["snapshot"]["snapshot_id"] == snapshot
+            && input["source_ref"] == receipt["source_ref"]
+            && input["proposal_content_id"] == receipt["proposal_content_id"]
+            && input["profile"] == "native-compile-v1"
+            && input.as_object().is_some_and(|o| o.len() == 5)
+            && !text(&input, "platform_executable")?.is_empty(),
+    )?;
+    let ticket = compile_save::saved_draft(run, project, executable, &receipt)
+        .ok_or(Failure::RefMismatch)?;
+    input["profile"] = compile_save::PROFILE.into();
+    input["saved_draft"] = ticket;
+    Ok(input)
 }
 
 fn sealed(mut value: Value, key: &str) -> Result<(Value, String)> {
@@ -130,6 +161,20 @@ impl Check<'_> {
         record: &[u8],
         inspect: impl FnOnce(&[u8], &[u8]) -> Result<String>,
     ) -> Result<Value> {
+        self.verify_save(source, receipt, proposal, record, None, inspect)
+    }
+
+    /// A caller with an exact save intent must reject a content-only record,
+    /// even if both versions of the selected proposal contain identical bytes.
+    pub fn verify_save(
+        &self,
+        source: &mut impl Capture,
+        receipt: &[u8],
+        proposal: &[u8],
+        record: &[u8],
+        expected_save: Option<&str>,
+        inspect: impl FnOnce(&[u8], &[u8]) -> Result<String>,
+    ) -> Result<Value> {
         check(source)?;
         source.authorize()?;
         let [(layer, kind, format)] = self.layers else {
@@ -190,7 +235,6 @@ impl Check<'_> {
                 && request["schema"] == 1
                 && request["project_id"] == self.project
                 && request["run_id"] == self.run
-                && binding["profile"] == "native-compile-v1"
                 && report["schema"] == 1
                 && report["run_id"] == self.run
                 && report["evidence"] == "local_unattested"
@@ -206,6 +250,32 @@ impl Check<'_> {
                     && input["source_ref"] == receipt["source_ref"],
             )?;
         }
+        let ticket = match text(binding, "profile")? {
+            "native-compile-v1" => {
+                require(
+                    expected_save.is_none()
+                        && binding.get("saved_draft").is_none()
+                        && report.get("saved_draft").is_none(),
+                )?;
+                None
+            }
+            compile_save::PROFILE => {
+                let ticket = compile_save::saved_draft(
+                    self.run,
+                    self.project,
+                    self.executable_sha256,
+                    &receipt,
+                )
+                .ok_or(Failure::RefMismatch)?;
+                require(
+                    binding["saved_draft"] == ticket
+                        && report["saved_draft"] == ticket
+                        && expected_save.is_none_or(|save| save == draft.operation_id),
+                )?;
+                Some(ticket)
+            }
+            _ => return Err(Failure::RefMismatch),
+        };
         let path = format!("{layer}/{}", target.relative_path);
         let selected = identity::Request {
             project: self.project,
@@ -249,7 +319,7 @@ impl Check<'_> {
         check(source)?;
         source.authorize()?;
         require(status == expected)?;
-        Ok(json!({
+        let mut answer = json!({
             "schema":1, "scope":"retained-compile-inputs-v1",
             "project_id":self.project,"snapshot_id":self.snapshot,
             "run_id":self.run, "platform_executable_sha256":self.executable_sha256,
@@ -264,6 +334,11 @@ impl Check<'_> {
             "draft_binding":"proposal_content_only", "evidence":"local_unattested",
             "runtime_dependencies":"not_fully_pinned", "tests":"not_run",
             "build":"unobserved", "database":"unobserved", "live_verified":false, "write_allowed":false
-        }))
+        });
+        if let Some(ticket) = ticket {
+            answer["draft_binding"] = "saved_operation".into();
+            answer["binding_id"] = ticket["binding_id"].clone();
+        }
+        Ok(answer)
     }
 }

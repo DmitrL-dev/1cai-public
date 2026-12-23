@@ -290,7 +290,8 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
   async function showRestored(document, options, sameUri, current, initial) {
     const win=vscode.window, started=process.hrtime.bigint();
     const invalid='WORKBENCH_SHOW_UNCONFIRMED';
-    let interrupted=!!win.activeTextEditor, requested=false, path='direct';
+    const prior=win.activeTextEditor;
+    let activity=false, requested=false, path='direct';
     const watches=[];
     const focused=()=>{
       check();
@@ -304,21 +305,22 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     const observe=()=>{
       const visible=(win.visibleTextEditors??[]).filter(e=>sameUri(e.document));
       const tab=win.tabGroups?.activeTabGroup?.activeTab;
-      return {initial,requested,interrupted,focused:win.state?.focused===true,
+      return {initial,requested,interrupted:!!prior||activity,focused:win.state?.focused===true,
         selected:tab?.isActive===true && tab.isDirty===false && sameUri({uri:tab.input?.uri})===true,
         active:win.activeTextEditor?'other':'none',
         visible:visible.length===0?'none':visible.length===1 && visible[0].document===document?'target':'replaced'};
     };
     try {
       if (rustIndex?.restoreFocus && initial) {
-        watches.push(win.onDidChangeActiveTextEditor(()=>{interrupted=true;}));
-        if (win.onDidChangeWindowState) watches.push(win.onDidChangeWindowState(s=>{if (!s.focused) interrupted=true;}));
+        watches.push(win.onDidChangeActiveTextEditor(()=>{activity=true;}));
+        if (win.onDidChangeWindowState) watches.push(win.onDidChangeWindowState(s=>{if (!s.focused) activity=true;}));
       }
       for (;;) {
+        let shown;
         try {
           // Always pass the same open TextDocument. Never request another
           // URI or substitute a model returned by an unrelated editor.
-          await win.showTextDocument(document, options);
+          shown=await win.showTextDocument(document, options);
         } catch (error) {
           if (!error?.message?.startsWith('Failed to show text document ')) throw error;
         }
@@ -332,7 +334,21 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
           if (error.message!=='FOCUS_TIMEOUT') throw error;
           if (focused()) break;
           if (!rustIndex?.restoreFocus) throw new Error(invalid);
-          const decision=rustIndex.restoreFocus(observe());
+          const focus=observe();
+          const decision=rustIndex.restoreFocus(focus);
+          if (decision==='WORKBENCH_FOCUS_ELSEWHERE' && rustIndex.waitForFocus?.({
+            focus,activity,acknowledged:shown?.document===document,
+            prior_unchanged:!!prior && prior===win.activeTextEditor && prior.document?.isDirty===false &&
+              prior.document.isClosed===false
+          })) {
+            // Passive only. Never reissue showTextDocument over a different active editor.
+            await confirmRestore(fn=>win.onDidChangeActiveTextEditor(fn),focused,()=>{
+              check();
+              return current() && prior.document.isDirty===false && prior.document.isClosed===false;
+            },invalid,decision);
+            if (!focused()) throw new Error(invalid);
+            break;
+          }
           if (decision!=='activate') throw new Error(decision);
           if (requested) throw new Error(invalid);
           requested=true;

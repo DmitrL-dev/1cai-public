@@ -1,7 +1,7 @@
 //! Restart-safe reconciliation for Companion analysis, test and compile runs.
 //! The host authenticates the selected draft and verifies the report first.
 //! A local marker never attests process death, execution or success.
-use crate::revision::{hash, uuid};
+use crate::revision::{compile_save, hash, uuid};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -29,6 +29,9 @@ enum Status {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
+    BindCompile {
+        id: String,
+    },
     Stop {
         kind: Kind,
         id: String,
@@ -94,7 +97,7 @@ impl Stop {
     }
 }
 
-fn validate_intent(kind: Kind, id: &str, value: &Value) -> Result<()> {
+fn validate_intent(kind: Kind, id: &str, value: &Value) -> Result<Option<Value>> {
     let receipt = &value["receipt"];
     if !uuid(id)
         || value["id"] != id
@@ -129,14 +132,29 @@ fn validate_intent(kind: Kind, id: &str, value: &Value) -> Result<()> {
                 && value.get("profile").is_none()
         }
     };
-    if ok {
-        Ok(())
-    } else {
-        Err(INVALID)
+    if !ok {
+        return Err(INVALID);
+    }
+    match value.get("bind_save") {
+        None => Ok(None),
+        Some(Value::Bool(true)) if kind == Kind::Platform => compile_save::saved_draft(
+            id,
+            receipt["project_id"].as_str().ok_or(INVALID)?,
+            value["platformHash"].as_str().ok_or(INVALID)?,
+            receipt,
+        )
+        .map(Some)
+        .ok_or(INVALID),
+        _ => Err(INVALID),
     }
 }
 
-fn validate_backend(kind: Kind, intent: &Value, request: &CoreRequest) -> Result<()> {
+fn validate_backend(
+    kind: Kind,
+    intent: &Value,
+    request: &CoreRequest,
+    save: Option<&Value>,
+) -> Result<()> {
     let saved = &intent["receipt"];
     let input = &request.input;
     if request.run_id != intent["id"]
@@ -150,7 +168,12 @@ fn validate_backend(kind: Kind, intent: &Value, request: &CoreRequest) -> Result
         Kind::Bsl => false,
         Kind::Tests => input["profile_id"] == intent["profile"]["profile_id"],
         Kind::Platform => {
-            input["profile"] == "native-compile-v1"
+            let bound = if let Some(pin) = save {
+                input["profile"] == compile_save::PROFILE && &input["saved_draft"] == pin
+            } else {
+                input["profile"] == "native-compile-v1" && input.get("saved_draft").is_none()
+            };
+            bound
                 && input["platform_executable"] == intent["platform"]
                 && input["platform_executable_sha256"] == intent["platformHash"]
         }
@@ -171,6 +194,10 @@ pub fn process(command: &[u8], payload: &[u8]) -> Result<Value> {
     let cmd: Command = serde_json::from_slice(command).map_err(|_| INVALID)?;
     let intent: Value = serde_json::from_slice(payload).map_err(|_| INVALID)?;
     match cmd {
+        Command::BindCompile { id } => {
+            let saved = validate_intent(Kind::Platform, &id, &intent)?.ok_or(INVALID)?;
+            Ok(json!({"saved_draft":saved}))
+        }
         Command::Stop {
             kind,
             id,
@@ -187,7 +214,7 @@ pub fn process(command: &[u8], payload: &[u8]) -> Result<Value> {
             status,
             request,
         } => {
-            validate_intent(kind, &id, &intent)?;
+            let save = validate_intent(kind, &id, &intent)?;
             let stop = if let Some(raw) = marker {
                 if raw.len() > 1024 {
                     return Err(INVALID);
@@ -201,7 +228,7 @@ pub fn process(command: &[u8], payload: &[u8]) -> Result<Value> {
                 None
             };
             if let Some(r) = &request {
-                validate_backend(kind, &intent, r)?;
+                validate_backend(kind, &intent, r, save.as_ref())?;
             } else if kind != Kind::Bsl && status != Status::Incomplete {
                 return Err(MISMATCH);
             }

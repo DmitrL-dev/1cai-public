@@ -166,6 +166,8 @@ class LocalRuntime:
                        for root in (project.source_root, project.state_root))):
             raise CoreError("SEMANTIC_CACHE_UNAVAILABLE", "Expected an external private cache")
         module = _semantic_module(library, sha256)
+        if compile_inputs and args["expected_save"] is not None and not callable(getattr(module, "bind_compile", None)):
+            raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "A save-aware Rust module is required")
         if compile_inputs and not callable(getattr(module, "compile_inputs", None)):
             raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Compiler input verification requires a compatible module")
         if operation == "source-batch" and not callable(getattr(module, "sources", None)):
@@ -194,7 +196,8 @@ class LocalRuntime:
             if compile_inputs:
                 raw = module.compile_inputs(identity, args["selection"],
                     [(layer.layer_id, layer.kind, layer.source_format) for layer in layers],
-                    args["documents"], session, (hooks, args["inspect"]))
+                    args["documents"], session, (hooks, args["inspect"]),
+                    **({"expected_save": args["expected_save"]} if args["expected_save"] is not None else {}))
                 return {"compile_inputs": json.loads(raw)}
             if operation == "source-batch":
                 raw = module.sources(str(self.registry_path), identity, args, (mcp, cli_id), session, hooks)

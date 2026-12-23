@@ -124,6 +124,19 @@ pub extern "C" fn run_operation(offset: usize) -> usize {
 }
 
 #[no_mangle]
+pub extern "C" fn workbench_wait_for_focus(offset: usize) -> usize {
+    reply(|bytes| {
+        if bytes.len() != offset {
+            return json!({"error":"WORKBENCH_STATE_INVALID"});
+        }
+        match crate::persistence::wait_for_focus(bytes) {
+            Ok(wait) => json!({"wait":wait}),
+            Err(error) => json!({"error":error}),
+        }
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn workbench_restore_focus(offset: usize) -> usize {
     reply(|bytes| {
         if bytes.len() != offset {

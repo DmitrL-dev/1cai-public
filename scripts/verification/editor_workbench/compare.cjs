@@ -59,6 +59,14 @@ exports.run = async ({moduleRow,replace,problems}) => {
     const api = await mark('activate',()=>ext.activate());
     report.checkpoint = 'profile';
     if (!api?.ready) {
+      if (phase==='nav-reopen') {
+        // Capture only categories at the failure boundary. Never copy a URI, title or text.
+        const win=vscode.window, doc=win.activeTextEditor?.document;
+        const kind=uri=>!uri?'none':['file','output','untitled','rentgen-view'].includes(uri.scheme)?uri.scheme:'other';
+        report.focus={active:kind(doc?.uri),tab:kind(win.tabGroups?.activeTabGroup?.activeTab?.input?.uri),
+          focused:win.state?.focused,dirty:doc?.isDirty,visible:win.visibleTextEditors?.some(
+            x=>x.document?.uri?.scheme==='rentgen-view')};
+      }
       report.reason = ['TRUST_REQUIRED','EDITOR_PROFILE_REQUIRED','WINDOWS_PROFILE_REQUIRED','UNKNOWN_VIEW_HANDLE',
         'WORKBENCH_OPEN_UNCONFIRMED','WORKBENCH_SHOW_UNCONFIRMED','WORKBENCH_STATE_INVALID',
         'WORKBENCH_MODEL_CHANGED','WORKBENCH_FOCUS_ELSEWHERE','WORKBENCH_NOT_VISIBLE',

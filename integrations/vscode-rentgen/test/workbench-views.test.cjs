@@ -459,6 +459,55 @@ test('Rust allows a single focus request only for an unclaimed, already selected
       f.dispose();
     }
   });
+test('an acknowledged visible tab can receive delayed activation without showing over the prior editor',
+  {skip:!process.env.RENTGEN_TEST_WORKBENCH_WASM},async t=>{
+    const engine=await focusEngine(t);
+    t.mock.timers.enable({apis:['setTimeout']});
+    for(const stage of ['late','never','moved','hidden','wrong','dirty','prior-dirty','untrusted','other-tab','unacknowledged']) {
+      const f=await sourceRestore(engine), win=f.vscode.window, before=f.storage.value();
+      const prior={document:{uri:{scheme:'file'},isDirty:false,isClosed:false}};
+      win.activeTextEditor=prior;win.state={focused:true};
+      let target,shows=0;
+      win.showTextDocument=async doc=>{
+        assert.equal(++shows,1);
+        target={document:doc};
+        win.visibleTextEditors=stage==='hidden'?[]:[target];
+        win.tabGroups={activeTabGroup:{activeTab:{isActive:true,isDirty:false,
+          input:{uri:stage==='other-tab'?prior.document.uri:doc.uri}}}};
+        if(stage==='moved'){f.active.fire(undefined);f.active.fire(prior);}
+        return stage==='unacknowledged'?prior:target;
+      };
+      const opening=f.views.initialize();
+      const wait=stage==='late'?opening:assert.rejects(opening,stage.endsWith('dirty')?/SHOW_UNCONFIRMED/:
+        stage==='untrusted'?/TRUST_REQUIRED/:stage==='wrong'?/MODEL_CHANGED/:/FOCUS_ELSEWHERE/);
+      // Observe a rejection before the fake timers have advanced through both windows.
+      let outcome;wait.then(()=>{outcome=true;},e=>{outcome=e;});
+      await new Promise(resolve=>setImmediate(resolve));
+      t.mock.timers.tick(2500);
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(win.activeTextEditor,prior);
+      if(['moved','hidden','other-tab','unacknowledged'].includes(stage)) assert.equal(outcome,true,stage);
+      else {
+        assert.equal(outcome,undefined,stage);
+        if(stage==='dirty') target.document.isDirty=true;
+        if(stage==='prior-dirty') prior.document.isDirty=true;
+        if(stage==='untrusted') f.trust(false);
+        if(stage==='never') t.mock.timers.tick(2500);
+        else {
+          win.activeTextEditor=stage==='wrong'?{document:{...target.document}}:target;
+          f.active.fire(win.activeTextEditor);
+        }
+      }
+      await wait;
+      assert.equal(f.views.sourceRestoreStatus()?.path,stage==='late'?'deferred':undefined);
+      assert.equal(shows,1);
+      assert.equal(f.active.listeners.size,0);
+      assert.equal(f.storage.value(),before);
+      assert.deepEqual(f.calls,[ref(snapshot('a'))]);
+      f.dispose();
+    }
+  });
+
 test('a successful show cannot confirm missing focus, a substituted model, or an invalid handle',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   for (const state of ['visible','wrong','closed','dirty','removed']) {

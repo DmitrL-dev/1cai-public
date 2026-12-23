@@ -102,7 +102,7 @@ def _request(saved, preview, operation, expected_exe):
                           operation, expected_exe)
 
 
-def _bound_request(saved, project_id, selected, operation, expected_exe):
+def _bound_request(saved, project_id, selected, operation, expected_exe, *, allow_saved=False):
     request = saved["request"]
     # Legacy requests predate the reservation field. Current platform checks
     # always use the default limits. Keep the original for the second read.
@@ -141,6 +141,7 @@ def _bound_request(saved, project_id, selected, operation, expected_exe):
     except ValueError as exc:
         raise CoreError("METADATA_GATE_INVALID", "Invalid receipt timestamp") from exc
     binding = request["input"]
+    exact = allow_saved and type(binding) is dict and binding.get("profile") == "native-compile-v2"
     _keys(
         binding,
         {
@@ -149,9 +150,9 @@ def _bound_request(saved, project_id, selected, operation, expected_exe):
             "platform_executable",
             "platform_executable_sha256",
             "profile",
-        },
+        } | ({"saved_draft"} if exact else set()),
     )
-    _require(binding["profile"] == "native-compile-v1")
+    _require(exact or binding["profile"] == "native-compile-v1")
     for name in ("proposal_content_id", "platform_executable_sha256"):
         _hash(binding[name])
     _match(binding["platform_executable_sha256"] == expected_exe)
@@ -186,7 +187,7 @@ def _compiler_tree(root, *, authorize):
     )
 
 
-def inspect_saved_compile(runtime, ctx, operation, draft, executable_sha256, library, sha256):
+def inspect_saved_compile(runtime, ctx, operation, draft, executable_sha256, library, sha256, expected_save=None):
     """Adapt the existing pinned native evidence reader to Rust projections."""
     import json
     from .capabilities import require_operation
@@ -200,7 +201,7 @@ def inspect_saved_compile(runtime, ctx, operation, draft, executable_sha256, lib
         with pinned_directory(run):
             record = get_platform_run(ctx, operation)
             _require(record["status"] == "completed" and not (run / "failure.json").exists())
-            _bound_request(record, ctx.project_id, ref, operation, executable_sha256)
+            _bound_request(record, ctx.project_id, ref, operation, executable_sha256, allow_saved=True)
 
             def inspect(before, after):
                 check()
@@ -211,7 +212,7 @@ def inspect_saved_compile(runtime, ctx, operation, draft, executable_sha256, lib
 
             documents = (canonical_bytes(saved["receipt"]), saved["canonical_json"], canonical_bytes(record))
             args = dict(permissions=PERMISSIONS, selection=(*draft, operation, executable_sha256),
-                        documents=documents, inspect=inspect)
+                        documents=documents, inspect=inspect, expected_save=expected_save)
             result = runtime._native_read(
                 ctx, ref["snapshot"]["snapshot_id"], (library, sha256, None),
                 "proposal-platform-result", args, cancelled=lambda: False,
@@ -312,7 +313,7 @@ def _completed(saved, run, inventories, digests, check, read_tree=exported_inven
             "tests",
             "apply",
             "report_sha256",
-        },
+        } | ({"saved_draft"} if saved["request"]["input"]["profile"] == "native-compile-v2" else set()),
     )
     _schema(report)
     for name in (

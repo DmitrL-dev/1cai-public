@@ -1,7 +1,7 @@
 //! Core wire contracts on isolated bytes. Does not execute Designer.
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use rentgen_workbench_runtime::revision::compile::Check;
+use rentgen_workbench_runtime::revision::compile::{bind_launch, Check};
 use serde_json::{json, Value};
 
 const PROJECT: &str = "11111111-1111-4111-8111-111111111111";
@@ -88,6 +88,25 @@ fn fixture() -> Case {
 
 impl Case {
     fn run(&mut self, status: Result<&str>) -> Result<Value> {
+        self.run_for(status, None)
+    }
+    fn pin(&mut self) {
+        let request = &mut self.record["request"]["input"];
+        request["platform_executable"] = "test/1cv8.exe".into();
+        *request = bind_launch(
+            PROJECT,
+            &hex([2; 32]),
+            RUN,
+            (DRAFT, 5, SAVE),
+            self.draft.to_string().as_bytes(),
+            request.to_string().as_bytes(),
+        )
+        .unwrap();
+        self.record["report"]["saved_draft"] =
+            self.record["request"]["input"]["saved_draft"].clone();
+        seal(&mut self.record["report"], "report_sha256");
+    }
+    fn run_for(&mut self, status: Result<&str>, save: Option<&str>) -> Result<Value> {
         let request = Check {
             project: PROJECT,
             snapshot: &hex([2; 32]),
@@ -97,11 +116,12 @@ impl Case {
             executable_sha256: &hex([4; 32]),
             layers: &self.layers,
         };
-        request.verify(
+        request.verify_save(
             &mut self.source,
             self.draft.to_string().as_bytes(),
             self.proposal.to_string().as_bytes(),
             self.record.to_string().as_bytes(),
+            save,
             |before, after| {
                 assert_eq!(before, self.before.to_string().as_bytes());
                 assert_eq!(after, self.after.to_string().as_bytes());
@@ -202,6 +222,100 @@ fn invalid_capture_or_retained_evidence_never_returns_a_result() {
     assert_eq!(late.run(Ok("passed")), Err(Failure::Access));
     assert_eq!(late.source.closed, 1);
     assert_eq!(fixture().run(Err(Failure::Access)), Err(Failure::Access));
+}
+
+#[test]
+fn dispatch_replay_and_read_must_agree_on_one_save_of_repeated_content() {
+    use rentgen_workbench_runtime::operation;
+    let mut old = fixture();
+    assert!(old.run_for(Ok("passed"), Some(SAVE)).is_err());
+    let mut case = fixture();
+    case.pin();
+    let proof = case.run_for(Ok("passed"), Some(SAVE)).unwrap();
+    assert_eq!(proof["draft_binding"], "saved_operation");
+    assert_eq!(
+        proof["binding_id"],
+        case.record["report"]["saved_draft"]["binding_id"]
+    );
+    assert_eq!(proof["draft_id"], DRAFT);
+    assert_eq!(proof["operation_id"], SAVE);
+    assert_eq!(proof["build"], "unobserved");
+    assert_eq!(proof["database"], "unobserved");
+    assert_eq!(proof["write_allowed"], false);
+    let intent = json!({"id":RUN,"receipt":case.draft,"bind_save":true,"created_at":"2026-12-20T12:00:00Z",
+        "platform":"test/1cv8.exe","platformHash":hex([4;32])});
+    let command = json!({"op":"read","kind":"platform","id":RUN,"status":"completed","request":case.record["request"]});
+    let recover = |intent: &Value| {
+        operation::process(
+            command.to_string().as_bytes(),
+            intent.to_string().as_bytes(),
+        )
+    };
+    let from_intent = operation::process(
+        json!({"op":"bind_compile","id":RUN}).to_string().as_bytes(),
+        intent.to_string().as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(
+        from_intent["saved_draft"],
+        case.record["report"]["saved_draft"]
+    );
+    assert_eq!(recover(&intent).unwrap()["recovery"]["state"], "completed");
+    let mut swapped = intent.clone();
+    swapped["receipt"]["operation_id"] = DRAFT.into();
+    assert!(recover(&swapped).is_err());
+    let mut downgraded = intent;
+    downgraded.as_object_mut().unwrap().remove("bind_save");
+    assert!(recover(&downgraded).is_err());
+    assert!(case.run_for(Ok("passed"), Some(DRAFT)).is_err());
+    case.draft["operation_id"] = DRAFT.into();
+    assert!(case.run(Ok("passed")).is_err());
+    case.draft["operation_id"] = SAVE.into();
+    case.record["request"]["input"]["saved_draft"]["binding_id"] = hex([3; 32]).into();
+    case.record["report"]["saved_draft"] = case.record["request"]["input"]["saved_draft"].clone();
+    seal(&mut case.record["report"], "report_sha256");
+    assert!(case.run(Ok("passed")).is_err());
+}
+
+#[test]
+fn wrong_cli_pins_or_proposal_do_not_produce_a_compiler_request() {
+    let mut c = fixture();
+    let input = &mut c.record["request"]["input"];
+    input["platform_executable"] = "test/1cv8.exe".into();
+    let receipt = c.draft.to_string();
+    let run = |project: &str, snapshot: &str, sel: (&str, u64, &str), input: &Value| {
+        bind_launch(
+            project,
+            snapshot,
+            RUN,
+            sel,
+            receipt.as_bytes(),
+            input.to_string().as_bytes(),
+        )
+    };
+    let snap = hex([2; 32]);
+    let sel = (DRAFT, 5, SAVE);
+    let pinned = run(PROJECT, &snap, sel, input).unwrap();
+    assert!(run(PROJECT, &snap, sel, &pinned).is_err());
+    assert!(run(RUN, &snap, sel, input).is_err());
+    assert!(run(PROJECT, &hex([8; 32]), sel, input).is_err());
+    for changed in [(SAVE, 5, SAVE), (DRAFT, 6, SAVE), (DRAFT, 5, RUN)] {
+        assert!(run(PROJECT, &snap, changed, input).is_err());
+    }
+    input["proposal_content_id"] = hex([3; 32]).into();
+    assert!(run(PROJECT, &snap, sel, input).is_err());
+}
+
+#[test]
+fn a_report_without_matching_request_cannot_claim_a_draft_operation() {
+    let mut case = fixture();
+    case.record["report"]["saved_draft"] =
+        json!({"draft_id":DRAFT,"revision":5,"operation_id":SAVE});
+    seal(&mut case.record["report"], "report_sha256");
+    assert!(case.run(Ok("passed")).is_err());
+    let mut case = fixture();
+    case.record["request"]["input"]["saved_draft"] = Value::Null;
+    assert!(case.run(Ok("passed")).is_err());
 }
 
 #[test]

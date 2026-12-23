@@ -143,6 +143,7 @@ BSL, платформа и тесты требуют своей подготов
 | Получить BSL-диагностику в редакторе | [BSL-проверка из Companion](product/EDITOR-BSL-CHECK.md) |
 | Проверить предложение установленной платформой | [Проверка компилятором 1С](product/PROPOSAL-PLATFORM-CHECK.md) |
 | Сопоставить отчёт 1С с черновиком без повторного запуска | [Команда CLI](product/PROPOSAL-PLATFORM-CHECK.md#сверка-файлов-и-отчёта) · [Палитра Companion](../integrations/vscode-rentgen/README.md#сверка-отчёта-и-черновика) в рабочей ветке |
+| Различить два сохранения с одинаковым текстом | [Новый формат запроса](product/PROPOSAL-PLATFORM-CHECK.md#привязка-к-операции-сохранения) · [Проверка на стенде](product/PLATFORM-ACCEPTANCE.md#повторное-сохранение-одинакового-текста) в рабочей ветке |
 | Запустить платформенную проверку в редакторе | [Проверка 1С из Companion](product/EDITOR-PLATFORM-CHECK.md) |
 | Зарегистрировать доверенный тестовый профиль | [Тестовые профили](product/TEST-PROFILES.md) и [профиль YAxUnit](product/YAXUNIT-PLATFORM-PROFILE.md) |
 | Выполнить тесты выбранной ревизии в редакторе | [Тесты из Companion](product/EDITOR-TESTS.md) |

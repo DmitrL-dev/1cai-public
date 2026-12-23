@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod compile;
+pub(crate) mod compile_save;
 mod retained;
 pub use retained::{compare_inputs, verify_inputs, Verification};
 

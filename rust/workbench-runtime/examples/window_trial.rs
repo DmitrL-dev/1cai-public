@@ -87,6 +87,33 @@ fn reason_label(host: &Value) -> &str {
     }
 }
 
+fn observed_focus(host: &Value) -> String {
+    let v = &host["focus"];
+    let kind = |key: &str| {
+        v[key]
+            .as_str()
+            .filter(|v| {
+                [
+                    "file",
+                    "output",
+                    "untitled",
+                    "rentgen-view",
+                    "none",
+                    "other",
+                ]
+                .contains(v)
+            })
+            .unwrap_or("unknown")
+    };
+    format!(
+        "active={}, tab={}, foreground={:?}, dirty={:?}, visible_view={:?}",
+        kind("active"),
+        kind("tab"),
+        v["focused"].as_bool(),
+        v["dirty"].as_bool(),
+        v["visible"].as_bool()
+    )
+}
 fn positive(value: &Value) -> bool {
     value.as_u64().is_some_and(|v| v > 0)
 }
@@ -236,8 +263,9 @@ fn main() {
             let saved = host["autosave_off"].as_bool();
             let assertion = host["error"]["category"] == "assertion";
             let reason = reason_label(&host);
+            let focus = observed_focus(&host);
             panic!(
-                "Navigation probe failed in {shell} {phase} at {checkpoint}, autosave_off={saved:?}, assertion={assertion}, reason={reason}"
+                "Navigation probe failed in {shell} {phase} at {checkpoint}, autosave_off={saved:?}, assertion={assertion}, reason={reason}, {focus}"
             );
         }
         let reduced = result.unwrap();
@@ -276,6 +304,20 @@ mod tests {
             json!({"schema":1,"mode":phase,"editor_process_id":7,"runtime":"actual_windows_process_tree",
             "credential_environment":"explicit_allowlist","cleanup_complete":true,"accepted":true,"peak_job_bytes":909}),
         )
+    }
+    #[test]
+    fn failure_diagnostics_contain_only_known_categories_and_flags() {
+        let input = json!({"focus":{"active":"file","tab":"rentgen-view","visible":true,"focused":false,"dirty":false}});
+        assert_eq!(observed_focus(&input),"active=file, tab=rentgen-view, foreground=Some(false), dirty=Some(false), visible_view=Some(true)");
+        for input in [
+            Value::Null,
+            json!({"focus":{"active":"file:///private","tab":"rentgen-view:private","focused":"private","dirty":1,"visible":["private"]}}),
+        ] {
+            assert_eq!(
+                observed_focus(&input),
+                "active=unknown, tab=unknown, foreground=None, dirty=None, visible_view=None"
+            );
+        }
     }
     #[test]
     fn only_fixed_diagnostic_codes_can_leave_the_host() {

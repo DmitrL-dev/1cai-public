@@ -3,14 +3,9 @@
 //! synthetic; there is deliberately no compiler executable or infobase.
 use super::{digest, field, fs, hex, json, sha, Path, Value, TRIALS};
 
-const RUN: &str = "349c413b-16a9-4c66-b8e5-7c41b2602111";
-const DRAFT: &str = "f8e8cb73-08e7-4b38-ab23-ae0aaefebf21";
-const SAVE: &str = "da776ec1-0aed-47e2-8159-3d856358b921";
-const TARGET: &str = "CommonModules/Probe/Ext/Module.bsl";
-const ORIGINAL: &str = "Procedure Sample() Export\r\n    X = 1;\r\nEndProcedure\r\n";
-const CANDIDATE: &str = "Procedure Sample() Export\r\n    X = 42;\r\nEndProcedure\r\n";
-const CONFIG: &str = r#"<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses"><Configuration uuid="7e924aed-6a9a-4fe5-a304-00056b8bb940"><Properties><Name>Fixture</Name></Properties></Configuration></MetaDataObject>"#;
-const XML: &str = r#"<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses"><CommonModule uuid="e907b315-5664-4ac4-b783-83cb92ddb542"><Properties><Name>Probe</Name></Properties></CommonModule></MetaDataObject>"#;
+#[path = "compile_contract.rs"]
+mod contract;
+use contract::{CANDIDATE, CONFIG, DRAFT, EXECUTABLE, LEGACY, ORIGINAL, RUN, SAVE, TARGET, XML};
 
 fn write(file: &Path, bytes: &[u8]) {
     use std::io::Write;
@@ -35,21 +30,34 @@ fn tree(root: &Path, module: &str) -> String {
     hex(digest(&serde_json::to_vec(&rows).unwrap()))
 }
 
-fn synthetic_run(root: &Path, saved: &Value, executable: &str) -> Value {
-    let run = root.join("state/platform-checks").join(RUN);
+fn synthetic_run(root: &Path, saved: &Value, executable: &str, id: &str) -> Value {
+    let run = root.join("state/platform-checks").join(id);
     fs::create_dir_all(run.parent().unwrap()).unwrap();
     fs::create_dir(&run).unwrap();
-    let subject = json!({"source_ref":saved["source_ref"],"proposal_content_id":saved["proposal_content_id"],
+    let mut subject = json!({"source_ref":saved["source_ref"],"proposal_content_id":saved["proposal_content_id"],
         "platform_executable_sha256":executable,"platform_executable":root.join("absent/1cv8.exe"),
         "profile":"native-compile-v1"});
-    let request = json!({"schema":1,"project_id":saved["project_id"],"run_id":RUN,"input":subject,
+    if id == RUN {
+        subject = rentgen_workbench_runtime::revision::compile::bind_launch(
+            field(saved, "project_id"),
+            field(&saved["source_ref"]["snapshot"], "snapshot_id"),
+            id,
+            (DRAFT, 1, SAVE),
+            saved.to_string().as_bytes(),
+            subject.to_string().as_bytes(),
+        )
+        .unwrap();
+    } else {
+        assert_eq!(id, LEGACY);
+    }
+    let request = json!({"schema":1,"project_id":saved["project_id"],"run_id":id,"input":subject,
         "requested_by":saved["actor"],"created_at":"2026-12-01T00:00:00+00:00",
         "execution_policy":"native-resources-v1","admission":{
             "policy":"native-admission-v1","retention":"retain_all_no_eviction","retained_run_limit":256,
             "reserve_bytes":8589934592_u64,"disk_limits":{"run_bytes":8589934592_u64,"project_bytes":34359738368_u64,
             "free_bytes":4294967296_u64,"entries":200000}}});
     write(&run.join("request.json"), request.to_string().as_bytes());
-    let mut report = json!({"schema":1,"run_id":RUN,"source_ref":saved["source_ref"],
+    let mut report = json!({"schema":1,"run_id":id,"source_ref":saved["source_ref"],
         "proposal_content_id":saved["proposal_content_id"],"candidate_sha256":hex(digest(CANDIDATE.as_bytes())),
         "platform_executable_sha256":executable,"evidence":"local_unattested","runtime_dependencies":"not_fully_pinned",
         "tests":{"status":"not_run"},"apply":{"status":"unavailable"}});
@@ -85,6 +93,9 @@ fn synthetic_run(root: &Path, saved: &Value, executable: &str) -> Value {
         write(&file, native.as_bytes());
         report["analysis"][phase] = json!({"status":status,"native_module_sha256":hex(digest(native.as_bytes())),
             "module_text_verified":true});
+    }
+    if id == RUN {
+        report["saved_draft"] = subject["saved_draft"].clone();
     }
     report["report_sha256"] = hex(digest(report.to_string().as_bytes())).into();
     write(&run.join("report.json"), report.to_string().as_bytes());
@@ -200,15 +211,23 @@ pub fn verify(
     )
     .0;
     assert!(saved["source_ref"] == reference && saved["operation_id"] == SAVE);
-    let exe = hex(digest(b"synthetic executable identity only"));
-    let report = synthetic_run(&folder, &saved, &exe);
+    assert_eq!(pin["compile_save"], true);
+    let exe = hex(digest(EXECUTABLE));
+    let report = synthetic_run(&folder, &saved, &exe, RUN);
+    let prior = synthetic_run(&folder, &saved, &exe, LEGACY);
     assert_eq!(report["baseline_input_sha256"], expected);
     let mut samples = Vec::new();
     let mut pinned = None;
+    let mut legacy = None;
     for trial in 0..TRIALS {
-        for strict in [trial % 2 == 1, trial % 2 == 0] {
-            let mut args = vec!["--operation-id", RUN];
-            if strict {
+        for path in contract::sequence(trial) {
+            let (id, expected, slot) = if path == "legacy" {
+                (LEGACY, &prior, &mut legacy)
+            } else {
+                (RUN, &report, &mut pinned)
+            };
+            let mut args = vec!["--operation-id", id];
+            if path != "ordinary" {
                 args.extend([
                     "--verify-draft-id",
                     DRAFT,
@@ -221,13 +240,16 @@ pub fn verify(
                     "--semantic-sha256",
                     field(pin, "sha256"),
                 ]);
+                if path == "bound" {
+                    args.extend(["--save-operation-id", SAVE]);
+                }
             }
             let (reply, timing) = cli("proposal-platform-result", &args);
-            if strict {
+            if path != "ordinary" {
                 let proof = &reply["compile_inputs"];
                 assert!(
                     proof["scope"] == "retained-compile-inputs-v1"
-                        && proof["run_id"] == RUN
+                        && proof["run_id"] == id
                         && proof["draft_id"] == DRAFT
                         && proof["operation_id"] == SAVE
                         && proof["revision"] == 1
@@ -241,7 +263,6 @@ pub fn verify(
                         && proof["database"] == "unobserved"
                         && proof["live_verified"] == false
                         && proof["write_allowed"] == false
-                        && proof["draft_binding"] == "proposal_content_only"
                 );
                 for name in [
                     "baseline_input_sha256",
@@ -251,9 +272,9 @@ pub fn verify(
                     "proposal_content_id",
                     "platform_executable_sha256",
                 ] {
-                    assert_eq!(report[name], proof[name]);
+                    assert_eq!(expected[name], proof[name]);
                 }
-                assert!(pinned.get_or_insert_with(|| proof.clone()) == proof);
+                assert!(slot.get_or_insert_with(|| proof.clone()) == proof);
             } else {
                 assert!(reply["status"] == "completed" && reply["report"] == report);
             }
@@ -262,21 +283,23 @@ pub fn verify(
                     && timing["peak_job_bytes"].as_u64().unwrap() > 0
             );
             samples.push(
-                json!({"trial":trial, "verified":strict, "elapsed_us":timing["elapsed_us"],
+                json!({"trial":trial, "path":path, "elapsed_us":timing["elapsed_us"],
                 "peak_job_bytes":timing["peak_job_bytes"]}),
             );
         }
     }
     assert!(
         !folder.join("absent").exists()
-            && !folder
+            && [LEGACY, RUN].iter().all(|id| !folder
                 .join("state/platform-checks")
-                .join(RUN)
+                .join(id)
                 .join("infobase")
-                .exists()
+                .exists())
     );
     assert_eq!(sha(&source.join(TARGET)), hex(digest(ORIGINAL.as_bytes())));
-    json!({"scope":"installed-reader-synthetic-compile-v1","native_executed":false,"proof":pinned.unwrap(),
+    let (old, proof) = (legacy.unwrap(), pinned.unwrap());
+    assert!(contract::pair(&old, &proof));
+    json!({"scope":"installed-reader-synthetic-compile-v2","native_executed":false,"proof":proof,"legacy":old,
         "samples":samples})
 }
 
@@ -300,11 +323,12 @@ fn synthetic_input_trees_match_the_rust_reader_before_running_the_windows_job() 
     let first = tree(&source.join("base"), ORIGINAL);
     let project = "11111111-1111-4111-8111-111111111111";
     let snapshot = "2".repeat(64);
-    let executable = hex(digest(b"synthetic executable identity only"));
+    let executable = hex(digest(EXECUTABLE));
     let original = hex(digest(ORIGINAL.as_bytes()));
     let reference = json!({"snapshot":{"project_id":project,"snapshot_id":snapshot,"manifest_hash":snapshot},
         "layer_id":"base","relative_path":TARGET,"raw_sha256":original});
     let mut proposal = json!({"schema_version":1,"domain":"rentgen.source-proposal","source_ref":reference,
+        "policy":{"encoding":"utf-8","bom":false,"newline":"crlf","original_final_newline":true,"replacement_final_newline":true},
         "original":{"raw_sha256":original,"size_bytes":ORIGINAL.len()},
         "replacement":{"base64":STANDARD.encode(CANDIDATE),"size_bytes":CANDIDATE.len(),
             "raw_sha256":hex(digest(CANDIDATE.as_bytes()))}});
@@ -312,7 +336,7 @@ fn synthetic_input_trees_match_the_rust_reader_before_running_the_windows_job() 
     let saved = json!({"project_id":project,"source_ref":reference,"draft_id":DRAFT,"revision":1,
         "operation_id":SAVE,"action":"draft.saved","status":"active","outcome":"committed",
         "actor":{"id":"test","authority":"local_os"},"proposal_content_id":proposal["content_id"]});
-    let report = synthetic_run(&tmp.0, &saved, &executable);
+    let report = synthetic_run(&tmp.0, &saved, &executable, RUN);
     let run = tmp.0.join("state/platform-checks").join(RUN);
     assert_eq!(report, read(&run.join("report.json")));
     assert_eq!(report["baseline_input_sha256"], first);
@@ -332,11 +356,12 @@ fn synthetic_input_trees_match_the_rust_reader_before_running_the_windows_job() 
         layers: &[("base".into(), "base".into(), "designer_xml".into())],
     };
     let proof = check
-        .verify(
+        .verify_save(
             &mut data,
             saved.to_string().as_bytes(),
             proposal.to_string().as_bytes(),
             record.to_string().as_bytes(),
+            Some(SAVE),
             |before, after| {
                 for (dir, rows) in [("baseline", before), ("candidate", after)] {
                     let entries: Vec<Value> = serde_json::from_slice(rows).unwrap();
@@ -352,6 +377,25 @@ fn synthetic_input_trees_match_the_rust_reader_before_running_the_windows_job() 
         )
         .unwrap();
     assert_eq!(proof["report_sha256"], report["report_sha256"]);
+    let prior = synthetic_run(&tmp.0, &saved, &executable, LEGACY);
+    let earlier = tmp.0.join("state/platform-checks").join(LEGACY);
+    let old = json!({"status":"completed","run_id":LEGACY,"request":read(&earlier.join("request.json")),"report":prior});
+    let original = Check {
+        run: LEGACY,
+        ..check
+    }
+    .verify(
+        &mut data,
+        saved.to_string().as_bytes(),
+        proposal.to_string().as_bytes(),
+        old.to_string().as_bytes(),
+        |_, _| Ok("diagnostics".into()),
+    )
+    .unwrap();
+    assert!(contract::pair(&original, &proof));
+    let mut substituted = proof.clone();
+    substituted["binding_id"] = "0".repeat(64).into();
+    assert!(!contract::pair(&original, &substituted));
     assert_eq!(proof["status"], "diagnostics");
     assert_eq!(
         proof["baseline_bytes"],

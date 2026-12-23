@@ -188,7 +188,7 @@ def prepare(args):
         cache.mkdir()
         profile["semantic"] = dict(module=str(lib), sha256=hashlib.sha256(lib.read_bytes()).hexdigest(),
                                    cache=str(cache), source_batch=True, metadata_search=True,
-                                   text_search=True, module_identity=True, module_source=True)
+                                   text_search=True, module_identity=True, module_source=True, compile_save=True)
     commits = None
     if args.git_fixture:
         profile["semantic"]["git_base"], commits = prepare_git(source, args.git_fixture)

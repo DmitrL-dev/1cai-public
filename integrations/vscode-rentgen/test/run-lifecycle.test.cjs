@@ -25,7 +25,7 @@ const kinds={
   platform:{factory:createPlatformService,dir:'platform-runs',call:'platformCheck'}
 };
 
-async function setup(t,kind){
+async function setup(t,kind,selected=receipt){
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'rentgen-operations-'));
   t.after(()=>fs.rm(root,{recursive:true,force:true}));
   const {factory,dir,call}=kinds[kind];
@@ -34,13 +34,15 @@ async function setup(t,kind){
   await fs.writeFile(path.join(root,'workbench.wasm'),bytes);
   const config={schema:1,core_version:'0.1.0.dev20',project_id:project,python:'C:\\python.exe',
     registry:'C:\\local\\registry.sqlite3',workbench_wasm_sha256:pin};
+  if(selected!==receipt) config.semantic={module:'C:\\kit\\_rentgen_semantic.pyd',sha256:'e'.repeat(64),
+    cache:'C:\\state\\index',module_identity:true,compile_save:true};
   const exe=path.join(root,'1cv8.exe');
   await fs.writeFile(exe,'inert bytes for the path and digest check');
   const argument=kind==='tests'?profile.profile_id:exe;
   const stats={calls:0,stops:0,authorized:true,interrupt:false};
   const missing=async()=>{throw new Error('PLATFORM_RUN_NOT_FOUND');};
   const client={head:async()=>({}),testProfiles:async()=>[profile],
-    proposal:async()=>({receipt,proposal:{content_id:receipt.proposal_content_id}}),
+    proposal:async()=>({receipt:selected,proposal:{content_id:selected.proposal_content_id}}),
     testResult:missing,platformResult:missing,
     [call]:async()=>{stats.calls++;if(stats.interrupt) service.cancel();throw new Error('CLI_TIMEOUT');}};
   const fresh=async()=>factory({root,config,client,rustIndex:await loadIndex(root,pin),
@@ -57,7 +59,7 @@ async function setup(t,kind){
         return file;
       };
     }
-    try{await assert.rejects(service.start(receipt,argument),mode==='before'?/_CANCELLED.*[a-f0-9-]{36}/:/CLI_TIMEOUT.*[a-f0-9-]{36}/);}
+    try{await assert.rejects(service.start(selected,argument),mode==='before'?/_CANCELLED.*[a-f0-9-]{36}/:/CLI_TIMEOUT.*[a-f0-9-]{36}/);}
     finally{fs.open=open;}
     const intent=(await service.list())[0];
     const run=path.join(root,dir,intent.id);
@@ -143,6 +145,38 @@ test('the interruption binds the submitted bytes even if the pending request is 
       return read(...args);
     };
     await assert.rejects(reader.inspect(id),/RUN_RECOVERY_INVALID/);
+  });
+
+test('WASM binds the original save before dispatch and after restart, even for repeated text',
+  {skip:!wasm},async t=>{
+    const saved={...receipt,operation_id:randomUUID(),action:'draft.saved',outcome:'committed',status:'active'};
+    const {fresh,start,client}=await setup(t,'platform',saved);
+    let ticket;
+    client.platformCheck=async options=>{ticket=options.savedDraft;throw new Error('CLI_TIMEOUT');};
+    const {id,intent,run}=await start('lost');
+    assert.equal(intent.bind_save,true);
+    assert.equal(ticket.operation_id,saved.operation_id);
+    assert.match(ticket.binding_id,/^[a-f0-9]{64}$/);
+    const input={source_ref:saved.source_ref,proposal_content_id:saved.proposal_content_id,
+      platform_executable:intent.platform,platform_executable_sha256:intent.platformHash,
+      profile:'native-compile-v2',saved_draft:ticket};
+    const report={...input,run_id:id,report_sha256:'e'.repeat(64)};
+    const result={run_id:id,status:'completed',report,request:{run_id:id,project_id:project,input}};
+    client.platformResult=async()=>structuredClone(result);
+    client.compileInputs=async opts=>{assert.deepEqual(opts.savedDraft,ticket);return {operation_id:ticket.operation_id};};
+    const reader=await fresh();
+    assert.equal((await reader.inspect(id)).recovery.state,'completed');
+    assert.equal((await reader.verifyInputs(id)).operation_id,saved.operation_id);
+    for (const change of [r=>delete r.report.saved_draft,
+      r=>r.report.saved_draft={...ticket,operation_id:randomUUID()},
+      r=>r.request.input.saved_draft={...ticket,operation_id:randomUUID()},
+      r=>r.request.input.profile='native-compile-v1']){
+      const altered=structuredClone(result);change(altered);
+      client.platformResult=async()=>altered;
+      await assert.rejects(reader.inspect(id),/MISMATCH/);
+    }
+    await fs.writeFile(path.join(run,'request.json'),JSON.stringify({...intent,bind_save:false}));
+    await assert.rejects(reader.verifyInputs(id),/PLATFORM_REQUEST_INVALID|RUN_RECOVERY_INVALID/);
   });
 
 test('late platform reports require the original executable, input, project and content',

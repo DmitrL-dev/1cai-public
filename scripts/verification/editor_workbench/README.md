@@ -88,6 +88,23 @@ The counters for that case must show one session, three source reads
 (module, form and owner) and one session close. The bundle gate checks all
 96 samples and `installed_mcp_module_source_matched`.
 
+## Reading saved compiler reports
+
+The profile opts into `semantic.compile_save`. The installed reader control
+uses a second, single-layer Designer source project with three known files.
+It captures the source and saves a draft through the installed CLI. The Rust
+fixture creates synthetic request and report files for both protocol versions.
+It never dispatches a compiler or opens an infobase.
+
+In `semantic.json` the `compile_inputs` block contains six permutations of
+three separate processes. The `ordinary` path reads the v2 record. The `legacy`
+path verifies all inputs of the v1 record. The `bound` path also checks
+the explicit save operation for v2. The bundle verifier reconstructs both
+inventories, the proposal digest and the operation binding. It requires
+matching source results across versions and `native_executed=false`.
+The [native scenario](../../../docs/product/PLATFORM-ACCEPTANCE.md#повторное-сохранение-одинакового-текста)
+requires a separate licensed installation.
+
 ## BSL update preview after restart
 
 The first host saves two distinct revisions of an owned common module through

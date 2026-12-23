@@ -101,7 +101,9 @@ function createPlatformUI(vscode, service, views, context, enabled) {
         'Файлов в каждом наборе · '+result.files,
         'Исходный снимок · '+phase(result.baseline)+' · '+result.baseline_bytes+' байт',
         'Черновик v'+result.revision+' · '+phase(result.candidate)+' · '+result.candidate_bytes+' байт',
-        'Сверены содержимое предложения, файлы, журналы и выгрузки модуля. Если текст сохраняли повторно, отчёт не различает эти сохранения.',
+        'Сверены содержимое предложения, файлы, журналы и выгрузки модуля.',
+        result.draft_binding==='saved_operation' ? 'Операция сохранения · '+result.operation_id :
+          'Если текст сохраняли повторно, отчёт не различает эти сохранения.',
         'Платформа повторно не запускалась. Сборка, тесты и применение к базе не подтверждены.',
         'Запуск · '+result.run_id, 'Входы выбранной версии · '+result.build_inputs_id,
         'SHA-256 отчёта · '+result.report_sha256

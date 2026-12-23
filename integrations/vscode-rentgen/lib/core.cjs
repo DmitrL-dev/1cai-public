@@ -1,6 +1,7 @@
 'use strict';
 const {NATIVE_CORE_VERSIONS,PROFILE_CORE_VERSIONS,SEMANTIC_CORE_VERSIONS}=require('./core-versions.cjs');
 const { createHash } = require('node:crypto');
+const { isDeepStrictEqual } = require('node:util');
 const { win32 } = require('node:path');
 const {PROFILE,validateBsl}=require('./bsl-result.cjs');
 const {validateProfiles,validateTests,validateQualification}=require('./tests-result.cjs');
@@ -13,6 +14,11 @@ const controls = /[\p{Cc}\p{Cf}\p{Cs}]/u;
 const utf8 = bytes => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
 function requireValue(condition, code = 'INVALID_CORE_RESPONSE') {
   if (!condition) throw new Error(code);
+}
+function requireCompileTicket(ticket) {
+  requireValue(ticket?.schema===1 && uuid.test(ticket.draft_id) && uuid.test(ticket.operation_id) &&
+    Number.isSafeInteger(ticket.revision) && ticket.revision>0 && hash.test(ticket.binding_id),
+    'PLATFORM_REQUEST_INVALID');
 }
 function freeze(value) {
   if (value && typeof value === 'object') {
@@ -140,6 +146,8 @@ function profileConfig(value) {
         (pin.module_identity === true && runtime.workbench_wasm_sha256)) &&
       (!Object.hasOwn(pin,'module_source') || pin.module_source === false ||
         (pin.module_source === true && pin.module_identity === true)) &&
+      (!Object.hasOwn(pin,'compile_save') || pin.compile_save === false ||
+        (pin.compile_save === true && pin.module_identity === true)) &&
       (!Object.hasOwn(pin,'text_search') || typeof pin.text_search === 'boolean') &&
       typeof pin.sha256 === 'string' && hash.test(pin.sha256), 'INVALID_EDITOR_PROFILE');
     const git = pin.git_base;
@@ -153,6 +161,7 @@ function profileConfig(value) {
     runtime.semantic = Object.freeze({module:pin.module, sha256:pin.sha256, cache:pin.cache,
       ...(Object.hasOwn(pin,'git_base') ? {git_base:Object.freeze({...git})} : {}),
       ...(pin.module_identity === true ? {module_identity:true} : {}),
+      ...(pin.compile_save === true ? {compile_save:true} : {}),
       ...(pin.module_source === true ? {module_source:true} : {}),
       ...(pin.metadata_search === true ? {metadata_search:true} : {}),
       ...(pin.text_search === true ? {text_search:true} : {}),
@@ -665,20 +674,28 @@ function createClient(config, { execute, trusted = () => true }) {
       requireValue(value?.run_id===id&&['completed','failed','incomplete'].includes(value.status),'TEST_RESULT_MISMATCH');
       return value;
     },
-    async platformCheck({id, ref, contentId, proposal, platform, platformHash}) {
+    async platformCheck({id, ref, contentId, proposal, platform, platformHash, savedDraft}) {
       requireValue(NATIVE_CORE_VERSIONS.includes(config.core_version), 'PLATFORM_REQUIRES_DEV8');
       requireValue(uuid.test(id) && hash.test(platformHash) && hash.test(contentId));
       ref = sourceRef(ref, config.project_id);
       for (const value of [proposal, platform]) requireValue(typeof value === 'string' &&
         /^[A-Za-z]:\\/.test(value) && !controls.test(value), 'INVALID_PLATFORM_PATH');
+      const pin=config.semantic, selection=[];
+      if (pin?.compile_save) {
+        requireCompileTicket(savedDraft);
+        selection.push('--bind-draft-id',savedDraft.draft_id,'--revision',String(savedDraft.revision),
+          '--save-operation-id',savedDraft.operation_id,'--semantic-module',pin.module,'--semantic-sha256',pin.sha256);
+      } else requireValue(savedDraft===undefined,'PLATFORM_REQUEST_INVALID');
       const value = await call('proposal-platform-check', ['--snapshot', ref.snapshot.snapshot_id,
-        '--proposal-json', proposal, '--platform', platform, '--platform-sha256', platformHash, '--operation-id', id]);
+        '--proposal-json', proposal, '--platform', platform, '--platform-sha256', platformHash, '--operation-id', id,
+        ...selection]);
       requireValue(value?.run_id === id && value.proposal_content_id === contentId &&
+        isDeepStrictEqual(value.saved_draft,savedDraft) &&
         value.platform_executable_sha256 === platformHash, 'PLATFORM_RESULT_MISMATCH');
       sameRef(value.source_ref, ref, config.project_id);
       return value;
     },
-    async compileInputs({id,receipt,platformHash}) {
+    async compileInputs({id,receipt,platformHash,bind_save,savedDraft}) {
       const pin = config.semantic;
       requireValue(NATIVE_CORE_VERSIONS.includes(config.core_version), 'PLATFORM_REQUIRES_DEV8');
       requireValue(pin?.module_identity === true, 'SEMANTIC_MODULE_UNAVAILABLE');
@@ -686,9 +703,16 @@ function createClient(config, { execute, trusted = () => true }) {
       requireValue(uuid.test(id) && hash.test(platformHash) && receipt.project_id===config.project_id &&
         uuid.test(receipt.draft_id) && uuid.test(receipt.operation_id) && hash.test(receipt.proposal_content_id) &&
         Number.isSafeInteger(receipt.revision) && receipt.revision>0,'PLATFORM_REQUEST_INVALID');
+      // The recorded intent chooses the historical format independently of today's launch profile.
+      if (bind_save===true) {
+        requireCompileTicket(savedDraft);
+        requireValue(savedDraft.draft_id===receipt.draft_id && savedDraft.operation_id===receipt.operation_id &&
+          savedDraft.revision===receipt.revision,'PLATFORM_REQUEST_INVALID');
+      } else requireValue(bind_save===undefined && savedDraft===undefined,'PLATFORM_REQUEST_INVALID');
       const {compile_inputs:r} = await call('proposal-platform-result', [
         '--operation-id',id,'--verify-draft-id',receipt.draft_id,'--revision',String(receipt.revision),
-        '--platform-sha256',platformHash,'--semantic-module',pin.module,'--semantic-sha256',pin.sha256]);
+        '--platform-sha256',platformHash,'--semantic-module',pin.module,'--semantic-sha256',pin.sha256,
+        ...(bind_save ? ['--save-operation-id',receipt.operation_id] : [])]);
       requireValue(r?.schema===1 && r.scope==='retained-compile-inputs-v1' &&
         r.project_id===config.project_id && r.snapshot_id===ref.snapshot.snapshot_id && r.run_id===id &&
         r.draft_id===receipt.draft_id && r.operation_id===receipt.operation_id && r.revision===receipt.revision &&
@@ -698,7 +722,8 @@ function createClient(config, { execute, trusted = () => true }) {
         [r.files,r.baseline_bytes,r.candidate_bytes].every(x=>Number.isSafeInteger(x) && x>0) &&
         [r.baseline,r.candidate].every(x=>['passed','diagnostics_present'].includes(x)) &&
         r.status===(r.baseline==='passed' && r.candidate==='passed'?'passed':'diagnostics') &&
-        r.draft_binding==='proposal_content_only' && r.evidence==='local_unattested' &&
+        (bind_save ? r.draft_binding==='saved_operation' && r.binding_id===savedDraft.binding_id :
+          r.draft_binding==='proposal_content_only' && r.binding_id===undefined) && r.evidence==='local_unattested' &&
         r.runtime_dependencies==='not_fully_pinned' && r.tests==='not_run' &&
         r.build==='unobserved' && r.database==='unobserved' && r.live_verified===false && r.write_allowed===false,
         'PLATFORM_RESULT_MISMATCH');

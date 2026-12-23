@@ -39,6 +39,32 @@ fn stop(kind: &str, intent: &Value, dispatched: bool, canceled: bool) -> Value {
 }
 
 #[test]
+fn pinned_compile_intent_must_not_recover_as_a_content_only_run() {
+    let (mut intent, mut cmd, request) = sample("platform");
+    intent["bind_save"] = true.into();
+    intent["receipt"]["operation_id"] = "00112233-4455-4677-8899-000000000004".into();
+    intent["receipt"]["action"] = "draft.saved".into();
+    intent["receipt"]["status"] = "active".into();
+    intent["receipt"]["outcome"] = "committed".into();
+    let source = &mut intent["receipt"]["source_ref"];
+    source["snapshot"]["snapshot_id"] = "c".repeat(64).into();
+    source["snapshot"]["manifest_hash"] = "c".repeat(64).into();
+    source["layer_id"] = "base".into();
+    source["relative_path"] = "CommonModules/Probe/Ext/Module.bsl".into();
+    cmd["request"] = request;
+    cmd["request"]["input"]["source_ref"] = intent["receipt"]["source_ref"].clone();
+    cmd["status"] = "completed".into();
+    assert!(run(&cmd, &intent).is_err());
+    cmd["status"] = "incomplete".into();
+    assert!(run(&cmd, &intent).is_err());
+    cmd.as_object_mut().unwrap().remove("request");
+    assert_eq!(
+        run(&cmd, &intent).unwrap()["recovery"]["state"],
+        "outcome_unknown"
+    );
+}
+
+#[test]
 fn unknown_and_canceled_stay_distinct_on_restart() {
     for kind in ["tests", "platform", "bsl"] {
         let (intent, mut query, request) = sample(kind);

@@ -56,6 +56,17 @@ test('compare a historical draft without showing logs, restarting or implying a 
   assert.equal(seen.length,1);
 });
 
+test('only a verified save shows its operation alongside the input comparison',async()=>{
+  const f=fixture(), seen=[];
+  f.vscode.window.showInformationMessage=(_,options)=>seen.push(options.detail);
+  f.service.verifyInputs=async()=>({run_id:'known',revision:4,baseline:'passed',candidate:'passed',
+    draft_binding:'saved_operation',operation_id:'original-operation',files:2,baseline_bytes:80,candidate_bytes:80});
+  await f.commands.get('rentgen.verifyCompileInputs')('known');
+  assert.match(seen[0],/Операция сохранения · original-operation/);
+  assert.doesNotMatch(seen[0],/не различает/);
+  assert.match(seen[0],/не подтверждены/);
+});
+
 test('explicit automation path uses the same minted selection and service',async()=>{
   const f=fixture();let selected;
   f.vscode.window.showOpenDialog=async()=>{throw new Error('Unexpected picker');};

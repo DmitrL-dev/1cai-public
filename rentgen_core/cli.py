@@ -351,6 +351,7 @@ def _parser():
             command.add_argument("--operation-id", required=True, action=_Once)
             if name == "proposal-platform-result":
                 command.add_argument("--verify-draft-id", action=_Once)
+                command.add_argument("--save-operation-id", action=_Once)
                 command.add_argument("--revision", type=int, action=_Once)
                 command.add_argument("--platform-sha256", action=_Once)
                 command.add_argument("--semantic-module", type=Path, action=_Once)
@@ -504,6 +505,11 @@ def _parser():
                 )
             if name == "proposal-platform-check":
                 command.add_argument("--operation-id", action=_Once)
+                command.add_argument("--bind-draft-id", action=_Once)
+                command.add_argument("--revision", type=int, action=_Once)
+                command.add_argument("--save-operation-id", action=_Once)
+                command.add_argument("--semantic-module", type=Path, action=_Once)
+                command.add_argument("--semantic-sha256", action=_Once)
                 command.add_argument(
                     "--platform", type=Path, required=True, action=_Once
                 )
@@ -1192,6 +1198,10 @@ def _proposal_command(args, runtime, state_ctx):
                 else str(uuid4())
             )
             platform = NativePlatform(args.platform, args.platform_sha256)
+            binding = (args.bind_draft_id, args.revision, args.save_operation_id,
+                       args.semantic_module, args.semantic_sha256)
+            if any(item is not None for item in binding) and None in binding:
+                raise CoreError("INVALID_ARGUMENT", "Expected the full draft, save and Rust module selection")
             raw = _proposal_input(
                 state_ctx,
                 args.proposal_json,
@@ -1212,6 +1222,7 @@ def _proposal_command(args, runtime, state_ctx):
                 platform,
                 limits=limits,
                 operation_id=operation_id,
+                **({"saved_selection": binding} if args.bind_draft_id is not None else {}),
             )
             return _ProposalCommandResult(result, state_ctx, permissions)
         if args.command == "proposal-check":
@@ -1692,14 +1703,14 @@ def _execute(args, *, proposal_scope=None):
             proposal_scope.permissions = frozenset(permissions)
         options = (args.verify_draft_id, args.revision, args.platform_sha256,
                    args.semantic_module, args.semantic_sha256)
-        if any(item is not None for item in options):
+        if args.save_operation_id is not None or any(item is not None for item in options):
             if None in options:
                 raise CoreError("INVALID_ARGUMENT", "Expected a draft revision and both executable and module pins")
             from .metadata_apply_gate import inspect_saved_compile
 
             value = inspect_saved_compile(
                 runtime, ctx, args.operation_id, (args.verify_draft_id, args.revision),
-                args.platform_sha256, args.semantic_module, args.semantic_sha256,
+                args.platform_sha256, args.semantic_module, args.semantic_sha256, args.save_operation_id,
             )
         else:
             value = get_platform_run(ctx, args.operation_id)

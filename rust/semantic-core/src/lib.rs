@@ -404,6 +404,28 @@ fn sources(
 /// Keep retained paths and log bytes inside Core. Only the small Rust
 /// comparison result can cross the outer command boundary.
 #[pyfunction]
+fn bind_compile(
+    py: Python<'_>,
+    pin: (String, String, String),
+    selected: (String, u64, String),
+    receipt: &[u8],
+    input: &[u8],
+) -> PyResult<String> {
+    rentgen_workbench_runtime::revision::compile::bind_launch(
+        &pin.0,
+        &pin.1,
+        &pin.2,
+        (&selected.0, selected.1, &selected.2),
+        receipt,
+        input,
+    )
+    .map(|v| v.to_string())
+    .map_err(|e| invalid(py, e))
+}
+
+#[pyfunction]
+#[pyo3(signature=(pin,selection,layers,documents,session,callbacks,expected_save=None))]
+#[allow(clippy::too_many_arguments)] // Keep the six positional v1 arguments and PyO3's implicit Python token.
 fn compile_inputs(
     py: Python<'_>,
     pin: (String, String),
@@ -412,6 +434,7 @@ fn compile_inputs(
     documents: (&[u8], &[u8], &[u8]),
     session: Py<PyAny>,
     callbacks: (Hooks, Py<PyAny>),
+    expected_save: Option<String>,
 ) -> PyResult<String> {
     use rentgen_workbench_runtime::revision::compile::Check;
     let (draft, revision, run, executable_sha256) = selection;
@@ -429,17 +452,24 @@ fn compile_inputs(
     let mut retained_error = None;
     let (receipt, proposal, record) = documents;
     py.detach(|| {
-        request.verify(&mut batch, receipt, proposal, record, |before, after| {
-            Python::attach(|py| {
-                inspect
-                    .call1(py, (PyBytes::new(py, before), PyBytes::new(py, after)))?
-                    .extract::<String>(py)
-            })
-            .map_err(|e| {
-                retained_error = Some(e);
-                Failure::Access
-            })
-        })
+        request.verify_save(
+            &mut batch,
+            receipt,
+            proposal,
+            record,
+            expected_save.as_deref(),
+            |before, after| {
+                Python::attach(|py| {
+                    inspect
+                        .call1(py, (PyBytes::new(py, before), PyBytes::new(py, after)))?
+                        .extract::<String>(py)
+                })
+                .map_err(|e| {
+                    retained_error = Some(e);
+                    Failure::Access
+                })
+            },
+        )
     })
     .map(|value| value.to_string())
     .map_err(|e| {
@@ -460,6 +490,7 @@ fn _rentgen_semantic(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(git_base::git_base, m)?)?;
     m.add_function(wrap_pyfunction!(module_source, m)?)?;
     m.add_function(wrap_pyfunction!(compile_inputs, m)?)?;
+    m.add_function(wrap_pyfunction!(bind_compile, m)?)?;
     m.add_function(wrap_pyfunction!(sources, m)?)?;
     m.add_function(wrap_pyfunction!(query, m)?)
 }

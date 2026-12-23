@@ -32,6 +32,36 @@ struct Focus {
     visible: Editor,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PendingActivation {
+    focus: Focus,
+    acknowledged: bool,
+    prior_unchanged: bool,
+    activity: bool,
+}
+
+/// The shell returned the selected model, yet the API still reports the
+/// previous clean editor. Permit one more passive observation only. This
+/// can neither request focus nor confirm that the editor was restored.
+pub fn wait_for_focus(bytes: &[u8]) -> Result<bool> {
+    if bytes.len() > 512 {
+        return Err(INVALID);
+    }
+    let observation: PendingActivation = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+    let f = observation.focus;
+    Ok(f.initial
+        && !f.requested
+        && f.focused
+        && f.selected
+        && f.interrupted
+        && matches!(f.active, Editor::Other)
+        && matches!(f.visible, Editor::Target)
+        && observation.acknowledged
+        && observation.prior_unchanged
+        && !observation.activity)
+}
+
 /// Called after waiting for the active editor event and rereading the model.
 /// The adapter must retain the original live handle and verify trust, a clean
 /// editor and unchanged context both before and after any focus request.

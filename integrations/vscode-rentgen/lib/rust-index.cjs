@@ -178,6 +178,11 @@ async function loadIndex(root, expected, observationHash) {
       exchange(wasm.workbench_storage, {op, workspace}, payload, 40*1024),
     storageVersion: typeof wasm.workbench_version !== 'function' ? undefined : (header, payload) =>
       exchange(wasm.workbench_version, header, payload, 128).version,
+    waitForFocus: typeof wasm.workbench_wait_for_focus !== 'function' ? undefined : state => {
+      const {wait}=exchange(wasm.workbench_wait_for_focus,state,Buffer.alloc(0),128);
+      if (typeof wait!=='boolean') throw new Error('INVALID_WORKBENCH_REPLY');
+      return wait;
+    },
     restoreFocus: typeof wasm.workbench_restore_focus !== 'function' ? undefined : state => {
       const {decision}=exchange(wasm.workbench_restore_focus,state,Buffer.alloc(0),128);
       if (!['activate','WORKBENCH_MODEL_CHANGED','WORKBENCH_FOCUS_ELSEWHERE','WORKBENCH_NOT_VISIBLE',

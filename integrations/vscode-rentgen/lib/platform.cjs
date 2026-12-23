@@ -55,6 +55,15 @@ function createPlatformService({root, config, client, rustIndex, trusted = () =>
     if (disposed || !trusted()) throw new Error('TRUST_REQUIRED');
     if (!NATIVE_CORE_VERSIONS.includes(config.core_version)) throw new Error('PLATFORM_REQUIRES_DEV8');
   }
+  function ticket(intent) {
+    if (Object.hasOwn(intent,'savedDraft')) throw new Error('PLATFORM_REQUEST_INVALID');
+    if (!Object.hasOwn(intent,'bind_save')) return undefined;
+    if (intent.bind_save!==true) throw new Error('PLATFORM_REQUEST_INVALID');
+    if (!rustIndex?.operation) throw new Error('SEMANTIC_MODULE_UNAVAILABLE');
+    const value=rustIndex.operation({op:'bind_compile',id:intent.id},Buffer.from(JSON.stringify(intent)));
+    if (!value?.saved_draft) throw new Error('PLATFORM_REQUEST_INVALID');
+    return value.saved_draft;
+  }
   async function safeDirectory(file) {
     const stat = await fs.lstat(file);
     if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('PLATFORM_DIRECTORY_INVALID');
@@ -94,13 +103,16 @@ function createPlatformService({root, config, client, rustIndex, trusted = () =>
       if (cancelled) throw new Error('PLATFORM_CANCELLED');
       await fs.mkdir(directory, {recursive:true}); await safeDirectory(directory);
       if ((await list()).length >= 1000) throw new Error('PLATFORM_HISTORY_LIMIT');
-      id = randomUUID(); const run = path.join(directory, id); await fs.mkdir(run);
+      const intent = {id:randomUUID(),receipt,platform,platformHash,created_at:new Date().toISOString(),
+        ...(config.semantic?.compile_save ? {bind_save:true} : {})};
+      const savedDraft=ticket(intent);
+      id = intent.id; const run = path.join(directory, id); await fs.mkdir(run);
       const proposal = path.join(run, 'proposal.json');
       await writeNew(proposal, saved.proposal, 1536 * 1024);
-      const intent = {id,receipt,platform,platformHash,created_at:new Date().toISOString()};
       const bytes=await writeNew(path.join(run, 'request.json'), intent, 32768);
       return await lifecycle.submit(id,bytes,'PLATFORM_CANCELLED',async()=>{
-        const report = await client.platformCheck({id,ref:receipt.source_ref,contentId:receipt.proposal_content_id,proposal,platform,platformHash});
+        const report = await client.platformCheck({id,ref:receipt.source_ref,contentId:receipt.proposal_content_id,
+          proposal,platform,platformHash,...(savedDraft ? {savedDraft} : {})});
         check(); if (cancelled) throw new Error('PLATFORM_CANCELLED');
         return {run_id:id,status:'completed',report};
       });
@@ -122,7 +134,8 @@ function createPlatformService({root, config, client, rustIndex, trusted = () =>
       const intent=await request(id);
       active();
       if (selected!==undefined && !isDeepStrictEqual(intent,selected)) throw new Error('PLATFORM_REQUEST_INVALID');
-      const result=await client.compileInputs(intent);
+      const savedDraft=ticket(intent);
+      const result=await client.compileInputs(savedDraft ? {...intent,savedDraft} : intent);
       active();
       const latest=await request(id);
       active();
@@ -133,13 +146,15 @@ function createPlatformService({root, config, client, rustIndex, trusted = () =>
   async function inspect(id) {
     check();
     if (!uuid.test(id)) throw new Error('INVALID_OPERATION_ID');
-    let intent,result;
+    let intent,result,savedDraft;
+    if (config.semantic?.compile_save && !rustIndex?.operation) throw new Error('SEMANTIC_MODULE_UNAVAILABLE');
     if (rustIndex?.operation) {
       // A directly entered Core run may have no Companion directory.
       try { await safeDirectory(directory); await safeDirectory(path.join(directory,id)); intent=true; }
       catch (error) { if (error.code!=='ENOENT') throw error; }
       if (intent) {
         intent=await request(id); check();
+        savedDraft=ticket(intent);
         const saved=await client.proposal(intent.receipt.draft_id,intent.receipt.revision);
         if (!isDeepStrictEqual(saved.receipt,intent.receipt)) throw new Error('DRAFT_REVISION_MISMATCH');
       }
@@ -154,6 +169,7 @@ function createPlatformService({root, config, client, rustIndex, trusted = () =>
     if (!intent) return result;
     if (result.run_id!==id || result.status==='completed' && (
       result.report?.run_id!==id || result.report.platform_executable_sha256!==intent.platformHash ||
+      !isDeepStrictEqual(result.report.saved_draft,savedDraft) ||
       result.report.proposal_content_id!==intent.receipt.proposal_content_id ||
       !isDeepStrictEqual(result.report.source_ref,intent.receipt.source_ref)
     )) throw new Error('PLATFORM_RESULT_MISMATCH');

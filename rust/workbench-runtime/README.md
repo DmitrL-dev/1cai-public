@@ -204,10 +204,13 @@ the retained trees, compiler logs and both module roundtrips. Core rereads
 the records and checks access before returning the reduced result.
 
 The [CLI contract](../../docs/product/PROPOSAL-PLATFORM-CHECK.md#сверка-файлов-и-отчёта)
-only binds proposal content. Identical saves share the same proposal.
-The selected draft operation is identified separately. A synthetic
-comparison in the Windows installed test exercises the reader without
-a compiler or database. Build, runtime and application remain unobserved.
+supports historical content-only `native-compile-v1` records.
+For `native-compile-v2`, `revision::compile::bind_launch` and the WASM
+`bind_compile` command compute the same digest over the project, run,
+source, proposal, draft, revision, save operation and executable hash.
+Both the request and the report must match that digest. An explicit
+save operation forbids a fallback to v1. Identical text can belong
+to distinct saves. Build, runtime and application remain unobserved.
 
 ## Durable navigation
 
@@ -241,6 +244,14 @@ Two additional trials require immediate reopen with fresh editor processes.
 The [two-window trial](examples/window_trial.rs) reuses these installed
 profiles, requires a stale save and reset to fail, verifies a dirty document
 across reload and checks the published source in a fresh process.
+
+An old active editor can outlive the reply to `showTextDocument`.
+`workbench_wait_for_focus` allows one extra observation only on initial
+restore when the host returned the requested model, the tab is selected
+and visible, the previous editor is still clean and unchanged, and no
+focus events intervened. It cannot issue another show. Only the actual
+active document with the same live handle can confirm success. A failed
+trial reports fixed categories without document text, paths or tab titles.
 
 ## Interrupted checks
 

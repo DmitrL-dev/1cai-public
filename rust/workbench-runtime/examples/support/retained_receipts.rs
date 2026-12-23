@@ -2,6 +2,8 @@
 use super::measurements::{module_inputs_valid, TRIALS};
 use rentgen_workbench_runtime::revision::SourceSet;
 use serde_json::Value;
+#[path = "compile_contract.rs"]
+mod contract;
 
 fn sha(value: &Value) -> bool {
     value.as_str().is_some_and(|s| {
@@ -20,10 +22,11 @@ pub(super) fn read_only(value: &Value, scope: &str) -> bool {
 
 fn compile(sample: &Value) -> bool {
     let proof = &sample["proof"];
-    if sample["scope"] != "installed-reader-synthetic-compile-v1"
+    if sample["scope"] != "installed-reader-synthetic-compile-v2"
         || sample["native_executed"] != false
         || !read_only(proof, "retained-compile-inputs-v1")
-        || proof["draft_binding"] != "proposal_content_only"
+        || !sha(&sample["legacy"]["report_sha256"])
+        || !contract::pair(&sample["legacy"], proof)
         || proof["build"] != "unobserved"
         || proof["database"] != "unobserved"
         || proof["files"] != 3
@@ -52,10 +55,10 @@ fn compile(sample: &Value) -> bool {
         return false;
     }
     sample["samples"].as_array().is_some_and(|rows| {
-        rows.len() == 2 * TRIALS
+        rows.len() == 3 * TRIALS
             && rows.iter().enumerate().all(|(i, row)| {
-                row["trial"] == i / 2
-                    && row["verified"] == ((i / 2 + i) % 2 == 1)
+                row["trial"] == i / 3
+                    && row["path"] == contract::sequence(i / 3)[i % 3]
                     && ["elapsed_us", "peak_job_bytes"]
                         .iter()
                         .all(|key| row[key].as_u64().is_some_and(|v| v > 0))
@@ -194,16 +197,38 @@ pub fn with_bindings(phases: &mut Value, bench: &mut Value) {
         "module_matches":false,"inputs_match":false,"descriptors_match":true,"other_files_match":true,"same_snapshot":false});
     let samples: Vec<_> = (0..TRIALS)
         .flat_map(|i| {
-            [i%2==1,i%2==0].map(|verified|
-        json!({"elapsed_us":1,"peak_job_bytes":42,"trial":i,"verified":verified}))
+            contract::sequence(i)
+                .map(|path| json!({"elapsed_us":1,"peak_job_bytes":42,"trial":i,"path":path}))
         })
         .collect();
     let h = "a".repeat(64);
-    bench["compile_inputs"] = json!({"scope":"installed-reader-synthetic-compile-v1","native_executed":false,"samples":samples,
-        "proof":{"scope":"retained-compile-inputs-v1","schema":1,"draft_binding":"proposal_content_only",
+    use sha2::{Digest, Sha256};
+    let mut legacy = json!({"scope":"retained-compile-inputs-v1","schema":1,"draft_binding":"proposal_content_only",
+        "project_id":"11111111-1111-4111-8111-111111111111","run_id":contract::LEGACY,
+        "draft_id":contract::DRAFT,"operation_id":contract::SAVE,"revision":1,
         "build":"unobserved","database":"unobserved","files":3,"baseline":"passed","candidate":"diagnostics_present",
-        "status":"diagnostics","snapshot_id":h,"proposal_content_id":h,"candidate_sha256":h,"report_sha256":h,
-        "baseline_input_sha256":h,"candidate_input_sha256":"b".repeat(64),"platform_executable_sha256":h,
+        "status":"diagnostics","snapshot_id":h,"report_sha256":h,
         "module_input_id":h,"source_set_id":h,"build_inputs_id":h,"evidence":"local_unattested",
-        "runtime_dependencies":"not_fully_pinned","tests":"not_run","live_verified":false,"write_allowed":false}});
+        "runtime_dependencies":"not_fully_pinned","tests":"not_run","live_verified":false,"write_allowed":false});
+    legacy["platform_executable_sha256"] =
+        format!("{:x}", Sha256::digest(contract::EXECUTABLE)).into();
+    legacy["candidate_sha256"] =
+        format!("{:x}", Sha256::digest(contract::CANDIDATE.as_bytes())).into();
+    for (phase, data) in [
+        ("baseline", contract::ORIGINAL),
+        ("candidate", contract::CANDIDATE),
+    ] {
+        let (checksum, size) = contract::inventory(data);
+        legacy[format!("{phase}_input_sha256")] = checksum.into();
+        legacy[format!("{phase}_bytes")] = size.into();
+    }
+    let (proposal, ticket) = contract::identities(&legacy);
+    legacy["proposal_content_id"] = proposal.into();
+    let mut proof = legacy.clone();
+    proof["run_id"] = contract::RUN.into();
+    proof["report_sha256"] = "c".repeat(64).into();
+    proof["draft_binding"] = "saved_operation".into();
+    proof["binding_id"] = ticket.into();
+    bench["compile_inputs"] = json!({"scope":"installed-reader-synthetic-compile-v2","native_executed":false,
+        "samples":samples,"legacy":legacy,"proof":proof});
 }
