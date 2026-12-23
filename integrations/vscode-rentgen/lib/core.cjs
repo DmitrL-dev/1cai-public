@@ -45,6 +45,43 @@ function sourceRef(value, project) {
 function sameRef(left, right, project) {
   requireValue(JSON.stringify(sourceRef(left, project)) === JSON.stringify(sourceRef(right, project)), 'SOURCE_REF_MISMATCH');
 }
+// Validate the native page before offering any of its source references.
+// A hint belongs to the same form and has no navigation binding.
+function checkUnlinked(row, selected) {
+  const positive = n => Number.isSafeInteger(n) && n > 0;
+  const {path, name, module, module_sha256, evidence, unresolved, hint_line} = row;
+  const edt = path.endsWith('/Form.form');
+  requireValue(row.kind === 'handler' && row.line === null && row.column === undefined &&
+    typeof name === 'string' && name.trim() && !controls.test(name) &&
+    positive(row.event_ordinal) && row.event_ordinal <= (edt ? 200 : 4096) &&
+    positive(row.form_line) && (edt || path.endsWith('/Ext/Form.xml')));
+  const [layer_id,...parts] = path.split('/');
+  const checkRef = (file,raw_sha256) => {
+    requireValue(typeof file === 'string' && file.startsWith(layer_id+'/') &&
+      typeof raw_sha256 === 'string' && hash.test(raw_sha256));
+    sourceRef({snapshot:selected, layer_id, relative_path:file.slice(layer_id.length+1), raw_sha256},
+      selected.project_id);
+  };
+  requireValue(parts.length > 1);
+  checkRef(path,row.sha256);
+  if (unresolved === 'OWNER_NOT_FOUND') requireValue(row.owner === null && row.owner_sha256 === null);
+  else checkRef(row.owner,row.owner_sha256);
+  if (module === null) {
+    requireValue(module_sha256 === null && ['MODULE_NOT_FOUND','OWNER_NOT_FOUND'].includes(unresolved));
+  } else {
+    checkRef(module,module_sha256);
+    const expected = (edt ? path.slice(0,-'/Form.form'.length) : path.slice(0,-4)) + '/Module.bsl';
+    requireValue(unresolved !== 'MODULE_NOT_FOUND' &&
+      module.normalize('NFC').toUpperCase() === expected.normalize('NFC').toUpperCase());
+  }
+  if (unresolved === 'FORM_HANDLER_NOT_FOUND') {
+    requireValue(evidence === 'NAME_ABSENT' ? hint_line === null :
+      ['COMMENTED_DECLARATION','NAME_FRAGMENT','NAME_MENTION'].includes(evidence) && positive(hint_line));
+  } else {
+    requireValue(['OWNER_NOT_FOUND','MODULE_NOT_FOUND','AMBIGUOUS_FORM_HANDLER'].includes(unresolved) &&
+      evidence === unresolved && hint_line === null);
+  }
+}
 // A verified transfer exists only while the synchronous consumer is running.
 // No extension arguments, JSON fields or caller-supplied digests are accepted.
 const transfers = new WeakMap();
@@ -472,7 +509,8 @@ function createClient(config, { execute, trusted = () => true }) {
       const literal = query === 'text';
       if (literal) requireValue(pin.text_search === true && path === undefined && typeof name === 'string' &&
         name.trim() && Buffer.byteLength(name) <= 256, 'INVALID_SEARCH');
-      requireValue(['summary','definitions','references','module','dynamic','handlers','text'].includes(query) &&
+      requireValue(['summary','definitions','references','module','dynamic','handlers','unlinked','text'].includes(query) &&
+        (query !== 'unlinked' || (name === undefined && path === undefined)) &&
         Number.isSafeInteger(offset) && offset >= 0 && offset <= 3000000, 'INVALID_SEARCH');
       const args = ['--snapshot',selected.snapshot_id,'--semantic-module',pin.module,
         '--semantic-sha256',pin.sha256,'--semantic-cache',pin.cache,'--query',query,'--offset',String(offset)];
@@ -509,14 +547,21 @@ function createClient(config, { execute, trusted = () => true }) {
       for (const key of ['modules','definitions','sites','resolved','dynamic','forms','handlers','linked','unsupported','truncated_forms']) {
         requireValue(count(semantic.counts?.[key]));
       }
+      if (query === 'unlinked') {
+        const {modules,forms,handlers,linked} = semantic.counts;
+        const end = offset + semantic.rows.length;
+        requireValue(semantic.scanned + semantic.reused === modules + forms &&
+          (semantic.next_offset === null ? end === handlers-linked : end < handlers-linked));
+      }
       for (const row of semantic.rows) {
         requireValue(['definition','site','hypothesis','handler'].includes(row?.kind) &&
           typeof row.path === 'string' && !controls.test(row.path) && hash.test(row.sha256) &&
           (row.name === null || typeof row.name === 'string') &&
           (row.line === null || (count(row.line) && row.line > 0)) &&
           (row.column === undefined || (count(row.column) && row.column > 0)));
+        if (query === 'unlinked') checkUnlinked(row,selected);
       }
-      return semantic;
+      return query === 'unlinked' ? freeze(semantic) : semantic;
     },
     async navigationCapability() {
       const value = await capabilities();

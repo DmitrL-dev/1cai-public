@@ -67,6 +67,22 @@ explicit environment allowlist without GitHub, model, SSH or cloud credentials.
 The fixture keeps its read/admin permissions to restore its temporary permission
 change; it does not claim complete membership removal or Windows account isolation.
 
+### Unlinked form events
+
+The extension layer has an extra event on line 2 of `Form.xml`. Its only
+matching procedure is a comment on line 5 of the extension's module. The
+base layer retains its own same-path module. On first use, after restart
+and after changing the base module, request `unlinked` and require exactly
+one row with a null definition. Open the XML and the BSL hint separately.
+Check the active document bytes, layer and cursor position. Reject a cloned
+row and the stale ticket from the previous selection.
+
+The installed SDK and CLI must return the same page on the last snapshot.
+The Rust verifier reconstructs the two fixture digests and publishes only
+the compact event evidence. Both artifact checks require all three editor
+observations. A comment cannot count as a resolved handler. The scenario
+does not run a 1C application.
+
 ### Independent module descriptors
 
 The owned fixture contains two different Document and Form UUID pairs at

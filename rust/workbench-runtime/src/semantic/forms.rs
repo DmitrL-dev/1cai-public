@@ -1,6 +1,7 @@
 use super::{Failure, Result};
 use crate::{edt, navigation::linked};
 use serde::{Deserialize, Serialize};
+use xml::common::Position;
 use xml::reader::{ParserConfig2, XmlEvent};
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -28,11 +29,15 @@ pub(super) fn paths(path: &str) -> Option<(String, String)> {
 }
 
 pub(super) fn parse(path: &str, text: &str) -> Result<Events> {
+    parse_located(path, text, |_| {})
+}
+
+pub(super) fn parse_located(path: &str, text: &str, mut locate: impl FnMut(u64)) -> Result<Events> {
     if path.ends_with(".form") {
         if text.len() > 1048576 {
             return Err(Failure::Limit);
         }
-        let h = edt::handlers(text).map_err(|_| Failure::InvalidForm)?;
+        let h = edt::handlers_located(text, locate).map_err(|_| Failure::InvalidForm)?;
         return Ok(Events {
             names: h.events,
             truncated: h.truncated,
@@ -41,7 +46,7 @@ pub(super) fn parse(path: &str, text: &str) -> Result<Events> {
     if text.contains("<!DOCTYPE") {
         return Err(Failure::InvalidForm);
     }
-    let reader = ParserConfig2::new()
+    let mut reader = ParserConfig2::new()
         .allow_multiple_root_elements(false)
         .max_entity_expansion_depth(0)
         .override_encoding(Some(xml::Encoding::Utf8))
@@ -56,8 +61,10 @@ pub(super) fn parse(path: &str, text: &str) -> Result<Events> {
     };
     let mut depth = 0usize;
     let mut value = None::<String>;
-    for event in reader {
-        match event.map_err(|_| Failure::InvalidForm)? {
+    let mut start = 0;
+    loop {
+        match reader.next().map_err(|_| Failure::InvalidForm)? {
+            XmlEvent::EndDocument => break,
             XmlEvent::StartElement { name, .. } => {
                 if depth == 0 && name.local_name != "Form" || value.is_some() {
                     return Err(Failure::InvalidForm);
@@ -67,6 +74,7 @@ pub(super) fn parse(path: &str, text: &str) -> Result<Events> {
                     return Err(Failure::Limit);
                 }
                 if name.local_name == "Event" {
+                    start = reader.position().row + 1;
                     value = Some(String::new());
                 }
             }
@@ -86,6 +94,7 @@ pub(super) fn parse(path: &str, text: &str) -> Result<Events> {
                         if events.names.len() >= 4096 {
                             events.truncated = true;
                         } else if edt::identifier(s) {
+                            locate(start);
                             events.names.push(s.to_string());
                         } else {
                             events.truncated = true;

@@ -211,6 +211,7 @@ fn selection(args: &Selection) -> Result<Query<'_>> {
     match (command.as_str(), path.as_deref(), name.as_deref()) {
         ("summary", None, None) if *offset == 0 => Ok(Query::Summary),
         ("handlers", None, None) => Ok(Query::Handlers),
+        ("unlinked", None, None) => Ok(Query::Unlinked),
         ("dynamic", None, None) => Ok(Query::Dynamic),
         ("module", Some(path), None) => Ok(Query::Module(path)),
         ("definitions", None, Some(name)) => Ok(Query::Definitions(name)),
@@ -485,6 +486,7 @@ fn compile_inputs(
 fn _rentgen_semantic(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ABI", 1_u32)?;
     m.add("RETAINED_INPUTS_SCHEMA", 1_u32)?;
+    m.add("UNLINKED_SCHEMA", 1_u32)?;
     m.add("GIT_MERGE_BASE_SCHEMA", 2_u32)?;
     m.add("GIT_PLAN_SCHEMA", 3_u32)?;
     #[cfg(unix)]

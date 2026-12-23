@@ -704,6 +704,27 @@ jobs:
           jq -e -s 'length == 6 and all(.[]; .operation_ms > 0 and
             .plan_id == "33ebc42b9ee3bdbdf04c6802eff71469651a67c60de481fd04351859b8fe7b28" and
             .sha256 == "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6")' measurements/resolution-[0-5].json
+          # Collect the same unresolved events through the compatibility
+          # query and the new bounded projection. Only aggregate evidence is exported.
+          for trial in 0 1 2 3 4 5; do
+            modes=(handlers unlinked)
+            if (( trial % 2 )); then modes=(unlinked handlers); fi
+            for mode in "${modes[@]}"; do
+              dest="measurements/events-$trial-$mode"
+              /usr/bin/time -f '%M' -o "$dest.kib" "$new/handler_audit" data cache "$mode" > "$dest.json"
+              test "$(cat "$dest.kib")" -gt 0
+            done
+          done
+          jq -e -s '
+            length == 12 and ([.[] | select(.query == "unlinked")] | length == 6) and
+            all(.[]; .handlers == 5104 and .linked == 5022 and .unresolved == 82 and
+              .scanned == 0 and .operation_us > 0 and .inventory_us > 0 and (has("rows") | not) and
+              .projected_sha256 == "79c8822820e0da00f2d72b8cca0a19eb94786d26a2ef6f4f03f5414d27a5de8b" and
+              (if .query == "handlers" then .pages == 26 and .fetched == 5104 and .rows_sha256 == .projected_sha256
+               else .query == "unlinked" and .pages == 1 and .fetched == 82 and
+                 .codes == {"COMMENTED_DECLARATION":60,"NAME_ABSENT":21,"NAME_FRAGMENT":1} and
+                 .rows_sha256 == "ccaa376b3621f9c319a9cc2b87e91cd816dd7a99ed1993d87a681b464d01cce5" end))
+          ' measurements/events-[0-5]-*.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: semantic-corpus-measurements

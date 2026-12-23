@@ -31,6 +31,9 @@ def test_rust_editor_git_fixture_exact_bytes_all_three_captures(tmp_path):
     module.write_bytes(fixture.ORIGINAL.encode())
     files = {p.relative_to(source).as_posix(): p.read_bytes() for p in source.rglob("*") if p.is_file()}
     assert len(files) == 14
+    addon = "addon/Documents/Order/Forms/Item/Ext/Form"
+    assert files[addon + ".xml"].splitlines()[1].startswith(b'<Event name="OnClose">Withdrawn</Event>')
+    assert files[addon + "/Module.bsl"].splitlines()[4] == b"// Procedure Withdrawn()"
     profile, ids = fixture.prepare_git(source, executable)
     assert profile["sha256"] == hashlib.sha256(Path(profile["executable"]).read_bytes()).hexdigest()
     assert profile["repository"] == str(source)
@@ -192,8 +195,8 @@ def phase(which="first"):
         "peer": ["rust_navigation", "peer_overlap", "stale_refused"],
         "first": ["cancelled_before_edit", "rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
                   "concurrent_cli", "stale_refused", "revoked_write_refused", "forged_handle_refused",
-                  "crash_stage_committed", "snapshot_pinned_before_restart", "semantic_cold", "text_index", "descriptor_identity", "module_input_bound", "retained_inputs_checked", "revision_states", "bsl_cancel_requested"],
-        "restart": ["bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "retained_inputs_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "rust_delta", "edt_navigation", "edt_identity", "descriptor_reopened", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
+                  "crash_stage_committed", "snapshot_pinned_before_restart", "semantic_cold", "unlinked_opened", "text_index", "descriptor_identity", "module_input_bound", "retained_inputs_checked", "revision_states", "bsl_cancel_requested"],
+        "restart": ["bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "retained_inputs_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "unlinked_reopened", "unlinked_delta", "rust_delta", "edt_navigation", "edt_identity", "descriptor_reopened", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
                     "historical_draft_restored", "reconciled_unobserved_commit", "inspect_did_not_repeat_save",
                     "historical_bsl_bound", "bsl_unknown_reopened", "source_unchanged",
                     "fixture_read_revoked","fixture_read_reopened","fixture_dirty_preserved"],
@@ -526,7 +529,7 @@ def test_complete_receipt_reduced_without_private_body(modules, which):
 
 @pytest.mark.parametrize("changed", [
     {"cancelled_before_edit": False}, {"bsl_cancel_requested": False}, {"open_us": [0] * 5}, {"open_us": [True] * 5},
-    {"rust_navigation": False}, {"rust_reused": False}, {"semantic_cold": False}, {"text_index": False}, {"revision_states": False}, {"module_input_bound": False}, {"retained_inputs_checked": False}, {"descriptor_identity": False},
+    {"rust_navigation": False}, {"rust_reused": False}, {"semantic_cold": False}, {"unlinked_opened": False}, {"text_index": False}, {"revision_states": False}, {"module_input_bound": False}, {"retained_inputs_checked": False}, {"descriptor_identity": False},
     {"accepted": False}, {"runtime": "node_service_mock"}, {"phase": "other"},
     {"process_id": True}, {"process_id": 0}, {"model_calls": 1}, {"live_1c_apply": True},
     {"fault_model": "real_tcp_loss"}, {"stale_refused": False}, {"real_bsl": "true"},
@@ -537,7 +540,7 @@ def test_incomplete_or_mislabelled_runtime_not_accepted(modules, changed):
         runner.reduce_phase(phase() | changed)
 
 
-@pytest.mark.parametrize("flag", ["bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "retained_inputs_reopened", "descriptor_reopened", "edt_identity", "bsl_unknown_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta"])
+@pytest.mark.parametrize("flag", ["bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "retained_inputs_reopened", "descriptor_reopened", "edt_identity", "bsl_unknown_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "unlinked_reopened", "unlinked_delta"])
 def test_restart_requires_warm_read_and_real_delta(modules, flag):
     _, runner = modules
     with pytest.raises(RuntimeError):

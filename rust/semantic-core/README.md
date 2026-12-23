@@ -72,6 +72,7 @@ $common = @('--registry',$registry,'--project',$projectId,'--semantic-module',$m
 & $python -I -B -X utf8 -m rentgen_core semantic-query @common --snapshot $snapshotId --query definitions --name Провести
 & $python -I -B -X utf8 -m rentgen_core semantic-query @common --snapshot $snapshotId --query metadata --name 'Срок поставки' --type Document --layer base
 & $python -I -B -X utf8 -m rentgen_core semantic-query @common --snapshot $snapshotId --query text --name 'Провести('
+& $python -I -B -X utf8 -m rentgen_core semantic-query @common --snapshot $snapshotId --query unlinked
 ~~~
 
 На Linux задайте `PYO3_PYTHON` и `PYO3_BUILD_EXTENSION_MODULE=1` для той же
@@ -89,12 +90,44 @@ $common = @('--registry',$registry,'--project',$projectId,'--semantic-module',$m
 | `identity` | `path` с точным путём модуля от имени слоя, без фильтров и смещения |
 | `references` | `path` и `name` уникального объявления |
 | `dynamic`, `handlers` | Без фильтра |
+| `unlinked` | События форм без однозначной привязки. Только `offset` |
 | `text` | Точный фрагмент `name` с учётом регистра |
 | `metadata` | Подстрока `name`, слой `layer` и тип `metadata_type` в MCP (`--type` в CLI). Все три фильтра необязательны |
 
 Для следующей страницы передайте `offset` из `next_offset`, сохраняя снимок
 и запрос. Значение `null` завершает выдачу. На странице до 200 строк и до
 512 КиБ данных строк. Кандидаты динамических вызовов остаются гипотезами.
+
+## События без привязки
+
+В CLI передайте `--query unlinked`, в `rentgen_semantic_query` укажите
+`"query":"unlinked"`. Нужна версия модуля с `UNLINKED_SCHEMA = 1`.
+При прежнем ABI без этого расширения Core возвращает `SEMANTIC_MODULE_UNAVAILABLE`.
+Обычные `handlers` и `references` работают по прежнему контракту.
+
+Одна запись сохраняет ссылку `path` с `sha256` на форму, `owner`, `module`
+и соответствующие суммы при наличии этих файлов. `line` всегда равна `null`.
+`form_line` указывает на открывающий тег `Event` или `handlers`.
+`event_ordinal` считает принятые записи формы с единицы. У Designer
+повторения сохраняются. У EDT для одинаковых имён остаётся первая запись.
+`hint_line` указывает на строку модуля с наиболее сильным текстовым
+свидетельством или равна `null`. Обе координаты начинаются с единицы.
+
+| `evidence` | Что нашёл Rust |
+| --- | --- |
+| `OWNER_NOT_FOUND`, `MODULE_NOT_FOUND` | Нет файла владельца или модуля |
+| `AMBIGUOUS_FORM_HANDLER` | Несколько одноимённых объявлений |
+| `COMMENTED_DECLARATION` | В начале строки после `//` есть заголовок процедуры или функции с этим именем |
+| `NAME_MENTION` | Отдельное слово, включая комментарий или строковый литерал |
+| `NAME_FRAGMENT` | Только часть другого слова |
+| `NAME_ABSENT` | Точного вхождения после нормализации и свёртки регистра нет |
+
+У четырёх последних вариантов `unresolved` остаётся `FORM_HANDLER_NOT_FOUND`.
+Равнозначные подсказки выбираются по первой строке. Поиск ограничен
+модулем этой формы в её слое. Перед показом исходника повторно проверьте
+`SourceRef` того же снимка через `source-read` или `source-batch`.
+При `truncated_forms > 0` выдача неполна даже при пустой странице.
+[Измерения и контроль координат](../../docs/product/INDEX-MEASUREMENTS.md#события-без-привязки).
 
 ## Текст в модулях
 

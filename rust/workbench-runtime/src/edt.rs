@@ -1,6 +1,7 @@
 //! Bounded, read-only projection of literal EDT form handlers. A field name
 //! or an event type alone is never a reference to a BSL declaration.
 use serde::Serialize;
+use xml::common::Position;
 use xml::reader::{ParserConfig2, XmlEvent};
 
 const INVALID: &str = "INVALID_EDT_FORM";
@@ -58,10 +59,17 @@ fn descriptor_identifiers_obey_unicode_and_scalar_length_limits() {
 }
 
 pub fn handlers(text: &str) -> Result<Handlers, &'static str> {
+    handlers_located(text, |_| {})
+}
+
+pub(crate) fn handlers_located(
+    text: &str,
+    mut locate: impl FnMut(u64),
+) -> Result<Handlers, &'static str> {
     if text.contains("<!DOCTYPE") {
         return Err(INVALID);
     }
-    let reader = ParserConfig2::new()
+    let mut reader = ParserConfig2::new()
         .allow_multiple_root_elements(false)
         .override_encoding(Some(xml::Encoding::Utf8))
         .max_entity_expansion_depth(0)
@@ -74,8 +82,10 @@ pub fn handlers(text: &str) -> Result<Handlers, &'static str> {
     let mut depth = 0;
     let mut pair = None::<Pair>;
     let mut value = String::new();
-    for item in reader {
-        match item.map_err(|_| INVALID)? {
+    let mut start = 0;
+    loop {
+        match reader.next().map_err(|_| INVALID)? {
+            XmlEvent::EndDocument => break,
             XmlEvent::StartElement { name, .. } => {
                 depth += 1;
                 if depth > 128 {
@@ -95,6 +105,7 @@ pub fn handlers(text: &str) -> Result<Handlers, &'static str> {
                     }
                     value.clear();
                 } else if tag == "handlers" && name.namespace.is_none() {
+                    start = reader.position().row + 1;
                     pair = Some(Pair {
                         depth,
                         ..Default::default()
@@ -129,6 +140,7 @@ pub fn handlers(text: &str) -> Result<Handlers, &'static str> {
                             if result.events.len() == 200 {
                                 result.truncated = true;
                             } else {
+                                locate(start);
                                 result.events.push(name);
                             }
                         }

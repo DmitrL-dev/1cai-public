@@ -10,6 +10,7 @@ pub mod metadata;
 mod query;
 mod store;
 pub mod text;
+mod unlinked;
 
 use crate::{digest, module, path_key};
 pub use batch::{read_batch, BatchOutput};
@@ -279,7 +280,10 @@ impl Request<'_> {
         let rev = index
             .apply(index.revision(), changes, || source.active())?
             .revision;
-        let result = query::collect(self, &inventory, &index, &forms, counts, source)?;
+        let mut result = query::collect(self, &inventory, &index, &forms, counts, source)?;
+        if matches!(self.query, Query::Unlinked) {
+            unlinked::explain(&mut result, self.offset, source, &inventory, &forms)?;
+        }
         check(source)?;
         source.finish()?;
         check(source)?;

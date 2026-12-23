@@ -200,6 +200,84 @@ test('semantic navigation mints a single-snapshot result and maps Unicode scalar
   assert.throws(()=>f.views.openSemantic(row),/STALE_SEMANTIC_PAGE/);
   assert.equal(f.shown.length,1);
 });
+test('unlinked picker separates event and hint, refuses a stale choice and never mints a definition',async()=>{
+  const f=fixture();await f.views.initialize();
+  const path='Catalogs/A/Forms/Item/Ext/Form';
+  const row={kind:'handler',path:'base/'+path+'.xml',sha256:'3'.repeat(64),line:null,form_line:2,
+    name:'Click',module:'base/'+path+'/Module.bsl',module_sha256:'4'.repeat(64),hint_line:3,
+    unresolved:'FORM_HANDLER_NOT_FOUND',evidence:'COMMENTED_DECLARATION'};
+  let target='form',range,last;
+  f.client.semantic=async(s,q,args)=>{
+    assert.equal(q,'unlinked');
+    assert.deepEqual(args,{offset:0});
+    return {counts:{handlers:4,linked:3,truncated_forms:1},rows:[row],next_offset:null};
+  };
+  f.client.source=async ref=>{
+    last=ref;
+    return ref.relative_path.endsWith('.xml')?'<Form>\n<Event>Click</Event></Form>':'//\n//\n// Procedure Click()';
+  };
+  const open=f.vscode.workspace.openTextDocument;
+  f.vscode.workspace.openTextDocument=async uri=>{
+    const doc=await open(uri);
+    return {...doc,lineCount:3,lineAt:n=>({text:doc.text.split('\n')[n]})};
+  };
+  f.vscode.Range=class {constructor(...args){range=args;}};
+  f.vscode.window.showQuickPick=async(items,options)=>{
+    if(items[0].query){
+      const action=items.find(i=>i.query==='unlinked');
+      assert.ok(action);
+      return action;
+    }
+    if(items[0].row){
+      assert.match(options.title,/1.*неполн.*1/i);
+      assert.match(items[0].label,/Click/);
+      assert.match(items[0].description,/Form\.xml.*2/);
+      assert.match(items[0].detail,/закомментирован.*3/i);
+      return items[0];
+    }
+    assert.match(items[0].label,/событие.*2/i);
+    assert.match(items[1].label,/подсказк.*3/i);
+    if(target==='stale')await f.views.selectSnapshot(snapshot('b'));
+    return items[target==='form'?0:1];
+  };
+  const search=f.commands.get('rentgen.semanticSearch');
+  await search();
+  assert.deepEqual(last,{snapshot:snapshot('a'),layer_id:'base',relative_path:path+'.xml',raw_sha256:row.sha256});
+  assert.deepEqual(range,[1,0,1,0]);
+  assert.throws(()=>f.views.openSemantic(row),/SEMANTIC_LOCATION_UNAVAILABLE/);
+  target='hint';await search();
+  assert.deepEqual(last,{snapshot:snapshot('a'),layer_id:'base',relative_path:path+'/Module.bsl',raw_sha256:row.module_sha256});
+  assert.deepEqual(range,[2,0,2,0]);
+  target='stale';
+  await assert.rejects(search(),/STALE_SEMANTIC_PAGE/);
+  assert.equal(f.shown.length,2);
+  f.dispose();
+});
+test('unlinked absent name opens only its form, and an incomplete empty page remains explicit',async()=>{
+  const f=fixture();await f.views.initialize();
+  const row=Object.freeze({kind:'handler',path:'edt/Catalogs/A/Forms/F/Form.form',sha256:'3'.repeat(64),
+    line:null,form_line:1,name:'Missing',hint_line:null,unresolved:'MODULE_NOT_FOUND',evidence:'MODULE_NOT_FOUND'});
+  let rows=[row],message;
+  f.client.semantic=async()=>({counts:{handlers:rows.length,linked:0,truncated_forms:1},rows,next_offset:null});
+  f.vscode.window.showQuickPick=async items=>items[0].query?items.find(i=>i.query==='unlinked'):items[0];
+  f.vscode.window.showInformationMessage=async text=>{message=text;};
+  f.vscode.Range=class {};
+  const open=f.vscode.workspace.openTextDocument;
+  f.vscode.workspace.openTextDocument=async uri=>({...await open(uri),lineCount:1,lineAt:()=>({text:'<form/>'})});
+  const search=f.commands.get('rentgen.semanticSearch');
+  await f.views.semanticPage('unlinked');
+  assert.throws(()=>f.views.openUnlinked({...row},'form'),/SEMANTIC_LOCATION_UNAVAILABLE/);
+  assert.throws(()=>f.views.openUnlinked(row,'hint'),/SEMANTIC_LOCATION_UNAVAILABLE/);
+  assert.throws(()=>f.views.openUnlinked(row,'handler'),/SEMANTIC_LOCATION_UNAVAILABLE/);
+  await search();
+  assert.equal(f.shown.length,1);
+  assert.equal(f.views.workbenchSnapshot().selection.ref.relative_path,'Catalogs/A/Forms/F/Form.form');
+  assert.throws(()=>f.views.openUnlinked(row,'form'),/STALE_SEMANTIC_PAGE/);
+  rows=[];
+  await search();
+  assert.match(message,/Неполных форм 1/);
+  f.dispose();
+});
 test('literal picker highlights only the exact reopened text, preserving spaces, BOM and UTF-16',async()=>{
   const f=fixture();await f.views.initialize();
   const literal=' 🧩Я ';

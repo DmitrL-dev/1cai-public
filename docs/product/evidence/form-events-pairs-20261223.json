@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "scope": "macos-aarch64-unlinked-events-v1",
+  "rustc": "1.92.0",
+  "control_commit": "d8e96e587686e50d9ecd14a1137c32232ce076c6",
+  "corpus_commit": "8c2a054484eb243989825f74d56b6855c3618dfb",
+  "corpus_sha256": "a73c99ceda45f5f21156d3f3d73431324da715bcc382a9b0cb8380f351930df7",
+  "semantic_cache_sha256": "6b74f76e8a3fb2a40ff1b526ea0dd4c47a968e7caf2d7442c989a6e4189c1c68",
+  "binary_sha256": {
+    "before": "afdefd12f8baf5e5eec0ec6a2b64d1fdd68fce11cc07bcd98910ac9755025afc",
+    "after": "249d701d8d7d077770b111b7bfde097aa7d83353fcfbac01299eb71e7a2178ba"
+  },
+  "harness_sha256": {
+    "before": "3d114e1128b07ce2db00a470dc347d9c1351eda4e09c3c468fe8a8dad215689b",
+    "after": "b86984bcc2686347169baaf447ad0edfeeb088a12e9d3befd85c0f1465571167"
+  },
+  "result": {
+    "codes": {
+      "COMMENTED_DECLARATION": 60,
+      "NAME_ABSENT": 21,
+      "NAME_FRAGMENT": 1
+    },
+    "handlers": 5104,
+    "linked": 5022,
+    "projected_sha256": "79c8822820e0da00f2d72b8cca0a19eb94786d26a2ef6f4f03f5414d27a5de8b",
+    "rows_sha256": "ccaa376b3621f9c319a9cc2b87e91cd816dd7a99ed1993d87a681b464d01cce5",
+    "snapshot": "cef94e200ddede3a34ca692258dc1c5202cafa38a3840068e1827c9b23c67e7e",
+    "unresolved": 82
+  },
+  "samples": [
+    {"case":"warm","pair":1,"engine":"before","query":"handlers","pages":26,"scanned":0,"inventory_us":615064,"operation_us":2450600,"wall_ms":3480,"peak_rss_bytes":60162048},
+    {"case":"warm","pair":1,"engine":"after","query":"unlinked","pages":1,"scanned":0,"inventory_us":537871,"operation_us":145738,"wall_ms":680,"peak_rss_bytes":57835520},
+    {"case":"warm","pair":2,"engine":"after","query":"unlinked","pages":1,"scanned":0,"inventory_us":563959,"operation_us":143104,"wall_ms":710,"peak_rss_bytes":57212928},
+    {"case":"warm","pair":2,"engine":"before","query":"handlers","pages":26,"scanned":0,"inventory_us":509267,"operation_us":2466260,"wall_ms":2970,"peak_rss_bytes":63291392},
+    {"case":"warm","pair":3,"engine":"before","query":"handlers","pages":26,"scanned":0,"inventory_us":563413,"operation_us":2269718,"wall_ms":2830,"peak_rss_bytes":61964288},
+    {"case":"warm","pair":3,"engine":"after","query":"unlinked","pages":1,"scanned":0,"inventory_us":509427,"operation_us":178812,"wall_ms":690,"peak_rss_bytes":57278464},
+    {"case":"warm","pair":4,"engine":"after","query":"unlinked","pages":1,"scanned":0,"inventory_us":916121,"operation_us":146535,"wall_ms":1060,"peak_rss_bytes":57016320},
+    {"case":"warm","pair":4,"engine":"before","query":"handlers","pages":26,"scanned":0,"inventory_us":557959,"operation_us":2319315,"wall_ms":2880,"peak_rss_bytes":62439424},
+    {"case":"warm","pair":5,"engine":"before","query":"handlers","pages":26,"scanned":0,"inventory_us":509963,"operation_us":2446380,"wall_ms":2960,"peak_rss_bytes":64700416},
+    {"case":"warm","pair":5,"engine":"after","query":"unlinked","pages":1,"scanned":0,"inventory_us":611750,"operation_us":166287,"wall_ms":780,"peak_rss_bytes":57212928},
+    {"case":"warm","pair":6,"engine":"after","query":"unlinked","pages":1,"scanned":0,"inventory_us":626158,"operation_us":148127,"wall_ms":770,"peak_rss_bytes":53968896},
+    {"case":"warm","pair":6,"engine":"before","query":"handlers","pages":26,"scanned":0,"inventory_us":573663,"operation_us":2652271,"wall_ms":3220,"peak_rss_bytes":61685760},
+    {"case":"cold","pair":1,"engine":"before","query":"handlers","pages":26,"scanned":2984,"inventory_us":562307,"operation_us":4083485,"wall_ms":4650,"peak_rss_bytes":72482816},
+    {"case":"cold","pair":1,"engine":"after","query":"unlinked","pages":1,"scanned":2984,"inventory_us":592937,"operation_us":1858307,"wall_ms":2450,"peak_rss_bytes":67715072},
+    {"case":"cold","pair":2,"engine":"after","query":"unlinked","pages":1,"scanned":2984,"inventory_us":513416,"operation_us":2297461,"wall_ms":2810,"peak_rss_bytes":64208896},
+    {"case":"cold","pair":2,"engine":"before","query":"handlers","pages":26,"scanned":2984,"inventory_us":709249,"operation_us":4224275,"wall_ms":4930,"peak_rss_bytes":73416704},
+    {"case":"cold","pair":3,"engine":"before","query":"handlers","pages":26,"scanned":2984,"inventory_us":798507,"operation_us":4299995,"wall_ms":5100,"peak_rss_bytes":71008256},
+    {"case":"cold","pair":3,"engine":"after","query":"unlinked","pages":1,"scanned":2984,"inventory_us":791111,"operation_us":2579515,"wall_ms":3370,"peak_rss_bytes":60932096},
+    {"case":"cold","pair":4,"engine":"after","query":"unlinked","pages":1,"scanned":2984,"inventory_us":1473148,"operation_us":1986747,"wall_ms":3460,"peak_rss_bytes":68222976},
+    {"case":"cold","pair":4,"engine":"before","query":"handlers","pages":26,"scanned":2984,"inventory_us":707898,"operation_us":4214449,"wall_ms":4930,"peak_rss_bytes":74989568},
+    {"case":"cold","pair":5,"engine":"before","query":"handlers","pages":26,"scanned":2984,"inventory_us":529517,"operation_us":4128824,"wall_ms":4660,"peak_rss_bytes":72204288},
+    {"case":"cold","pair":5,"engine":"after","query":"unlinked","pages":1,"scanned":2984,"inventory_us":628444,"operation_us":1956643,"wall_ms":2590,"peak_rss_bytes":61063168},
+    {"case":"cold","pair":6,"engine":"after","query":"unlinked","pages":1,"scanned":2984,"inventory_us":519959,"operation_us":1864129,"wall_ms":2380,"peak_rss_bytes":67895296},
+    {"case":"cold","pair":6,"engine":"before","query":"handlers","pages":26,"scanned":2984,"inventory_us":513679,"operation_us":4106390,"wall_ms":4620,"peak_rss_bytes":84197376},
+    {"case":"same","pair":1,"engine":"before","query":"handlers","pages":26,"scanned":0,"inventory_us":525351,"operation_us":2405623,"wall_ms":2930,"peak_rss_bytes":61784064},
+    {"case":"same","pair":1,"engine":"after","query":"handlers","pages":26,"scanned":0,"inventory_us":598557,"operation_us":2380884,"wall_ms":2980,"peak_rss_bytes":61964288},
+    {"case":"same","pair":2,"engine":"after","query":"handlers","pages":26,"scanned":0,"inventory_us":527255,"operation_us":2369107,"wall_ms":2900,"peak_rss_bytes":62242816},
+    {"case":"same","pair":2,"engine":"before","query":"handlers","pages":26,"scanned":0,"inventory_us":523718,"operation_us":2342336,"wall_ms":2870,"peak_rss_bytes":62390272},
+    {"case":"same","pair":3,"engine":"before","query":"handlers","pages":26,"scanned":0,"inventory_us":542080,"operation_us":2402956,"wall_ms":2950,"peak_rss_bytes":62521344},
+    {"case":"same","pair":3,"engine":"after","query":"handlers","pages":26,"scanned":0,"inventory_us":593383,"operation_us":3168525,"wall_ms":3760,"peak_rss_bytes":63356928},
+    {"case":"same","pair":4,"engine":"after","query":"handlers","pages":26,"scanned":0,"inventory_us":603253,"operation_us":2420467,"wall_ms":3020,"peak_rss_bytes":61800448},
+    {"case":"same","pair":4,"engine":"before","query":"handlers","pages":26,"scanned":0,"inventory_us":540270,"operation_us":2610123,"wall_ms":3150,"peak_rss_bytes":61440000},
+    {"case":"same","pair":5,"engine":"before","query":"handlers","pages":26,"scanned":0,"inventory_us":812385,"operation_us":2480970,"wall_ms":3290,"peak_rss_bytes":58474496},
+    {"case":"same","pair":5,"engine":"after","query":"handlers","pages":26,"scanned":0,"inventory_us":610413,"operation_us":2378997,"wall_ms":2990,"peak_rss_bytes":62242816},
+    {"case":"same","pair":6,"engine":"after","query":"handlers","pages":26,"scanned":0,"inventory_us":527899,"operation_us":2892465,"wall_ms":3420,"peak_rss_bytes":63832064},
+    {"case":"same","pair":6,"engine":"before","query":"handlers","pages":26,"scanned":0,"inventory_us":595295,"operation_us":2425432,"wall_ms":3020,"peak_rss_bytes":61718528}
+  ]
+}

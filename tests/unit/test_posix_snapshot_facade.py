@@ -580,10 +580,13 @@ def test_workbench_fixture_field_to_event_and_pinned_draft(tmp_path, make_genera
             assert obj["matched_field"]["name"] == "DueDate"
         detail = nav.object_details(ctx, layer_id="base", relative_path=obj["source_ref"]["relative_path"])
         form, = detail["object"]["form_documents"]["items"]
-        assert form["events"]["items"] == [handler]
+        expected = [handler, "Withdrawn"] if layer == "addon" else [handler]
+        assert form["events"]["items"] == expected
         ref, raw = src.read_path("base", form_module)
         assert asdict(ref) == detail["object"]["modules"]["items"][0]["source_ref"]
         assert handler.encode() in raw
+        assert [s for s in raw.splitlines() if b"Withdrawn" in s] == (
+            [b"// Procedure Withdrawn()"] if layer == "addon" else [])
         draft = str(uuid4())
         draft_editing.start_draft(ctx, ref, draft_id=draft, title="Event", operation_id=str(uuid4()))
         saved = draft_editing.edit_draft(ctx, draft, expected_revision=1, operation_id=str(uuid4()),

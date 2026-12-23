@@ -179,6 +179,8 @@ class LocalRuntime:
                        for root in (project.source_root, project.state_root))):
             raise CoreError("SEMANTIC_CACHE_UNAVAILABLE", "Expected an external private cache")
         module = _semantic_module(library, sha256)
+        if operation == "semantic-query" and args["query"] == "unlinked" and getattr(module, "UNLINKED_SCHEMA", None) != 1:
+            raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Unlinked form events require a compatible Rust module")
         if compile_inputs and args["expected_save"] is not None and not callable(getattr(module, "bind_compile", None)):
             raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "A save-aware Rust module is required")
         if compile_inputs and not callable(getattr(module, "compile_inputs", None)):

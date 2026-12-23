@@ -11,6 +11,7 @@ import sys
 
 MODULE = "Documents/Order/Forms/Item/Ext/Form/Module.bsl"
 ORIGINAL = '// Owned form event\r\nProcedure Probe() Export\r\n    Value = 1;\r\nEndProcedure\r\n'
+ADDON = ORIGINAL.replace("Probe", "Other") + "// Procedure Withdrawn()\r\n"
 EDITED = 'Procedure Probe() Export\r\n    Message("saved revision");\r\nEndProcedure\r\n'
 LATER = 'Procedure Probe() Export\r\n    Value = 2;\r\nEndProcedure\r\n'
 UPDATE_PATH = "CommonModules/WorkbenchProbe/Ext/Module.bsl"
@@ -78,9 +79,10 @@ def write_sources(source):
         root = source / layer
         module = root / MODULE
         module.parent.mkdir(parents=True)
-        module.write_bytes(ORIGINAL.replace("Probe", handler).encode("utf-8"))
+        module.write_bytes((ADDON if layer == "addon" else ORIGINAL).encode("utf-8"))
+        extra = '\r\n<Event name="OnClose">Withdrawn</Event>' if layer == "addon" else ""
         (module.parent.parent / "Form.xml").write_bytes(
-            f'<Form><Events><Event name="OnOpen">{handler}</Event></Events></Form>'.encode())
+            f'<Form><Events><Event name="OnOpen">{handler}</Event>{extra}</Events></Form>'.encode())
         (root / "Documents/Order.xml").write_bytes((
             '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">'
             '<Document uuid="6d493a08-e8f2-4c4b-a94b-0e5ef9e6133' + suffix + '">'
@@ -168,7 +170,7 @@ def prepare(args):
     update = next(row["ref"] for row in rows["entries"] if row["ref"]["relative_path"] == UPDATE_PATH and row["ref"]["layer_id"] == "base")
     if update["raw_sha256"] != hashlib.sha256(UPDATE_BASE.encode()).hexdigest():
         raise RuntimeError("Fixture common module bytes differ")
-    if other["raw_sha256"] != hashlib.sha256(ORIGINAL.replace("Probe", "Other").encode()).hexdigest():
+    if other["raw_sha256"] != hashlib.sha256(ADDON.encode()).hexdigest():
         raise RuntimeError("Fixture extension bytes differ")
     if ref["raw_sha256"] != hashlib.sha256(ORIGINAL.encode()).hexdigest():
         raise RuntimeError("Fixture retained bytes differ")

@@ -333,7 +333,7 @@ _SCHEMAS = {
     _SEMANTIC_TOOL: _object({
         **_PIN,
         "query": {"type": "string", "maxLength": 11,
-                  "pattern": r"^(summary|definitions|module|references|dynamic|handlers|metadata|text|identity|inputs)$"},
+                  "pattern": r"^(summary|definitions|module|references|dynamic|handlers|unlinked|metadata|text|identity|inputs)$"},
         "layer": _SOURCE["layer_id"],
         "metadata_type": {"type":"string","minLength":1,"maxLength":256},
         "path": {"type": "string", "minLength": 1, "maxLength": 4353},
@@ -353,6 +353,8 @@ _DESCRIPTIONS[_BATCH_TOOL] = (
 _DESCRIPTIONS[_SEMANTIC_TOOL] = (
     "Read a pinned semantic page. definitions requires name, module requires "
     "layer/path, references requires both. Dynamic candidates are hypotheses. "
+    "unlinked lists unresolved form events. form_line marks the XML event, "
+    "hint_line is optional lexical evidence in the module, never a definition. "
     "metadata searches objects, synonyms and fields with optional name, layer and metadata_type. "
     "identity requires an exact layer/path to a module and returns partial read-only descriptor evidence. "
     "inputs requires the same path and verifies every retained file without returning source text. "

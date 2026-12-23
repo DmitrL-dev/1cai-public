@@ -296,6 +296,38 @@ test('literal search binds query, scope, result shape and count before exposing 
     await assert.rejects(call(),/INVALID_CORE_RESPONSE|SOURCE_REF_MISMATCH/);
   }
 });
+test('unlinked pages reject invented resolutions, foreign hints and inconsistent counts', async()=>{
+  const root='base/Catalogs/A/Forms/Item/Ext/Form';
+  const row={kind:'handler',path:root+'.xml',sha256:'1'.repeat(64),name:'Click',line:null,
+    owner:'base/Catalogs/A.xml',owner_sha256:'2'.repeat(64),module:root+'/Module.bsl',
+    module_sha256:'3'.repeat(64),unresolved:'FORM_HANDLER_NOT_FOUND',evidence:'COMMENTED_DECLARATION',
+    event_ordinal:2,form_line:9,hint_line:13};
+  const page={...valid,reused:1,counts:{...valid.counts,forms:1,handlers:2,linked:1},rows:[row]};
+  let reply=page;
+  const client=createClient({...config,semantic:pin},{execute:async(exe,args)=>{
+    assert.deepEqual(args.slice(-4),['--query','unlinked','--offset','0']);
+    return {code:0,stdout:Buffer.from(JSON.stringify({result:{semantic:reply}}))};
+  }});
+  const fetch=()=>client.semantic(selected,'unlinked');
+  const actual=await fetch();
+  assert.deepEqual(actual,page);
+  assert.ok(Object.isFrozen(actual.rows[0]));
+  for(const [code,extra] of [['NAME_ABSENT',{}],['AMBIGUOUS_FORM_HANDLER',{unresolved:'AMBIGUOUS_FORM_HANDLER'}],
+      ['MODULE_NOT_FOUND',{module:null,module_sha256:null,unresolved:'MODULE_NOT_FOUND'}],
+      ['OWNER_NOT_FOUND',{owner:null,owner_sha256:null,unresolved:'OWNER_NOT_FOUND'}]]){
+    reply={...page,rows:[{...row,hint_line:null,evidence:code,...extra}]};
+    assert.deepEqual(await fetch(),reply);
+  }
+  for(const damage of [{rows:[]},{next_offset:1},{counts:{...page.counts,linked:2}},
+        ...[{line:13},{unresolved:null},{module:null},{evidence:'NAME_ABSENT'},
+          {hint_line:null},{unresolved:'OWNER_NOT_FOUND'},{form_line:0},{hint_line:-1},{event_ordinal:0},
+          {path:'base/Other.bsl'},{path:'base/../Ext/Form.xml'},{module:'ext/Catalogs/A/Forms/Item/Ext/Form/Module.bsl'},
+          {module:'base/Catalogs/B/Forms/Item/Ext/Form/Module.bsl'},{module_sha256:null},{name:''},{kind:'definition'},
+          {evidence:'UNKNOWN'}].map(d=>({rows:[{...row,...d}]}))]){
+    reply={...page,...damage};
+    await assert.rejects(fetch(),/INVALID_CORE_RESPONSE|SOURCE_REF_MISMATCH/);
+  }
+});
 test('semantic CLI uses the pinned interpreter and library, and checks both project and snapshot',async()=>{
   let result=valid;
   const client=createClient({...config,semantic:pin},{execute:async(exe,args)=>{

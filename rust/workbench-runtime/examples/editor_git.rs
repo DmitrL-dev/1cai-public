@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const ORIGINAL: &str = "c1b96b4795f7cfa0e2a72bd2babdd10165e6e212fb8d0b6f98d4c1dceaa7ca57";
+const ORIGINAL: &str = "24faa66062fd5850505309fe4be78cc0c4194b575bf58cd91a79a9b19bf2752f";
 const FORM: &str = "base/Documents/Order/Forms/Item/Ext/Form/Module.bsl";
 const COMMON: &str = "base/CommonModules/WorkbenchProbe/Ext/Module.bsl";
 const LATER: &[u8] = b"Procedure Probe() Export\r\n    Value = 2;\r\nEndProcedure\r\n";

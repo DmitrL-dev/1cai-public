@@ -166,6 +166,48 @@ BOUND_FORM = ("designer_xml", {"Documents/Order.xml": OWNER_XML, "Documents/Orde
 
 
 @native
+@pytest.mark.parametrize("installed", [("designer_xml", BOUND_FORM[1] | {
+    "Documents/Order/Forms/Item/Ext/Form.xml": (
+        b"<Form>\r\n<Event>Open</Event>\r\n<Event>Closed</Event>\n<Event>Late</Event></Form>"),
+    FORM_MODULE: FORM_BSL + b"// Procedure Closed()\r\n",
+})], indirect=True)
+def test_unlinked_cli_mcp_and_verified_source_batch_share_the_same_snapshot(installed, monkeypatch, capsys):
+    from rentgen_core import resolver
+    g, runtime, (lib, digest, cache) = installed
+    if sys.platform == "darwin":
+        monkeypatch.setattr(resolver, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(cli, "current_local_principal", lambda: g.principal)
+    args = ["semantic-query", "--registry", str(runtime.registry_path), "--project", PROJECT,
+            "--snapshot", g.snapshot.snapshot_id, "--semantic-module", str(lib),
+            "--semantic-sha256", digest, "--semantic-cache", str(cache), "--query", "unlinked"]
+    status = cli.main(args)
+    out, err = capsys.readouterr()
+    assert status == 0, (out[:240], err)
+    page = json.loads(out)["result"]["semantic"]
+    assert page["snapshot"] == g.snapshot.snapshot_id
+    assert (page["counts"]["handlers"], page["counts"]["linked"]) == (3, 1)
+    first, second = page["rows"]
+    assert (first["name"], first["line"], first["evidence"], first["form_line"], first["hint_line"]) == (
+        "Closed", None, "COMMENTED_DECLARATION", 3, 3)
+    assert (second["name"], second["evidence"], second["form_line"], second["hint_line"]) == (
+        "Late", "NAME_ABSENT", 4, None)
+    scope = mcp.McpScope(PROJECT, [TOOL], (lib, digest, cache))
+    mcp.validate_arguments(TOOL, ARGS | {"query": "unlinked"}, scope=scope)
+    reply = write(installed, sdk(installed, query="unlinked"))["result"]["semantic"]
+    assert reply == page | {"scanned": 0, "reused": page["scanned"] + page["reused"]}
+    assert write(installed, sdk(installed, query="unlinked", offset=1))["result"]["semantic"]["rows"] == [second]
+    assert "error" in write(installed, sdk(installed, query="unlinked", name="Closed"))
+    by_path = {"base/" + ref["relative_path"]: ref for ref in batch_refs(g)}
+    refs = [by_path[first[k]] for k in ("path", "module")]
+    assert [r["raw_sha256"] for r in refs] == [first["sha256"], first["module_sha256"]]
+    sources = write(installed, sdk(installed, tool=BATCH, refs=refs))["result"]["source_batch"]["sources"]
+    for row, line in zip(sources, [first["form_line"], first["hint_line"]], strict=True):
+        assert b"Closed" in base64.b64decode(row["data"], validate=True).splitlines()[line - 1]
+    monkeypatch.setattr("rentgen_core.local._semantic_module", lambda *_: SimpleNamespace(ABI=1))
+    assert write(installed, sdk(installed, query="unlinked"))["error"]["code"] == "SEMANTIC_MODULE_UNAVAILABLE"
+
+
+@native
 @pytest.mark.parametrize("installed", [
     BOUND_FORM,
     ("edt", {"Documents/Order/Order.mdo": FORM_MDO, FORM_MODULE.replace("Ext/Form/", ""): FORM_BSL}),

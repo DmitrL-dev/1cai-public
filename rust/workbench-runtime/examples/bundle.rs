@@ -14,7 +14,10 @@ mod preview_module;
 mod retained_receipts;
 
 fn editor_queries_checked(receipt: &Value) -> bool {
-    receipt["phases"]["first"]["descriptor_identity"] == true
+    receipt["phases"]["first"]["unlinked_opened"] == true
+        && receipt["phases"]["restart"]["unlinked_reopened"] == true
+        && receipt["phases"]["restart"]["unlinked_delta"] == true
+        && receipt["phases"]["first"]["descriptor_identity"] == true
         && receipt["phases"]["first"]["module_input_bound"] == true
         && receipt["phases"]["restart"]["module_input_reopened"] == true
         && receipt["phases"]["restart"]["descriptor_reopened"] == true
@@ -50,6 +53,14 @@ fn accepted(receipt: &Value, commit: &str, bytes: &[u8]) -> bool {
         && receipt["artifact_bindings"]["workbench_wasm_sha256"] == sha
 }
 
+fn unlinked_event() -> Value {
+    serde_json::json!({
+        "form_sha256":"dcbf8c2ca4ddeb773ccc4a2dcb5803018ada4d402b8b00d33e259f0a92573b57",
+        "module_sha256":"7a2128df745eb87edc69b08b20999798fed7ae4ae082107a3eb63e63acbe7121",
+        "event_ordinal":2,"form_line":2,"hint_line":5,"evidence":"COMMENTED_DECLARATION","line":null
+    })
+}
+
 fn native_verified(editor: &Value, bench: &Value, commit: &str, bytes: &[u8]) -> bool {
     let sha = format!("{:x}", Sha256::digest(bytes));
     commit.len() == 40
@@ -72,6 +83,8 @@ fn native_verified(editor: &Value, bench: &Value, commit: &str, bytes: &[u8]) ->
         && editor["phases"]["first"]["text_index"] == true
         && editor["phases"]["restart"]["text_index"] == true
         && bench["installed_mcp_text_matched"] == true
+        && bench["installed_mcp_unlinked_matched"] == true
+        && bench["unlinked_event"] == unlinked_event()
         && bench["schema"] == 3
         && bench["baseline_commit"] == measurements::BASE
         && bench["installed_mcp_metadata_matched"] == true
@@ -208,12 +221,18 @@ fn reject_substitution_or_incomplete_acceptance() {
         "exact_source_and_installed_bytes_verified":true, "all_editor_process_trees_closed":true,
         "artifact_bindings":{"workbench_wasm_sha256":format!("{:x}",Sha256::digest(bytes)),
             "git_sha256":"a".repeat(64),"git_fixture_sha256":"b".repeat(64)}});
+    receipt["phases"]["first"]["unlinked_opened"] = json!(true);
+    receipt["phases"]["restart"]["unlinked_reopened"] = json!(true);
+    receipt["phases"]["restart"]["unlinked_delta"] = json!(true);
     receipt["phases"]["restart"]["git_verified"] = json!(true);
     receipt["phases"]["restart"]["git_proof"] = git_proof();
     assert!(accepted(&receipt, &commit, bytes));
     assert!(!accepted(&receipt, &commit, b"different"));
     assert!(!accepted(&receipt, &"b".repeat(40), bytes));
     for (phase, flag) in [
+        ("first", "unlinked_opened"),
+        ("restart", "unlinked_reopened"),
+        ("restart", "unlinked_delta"),
         ("first", "revision_states"),
         ("first", "descriptor_identity"),
         ("first", "module_input_bound"),
@@ -304,10 +323,14 @@ fn native_bundle_needs_both_receipts_and_same_wheel() {
         "artifact_bindings":{"semantic_module_sha256":sha,"wheel_sha256":wheel,
             "git_sha256":"a".repeat(64),"git_fixture_sha256":"b".repeat(64)}});
     let mut editor = editor;
+    editor["phases"]["first"]["unlinked_opened"] = json!(true);
+    editor["phases"]["restart"]["unlinked_reopened"] = json!(true);
+    editor["phases"]["restart"]["unlinked_delta"] = json!(true);
     editor["phases"]["restart"]["git_verified"] = json!(true);
     editor["phases"]["restart"]["git_proof"] = git_proof();
     let mut probe = measurements::fixture();
     let attestations = json!({"schema":3,"source_commit":commit,"semantic_module_sha256":sha,"wheel_sha256":wheel,
+        "installed_mcp_unlinked_matched":true,"unlinked_event":unlinked_event(),
         "git_proof":git_proof(),
         "installed_mcp_module_source_matched":true,
         "module_inputs":{"base":"a".repeat(64),"draft":"b".repeat(64),"upstream":"c".repeat(64)},
@@ -319,7 +342,23 @@ fn native_bundle_needs_both_receipts_and_same_wheel() {
         .extend(attestations.as_object().unwrap().clone());
     retained_receipts::with_bindings(&mut editor["phases"], &mut probe);
     assert!(native_verified(&editor, &probe, &commit, b"module"));
+    for pointer in [
+        "/phases/first/unlinked_opened",
+        "/phases/restart/unlinked_reopened",
+        "/phases/restart/unlinked_delta",
+    ] {
+        let mut missing = editor.clone();
+        *missing.pointer_mut(pointer).unwrap() = json!(false);
+        assert!(!native_verified(&missing, &probe, &commit, b"module"));
+    }
+    for key in unlinked_event().as_object().unwrap().keys() {
+        let mut changed = probe.clone();
+        changed["unlinked_event"][key] = json!(1);
+        assert!(!native_verified(&editor, &changed, &commit, b"module"));
+    }
     for field in [
+        "installed_mcp_unlinked_matched",
+        "unlinked_event",
         "installed_mcp_identity_matched",
         "installed_mcp_module_source_matched",
         "module_inputs",

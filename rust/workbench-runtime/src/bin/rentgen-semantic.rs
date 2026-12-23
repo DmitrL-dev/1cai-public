@@ -200,6 +200,7 @@ fn run(args: &[String]) -> Result<()> {
         ("summary", []) => Query::Summary,
         ("dynamic", []) => Query::Dynamic,
         ("handlers", []) => Query::Handlers,
+        ("unlinked", []) => Query::Unlinked,
         ("definitions", [name]) => Query::Definitions(name),
         ("module", [path]) => Query::Module(path),
         ("references", [path, name]) => Query::References(path, name),

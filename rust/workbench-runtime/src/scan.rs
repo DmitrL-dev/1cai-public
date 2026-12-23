@@ -36,7 +36,7 @@ fn ident_start(c: char) -> bool {
 }
 
 #[inline]
-fn ident_part(c: char) -> bool {
+pub(crate) fn ident_part(c: char) -> bool {
     matches!(c, '_' | 'А'..='я' | 'Ё' | 'ё') || c.is_alphanumeric()
 }
 
@@ -453,7 +453,7 @@ fn outline(module: &mut Module, source: &str) -> Option<()> {
 }
 
 #[inline]
-fn declaration_prefix(line: &str) -> Option<&str> {
+pub(crate) fn declaration_prefix(line: &str) -> Option<&str> {
     let first = line.chars().next()?;
     let word = match first {
         'p' | 'P' => "procedure",
@@ -492,7 +492,10 @@ fn declaration_prefix(line: &str) -> Option<&str> {
 // Return each original line and whether it may contain a comment or a
 // string delimiter. The scalar build conservatively examines every line.
 #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
-fn rows<'a>(text: &'a str, mut row: impl FnMut(&'a str, bool) -> Option<()>) -> Option<()> {
+pub(crate) fn rows<'a>(
+    text: &'a str,
+    mut row: impl FnMut(&'a str, bool) -> Option<()>,
+) -> Option<()> {
     let mut rest = text;
     while !rest.is_empty() {
         let end = memchr::memchr2(b'\r', b'\n', rest.as_bytes()).unwrap_or(rest.len());

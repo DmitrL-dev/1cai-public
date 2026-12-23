@@ -676,7 +676,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     workbenchError:() => contextError,
     sourceRestoreStatus:() => lastSourceRestore,
     sourceRestoreAttempt:() => sourceAttempt,
-    semanticPage:semantic.semanticPage, openSemantic:semantic.openSemantic,
+    semanticPage:semantic.semanticPage, openSemantic:semantic.openSemantic, openUnlinked:semantic.openUnlinked,
     selectedSnapshot() {check(); return selected ? Object.freeze({...selected}) : null;},
     contextVersion() {check(); return contextGeneration;},
     revisionBinding(uri) {

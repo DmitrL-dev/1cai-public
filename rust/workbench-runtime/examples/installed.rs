@@ -62,6 +62,40 @@ fn validate(reply: &Value, snapshot: &str, scanned: u64, expected_sha: &str) -> 
         && reply["rows"][0]["path"] == "base/Documents/Order/Forms/Item/Ext/Form.xml"
 }
 
+// The Windows fixture has the same form in two layers. Only the extension
+// has an event whose corresponding procedure is commented out.
+fn unlinked_proof(page: &Value, snapshot: &str, expected_scope: &str) -> Option<Value> {
+    let [row] = page["rows"].as_array()?.as_slice() else {
+        return None;
+    };
+    let form = b"<Form><Events><Event name=\"OnOpen\">Other</Event>\r\n<Event name=\"OnClose\">Withdrawn</Event></Events></Form>";
+    let module = b"// Owned form event\r\nProcedure Other() Export\r\n    Value = 1;\r\nEndProcedure\r\n// Procedure Withdrawn()\r\n";
+    let verified = page["snapshot"] == snapshot
+        && page["scope"] == expected_scope
+        && page["profile"] == "bsl-lexical-forms-v1"
+        && page["scanned"] == 0
+        && page["reused"] == 7
+        && page.get("next_offset") == Some(&Value::Null)
+        && page["counts"]["handlers"] == 4
+        && page["counts"]["linked"] == 3
+        && row["kind"] == "handler"
+        && row["name"] == "Withdrawn"
+        && row["path"] == "addon/Documents/Order/Forms/Item/Ext/Form.xml"
+        && row["owner"] == "addon/Documents/Order.xml"
+        && row["module"] == "addon/Documents/Order/Forms/Item/Ext/Form/Module.bsl"
+        && row["sha256"] == hex(digest(form))
+        && row["module_sha256"] == hex(digest(module))
+        && row["unresolved"] == "FORM_HANDLER_NOT_FOUND"
+        && row["evidence"] == "COMMENTED_DECLARATION"
+        && row["event_ordinal"] == 2
+        && row["form_line"] == 2
+        && row["hint_line"] == 5
+        && row.get("line") == Some(&Value::Null);
+    verified.then(||json!({"form_sha256":row["sha256"],"module_sha256":row["module_sha256"],
+            "event_ordinal":row["event_ordinal"],"form_line":row["form_line"],"hint_line":row["hint_line"],
+            "evidence":row["evidence"],"line":row["line"]}))
+}
+
 fn check_rows(rows: &Value, refs: &[Value]) -> Option<usize> {
     let rows = rows.as_array()?;
     if rows.len() != refs.len() {
@@ -502,6 +536,9 @@ fn main() {
             && receipt["phases"]["restart"]["bsl_update_read_only"] == true
             && receipt["phases"]["restart"]["semantic_reopen"] == true
             && receipt["phases"]["restart"]["semantic_delta"] == true
+            && receipt["phases"]["first"]["unlinked_opened"] == true
+            && receipt["phases"]["restart"]["unlinked_reopened"] == true
+            && receipt["phases"]["restart"]["unlinked_delta"] == true
             && receipt["phases"]["restart"]["source_batch_compare"] == true
             && receipt["phases"]["restart"]["metadata_index"] == true
             && receipt["phases"]["first"]["text_index"] == true
@@ -673,6 +710,31 @@ fn main() {
     assert!(
         launcher("sdk", &sdk) == answers[3],
         "Installed SDK did not reuse the editor's last snapshot"
+    );
+    let unlinked = launcher("unlinked-sdk", &sdk);
+    let event = unlinked_proof(&unlinked, second, &hex(scope(registry, project)))
+        .expect("Installed SDK did not preserve the unresolved form event");
+    let mut cli = vec![
+        python,
+        "-I",
+        "-B",
+        "-X",
+        "utf8",
+        "-m",
+        "rentgen_core",
+        "semantic-query",
+        "--project",
+        project,
+        "--snapshot",
+        second,
+        "--query",
+        "unlinked",
+    ];
+    cli.extend(options);
+    cli.push(field(native, "cache"));
+    assert!(
+        launcher("measure", &cli)["payload"]["result"]["semantic"] == unlinked,
+        "CLI and MCP disagree on the unresolved event or its hint"
     );
     let identity = launcher("identity-sdk", &sdk);
     let binding = &identity["identity"];
@@ -860,6 +922,7 @@ fn main() {
         "measurement":"process creation to drained Job, peak Windows Job committed bytes over full tree, alternating order",
         "two_sources":"base and extension, same relative path, identical bytes by SourceRef, sum time and max peak of sequential Jobs",
         "installed_mcp_batch_matched":true,"installed_mcp_text_matched":true,"installed_mcp_identity_matched":true,
+        "installed_mcp_unlinked_matched":true,"unlinked_event":event,
         "installed_mcp_module_source_matched":true,"module_inputs":inputs,
         "build_inputs":build_inputs,"source_sets":source_sets,"input_comparison":comparison,
         "verified_draft":verification,"breakpoint_replay":debug,
@@ -872,6 +935,31 @@ fn main() {
     output
         .write_all(&serde_json::to_vec_pretty(&report).unwrap())
         .unwrap();
+}
+
+#[test]
+fn unlinked_proof_never_turns_a_comment_into_a_definition() {
+    let row = json!({"kind":"handler","name":"Withdrawn","event_ordinal":2,"line":null,
+        "path":"addon/Documents/Order/Forms/Item/Ext/Form.xml","owner":"addon/Documents/Order.xml",
+        "module":"addon/Documents/Order/Forms/Item/Ext/Form/Module.bsl",
+        "sha256":"dcbf8c2ca4ddeb773ccc4a2dcb5803018ada4d402b8b00d33e259f0a92573b57",
+        "module_sha256":"7a2128df745eb87edc69b08b20999798fed7ae4ae082107a3eb63e63acbe7121",
+        "form_line":2,"hint_line":5,"unresolved":"FORM_HANDLER_NOT_FOUND","evidence":"COMMENTED_DECLARATION"});
+    let page = json!({"profile":"bsl-lexical-forms-v1","snapshot":"p","scope":"a",
+        "rows":[row],"next_offset":null,"scanned":0,"reused":7,"counts":{"handlers":4,"linked":3}});
+    let proof = unlinked_proof(&page, "p", "a").unwrap();
+    assert_eq!(proof["hint_line"], 5);
+    assert!(proof.get("path").is_none() && proof.get("name").is_none());
+    assert!(unlinked_proof(&page, "p", "b").is_none());
+    assert!(unlinked_proof(&page, "q", "a").is_none());
+    for field in row.as_object().unwrap().keys() {
+        let mut copy = page.clone();
+        copy["rows"][0].as_object_mut().unwrap().remove(field);
+        assert!(unlinked_proof(&copy, "p", "a").is_none(), "{field}");
+    }
+    let mut forged = page;
+    forged["rows"][0]["line"] = json!(5);
+    assert!(unlinked_proof(&forged, "p", "a").is_none());
 }
 
 #[test]

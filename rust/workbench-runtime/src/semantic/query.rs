@@ -13,6 +13,7 @@ pub enum Query<'a> {
     References(&'a str, &'a str),
     Dynamic,
     Handlers,
+    Unlinked,
 }
 #[derive(Debug, Serialize)]
 pub struct Reply {
@@ -42,6 +43,9 @@ impl Page {
             rows: vec![],
             more: false,
         }
+    }
+    pub(super) fn overflowed(&self) -> bool {
+        self.more
     }
     pub(super) fn finish(self, offset: usize) -> Result<(Vec<Value>, Option<usize>)> {
         if self.skip > 0 {
@@ -109,7 +113,7 @@ pub(super) fn collect(
     let mut definition = None;
     let mut references = None;
     match request.query {
-        Query::Summary | Query::Dynamic | Query::Handlers => {}
+        Query::Summary | Query::Dynamic | Query::Handlers | Query::Unlinked => {}
         Query::Definitions(s) => definition = Some(key(s)),
         Query::Module(path) | Query::References(path, _) => {
             let id = path_key(path)?;
@@ -198,7 +202,7 @@ pub(super) fn collect(
         counts.truncated_forms += usize::from(form.events.truncated);
         let owner = files.get(&form.owner);
         let module = index.lookup(rev, &form.module)?;
-        for name in &form.events.names {
+        for (ordinal, name) in form.events.names.iter().enumerate() {
             counts.handlers += 1;
             let result = match (owner, module) {
                 (None, _) => Err("OWNER_NOT_FOUND"),
@@ -207,15 +211,22 @@ pub(super) fn collect(
             };
             counts.linked += usize::from(result.is_ok());
             if matches!(request.query, Query::Handlers)
+                || (matches!(request.query, Query::Unlinked) && result.is_err())
                 || selected.as_ref() == Some(&form.module)
                 || references
                     .as_ref()
                     .is_some_and(|(id, line)| *id == form.module && result == Ok(*line))
             {
-                page.push(|| json!({"kind":"handler","path":files[path].path,"sha256":hex(files[path].sha),
+                page.push(|| {
+                    let mut row=json!({"kind":"handler","path":files[path].path,"sha256":hex(files[path].sha),
                     "owner":owner.map(|e|&e.path),"owner_sha256":owner.map(|e|hex(e.sha)),
                     "module":files.get(&form.module).map(|e|&e.path),"module_sha256":module.map(|(m,_)|hex(m.digest)),
-                    "name":name,"line":result.ok(),"unresolved":result.err()}))?;
+                    "name":name,"line":result.ok(),"unresolved":result.err()});
+                    if matches!(request.query, Query::Unlinked) {
+                        row["event_ordinal"] = json!(ordinal + 1);
+                    }
+                    row
+                })?;
             }
         }
     }

@@ -525,6 +525,38 @@ async function semanticLookup(api, scenario, scanned) {
   assert.equal(comments.total_matches,scanned === 1 ? 1 : 2);
   assert.ok(comments.rows.every(r=>r.kind === 'text' && r.line === 1 && r.column === 4));
   assert.ok(comments.rows.some(r=>r.path === 'addon/'+scenario.module));
+  await inspectUnlinked(api,scenario);
+}
+
+async function inspectUnlinked(api,scenario) {
+  // Each open changes the current selection and invalidates the previous ticket.
+  for (const target of ['form','hint']) {
+    const page=await api.semanticPage('unlinked');
+    assert.equal(page.snapshot,scenario.snapshot.snapshot_id);
+    assert.equal(page.scanned,0);
+    assert.equal(page.reused,7);
+    assert.equal(page.counts.handlers,4);
+    assert.equal(page.counts.linked,3);
+    assert.equal(page.next_offset,null);
+    assert.equal(page.rows.length,1);
+    const [row]=page.rows;
+    assert.equal(row.path,'addon/Documents/Order/Forms/Item/Ext/Form.xml');
+    assert.equal(row.module,'addon/'+scenario.module);
+    assert.equal(row.module_sha256,scenario.addon_ref.raw_sha256);
+    assert.deepEqual([row.name,row.event_ordinal,row.unresolved,row.evidence,row.form_line,row.hint_line,row.line],
+      ['Withdrawn',2,'FORM_HANDLER_NOT_FOUND','COMMENTED_DECLARATION',2,5,null]);
+    assert.throws(()=>api.openSemantic(row),/SEMANTIC_LOCATION_UNAVAILABLE/);
+    assert.throws(()=>api.openUnlinked({...row},target),/SEMANTIC_LOCATION_UNAVAILABLE/);
+    await api.openUnlinked(row,target);
+    const editor=vscode.window.activeTextEditor;
+    const form=target==='form';
+    assert.equal(sha(Buffer.from(editor.document.getText())),form?row.sha256:row.module_sha256);
+    assert.equal(editor.selection.active.line,form?1:4);
+    assert.equal(editor.selection.active.character,0);
+    assert.ok(editor.document.lineAt(editor.selection.active.line).text.includes('Withdrawn'));
+    assert.equal(api.workbenchSnapshot().selection.ref.layer_id,'addon');
+    assert.throws(()=>api.openUnlinked(row,target),/STALE_SEMANTIC_PAGE/);
+  }
 }
 
 async function phaseOne(api, config, scenario, root, report) {
@@ -534,6 +566,7 @@ async function phaseOne(api, config, scenario, root, report) {
   await api.selectSnapshot(scenario.snapshot);
   checkpoint(report, 'first.semantic');
   await semanticLookup(api, scenario, 7);
+  report.unlinked_opened = true;
   report.semantic_cold = true;
   report.text_index = true;
   checkpoint(report, 'first.metadata');
@@ -887,6 +920,8 @@ async function phaseTwo(api, config, scenario, root, report) {
     await api.selectSnapshot(current.snapshot);
     checkpoint(report, 'restart.semantic');
     await semanticLookup(api, current, i);
+    if (i) report.unlinked_delta = true;
+    else report.unlinked_reopened = true;
     if (i) report.semantic_delta = true;
     else report.semantic_reopen = true;
     for (const layer of ['base','addon']) {
