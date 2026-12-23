@@ -332,6 +332,12 @@ class SnapshotCapabilities:
     )
 
 
+def _retained_layers(document):
+    """Project layer fields in the order of the digest-verified source document."""
+    return tuple((row["layer_id"], row["kind"], row["source_format"], row["root_relative_path"])
+                 for row in document["source"]["layers"])
+
+
 def _source_page(document, snapshot, *, limit=100, cursor=None, query="", kind="all", layer=None):
     """Pure pagination over an already verified manifest; no IO or authorization."""
     filters = source_query(query=query, kind=kind, layer=layer)
@@ -853,6 +859,11 @@ class SnapshotReadSession:
                 layer["layer_id"]: layer["root_relative_path"]
                 for layer in self._document["source"]["layers"]
             }
+
+    def retained_layers(self):
+        with self._operation():
+            self._authorize()
+            return _retained_layers(self._document)
 
     def read_source(self, ref):
         with self._operation(), self._retained_errors():

@@ -59,6 +59,30 @@ const filePins={...pins,current_commit:'5'.repeat(40),base_snapshot:base.snapsho
 const local=snap('d');
 const head={project_id,revision:4,source_revision:1,snapshot:current};
 const token='8'.repeat(64)+':128';
+const choice={path:'База/$(folder)/Forms/Item/Module.bsl',plan_id:'7'.repeat(64)};
+
+test('one checked page selection is a path and plan ID, never extra Git arguments',async()=>{
+  const calls=[];
+  let proof;
+  const client=createClient(profile,{execute:async(exe,args)=>{
+    calls.push(args);
+    return {code:0,stdout:Buffer.from(JSON.stringify({result:{git_base:{schema:3},module_review:proof}}))};
+  }});
+  for (const bad of [null,{},{...choice,write:true},{...choice,path:'/Bad.bsl'},
+      {...choice,plan_id:'HEAD'},{...choice,path:'../A.bsl'},{...choice,path:'Bad.xml'},
+      {...choice,path:'\0.bsl'},{...choice,path:'я'.repeat(2048)+'.bsl'}])
+    await assert.rejects(client.gitFiles(local,current,filePins,token,bad),/GIT_PLAN_SELECTION_MISMATCH/);
+  assert.equal(calls.length,0);
+  await assert.rejects(client.gitFiles(local,current,filePins,token,choice),/GIT_BASE_MISMATCH/);
+  proof={review_id:'6'.repeat(64)};
+  const selected=await client.gitFiles(local,current,filePins,token,choice);
+  assert.deepEqual(selected.module_review,proof);
+  const args=calls.at(-1);
+  assert.equal(args.filter(x=>x==='--plan-module='+choice.path).length,1);
+  assert.equal(args[args.indexOf('--expect-plan-id')+1],choice.plan_id);
+  assert.equal(args[args.indexOf('--plan-cursor')+1],token);
+  await assert.rejects(client.gitFiles(local,current,filePins,token),/GIT_BASE_MISMATCH/);
+});
 
 test('file plans send three pins and a checked continuation without accepting extra command options',async()=>{
   const calls=[];
@@ -89,7 +113,7 @@ test('file plans send three pins and a checked continuation without accepting ex
 
 function fileUi(options={}) {
   let generation=1,seq=0;
-  const calls=[],prompts=[],pages=[],errors=[],commands={},context={subscriptions:[]};
+  const calls=[],prompts=[],pages=[],errors=[],details=[],commands={},context={subscriptions:[]};
   const answers=[filePins.base_snapshot,pins.base_commit,filePins.current_commit,pins.tip_commit];
   const root={workspace:{isTrusted:true},commands:{registerCommand(id,fn){commands[id]=fn;return {dispose(){}};}},
     window:{
@@ -98,10 +122,11 @@ function fileUi(options={}) {
         pages.push([items,opts]);
         if(options.switch) generation++;
         if(options.untrusted) root.workspace.isTrusted=false;
+        if (options.inspect && pages.length===2) return options.clone?{...items[0]}:items[0];
         return pages.length===1?items.at(-1):undefined;
       },
       showErrorMessage(text){errors.push(text);},
-      showInformationMessage(){},
+      showInformationMessage(...args){details.push(args);},
     }};
   const views={selectedSnapshot:()=>local,contextVersion:()=>generation};
   const rustIndex={correlateGitBase(){throw Error('WRONG_PROOF');}};
@@ -113,21 +138,52 @@ function fileUi(options={}) {
     assert.equal(r.selection.snapshot,current.snapshot_id);
     assert.deepEqual(r.selection.head,head);
     assert.equal(r.selection.git_sha256,git.sha256);
+    if (r.module) {
+      assert.equal(r.cursor,token);
+      assert.deepEqual(r.module,choice);
+      assert.deepEqual(report,{git_base:{cursor:token},module_review:{write_allowed:false}});
+      return {module_review:report.module_review,module_display:{message:'Проверено',detail:'Владелец · Document.Order'}};
+    }
     assert.equal(r.cursor,report.cursor);
     if(options.corrupt) throw Error('GIT_BASE_MISMATCH');
-    return {title:'Checked page',items:[{label:'module.bsl'}],
+    return {title:'Checked page',plan_id:choice.plan_id,items:[{label:'module.bsl'}],
       next_cursor:report.cursor?null:token,write_allowed:false};
   };
-  const client={async head(){return ++seq===2 && options.moved?{...head,revision:5}:head;},
-    async gitFiles(selected,incoming,chosen,cursor){
+  const client={async head(){seq++;return (seq===2 && options.moved || seq===4 && options.late)?{...head,revision:5}:head;},
+    async gitFiles(selected,incoming,chosen,cursor,module){
       assert.deepEqual(selected,local);assert.deepEqual(incoming,current);
       assert.deepEqual(chosen,filePins);
       calls.push(cursor);
-      return {cursor};
+      if (module) {
+        if (options.gone) generation++;
+        assert.deepEqual(module,choice);
+        return {git_base:{cursor},module_review:{write_allowed:false}};
+      }
+      return {cursor,plan:{items:[{path:choice.path}]}};
     }};
   createGitBase(root,context,{views,config:profile,rustIndex,client});
-  return {run:commands['rentgen.reviewGitPlan'],calls,prompts,pages,errors};
+  return {run:commands['rentgen.reviewGitPlan'],calls,prompts,pages,errors,details};
 }
+
+test('a pick rechecks the same page, raw module and plan before displaying retained object IDs', async()=>{
+  const ui=fileUi({inspect:true});
+  await ui.run();
+  assert.deepEqual(ui.calls,[undefined,token,token]);
+  assert.deepEqual(ui.details,[['Проверено',{modal:true,detail:'Владелец · Document.Order'}]]);
+  for (const kind of ['gone','late','clone']) {
+    const invalid=fileUi({inspect:true,[kind]:true});
+    await assert.rejects(invalid.run(),kind==='clone'?/GIT_PLAN_SELECTION_MISMATCH/:/HEAD_CONFLICT/);
+    assert.deepEqual(invalid.details,[]);
+    assert.equal(invalid.calls.length,kind==='clone'?2:3);
+  }
+  const direct=fileUi();
+  const page=await direct.run(filePins,{...choice,cursor:token});
+  assert.equal(page.correlation.module_review.write_allowed,false);
+  assert.deepEqual(direct.calls,[token]);
+  assert.equal(direct.details.length,0);
+  await assert.rejects(direct.run(filePins,{...choice,repo:'/other'}),/GIT_PLAN_SELECTION_MISMATCH/);
+  assert.equal(direct.calls.length,1);
+});
 
 test('the active snapshot is the local side, while project HEAD supplies incoming changes',async()=>{
   const f=fileUi();

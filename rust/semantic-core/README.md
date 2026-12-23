@@ -471,6 +471,58 @@ do {
 [Действия и границы плана](../../docs/product/THREE-WAY-UPDATES.md#проверка-трёх-снимков-git) ·
 [Замеры](../../docs/product/INDEX-MEASUREMENTS.md#стоимость-проверки-третьего-снимка)
 
+### Проверка объекта из строки плана
+
+Вызов `snapshot-git-base` с `--plan-module` и `--expect-plan-id`
+добавляет к неизменному `result.git_base` поле `result.module_review`.
+Нужен нативный модуль с `GIT_MODULE_REVIEW_SCHEMA=1`. Редактору нужен
+WASM этой же сборки с поддержкой `module` в `correlate_git_files`.
+
+Вставьте пример в [цикл чтения плана](#план-по-трём-снимкам) до смены
+`$cursor`. Обрабатывается первый изменённый модуль на этой странице.
+Вместо его имени можно выбрать другой путь из того же массива `items`.
+
+~~~powershell
+$item = $report.plan.items | Where-Object { $_.path -clike '*.bsl' } | Select-Object -First 1
+if ($item) {
+    $pick = @("--plan-module=$($item.path)", '--expect-plan-id', $report.plan.plan_id)
+    $answer = & $python -I -B -X utf8 -m rentgen_core snapshot-git-base @binding @sides @cursor @pick
+    if ($LASTEXITCODE -ne 0) { throw "Git module verification failed" }
+    $review = ($answer | ConvertFrom-Json).result.module_review
+    if ($review.scope -ne 'git-module-review-v1' -or $review.evidence_id -ne $report.evidence_id) {
+        throw "Selected page changed"
+    }
+    $review | Select-Object state, descriptors_match, action, review_id
+    foreach ($role in 'base', 'current', 'upstream') {
+        $side = $review.$role
+        if ($null -eq $side) {
+            Write-Output "$role absent"
+            continue
+        }
+        $role
+        $side.identity | Select-Object path, source_format, object, owner
+    }
+}
+~~~
+
+Путь задаётся от корня Git. В `identity.path` первый компонент обозначает
+слой. Для каждого присутствующего файла Core сверяет слой с манифестом,
+проверяет объект по описанию Designer XML или EDT, владельца формы
+и точный `module_input_id`. Состав слоёв и корни должны быть совместимы
+с планом v3. Действуют пределы чтения `inputs`, включая 20 000 записей
+и 64 слоя на снимок. За один запрос проверяются все три снимка.
+Чтение страницы и последующий выбор строки являются двумя запросами.
+
+| Код | Как продолжить |
+| --- | --- |
+| `GIT_BASE_INVALID` | Передайте оба параметра, полный идентификатор плана и путь модуля BSL вместе с тремя снимками и коммитами |
+| `GIT_PLAN_SELECTION_MISMATCH` | Заново запросите страницу, проверьте путь и `plan_id`. Курсор относится к началу выбранной страницы |
+| `GIT_MODULE_IDENTITY_UNAVAILABLE` | Проверьте формат, структуру модуля, описания, UUID и пределы чтения. Сам список файлов можно открыть без выбора модуля |
+| `GIT_TREE_MISMATCH` | Сверьте каталог, слои, содержимое и выбранные коммиты |
+
+[Что означают различия](../../docs/product/THREE-WAY-UPDATES.md#объект-по-пути-модуля) ·
+[Время и память](../../docs/product/INDEX-MEASUREMENTS.md#сверка-объекта-модуля)
+
 ## Чтение нескольких исходников
 
 Для `source-batch` передайте `--registry`, `--project`, `--snapshot`,

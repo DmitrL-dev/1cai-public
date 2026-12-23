@@ -7,6 +7,8 @@ const gitMessages = {
   GIT_BASE_INVALID:'Укажите разные полные хеши коммитов Git одного формата в нижнем регистре.',
   GIT_MERGE_BASE_MISMATCH:'У выбранных коммитов нет единственного лучшего общего предка с указанным хешем.',
   GIT_PLAN_CURSOR_INVALID:'План изменился. Откройте сравнение заново.',
+  GIT_PLAN_SELECTION_MISMATCH:'Выбранного модуля нет на этой странице плана. Откройте сравнение заново.',
+  GIT_MODULE_IDENTITY_UNAVAILABLE:'Не удалось однозначно связать модуль с описаниями объектов 1С в снимках.',
   GIT_PLAN_PATH_COLLISION:'В снимках пересекаются имена файлов или каталогов. Проверьте регистр и написание путей.',
   GIT_PLAN_LIMIT:'Список файлов трёх снимков превышает допустимый размер.',
   GIT_BASE_SAME:'Выберите сохранённый исходный снимок, отличный от текущего.',
@@ -91,7 +93,7 @@ function createGitBase(vscode, context, {config,client,views,rustIndex}) {
       throw error;
     } finally { active=false; }
   }
-  async function review(supplied) {
+  async function review(supplied, requested) {
     if (active) throw new Error('GIT_BASE_BUSY');
     active=true;
     try {
@@ -106,6 +108,8 @@ function createGitBase(vscode, context, {config,client,views,rustIndex}) {
       check();
       if (!head.snapshot) throw new Error('HEAD_CONFLICT');
       const interactive=supplied===undefined;
+      if (requested!==undefined && (interactive || !['cursor,path,plan_id','path,plan_id'].includes(
+          Object.keys(requested??{}).sort().join(',')))) throw new Error('GIT_PLAN_SELECTION_MISMATCH');
       if (interactive) {
         supplied={};
         for (const [key,prompt] of [
@@ -126,14 +130,24 @@ function createGitBase(vscode, context, {config,client,views,rustIndex}) {
       const {base_snapshot,base_commit,tip_commit,current_commit}=pins;
       const selection={project_id:config.project_id,base_snapshot,base_commit,tip_commit,
         snapshot:head.snapshot.snapshot_id,git_sha256:git.sha256,head};
-      let cursor;
-      do {
-        const git_base=await client.gitFiles(local,head.snapshot,pins,cursor);
+      let cursor=requested?.cursor;
+      let module=requested && {path:requested.path,plan_id:requested.plan_id};
+      for (;;) {
+        const observed=await client.gitFiles(local,head.snapshot,pins,cursor,module);
         check();
-        const correlation=rustIndex.correlateGitFiles({selection,current_commit,current_snapshot:local.snapshot_id,cursor},git_base);
+        const correlation=rustIndex.correlateGitFiles({selection,current_commit,current_snapshot:local.snapshot_id,
+          cursor,module},observed);
         const latest=await client.head();
         check();
         if (!isDeepStrictEqual(head,latest)) throw new Error('HEAD_CONFLICT');
+        if (module) {
+          if (!correlation.module_review || !correlation.module_display) throw new Error('GIT_BASE_MISMATCH');
+          if (!interactive) return Object.freeze({git_base:observed.git_base,correlation});
+          const {message,detail}=correlation.module_display;
+          await vscode.window.showInformationMessage(message,{modal:true,detail});
+          return;
+        }
+        const git_base=observed;
         if (!interactive) return Object.freeze({git_base,correlation});
         if (!correlation.items.length) {
           void vscode.window.showInformationMessage('Все отслеживаемые файлы в трёх снимках совпадают.');
@@ -142,11 +156,20 @@ function createGitBase(vscode, context, {config,client,views,rustIndex}) {
         const next={label:'$(arrow-right) Следующая страница'};
         const items=correlation.next_cursor?[...correlation.items,next]:correlation.items;
         const picked=await vscode.window.showQuickPick(items,{title:correlation.title,matchOnDescription:true,
-          placeHolder:'Только просмотр. Для каждой версии показаны SHA-256, размер и режим Git.'});
+          placeHolder:'Выберите модуль BSL для сверки UUID объекта и владельца. Только просмотр.'});
         check();
-        if (picked!==next) return;
-        cursor=correlation.next_cursor;
-      } while(cursor);
+        if (!picked) return;
+        if (picked===next && correlation.next_cursor) {
+          cursor=correlation.next_cursor;
+          continue;
+        }
+        const index=correlation.items.indexOf(picked);
+        if (index<0) throw new Error('GIT_PLAN_SELECTION_MISMATCH');
+        // Labels may be escaped by WASM. Only the checked raw row is a path.
+        const path=git_base.plan.items[index].path;
+        if (!path.endsWith('.bsl')) return;
+        module={path,plan_id:correlation.plan_id};
+      }
     } catch(error) {
       if (!disposed) void vscode.window.showErrorMessage(gitMessages[error.message] || 'Не удалось сравнить три снимка Git.');
       throw error;

@@ -429,20 +429,36 @@ function createClient(config, { execute, trusted = () => true }) {
       requireValue(git_base && typeof git_base === 'object' && !Array.isArray(git_base), 'GIT_BASE_MISMATCH');
       return git_base;
     },
-    async gitFiles(current, incoming, selection, cursor) {
+    async gitFiles(current, incoming, selection, cursor, module) {
       const pin=config.semantic, git=pin?.git_base;
       requireValue(git,'GIT_BASE_UNAVAILABLE');
       const local=snapshot(current,config.project_id), head=snapshot(incoming,config.project_id);
       const {base_commit,current_commit,tip_commit,base_snapshot}=gitFilePins(selection);
       if (cursor!==undefined) requireValue(typeof cursor==='string' && /^[0-9a-f]{64}:[1-9][0-9]{0,4}$/.test(cursor),
         'GIT_PLAN_CURSOR_INVALID');
-      const {git_base}=await call('snapshot-git-base', [
+      const extra=[];
+      if (module!==undefined) {
+        const {path,plan_id}=module??{};
+        requireValue(Object.keys(module??{}).sort().join(',')==='path,plan_id' &&
+          typeof path==='string' && path.endsWith('.bsl') && Buffer.byteLength(path)<=4096 &&
+          !controls.test(path) && !path.includes('\\') && path.split('/').every(s=>s && s!=='.' && s!=='..') &&
+          typeof plan_id==='string' && hash.test(plan_id),'GIT_PLAN_SELECTION_MISMATCH');
+        extra.push('--plan-module='+path,'--expect-plan-id',plan_id);
+      }
+      const observed=await call('snapshot-git-base', [
         '--base-snapshot',base_snapshot,'--current-snapshot',local.snapshot_id,'--snapshot',head.snapshot_id,
         '--base-commit',base_commit,'--current-commit',current_commit,'--tip-commit',tip_commit,
         ...(cursor===undefined?[]:['--plan-cursor',cursor]),
+        ...extra,
         '--repository',git.repository,'--git-executable',git.executable,'--git-sha256',git.sha256,
         '--semantic-module',pin.module,'--semantic-sha256',pin.sha256]);
+      const {git_base,module_review}=observed;
       requireValue(git_base && typeof git_base==='object' && !Array.isArray(git_base),'GIT_BASE_MISMATCH');
+      if (module!==undefined) {
+        requireValue(module_review && typeof module_review==='object' && !Array.isArray(module_review),'GIT_BASE_MISMATCH');
+        return observed;
+      }
+      requireValue(module_review===undefined,'GIT_BASE_MISMATCH');
       return git_base;
     },
     async sourceBatch(refs) {

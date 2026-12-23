@@ -165,13 +165,21 @@ The editor also refuses the wrong saved side before displaying a diff.
 For each plan the correct third commit must share precisely the expected
 best common ancestor with the tip. All 14 tracked files must match,
 including the replacement at the correct path. Packaging requires
-`git_verified` and thirteen distinct digests in both reports, including the
+`git_verified` and fifteen distinct digests in both reports, including the
 observation and comparison for each saved side. The two-commit receipt
 stays the same across the two decisions. The three-commit receipts differ.
 For the file plan, the editor must reject the actual middle commit as the
 local side when the requested merge base is the first commit. Its sibling
 must qualify, with 12 unchanged paths, one identical edit and one incoming
 edit. The independent CLI replay verifies both file plan and page IDs.
+
+Select the changed form and the common module separately. The editor
+must recognize the same identities across all three snapshots and show
+the expected owner for the form. A page evidence ID supplied as the plan
+ID must fail. The installed CLI repeats both reviews and independently
+opens all six inputs via `module-source`. Compare every identity and
+module input ID. Include `common_review_id` and `form_review_id` in both
+reports. An omitted, duplicated or mismatched ID blocks packaging.
 Interactive selection, vendor and native checks remain open.
 
 ## Fixed public inputs and licenses

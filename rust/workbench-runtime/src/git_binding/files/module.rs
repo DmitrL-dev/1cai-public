@@ -1,0 +1,203 @@
+//! Read-only module identity review for one row of a freshly checked Git page.
+//! A path match alone never establishes object, vendor or platform provenance.
+use super::{check_paths, digest, hash, File, Report, Tree, INVALID};
+use crate::{module_identity::Binding, revision::snapshot_input_id};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Choice {
+    pub path: String,
+    pub plan_id: String,
+}
+impl Choice {
+    pub fn valid(&self) -> bool {
+        hash(&self.plan_id)
+            && self.path.len() <= 4096
+            && self.path.ends_with(".bsl")
+            && check_paths(std::iter::once(self.path.as_str())).is_ok()
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Side {
+    pub layer_root: String,
+    pub layer_kind: String,
+    pub module_input_id: String,
+    pub identity: Binding,
+}
+
+impl Side {
+    fn matches(&self, project: &str, path: &str, tree: &Tree, file: &File) -> bool {
+        let b = &self.identity;
+        let Some((layer, rel)) = b.path.split_once('/') else {
+            return false;
+        };
+        let repo_path = if self.layer_root == "." {
+            rel.to_owned()
+        } else {
+            format!("{}/{rel}", self.layer_root)
+        };
+        layer.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+            && layer.len() <= 64
+            && layer
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
+            && matches!(self.layer_kind.as_str(), "base" | "extension")
+            && repo_path == path
+            && b.valid()
+            && b.project_id == project
+            && tree.snapshot.matches(project, &b.snapshot)
+            && b.sha256 == file.sha256
+            && snapshot_input_id(b).is_ok_and(|id| id == self.module_input_id)
+    }
+    fn layer(&self) -> (&str, &str, &str) {
+        (
+            &self.layer_root,
+            &self.layer_kind,
+            self.identity.path.split_once('/').unwrap().0,
+        )
+    }
+    fn format(&self) -> (&str, &str) {
+        (&self.identity.source_format, &self.identity.encoding)
+    }
+}
+
+fn summarize(
+    report: &Report,
+    choice: &Choice,
+    sides: &[Option<Side>; 3],
+) -> Result<Value, &'static str> {
+    if !choice.valid() || report.plan.plan_id != choice.plan_id {
+        return Err(INVALID);
+    }
+    let row = report
+        .plan
+        .items
+        .iter()
+        .find(|item| item.path == choice.path)
+        .ok_or(INVALID)?;
+    for ((side, stamp), tree) in
+        sides
+            .iter()
+            .zip(row.sides())
+            .zip([&report.base, &report.current, &report.upstream])
+    {
+        match (side, stamp) {
+            (Some(s), Some(f)) if s.matches(&report.project_id, &choice.path, tree, f) => {}
+            (None, None) => {}
+            _ => return Err(INVALID),
+        }
+    }
+    let mut present = sides.iter().flatten();
+    let first = present.next().ok_or(INVALID)?;
+    let same_layer = present.clone().all(|s| s.layer() == first.layer());
+    let same_format = present.clone().all(|s| s.format() == first.format());
+    let same_owner = present.clone().all(|s| {
+        s.identity.owner.as_ref().map(|o| (&o.kind, &o.uuid))
+            == first.identity.owner.as_ref().map(|o| (&o.kind, &o.uuid))
+    });
+    let same_object = present.clone().all(|s| {
+        s.identity.object.kind == first.identity.object.kind
+            && s.identity.object.uuid == first.identity.object.uuid
+    });
+    let same_descriptors = present.all(|s| {
+        s.identity.object.sha256 == first.identity.object.sha256
+            && s.identity.owner.as_ref().map(|o| &o.sha256)
+                == first.identity.owner.as_ref().map(|o| &o.sha256)
+    });
+    let complete = sides.iter().all(Option::is_some);
+    let state = if !complete {
+        "presence_changed"
+    } else if !same_layer {
+        "layer_changed"
+    } else if !same_format {
+        "format_changed"
+    } else if !same_owner {
+        "owner_changed"
+    } else if !same_object {
+        "object_changed"
+    } else {
+        "same_identity"
+    };
+    let mut review = json!({"schema":1,"scope":"git-module-review-v1","path":choice.path,"action":row.action,
+        "plan_id":choice.plan_id,"evidence_id":report.evidence_id,"state":state,
+        "base":sides[0],"current":sides[1],"upstream":sides[2],
+        "layers_match":complete && same_layer,"formats_match":complete && same_format,
+        "owners_match":complete && same_owner,"objects_match":complete && same_object,
+        "descriptors_match":complete && same_descriptors,
+        "vendor_verified":false,"write_allowed":false,"live_verified":false});
+    review["review_id"] = json!(digest(&review));
+    Ok(review)
+}
+
+/// A new request does not modify the file inventory or its v3 identifier.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn observe(
+    body: &Value,
+    choice: &Choice,
+    sides: [Option<Side>; 3],
+) -> Result<Value, &'static str> {
+    let report = Report::deserialize(body).map_err(|_| INVALID)?;
+    summarize(&report, choice, &sides)
+}
+
+pub(super) fn confirm(
+    report: &Report,
+    choice: &Choice,
+    raw: Value,
+) -> Result<(Value, Value), &'static str> {
+    let parse = |name: &str| {
+        Option::<Side>::deserialize(raw.get(name).ok_or(INVALID)?).map_err(|_| INVALID)
+    };
+    let sides = [parse("base")?, parse("current")?, parse("upstream")?];
+    let expected = summarize(report, choice, &sides)?;
+    if expected != raw {
+        return Err(INVALID);
+    }
+    let display = describe(&expected, &sides)?;
+    Ok((expected, display))
+}
+
+/// Only render a recomputed review. The host never guesses a side from a label.
+fn describe(raw: &Value, sides: &[Option<Side>; 3]) -> Result<Value, &'static str> {
+    let message = match raw["state"].as_str().ok_or(INVALID)? {
+        "same_identity" if raw["descriptors_match"] == true => {
+            "Идентификаторы и описания совпадают"
+        }
+        "same_identity" => "Идентификаторы совпадают, описания изменились",
+        "owner_changed" => "Владелец формы изменился",
+        "object_changed" => "У версий по этому пути разные объекты",
+        "format_changed" => "Форматы исходников различаются",
+        "layer_changed" => "Слои проекта различаются",
+        "presence_changed" => "В одной или нескольких версиях файла нет",
+        _ => return Err(INVALID),
+    };
+    let mut lines = vec![raw["path"].as_str().ok_or(INVALID)?.to_owned()];
+    for (label, side) in ["Общий предок", "Своя версия", "Входящая версия"]
+        .into_iter()
+        .zip(sides)
+    {
+        let Some(side) = side else {
+            lines.push(format!("{label} · нет файла"));
+            continue;
+        };
+        let binding = &side.identity;
+        let layer = binding.path.split_once('/').ok_or(INVALID)?.0;
+        let object =
+            |o: &crate::module_identity::Object| format!("{}.{} · {}", o.kind, o.name, o.uuid);
+        let mut row = format!(
+            "{label} · {layer} · {}\n{}",
+            binding.source_format,
+            object(&binding.object)
+        );
+        if let Some(owner) = &binding.owner {
+            row.push_str(&format!("\nВладелец · {}", object(owner)));
+        }
+        lines.push(row);
+    }
+    lines.push("Только чтение. Версия поставщика не подтверждена.".to_owned());
+    Ok(json!({"message":message,"detail":lines.join("\n\n")}))
+}

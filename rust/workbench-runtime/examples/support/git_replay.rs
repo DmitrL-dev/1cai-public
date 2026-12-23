@@ -218,29 +218,27 @@ pub fn verify(
     assert_ne!(merged["evidence_id"], decision["evidence_id"]);
     let local = field(commits, "current_commit");
     let first = field(commits, "base_commit");
-    let replay = call(
-        "snapshot-git-base",
-        &[
-            "--base-snapshot",
-            old,
-            "--current-snapshot",
-            middle,
-            "--snapshot",
-            tip,
-            "--base-commit",
-            first,
-            "--current-commit",
-            local,
-            "--tip-commit",
-            tip_commit,
-            "--repository",
-            field(git, "repository"),
-            "--git-executable",
-            field(git, "executable"),
-            "--git-sha256",
-            field(git, "sha256"),
-        ],
-    );
+    let args = [
+        "--base-snapshot",
+        old,
+        "--current-snapshot",
+        middle,
+        "--snapshot",
+        tip,
+        "--base-commit",
+        first,
+        "--current-commit",
+        local,
+        "--tip-commit",
+        tip_commit,
+        "--repository",
+        field(git, "repository"),
+        "--git-executable",
+        field(git, "executable"),
+        "--git-sha256",
+        field(git, "sha256"),
+    ];
+    let replay = call("snapshot-git-base", &args);
     let report = &replay["git_base"];
     let request = json!({"selection":{"project_id":project,"head":head,"base_snapshot":old,"snapshot":tip,
         "git_sha256":git["sha256"],"base_commit":first,"tip_commit":tip_commit},
@@ -259,6 +257,43 @@ pub fn verify(
         "keep_current":0,"take_upstream":1,"conflict":0})
     );
     assert!(files["next_cursor"].is_null() && files["items"].as_array().unwrap().len() == 2);
+    let inspect = |path: &str| {
+        let mut flags = args.to_vec();
+        let plan_id = field(&files, "plan_id");
+        flags.extend(["--plan-module", path, "--expect-plan-id", plan_id]);
+        let inspected = call("snapshot-git-base", &flags);
+        assert_eq!(inspected["git_base"], *report);
+        let mut choice = request.clone();
+        choice["module"] = json!({"path":path,"plan_id":plan_id});
+        let view = git_binding::files::correlate(
+            choice.to_string().as_bytes(),
+            inspected.to_string().as_bytes(),
+        )
+        .unwrap();
+        let check = &view["module_review"];
+        assert!(check["state"] == "same_identity" && check["descriptors_match"] == true);
+        // Reopen the same pins through a separate CLI contract and process.
+        for (role, pin) in [("base", old), ("current", middle), ("upstream", tip)] {
+            let page = call(
+                "module-source",
+                &[
+                    "--snapshot",
+                    pin,
+                    "--semantic-cache",
+                    field(native, "cache"),
+                    "--path",
+                    path,
+                ],
+            );
+            for key in ["identity", "module_input_id"] {
+                assert!(!page["module_source"][key].is_null());
+                assert_eq!(check[role][key], page["module_source"][key]);
+            }
+        }
+        check["review_id"].clone()
+    };
+    let common = inspect("base/CommonModules/WorkbenchProbe/Ext/Module.bsl");
+    let form = inspect("base/Documents/Order/Forms/Item/Ext/Form/Module.bsl");
     assert!(call("project-head", &[]) == head);
     let proof = json!({"plan_id":preview["plan_id"],"selection_id":selected["comparison_id"],
         "selection_evidence_id":selected["evidence_id"],"comparison_id":bound["comparison_id"],
@@ -266,6 +301,7 @@ pub fn verify(
         "merge_evidence_id":merged["evidence_id"],"merge_comparison_id":merged["comparison_id"],
         "merge_resolution_evidence_id":decision["evidence_id"],"merge_resolution_comparison_id":decision["comparison_id"],
         "file_plan_id":files["plan_id"],"file_evidence_id":files["evidence_id"],
+        "common_review_id":common,"form_review_id":form,
         "evidence_id":bound["evidence_id"]});
     assert!(
         super::measurements::git_proof_valid(&proof)

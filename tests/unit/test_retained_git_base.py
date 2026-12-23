@@ -35,7 +35,8 @@ def test_snapshot_git_base_is_a_separate_read_contract(monkeypatch):
         assert capabilities.operation_supported(COMMAND) is supported
 
 
-def build_pair(tmp_path, monkeypatch, make_generation, algorithm="sha1", extra=None):
+def build_pair(tmp_path, monkeypatch, make_generation, algorithm="sha1", extra=None, *,
+               source_format="unknown", incoming=None):
     extra = extra or {}
     monkeypatch.setattr(resolver, "sys", SimpleNamespace(platform="linux"))
     git = Path(shutil.which("git")).resolve(strict=True)
@@ -45,14 +46,14 @@ def build_pair(tmp_path, monkeypatch, make_generation, algorithm="sha1", extra=N
             monkeypatch.delenv(key)
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
-    first, runtime, config = owned_installation(tmp_path, monkeypatch, make_generation, extra)
+    first, runtime, config = owned_installation(tmp_path, monkeypatch, make_generation, (source_format, extra))
     new = first.contents[MODULE].replace(b"Callee.Target();", b"// change\nCallee.Target();")
-    second = make_generation(extra={**extra, MODULE: new})
+    second = make_generation(extra={**extra, MODULE: new, **(incoming or {})}, source_format=source_format)
     shutil.copytree(second.path, first.root / second.catalog.generation_relpath)
     with first.state.transaction(first.owner, write=True) as tx:
         grant_membership(tx, first.principal, {"project:read", "analysis:run"})
         tx.commit_publication(expected_head=tx.get_project_head(), catalog=second.catalog,
-            layers=(SnapshotLayer("base", 0, "base", None, "unresolved", "unknown"),),
+            layers=(SnapshotLayer("base", 0, "base", None, "unresolved", source_format),),
             operation_id=str(uuid4()))
     ctx = runtime.state_context(first.principal, PROJECT)
     root = ctx.source_root

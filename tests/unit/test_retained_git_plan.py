@@ -19,12 +19,13 @@ from test_semantic_core import native, private_launcher
 
 
 def triple(tmp_path, monkeypatch, make_generation, algorithm="sha1", *, extra=None,
-           executable=(), local=None):
+           executable=(), local=None, source_format="unknown", incoming=None):
     """Keep HEAD at upstream. The current commit is a sibling, never checked out."""
-    pair = build_pair(tmp_path, monkeypatch, make_generation, algorithm, extra)
+    pair = build_pair(tmp_path, monkeypatch, make_generation, algorithm, extra,
+                      source_format=source_format, incoming=incoming)
     first = pair.first
     current = make_generation(extra=local if local is not None else
-                              {"data.xml": b"<local/>", "Added/Client.xml": b"local"})
+                              {"data.xml": b"<local/>", "Added/Client.xml": b"local"}, source_format=source_format)
     if current.snapshot == first.snapshot:
         current = first
     elif current.snapshot == pair.second.snapshot:
@@ -32,7 +33,7 @@ def triple(tmp_path, monkeypatch, make_generation, algorithm="sha1", *, extra=No
     else:
         shutil.copytree(current.path, first.root / current.catalog.generation_relpath)
     with first.state.transaction(first.owner, write=True) as tx:
-        layers = (SnapshotLayer("base", 0, "base", None, "unresolved", "unknown"),)
+        layers = (SnapshotLayer("base", 0, "base", None, "unresolved", source_format),)
         for selected in [current, pair.second]:
             tx.commit_publication(expected_head=tx.get_project_head(), catalog=selected.catalog,
                                   layers=layers, operation_id=str(uuid4()))

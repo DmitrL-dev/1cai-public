@@ -397,3 +397,6 @@ fn recomputing_all_checksums_cannot_authorize_actions_or_hide_conflicts() {
         assert!(correlate_files(&r, &report).is_err(), "{field}");
     }
 }
+
+#[path = "git_binding/module.rs"]
+mod module;

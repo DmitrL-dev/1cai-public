@@ -3,6 +3,7 @@ use super::{digest, hash, uuid, Head, Request, Tree, INVALID};
 use crate::path_key;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+pub mod module;
 
 pub const COLLISION: &str = "GIT_PLAN_PATH_COLLISION";
 pub const PAGE: usize = 128;
@@ -117,6 +118,15 @@ struct FileRequest {
     current_commit: String,
     #[serde(default, deserialize_with = "super::present")]
     cursor: Option<String>,
+    #[serde(default, deserialize_with = "super::present")]
+    module: Option<module::Choice>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Inspected {
+    git_base: Report,
+    module_review: Value,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -330,7 +340,15 @@ pub fn correlate(request: &[u8], observation: &[u8]) -> Result<Value, &'static s
         return Err(INVALID);
     }
     let request: FileRequest = serde_json::from_slice(request).map_err(|_| INVALID)?;
-    let report: Report = serde_json::from_slice(observation).map_err(|_| INVALID)?;
+    let (report, review): (Report, Option<Value>) = if request.module.is_some() {
+        let inspected: Inspected = serde_json::from_slice(observation).map_err(|_| INVALID)?;
+        (inspected.git_base, Some(inspected.module_review))
+    } else {
+        (
+            serde_json::from_slice(observation).map_err(|_| INVALID)?,
+            None,
+        )
+    };
     if !report.matches(&request) {
         return Err(INVALID);
     }
@@ -363,9 +381,13 @@ pub fn correlate(request: &[u8], observation: &[u8]) -> Result<Value, &'static s
         page.offset / PAGE + 1,
         page.page_hashes.len().max(1)
     );
-    Ok(
-        json!({"schema":3,"scope":"git-plan-selection-v3","evidence_id":report.evidence_id,
+    let mut view = json!({"schema":3,"scope":"git-plan-selection-v3","evidence_id":report.evidence_id,
         "plan_id":page.plan_id,"title":title,"items":page.items.iter().map(Item::display).collect::<Vec<_>>(),
-        "next_cursor":page.next_cursor,"write_allowed":false,"live_verified":false}),
-    )
+        "next_cursor":page.next_cursor,"write_allowed":false,"live_verified":false});
+    if let (Some(choice), Some(raw)) = (&request.module, review) {
+        let (checked, display) = module::confirm(&report, choice, raw)?;
+        view["module_review"] = checked;
+        view["module_display"] = display;
+    }
+    Ok(view)
 }

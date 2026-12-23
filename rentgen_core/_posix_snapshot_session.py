@@ -16,7 +16,7 @@ from .context import Principal, SnapshotRef
 from .errors import CoreError
 from .graph import open_verified_graph
 from .manifests import parse_manifest, sha256
-from .sources import SourceEntry, SourceRef, _corrupt, _MAX_MANIFEST, _MAX_DERIVED
+from .sources import SourceEntry, SourceRef, _corrupt, _MAX_MANIFEST, _MAX_DERIVED, _retained_layers
 from .state import ProjectState
 
 
@@ -365,6 +365,9 @@ class _PosixSnapshotSession:
             layer["layer_id"]: layer["root_relative_path"]
             for layer in self._document["source"]["layers"]
         })
+
+    def retained_layers(self):
+        return self._call(lambda: _retained_layers(self._document))
 
     def manifest_bytes(self):
         return self._call(lambda: self._manifest)

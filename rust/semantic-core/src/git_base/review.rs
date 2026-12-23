@@ -1,0 +1,252 @@
+//! Verify one selected BSL module against a retained layer, inside the
+//! same read which binds the plan to Git. No path is opened from the worktree.
+use super::{failure, hash, plan, tree, Probe, Roots, INVALID, MISMATCH};
+use pyo3::{prelude::*, types::PyBytes};
+use rentgen_workbench_runtime::{
+    git_binding::files::module::{self, Choice, Side},
+    semantic::{self, Capture, Entry, Failure, Result},
+};
+use serde_json::Value;
+use std::{collections::HashMap, path::Path, time::Instant};
+
+pub(super) const IDENTITY: &str = "GIT_MODULE_IDENTITY_UNAVAILABLE";
+pub(super) const STALE: &str = "GIT_PLAN_SELECTION_MISMATCH";
+
+pub(super) struct Review {
+    choice: Choice,
+    // Catalog order (base, upstream, current), bound by every Probe::check.
+    layers: [Vec<(String, String, String)>; 3],
+}
+
+impl Review {
+    pub(super) fn parse(initial: &Bound<'_, PyAny>, args: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let bad = || failure(initial.py(), INVALID);
+        let (path, plan_id) = args.extract().map_err(|_| bad())?;
+        let choice = Choice { path, plan_id };
+        if !choice.valid() {
+            return Err(bad());
+        }
+        let layers = initial
+            .get_item(4)
+            .and_then(|rows| rows.extract())
+            .map_err(|_| bad())?;
+        Ok(Self { choice, layers })
+    }
+
+    pub(super) fn complete(
+        &self,
+        py: Python<'_>,
+        body: &Value,
+        sides: [Option<Side>; 3],
+    ) -> PyResult<Value> {
+        module::observe(body, &self.choice, sides).map_err(|_| failure(py, STALE))
+    }
+
+    pub(super) fn roots(&self, session: &Bound<'_, PyAny>, slot: usize) -> PyResult<Roots> {
+        let rows: Vec<(String, String, String, String)> =
+            session.call_method0("retained_layers")?.extract()?;
+        let layers = &self.layers[slot - 1];
+        let mut roots = Roots::new();
+        if rows.len() != layers.len() {
+            return Err(failure(session.py(), MISMATCH));
+        }
+        for (i, ((id, kind, format, root), expected)) in rows.into_iter().zip(layers).enumerate() {
+            if id != expected.0
+                || kind != expected.1
+                || format != expected.2
+                || kind != if i == 0 { "base" } else { "extension" }
+                || roots.insert(id, root).is_some()
+            {
+                return Err(failure(session.py(), MISMATCH));
+            }
+        }
+        Ok(roots)
+    }
+
+    pub(super) fn read<'a, 'py>(
+        &self,
+        mut input: Read<'a, 'py>,
+        pin: &Bound<'py, PyAny>,
+        roots: &'a Roots,
+        blobs: Vec<(Bound<'py, PyAny>, usize)>,
+    ) -> PyResult<Option<Side>> {
+        let py = input.session.py();
+        let bad = || failure(py, IDENTITY);
+        let layers = &self.layers[input.slot - 1];
+        let mut target = None;
+        let mut entries = Vec::with_capacity(blobs.len());
+        let mut refs = HashMap::with_capacity(blobs.len());
+        for (row, offset) in blobs {
+            let (path, _) = tree::matched_path(input.listing, offset, input.width)
+                .map_err(|e| failure(py, e))?;
+            let source = row.getattr("ref")?;
+            let layer: String = source.getattr("layer_id")?.extract()?;
+            let name = format!(
+                "{layer}/{}",
+                source.getattr("relative_path")?.extract::<String>()?
+            );
+            if path == self.choice.path {
+                let (_, kind, _) = layers
+                    .iter()
+                    .find(|(id, _, _)| id == &layer)
+                    .ok_or_else(bad)?;
+                target = Some((name.clone(), roots[&layer].clone(), kind.clone()));
+            }
+            let sha =
+                hash(&source.getattr("raw_sha256")?.extract::<String>()?).map_err(|_| bad())?;
+            let size = row.getattr("size_bytes")?.extract()?;
+            // Borrow the checked ls-tree path instead of allocating another
+            // layer-qualified name for every source in the session.
+            if refs.insert(path, (source, offset)).is_some() {
+                return Err(bad());
+            }
+            entries.push(Entry {
+                path: name,
+                sha,
+                size,
+            });
+        }
+        let Some((path, layer_root, layer_kind)) = target else {
+            // No input to identify on this side. All remaining Git blobs must
+            // still participate in the proof, including the mode of each file.
+            for (source, offset) in refs.into_values() {
+                input.check(source, offset)?;
+            }
+            return Ok(None);
+        };
+        let project: String = pin.getattr("project_id")?.extract()?;
+        let snapshot =
+            hash(&pin.getattr("snapshot_id")?.extract::<String>()?).map_err(|_| bad())?;
+        let formats: Vec<_> = layers
+            .iter()
+            .map(|(id, _, format)| (id.clone(), format.clone()))
+            .collect();
+        let mut capture = BoundRead {
+            input,
+            roots,
+            refs,
+            entries,
+            error: None,
+        };
+        // verify_inputs bypasses the on-disk semantic cache. No source-set
+        // certificate is exported for a Git listing excluding .git metadata.
+        let reply = semantic::identity::Request {
+            project: &project,
+            scope: [0; 32],
+            snapshot,
+            cache: Path::new(""),
+            layers: &formats,
+            path: &path,
+        }
+        .verify_inputs(&mut capture)
+        .map_err(|e| {
+            capture.error.take().unwrap_or_else(|| match e {
+                Failure::Cancelled => failure(py, "OPERATION_INTERRUPTED"),
+                _ => bad(),
+            })
+        })?;
+        Ok(Some(Side {
+            identity: reply.identity,
+            module_input_id: reply.module_input_id,
+            layer_root,
+            layer_kind,
+        }))
+    }
+}
+
+pub(super) struct Read<'a, 'py> {
+    pub probe: &'a Probe<'py>,
+    pub session: &'a Bound<'py, PyAny>,
+    pub listing: &'a [u8],
+    pub width: usize,
+    pub plan: &'a mut plan::Inventory,
+    pub slot: usize,
+}
+
+impl<'py> Read<'_, 'py> {
+    fn check(&mut self, source: Bound<'py, PyAny>, offset: usize) -> PyResult<Bound<'py, PyBytes>> {
+        let err = |code| failure(self.session.py(), code);
+        if Instant::now() >= self.probe.deadline {
+            return Err(err("OPERATION_INTERRUPTED"));
+        }
+        let raw = self
+            .session
+            .call_method1("read_source", (source,))?
+            .cast_into::<PyBytes>()
+            .map_err(|_| err(MISMATCH))?;
+        if !tree::matches_blob(raw.as_bytes(), &self.listing[offset..offset + self.width]) {
+            return Err(err(MISMATCH));
+        }
+        let (path, executable) =
+            tree::matched_path(self.listing, offset, self.width).map_err(err)?;
+        self.plan
+            .record(self.slot, path, executable, raw.as_bytes())
+            .map_err(err)?;
+        Ok(raw)
+    }
+}
+
+struct BoundRead<'a, 'py> {
+    input: Read<'a, 'py>,
+    entries: Vec<Entry>,
+    roots: &'a Roots,
+    refs: HashMap<&'a str, (Bound<'py, PyAny>, usize)>,
+    error: Option<PyErr>,
+}
+
+impl Capture for BoundRead<'_, '_> {
+    fn active(&self) -> bool {
+        Instant::now() < self.input.probe.deadline
+    }
+    fn authorize(&mut self) -> Result<()> {
+        self.input.probe.check().map_err(|e| {
+            self.error = Some(e);
+            Failure::Access
+        })
+    }
+    fn inventory(&mut self) -> Result<Vec<Entry>> {
+        Ok(std::mem::take(&mut self.entries))
+    }
+    fn read(&mut self, entry: &Entry) -> Result<Vec<u8>> {
+        self.with_bytes(entry, |bytes| Ok(bytes.to_vec()))
+    }
+    fn with_bytes<T: Send>(
+        &mut self,
+        entry: &Entry,
+        inspect: impl FnOnce(&[u8]) -> Result<T> + Send,
+    ) -> Result<T> {
+        let (id, relative) = entry.path.split_once('/').ok_or(Failure::RefMismatch)?;
+        let root = self.roots.get(id).ok_or(Failure::RefMismatch)?;
+        let prefixed;
+        let key = if root == "." {
+            relative
+        } else if root == id {
+            &entry.path
+        } else {
+            prefixed = format!("{root}/{relative}");
+            &prefixed
+        };
+        let (source, offset) = self.refs.remove(key).ok_or(Failure::RefMismatch)?;
+        let raw = self.input.check(source, offset).map_err(|e| {
+            self.error = Some(e);
+            Failure::Access
+        })?;
+        let bytes = raw.as_bytes();
+        raw.py().detach(|| inspect(bytes))
+    }
+    fn finish(&mut self) -> Result<()> {
+        if !self.refs.is_empty() {
+            return Err(Failure::RefMismatch);
+        }
+        // The outer reader closes the session and reauthorizes the complete
+        // catalog before any result can be returned.
+        self.input
+            .session
+            .call_method0("checkpoint")
+            .map(drop)
+            .map_err(|e| {
+                self.error = Some(e);
+                Failure::Access
+            })
+    }
+}

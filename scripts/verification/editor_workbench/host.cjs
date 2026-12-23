@@ -341,6 +341,37 @@ async function checkUpdates(api,cli,scenario,expected,report) {
   assert.deepEqual(files.git_base.plan.items.map(r=>[r.path,r.action]),[
     ['base/'+scenario.update_ref.relative_path,'take_upstream'],['base/'+scenario.ref.relative_path,'same_change']]);
   assert.equal(files.correlation.items.length,2);
+  const inspect=async (ref,uuid,owner)=>{
+    const path='base/'+ref.relative_path;
+    const {git_base,correlation}=await vscode.commands.executeCommand('rentgen.reviewGitPlan',
+      filePins,{path,plan_id:files.correlation.plan_id});
+    assert.deepEqual(git_base,files.git_base);
+    const review=correlation.module_review;
+    assert.equal(review.path,path);
+    assert.equal(review.state,'same_identity');
+    assert.equal(review.evidence_id,files.correlation.evidence_id);
+    assert.equal(review.write_allowed,false);
+    assert.equal(review.vendor_verified,false);
+    assert.equal(review.descriptors_match,true);
+    assert.equal(new Set(['base','current','upstream'].map(role=>{
+      const side=review[role];
+      assert.equal(side.layer_root,'base');
+      assert.equal(side.layer_kind,'base');
+      assert.equal(side.identity.snapshot,git_base[role].snapshot.snapshot_id);
+      assert.equal(side.identity.object.uuid,uuid);
+      assert.equal(side.identity.owner?.uuid,owner);
+      assert.ok(correlation.module_display.detail.includes(uuid));
+      if (owner) assert.ok(correlation.module_display.detail.includes(owner));
+      return side.module_input_id;
+    })).size,3);
+    return review.review_id;
+  };
+  const common_review_id=await inspect(scenario.update_ref,'e907b315-5664-4ac4-b783-83cb92ddb542');
+  const form_review_id=await inspect(scenario.ref,'adc52bb8-354f-427a-9de7-0e6dc8114a01',
+    '6d493a08-e8f2-4c4b-a94b-0e5ef9e61331');
+  assert.notEqual(common_review_id,form_review_id);
+  await assert.rejects(vscode.commands.executeCommand('rentgen.reviewGitPlan',filePins,
+    {path:'base/'+scenario.ref.relative_path,plan_id:files.git_base.evidence_id}),/GIT_PLAN_SELECTION_MISMATCH/);
   assert.deepEqual(api.workbenchSnapshot(),selection);
   async function savedSide(left,plan,text,request) {
     const {preview_commit,resolution_commit}=scenario.git;
@@ -419,6 +450,7 @@ async function checkUpdates(api,cli,scenario,expected,report) {
       assert.equal(left.isDirty,false);
       report.git_proof={plan_id:plan.plan_id,comparison_id:bound.comparison_id,evidence_id:bound.evidence_id,
         file_plan_id:files.correlation.plan_id,file_evidence_id:files.correlation.evidence_id,
+        common_review_id,form_review_id,
         selection_id:standalone.comparison_id,selection_evidence_id:standalone.evidence_id};
       const local=await savedSide(left,plan,merged);
       report.git_proof.merge_evidence_id=local.evidence_id;

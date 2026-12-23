@@ -3,6 +3,7 @@
 //! Matching bytes do not prove that a capture was made at a particular time.
 mod draft;
 mod plan;
+mod review;
 mod tree;
 use draft::{Saved, Selection};
 
@@ -10,6 +11,7 @@ use pyo3::{
     prelude::*,
     types::{PyBytes, PyDict},
 };
+use rentgen_workbench_runtime::git_binding::files::module::Side;
 use rentgen_workbench_runtime::semantic::hash;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -34,6 +36,8 @@ fn failure(py: Python<'_>, code: &str) -> PyErr {
         plan::CURSOR => "Expected a continuation of the same verified plan",
         plan::COLLISION => "The three snapshots contain ambiguous file or directory names",
         plan::LIMIT => "The union of the three snapshots exceeds the supported limits",
+        review::STALE => "Expected a BSL file on the selected page of the same verified plan",
+        review::IDENTITY => "A selected module cannot be bound to unambiguous retained metadata",
         HISTORY => "Expected complete local history without grafts or alternate object directories",
         MISMATCH => "A retained source or layer does not match the specified Git tree",
         "GIT_HEAD_CHANGED" => "The selected commit is not the current local Git head",
@@ -58,12 +62,14 @@ struct Probe<'py> {
     opened: Bound<'py, PyAny>,
     deadline: Instant,
     saved: Option<Saved<'py>>,
+    review: Option<review::Review>,
 }
 
 struct Verified {
     row: Value,
     roots: Roots,
     substituted: Option<[u8; 32]>,
+    side: Option<Side>,
 }
 
 impl<'py> Probe<'py> {
@@ -237,7 +243,7 @@ impl<'py> Probe<'py> {
             &snapshot,
             listing.as_bytes(),
             commit.len(),
-            self.deadline,
+            self,
             self.saved.as_ref().filter(|_| slot == 1),
             plan.map(|p| (p, slot)),
         );
@@ -271,38 +277,67 @@ fn same_snapshot(value: &Bound<'_, PyAny>, project: &str, pin: &str) -> PyResult
         && value.getattr("manifest_hash")?.eq(pin)?)
 }
 
-fn verify_files(
-    session: &Bound<'_, PyAny>,
-    pin: &Bound<'_, PyAny>,
+fn verify_files<'py>(
+    session: &Bound<'py, PyAny>,
+    pin: &Bound<'py, PyAny>,
     listing: &[u8],
     width: usize,
-    deadline: Instant,
+    probe: &Probe<'py>,
     draft: Option<&Saved>,
     mut planning: Option<(&mut plan::Inventory, usize)>,
 ) -> PyResult<Verified> {
     let py = session.py();
     let err = |code| failure(py, code);
-    let roots: Roots = session.call_method0("layer_roots")?.extract()?;
+    let roots: Roots = match (&probe.review, &planning) {
+        (Some(review), Some((_, slot))) => review.roots(session, *slot)?,
+        (None, _) => session.call_method0("layer_roots")?.extract()?,
+        _ => return Err(err(INVALID)),
+    };
     let mut expected = Inventory::new(&roots).map_err(err)?;
     let rows = session.call_method0("entries")?;
     if rows.len()? > 100_000 {
         return Err(err(MISMATCH));
     }
     for item in rows.try_iter()? {
-        let source = item?.getattr("ref")?;
+        let row = item?;
+        let source = row.getattr("ref")?;
         if !source.getattr("snapshot")?.eq(pin)? {
             return Err(err(MISMATCH));
         }
         let layer: String = source.getattr("layer_id")?.extract()?;
         let relative: String = source.getattr("relative_path")?.extract()?;
-        expected.add(&layer, &relative, source).map_err(err)?;
+        expected
+            .add(
+                &layer,
+                &relative,
+                if probe.review.is_some() { row } else { source },
+            )
+            .map_err(err)?;
     }
     let matched = expected.bind(listing, width).map_err(err)?;
     let files = matched.blobs.len();
+    let mut blobs = matched.blobs;
+    let mut side = None;
+    if let Some(review) = &probe.review {
+        let (plan, slot) = planning.take().ok_or_else(|| err(INVALID))?;
+        side = review.read(
+            review::Read {
+                probe,
+                session,
+                listing,
+                width,
+                plan,
+                slot,
+            },
+            pin,
+            &roots,
+            std::mem::take(&mut blobs),
+        )?;
+    }
     let mut substituted = None;
-    for (reference, offset) in matched.blobs {
+    for (reference, offset) in blobs {
         let oid = &listing[offset..offset + width];
-        if Instant::now() >= deadline {
+        if Instant::now() >= probe.deadline {
             return Err(err("OPERATION_INTERRUPTED"));
         }
         if let Some(saved) = draft {
@@ -332,11 +367,12 @@ fn verify_files(
         "tree_entries_outside_snapshot":matched.outside,"tree_entries_outside_layers":matched.other_roots}),
         roots,
         substituted,
+        side,
     })
 }
 
 #[allow(clippy::too_many_arguments)]
-#[pyfunction(signature = (project, inputs, policy, initial, authorize, opened, draft=None, *, retained=None))]
+#[pyfunction(signature = (project, inputs, policy, initial, authorize, opened, draft=None, *, retained=None, inspection=None))]
 pub(super) fn git_base<'py>(
     project: String,
     inputs: (String, String, String, String),
@@ -346,11 +382,13 @@ pub(super) fn git_base<'py>(
     opened: Bound<'py, PyAny>,
     draft: Option<Bound<'py, PyAny>>,
     retained: Option<Bound<'py, PyAny>>,
+    inspection: Option<Bound<'py, PyAny>>,
 ) -> PyResult<String> {
     let py = initial.py();
     let (old, new, base, tip) = inputs;
     let (root, executable, digest) = policy;
     if (old == new && retained.is_none())
+        || (inspection.is_some() && retained.is_none())
         || (draft.is_some() && retained.is_some())
         || base == tip
         || !oid(base.as_bytes(), base.len())
@@ -408,6 +446,10 @@ pub(super) fn git_base<'py>(
         .as_ref()
         .map(|s| s.load(&project, &old))
         .transpose()?;
+    let review = inspection
+        .as_ref()
+        .map(|args| review::Review::parse(&initial, args))
+        .transpose()?;
     let probe = Probe {
         root,
         trust,
@@ -417,6 +459,7 @@ pub(super) fn git_base<'py>(
         opened,
         deadline,
         saved,
+        review,
     };
     let trees = probe.history(&base, &tip, current)?;
     let left = probe.observe(&project, &old, &base, &trees[0], 1, inventory.as_mut())?;
@@ -454,6 +497,7 @@ pub(super) fn git_base<'py>(
         body["tracked_files_verified"] = json!(true);
         body["current"] = current;
     }
+    let mut selected_side = None;
     if let (Some((pin, commit, cursor)), Some(mut plan)) = (&third, inventory) {
         let local = probe.observe(&project, pin, commit, &trees[2], 3, Some(&mut plan))?;
         if local.roots != left.roots {
@@ -463,6 +507,7 @@ pub(super) fn git_base<'py>(
         body["scope"] = json!("retained-git-plan-v3");
         body["tracked_files_verified"] = json!(true);
         body["current"] = local.row;
+        selected_side = local.side;
         body["plan"] = plan
             .page(&body, cursor.as_deref())
             .map_err(|code| failure(py, code))?;
@@ -471,6 +516,12 @@ pub(super) fn git_base<'py>(
         return Err(failure(py, "GIT_HEAD_CHANGED"));
     }
     body["evidence_id"] = json!(format!("{:x}", Sha256::digest(body.to_string().as_bytes())));
+    let mut result = json!({});
+    if let Some(review) = &probe.review {
+        result["module_review"] =
+            review.complete(py, &body, [left.side, selected_side, right.side])?;
+    }
+    result["git_base"] = body;
     probe.check()?;
-    Ok(json!({"git_base":body}).to_string())
+    Ok(result.to_string())
 }

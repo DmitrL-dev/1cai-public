@@ -50,6 +50,8 @@ pub fn git_proof_valid(proof: &Value) -> bool {
             "merge_resolution_comparison_id",
             "file_plan_id",
             "file_evidence_id",
+            "common_review_id",
+            "form_review_id",
         ],
     )
 }

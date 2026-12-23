@@ -211,7 +211,8 @@ def phase(which="first"):
                                  selection_id="4"*64, selection_evidence_id="5"*64, resolution_id="6"*64,
                                  resolution_comparison_id="7"*64, merge_evidence_id="8"*64, merge_comparison_id="9"*64,
                                  merge_resolution_evidence_id="a"*64, merge_resolution_comparison_id="b"*64,
-                                 file_plan_id="c"*64, file_evidence_id="d"*64)}
+                                 file_plan_id="c"*64, file_evidence_id="d"*64,
+                                 common_review_id="e"*64, form_review_id="f"*64)}
            if which == "restart" else {})}
 
 
@@ -262,6 +263,8 @@ def test_git_proof_is_mandatory_exact_and_contains_no_source_or_paths(modules):
                     proof | {"resolution_comparison_id": proof["comparison_id"]},
                     proof | {"merge_resolution_evidence_id": proof["merge_evidence_id"]},
                     proof | {"file_plan_id": proof["plan_id"]},
+                    proof | {"common_review_id": proof["form_review_id"]},
+                    {k: v for k, v in proof.items() if not k.endswith("_review_id")},
                     {k: v for k, v in proof.items() if not k.startswith("file_")},
                     {k: v for k, v in proof.items() if not k.startswith("merge_")},
                     {k: v for k, v in proof.items() if not k.startswith("resolution")},
