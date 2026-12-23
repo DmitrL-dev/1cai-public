@@ -323,6 +323,25 @@ async function checkUpdates(api,cli,scenario,expected,report) {
   const selected=await vscode.commands.executeCommand('rentgen.verifyGitBase',{base_commit:intermediate_commit,tip_commit});
   const standalone=gitProof(selected,expected.newer_head.snapshot,head,intermediate_commit,tip_commit,null);
   assert.deepEqual(api.workbenchSnapshot(),selection);
+  const filePins={base_commit,tip_commit,base_snapshot:scenario.snapshot.snapshot_id,
+    current_commit:scenario.git.current_commit};
+  // The middle commit has identical files but would be its own merge base.
+  await assert.rejects(vscode.commands.executeCommand('rentgen.reviewGitPlan',
+    {...filePins,current_commit:intermediate_commit}),/GIT_MERGE_BASE_MISMATCH/);
+  const files=await vscode.commands.executeCommand('rentgen.reviewGitPlan',filePins);
+  assert.equal(files.correlation.scope,'git-plan-selection-v3');
+  assert.equal(files.correlation.write_allowed,false);
+  assert.equal(files.correlation.evidence_id,files.git_base.evidence_id);
+  assert.equal(files.correlation.plan_id,files.git_base.plan.plan_id);
+  assert.equal(files.correlation.next_cursor,null);
+  assert.deepEqual(files.git_base.current.snapshot,expected.newer_head.snapshot);
+  assert.equal(files.git_base.current.commit,filePins.current_commit);
+  assert.deepEqual(files.git_base.plan.counts,
+    {unchanged:12,same_change:1,keep_current:0,take_upstream:1,conflict:0});
+  assert.deepEqual(files.git_base.plan.items.map(r=>[r.path,r.action]),[
+    ['base/'+scenario.update_ref.relative_path,'take_upstream'],['base/'+scenario.ref.relative_path,'same_change']]);
+  assert.equal(files.correlation.items.length,2);
+  assert.deepEqual(api.workbenchSnapshot(),selection);
   async function savedSide(left,plan,text,request) {
     const {preview_commit,resolution_commit}=scenario.git;
     await vscode.window.showTextDocument(left,{preview:false});
@@ -399,6 +418,7 @@ async function checkUpdates(api,cli,scenario,expected,report) {
       assert.equal(newPreviews()[0].isDirty,false);
       assert.equal(left.isDirty,false);
       report.git_proof={plan_id:plan.plan_id,comparison_id:bound.comparison_id,evidence_id:bound.evidence_id,
+        file_plan_id:files.correlation.plan_id,file_evidence_id:files.correlation.evidence_id,
         selection_id:standalone.comparison_id,selection_evidence_id:standalone.evidence_id};
       const local=await savedSide(left,plan,merged);
       report.git_proof.merge_evidence_id=local.evidence_id;

@@ -216,12 +216,56 @@ pub fn verify(
     let merged = check(old, "base_commit", &preview, Some("preview_commit"));
     let decision = check(old, "base_commit", &resolution, Some("resolution_commit"));
     assert_ne!(merged["evidence_id"], decision["evidence_id"]);
+    let local = field(commits, "current_commit");
+    let first = field(commits, "base_commit");
+    let replay = call(
+        "snapshot-git-base",
+        &[
+            "--base-snapshot",
+            old,
+            "--current-snapshot",
+            middle,
+            "--snapshot",
+            tip,
+            "--base-commit",
+            first,
+            "--current-commit",
+            local,
+            "--tip-commit",
+            tip_commit,
+            "--repository",
+            field(git, "repository"),
+            "--git-executable",
+            field(git, "executable"),
+            "--git-sha256",
+            field(git, "sha256"),
+        ],
+    );
+    let report = &replay["git_base"];
+    let request = json!({"selection":{"project_id":project,"head":head,"base_snapshot":old,"snapshot":tip,
+        "git_sha256":git["sha256"],"base_commit":first,"tip_commit":tip_commit},
+        "current_snapshot":middle,"current_commit":local});
+    let files = git_binding::files::correlate(
+        request.to_string().as_bytes(),
+        report.to_string().as_bytes(),
+    )
+    .unwrap();
+    assert!(["base", "current", "upstream"]
+        .iter()
+        .all(|side| report[side]["files"] == 14));
+    assert_eq!(
+        report["plan"]["counts"],
+        json!({"unchanged":12,"same_change":1,
+        "keep_current":0,"take_upstream":1,"conflict":0})
+    );
+    assert!(files["next_cursor"].is_null() && files["items"].as_array().unwrap().len() == 2);
     assert!(call("project-head", &[]) == head);
     let proof = json!({"plan_id":preview["plan_id"],"selection_id":selected["comparison_id"],
         "selection_evidence_id":selected["evidence_id"],"comparison_id":bound["comparison_id"],
         "resolution_id":resolution["plan_id"],"resolution_comparison_id":resolved["comparison_id"],
         "merge_evidence_id":merged["evidence_id"],"merge_comparison_id":merged["comparison_id"],
         "merge_resolution_evidence_id":decision["evidence_id"],"merge_resolution_comparison_id":decision["comparison_id"],
+        "file_plan_id":files["plan_id"],"file_evidence_id":files["evidence_id"],
         "evidence_id":bound["evidence_id"]});
     assert!(
         super::measurements::git_proof_valid(&proof)

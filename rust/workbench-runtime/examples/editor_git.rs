@@ -1,4 +1,5 @@
-//! Three captures on HEAD and two side commits for the two saved revisions.
+//! Three captures on HEAD. A sibling holds the middle tree and two other
+//! siblings hold individual saved revisions.
 //! The source files remain at version one until the host makes its normal edits.
 #[path = "support/fixture_history.rs"]
 mod fixture_history;
@@ -71,11 +72,26 @@ impl Fixture {
         self.stage(COMMON, original.as_bytes());
         self.stage(FORM, LATER);
         let second = self.commit(Some(&first));
+        // Reuse the actual retained tree but give this side an independent
+        // history. The linear middle commit would be its own merge base.
+        let tree = self.run(&["write-tree"], &[]);
+        let current = self.run(
+            &[
+                "commit-tree",
+                &tree,
+                "-m",
+                "Local retained tree",
+                "-p",
+                &first,
+            ],
+            &[],
+        );
+        assert_ne!(current, second);
         self.stage(COMMON, INCOMING);
         let tip = self.commit(Some(&second));
         self.finish(&tip);
         json!({"base_commit":first,"intermediate_commit":second,"tip_commit":tip,
-            "preview_commit":preview,"resolution_commit":resolution,
+            "preview_commit":preview,"resolution_commit":resolution,"current_commit":current,
             "git_sha256":format!("{:x}",Sha256::digest(fs::read(&self.git).unwrap()))})
     }
 }

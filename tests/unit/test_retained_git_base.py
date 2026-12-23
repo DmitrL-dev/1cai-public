@@ -450,13 +450,25 @@ def test_git_and_catalog_heads_are_rechecked_after_the_second_tree(tmp_path, mon
 def test_pair_two_git_base_builds(tmp_path, monkeypatch, make_generation):
     """The control must be another trusted ABI 1 build with the same Git command contract."""
     extra = {f"Templates/T{i:04}.xml": b"<text>"+b"x"*8192+b"</text>" for i in range(1021)}
-    pair = build_pair(tmp_path, monkeypatch, make_generation, extra=extra)
+    compare_plan = os.environ.get("RENTGEN_GIT_BASE_PLAN") == "1"
+    if compare_plan:
+        from test_retained_git_plan import triple
+        local = b"Procedure Caller() Export\n// local\nCallee.Target();\nEndProcedure\n"
+        pair = triple(tmp_path, monkeypatch, make_generation, extra=extra, local={**extra, MODULE: local})
+    else:
+        pair = build_pair(tmp_path, monkeypatch, make_generation, extra=extra)
     launcher = private_launcher(tmp_path)
     before = Path(os.environ["RENTGEN_GIT_BASE_CONTROL"]).resolve(strict=True)
     previous = {"semantic_module": before, "semantic_sha256": sha(before.read_bytes())}
     assert previous["semantic_sha256"] != pair.params["semantic_sha256"]
     options = {"before": previous, "after": {}}
-    if os.environ.get("RENTGEN_GIT_BASE_THREE") == "1":
+    if compare_plan:
+        side, _, _ = draft_side(pair, content=local)
+        assert pair.git("rev-parse", side["draft_commit"]+"^{tree}") == pair.git(
+            "rev-parse", pair.selected["current_commit"]+"^{tree}")
+        options = {"before": previous | side, "after": side,
+                   "plan": dict(pair.selected, current_commit=side["draft_commit"])}
+    elif os.environ.get("RENTGEN_GIT_BASE_THREE") == "1":
         options["three"], _, _ = draft_side(pair)
     measurements = []
     expected = {}
@@ -471,12 +483,19 @@ def test_pair_two_git_base_builds(tmp_path, monkeypatch, make_generation):
             run = subprocess.run(command, check=True, capture_output=True, cwd=tmp_path, timeout=240)
             elapsed = time.perf_counter_ns() - start
             row = json.loads(run.stdout)["result"]["git_base"]
-            key = "three" if name == "three" else "two"
+            key = name if name in ("three", "plan") else "control"
             assert row == expected.setdefault(key, row)
             assert row["base"]["files"] == row["upstream"]["files"] == 1024
             if key == "three":
                 assert row["tracked_files_verified"] is True and row["current"]["files"] == 1024
                 assert row["current"]["commit"] == options[name]["draft_commit"]
+            if compare_plan:
+                assert row["tracked_files_verified"] is True and row["current"]["files"] == 1024
+                assert row["current"]["commit"] == side["draft_commit"]
+                if key == "plan":
+                    assert row["plan"]["counts"]["conflict"] == row["plan"]["changed_paths"] == 1
+                    assert row["plan"]["items"][0]["path"] == MODULE
+                    assert row["plan"]["total_paths"] == 1024 and row["plan"]["next_cursor"] is None
             lines = run.stderr.decode("ascii").splitlines()
             if sys.platform == "darwin":
                 peak, = [int(s.split()[0]) for s in lines if "maximum resident set size" in s]
@@ -485,11 +504,17 @@ def test_pair_two_git_base_builds(tmp_path, monkeypatch, make_generation):
             assert elapsed > 0 and peak > 0
             measurements.append(dict(trial=trial, name=name, ns=elapsed, rss_bytes=peak))
     result = dict(control=previous["semantic_sha256"], current=pair.params["semantic_sha256"],
-                  git=pair.params["git_sha256"], evidence_id=expected["two"]["evidence_id"], samples=measurements)
-    if "three" in options:
+                  git=pair.params["git_sha256"], evidence_id=expected["control"]["evidence_id"], samples=measurements)
+    for key in ("three", "plan"):
+        if key not in options:
+            continue
         for field in ("base", "upstream", "head", "merge_base", "git_sha256"):
-            assert expected["three"][field] == expected["two"][field]
-        result["merge_evidence_id"] = expected["three"]["evidence_id"]
+            assert expected[key][field] == expected["control"][field]
+        if key == "plan":
+            assert expected["plan"]["current"]["tree"] == expected["control"]["current"]["tree"]
+            result["plan_evidence_id"] = expected["plan"]["evidence_id"]
+        else:
+            result["merge_evidence_id"] = expected["three"]["evidence_id"]
     (tmp_path / "git-base-pairs.json").write_text(json.dumps(result), "utf-8")
     for name in options:
         group = [r for r in measurements if r["name"] == name]

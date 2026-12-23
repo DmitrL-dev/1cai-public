@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+pub mod files;
+
 const INVALID: &str = "GIT_BASE_MISMATCH";
 
 // Optional extensions must be absent on v1. An explicit null must never

@@ -237,6 +237,8 @@ async function loadIndex(root, expected, observationHash, debug) {
     compareRetainedInputs: typeof wasm.compare_retained_inputs === 'function' ? compareRetainedInputs : undefined,
     verifyRetainedInputs: typeof wasm.verify_retained_inputs === 'function' && typeof wasm.reserve_update === 'function'
       ? verifyRetainedInputs : undefined,
+    correlateGitFiles: typeof wasm.correlate_git_files === 'function' ? (request,observation) =>
+      exchange(wasm.correlate_git_files,request,Buffer.from(JSON.stringify(observation)),1024*1024) : undefined,
     correlateGitBase: typeof wasm.correlate_git_base === 'function' ? (request,observation,plan) => {
       const bytes=Buffer.from(JSON.stringify(observation));
       const payload=plan ? Buffer.concat([bytes,Buffer.from(JSON.stringify(plan))]) : bytes;

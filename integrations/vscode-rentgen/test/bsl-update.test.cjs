@@ -82,6 +82,7 @@ function ui(rustIndex, upstream=incoming, beforeReturn=()=>{}, joint=false, git=
         else if(name==='rentgen.previewBslWithGit') host.prove=fn;
         else if(name==='rentgen.resolveBslWithGit') host.resolveGit=fn;
         else if(name==='rentgen.verifyGitBase') host.verify=fn;
+        else if(name==='rentgen.reviewGitPlan') host.review=fn;
         else {assert.equal(name,'rentgen.resolveBslUpdate');host.resolve=fn;}
         return {dispose(){}};
       },

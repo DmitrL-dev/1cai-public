@@ -2,16 +2,19 @@
 // Git and repository paths come exclusively from the local profile. Every
 // request asks Core for fresh evidence and correlates it in the pinned WASM.
 const {isDeepStrictEqual} = require('node:util');
-const {gitCommits} = require('./core.cjs');
+const {gitCommits,gitFilePins} = require('./core.cjs');
 const gitMessages = {
   GIT_BASE_INVALID:'Укажите разные полные хеши коммитов Git одного формата в нижнем регистре.',
-  GIT_MERGE_BASE_MISMATCH:'У коммитов черновика и текущего снимка нет единственного лучшего общего предка с указанным хешем.',
+  GIT_MERGE_BASE_MISMATCH:'У выбранных коммитов нет единственного лучшего общего предка с указанным хешем.',
+  GIT_PLAN_CURSOR_INVALID:'План изменился. Откройте сравнение заново.',
+  GIT_PLAN_PATH_COLLISION:'В снимках пересекаются имена файлов или каталогов. Проверьте регистр и написание путей.',
+  GIT_PLAN_LIMIT:'Список файлов трёх снимков превышает допустимый размер.',
   GIT_BASE_SAME:'Выберите сохранённый исходный снимок, отличный от текущего.',
   GIT_BASE_BUSY:'Проверка истории Git уже идёт.',
   GIT_BASE_MISMATCH:'Ответ Core не совпадает с выбранными коммитами, снимками или версией проекта.',
   GIT_HISTORY_REWRITE:'Выбранный исходный коммит не является предком текущего.',
   GIT_HEAD_CHANGED:'Текущий коммит Git не совпадает с указанным. Проверьте HEAD.',
-  GIT_TREE_MISMATCH:'Проверьте пути, слои и содержимое снимков. При сверке трёх коммитов допускается только одна замена из черновика.',
+  GIT_TREE_MISMATCH:'Проверьте пути, слои и содержимое снимков. Для черновика допускается одна замена. Для группы файлов выберите сравнение трёх снимков.',
   GIT_BASE_HISTORY_UNAVAILABLE:'Для сверки нужна полная локальная история обычного рабочего дерева Git.',
   GIT_EXECUTABLE_MISMATCH:'Файл Git отличается от закреплённой версии в профиле.',
   HEAD_CONFLICT:'Текущий снимок или контекст изменился во время проверки. Повторите проверку.',
@@ -88,6 +91,69 @@ function createGitBase(vscode, context, {config,client,views,rustIndex}) {
       throw error;
     } finally { active=false; }
   }
+  async function review(supplied) {
+    if (active) throw new Error('GIT_BASE_BUSY');
+    active=true;
+    try {
+      trust();
+      const generation=views.contextVersion(), local=views.selectedSnapshot();
+      if (!local) throw new Error('GIT_BASE_SAME');
+      const check=()=>{
+        trust();
+        if (views.contextVersion()!==generation) throw new Error('HEAD_CONFLICT');
+      };
+      const head=await client.head();
+      check();
+      if (!head.snapshot) throw new Error('HEAD_CONFLICT');
+      const interactive=supplied===undefined;
+      if (interactive) {
+        supplied={};
+        for (const [key,prompt] of [
+          ['base_snapshot','Идентификатор сохранённого снимка общего предка'],
+          ['base_commit','Коммит общего предка'],
+          ['current_commit','Коммит вашей версии · выбранный снимок '+local.snapshot_id.slice(0,12)],
+          ['tip_commit','Входящий коммит HEAD · снимок '+head.snapshot.snapshot_id.slice(0,12)],
+        ]) {
+          const value=await vscode.window.showInputBox({title:'Рентген · три снимка Git',prompt,
+            placeHolder:key==='base_snapshot'?'Идентификатор снимка, 64 символа':'Полный хеш коммита, 40 или 64 символа',
+            ignoreFocusOut:true});
+          check();
+          if (value===undefined) return undefined;
+          supplied[key]=value;
+        }
+      }
+      const pins=gitFilePins(supplied);
+      const {base_snapshot,base_commit,tip_commit,current_commit}=pins;
+      const selection={project_id:config.project_id,base_snapshot,base_commit,tip_commit,
+        snapshot:head.snapshot.snapshot_id,git_sha256:git.sha256,head};
+      let cursor;
+      do {
+        const git_base=await client.gitFiles(local,head.snapshot,pins,cursor);
+        check();
+        const correlation=rustIndex.correlateGitFiles({selection,current_commit,current_snapshot:local.snapshot_id,cursor},git_base);
+        const latest=await client.head();
+        check();
+        if (!isDeepStrictEqual(head,latest)) throw new Error('HEAD_CONFLICT');
+        if (!interactive) return Object.freeze({git_base,correlation});
+        if (!correlation.items.length) {
+          void vscode.window.showInformationMessage('Все отслеживаемые файлы в трёх снимках совпадают.');
+          return;
+        }
+        const next={label:'$(arrow-right) Следующая страница'};
+        const items=correlation.next_cursor?[...correlation.items,next]:correlation.items;
+        const picked=await vscode.window.showQuickPick(items,{title:correlation.title,matchOnDescription:true,
+          placeHolder:'Только просмотр. Для каждой версии показаны SHA-256, размер и режим Git.'});
+        check();
+        if (picked!==next) return;
+        cursor=correlation.next_cursor;
+      } while(cursor);
+    } catch(error) {
+      if (!disposed) void vscode.window.showErrorMessage(gitMessages[error.message] || 'Не удалось сравнить три снимка Git.');
+      throw error;
+    } finally { active=false; }
+  }
+  if (rustIndex.correlateGitFiles) context.subscriptions.push(
+    vscode.commands.registerCommand('rentgen.reviewGitPlan',review));
   context.subscriptions.push({dispose(){disposed=true;}},
     vscode.commands.registerCommand('rentgen.verifyGitBase',verify));
   return Object.freeze({select,probe,summary});

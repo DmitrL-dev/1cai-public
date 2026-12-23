@@ -191,6 +191,9 @@ def _parser():
             command.add_argument("--base-snapshot", required=True, action=_Once)
             command.add_argument("--base-commit", required=True, action=_Once)
             command.add_argument("--tip-commit", required=True, action=_Once)
+            command.add_argument("--current-commit", action=_Once)
+            command.add_argument("--current-snapshot", action=_Once)
+            command.add_argument("--plan-cursor", action=_Once)
             command.add_argument("--draft-commit", action=_Once)
             command.add_argument("--draft-id", action=_Once)
             command.add_argument("--revision", type=int, action=_Once)
@@ -1459,6 +1462,7 @@ def _execute(args, *, proposal_scope=None):
         value = _snapshot_git_base(runtime, ctx, base_snapshot=args.base_snapshot, snapshot=args.snapshot,
             base_commit=args.base_commit, tip_commit=args.tip_commit, repository=args.repository,
             draft_commit=args.draft_commit, draft_id=args.draft_id, revision=args.revision,
+            current_snapshot=args.current_snapshot, current_commit=args.current_commit, plan_cursor=args.plan_cursor,
             git_executable=args.git_executable, git_sha256=args.git_sha256,
             semantic_module=args.semantic_module, semantic_sha256=args.semantic_sha256)
         return _ProposalCommandResult(value, ctx, frozenset(permissions))

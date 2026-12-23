@@ -392,6 +392,22 @@ function createClient(config, { execute, trusted = () => true }) {
       requireValue(git_base && typeof git_base === 'object' && !Array.isArray(git_base), 'GIT_BASE_MISMATCH');
       return git_base;
     },
+    async gitFiles(current, incoming, selection, cursor) {
+      const pin=config.semantic, git=pin?.git_base;
+      requireValue(git,'GIT_BASE_UNAVAILABLE');
+      const local=snapshot(current,config.project_id), head=snapshot(incoming,config.project_id);
+      const {base_commit,current_commit,tip_commit,base_snapshot}=gitFilePins(selection);
+      if (cursor!==undefined) requireValue(typeof cursor==='string' && /^[0-9a-f]{64}:[1-9][0-9]{0,4}$/.test(cursor),
+        'GIT_PLAN_CURSOR_INVALID');
+      const {git_base}=await call('snapshot-git-base', [
+        '--base-snapshot',base_snapshot,'--current-snapshot',local.snapshot_id,'--snapshot',head.snapshot_id,
+        '--base-commit',base_commit,'--current-commit',current_commit,'--tip-commit',tip_commit,
+        ...(cursor===undefined?[]:['--plan-cursor',cursor]),
+        '--repository',git.repository,'--git-executable',git.executable,'--git-sha256',git.sha256,
+        '--semantic-module',pin.module,'--semantic-sha256',pin.sha256]);
+      requireValue(git_base && typeof git_base==='object' && !Array.isArray(git_base),'GIT_BASE_MISMATCH');
+      return git_base;
+    },
     async sourceBatch(refs) {
       const pin = config.semantic;
       requireValue(pin?.source_batch === true, 'SOURCE_BATCH_UNAVAILABLE');
@@ -777,4 +793,13 @@ function gitCommits(value,allowDraft=false) {
     'GIT_BASE_INVALID');
   return Object.freeze(three ? {base_commit,tip_commit,draft_commit} : {base_commit,tip_commit});
 }
-module.exports = { createClient, takeSource, sourceText, draftText, sourceRef, draftTitle, profileConfig, gitCommits, MAX_OUTPUT };
+function gitFilePins(value) {
+  const {base_commit,current_commit,tip_commit,base_snapshot}=value??{};
+  requireValue(Object.keys(value??{}).sort().join(',')==='base_commit,base_snapshot,current_commit,tip_commit' &&
+    typeof base_snapshot==='string' && hash.test(base_snapshot),'GIT_BASE_INVALID');
+  gitCommits({base_commit,tip_commit});
+  requireValue(typeof current_commit==='string' && current_commit.length===base_commit.length &&
+    /^[0-9a-f]+$/.test(current_commit) && current_commit!==base_commit && current_commit!==tip_commit,'GIT_BASE_INVALID');
+  return Object.freeze({base_commit,current_commit,tip_commit,base_snapshot});
+}
+module.exports = { createClient, takeSource, sourceText, draftText, sourceRef, draftTitle, profileConfig, gitCommits, gitFilePins, MAX_OUTPUT };

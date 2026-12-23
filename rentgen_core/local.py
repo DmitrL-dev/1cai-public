@@ -77,7 +77,7 @@ class LocalRuntime:
 
     def snapshot_git_base(self, ctx, *, base_snapshot, snapshot, base_commit, tip_commit,
                           repository, git_executable, git_sha256, semantic_module, semantic_sha256,
-                          _saved_side=None):
+                          _saved_side=None, current_snapshot=None, current_commit=None, plan_cursor=None):
         """Supply typed catalog sessions and the pinned Git policy to the Rust verifier."""
         from contextlib import ExitStack, contextmanager
         import json
@@ -91,6 +91,8 @@ class LocalRuntime:
             with ctx.state.transaction(ctx.principal) as tx:
                 tx.require_all({"project:read", "analysis:run"})
                 rows = tx.get_project_head(), tx.get_snapshot(base_snapshot), tx.get_snapshot(snapshot)
+                if current_snapshot is not None:
+                    rows += (tx.get_snapshot(current_snapshot),)
             project = self.registry.get(ctx.project_id)
             if (project.state_root != ctx.state.path.parent or project.source_root != ctx.source_root
                     or repository != project.source_root):
@@ -106,6 +108,11 @@ class LocalRuntime:
             if getattr(library, "GIT_MERGE_BASE_SCHEMA", None) != 2:
                 raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Saved Git sides require schema 2")
             selection = (_saved_side,)
+        options = {}
+        if current_snapshot is not None or current_commit is not None or plan_cursor is not None:
+            if getattr(library, "GIT_PLAN_SCHEMA", None) != 3:
+                raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "A three-snapshot Git plan requires schema 3")
+            options["retained"] = (current_snapshot, current_commit, plan_cursor)
         factory = self.graph_reader_factory or RentgenGraphReaderFactory()
 
         @contextmanager
@@ -120,7 +127,7 @@ class LocalRuntime:
                     yield session
 
         return json.loads(library.git_base(ctx.project_id, (base_snapshot, snapshot, base_commit, tip_commit),
-            (repository, git_executable, git_sha256), initial, binding, opened, *selection))
+            (repository, git_executable, git_sha256), initial, binding, opened, *selection, **options))
 
     def _native_read(self, ctx, snapshot, config, operation, args, *, mcp=False, cli_id=None, cancelled,
                      verify_inputs=False):

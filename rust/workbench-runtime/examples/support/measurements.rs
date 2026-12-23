@@ -48,6 +48,8 @@ pub fn git_proof_valid(proof: &Value) -> bool {
             "merge_comparison_id",
             "merge_resolution_evidence_id",
             "merge_resolution_comparison_id",
+            "file_plan_id",
+            "file_evidence_id",
         ],
     )
 }

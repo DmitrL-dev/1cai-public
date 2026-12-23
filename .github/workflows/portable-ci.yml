@@ -128,8 +128,9 @@ jobs:
           test "$(stat --format=%h "$helper")" = 1
           echo "RENTGEN_PAIRED_SOURCES=$helper" >> "$GITHUB_ENV"
           export RENTGEN_SEMANTIC_MODULE="$RUNNER_TEMP/_rentgen_semantic.so"
+          export RENTGEN_TEST_WORKBENCH_WASM="$PWD/output/rebuilt-wasm/rentgen_workbench_runtime.wasm"
           cp "$CARGO_TARGET_DIR/release/lib_rentgen_semantic.so" "$RENTGEN_SEMANTIC_MODULE"
-          python -m pytest -q --tb=short tests/unit/test_semantic_core.py tests/unit/test_retained_git_base.py --junitxml=output/semantic-core.xml
+          python -m pytest -q --tb=short tests/unit/test_semantic_core.py tests/unit/test_retained_git_base.py tests/unit/test_retained_git_plan.py --junitxml=output/semantic-core.xml
           echo "RENTGEN_SEMANTIC_MODULE=$RENTGEN_SEMANTIC_MODULE" >> "$GITHUB_ENV"
       - name: Linux manual draft CLI and SDK contracts
         run: python -m pytest -q --tb=short tests/unit/test_draft_cli_contract.py tests/unit/test_linux_mcp_capture.py -k 'DraftCliContractTests or manual_draft_cli_and_sdk' --junitxml=output/linux-draft-contracts.xml

@@ -2,6 +2,7 @@
 //! and the currently selected Core/Git heads. No checkout, write or fetch.
 //! Matching bytes do not prove that a capture was made at a particular time.
 mod draft;
+mod plan;
 mod tree;
 use draft::{Saved, Selection};
 
@@ -27,9 +28,12 @@ const MERGE: &str = "GIT_MERGE_BASE_MISMATCH";
 fn failure(py: Python<'_>, code: &str) -> PyErr {
     let message = match code {
         INVALID => {
-            "Expected different snapshots, full commit IDs of one format and a complete draft selection if provided"
+            "Expected full commit IDs of one format and one complete selection of snapshots or saved draft"
         }
         MERGE => "Expected exactly one best common ancestor matching the selected base",
+        plan::CURSOR => "Expected a continuation of the same verified plan",
+        plan::COLLISION => "The three snapshots contain ambiguous file or directory names",
+        plan::LIMIT => "The union of the three snapshots exceeds the supported limits",
         HISTORY => "Expected complete local history without grafts or alternate object directories",
         MISMATCH => "A retained source or layer does not match the specified Git tree",
         "GIT_HEAD_CHANGED" => "The selected commit is not the current local Git head",
@@ -107,7 +111,7 @@ impl<'py> Probe<'py> {
         self.call(args, 8192)
     }
 
-    fn history(&self, base: &str, tip: &str, current: Option<&Selection>) -> PyResult<[String; 3]> {
+    fn history(&self, base: &str, tip: &str, current: Option<&str>) -> PyResult<[String; 3]> {
         let py = self.root.py();
         self.check()?;
         let root: PathBuf = self.root.extract()?;
@@ -143,9 +147,9 @@ impl<'py> Probe<'py> {
             "HEAD^{tree}",
         ];
         let (commit, tree);
-        if let Some(selection) = current {
-            commit = format!("{}^{{commit}}", selection.commit);
-            tree = format!("{}^{{tree}}", selection.commit);
+        if let Some(selected) = current {
+            commit = format!("{selected}^{{commit}}");
+            tree = format!("{selected}^{{tree}}");
             args.extend([commit.as_str(), tree.as_str()]);
         }
         let raw = self.revisions(&args)?;
@@ -175,12 +179,12 @@ impl<'py> Probe<'py> {
         }
         let selected = match (current, extra) {
             (Some(s), [id, tree]) => {
-                if *id != s.commit || !oid(tree.as_bytes(), base.len()) {
+                if *id != s || !oid(tree.as_bytes(), base.len()) {
                     return Err(failure(py, INVALID));
                 }
                 // A parent common to both tips is insufficient in a criss-cross
                 // history. Accept exactly one best ancestor, with no extras.
-                let ancestors = self.call(&["merge-base", "--all", &s.commit, tip], 8192)?;
+                let ancestors = self.call(&["merge-base", "--all", s, tip], 8192)?;
                 if ancestors.as_bytes() != format!("{base}\n").as_bytes() {
                     return Err(failure(py, MERGE));
                 }
@@ -214,6 +218,7 @@ impl<'py> Probe<'py> {
         commit: &str,
         tree: &str,
         slot: usize,
+        plan: Option<&mut plan::Inventory>,
     ) -> PyResult<Verified> {
         let py = self.root.py();
         let catalog = self.initial.get_item(slot)?;
@@ -226,6 +231,7 @@ impl<'py> Probe<'py> {
         // Only one retained image at a time, including on the POSIX copy path.
         let context = self.opened.call1((&catalog,))?;
         let session = context.call_method0("__enter__")?;
+        let strict = plan.is_some() || self.saved.is_some();
         let bound = verify_files(
             &session,
             &snapshot,
@@ -233,11 +239,12 @@ impl<'py> Probe<'py> {
             commit.len(),
             self.deadline,
             self.saved.as_ref().filter(|_| slot == 1),
+            plan.map(|p| (p, slot)),
         );
         context.call_method1("__exit__", (py.None(), py.None(), py.None()))?;
         let mut verified = bound?;
         let row = &mut verified.row;
-        if self.saved.is_some()
+        if strict
             && (row["tree_entries_outside_snapshot"] != 0
                 || row["tree_entries_outside_layers"] != 0)
         {
@@ -271,6 +278,7 @@ fn verify_files(
     width: usize,
     deadline: Instant,
     draft: Option<&Saved>,
+    mut planning: Option<(&mut plan::Inventory, usize)>,
 ) -> PyResult<Verified> {
     let py = session.py();
     let err = |code| failure(py, code);
@@ -313,6 +321,11 @@ fn verify_files(
         if !tree::matches_blob(bytes.as_bytes(), oid) {
             return Err(err(MISMATCH));
         }
+        if let Some((plan, slot)) = planning.as_mut() {
+            let (path, executable) = tree::matched_path(listing, offset, width).map_err(err)?;
+            plan.record(*slot, path, executable, bytes.as_bytes())
+                .map_err(err)?;
+        }
     }
     Ok(Verified {
         row: json!({"files":files,"git_metadata_files":matched.metadata,
@@ -322,7 +335,8 @@ fn verify_files(
     })
 }
 
-#[pyfunction(signature = (project, inputs, policy, initial, authorize, opened, draft=None))]
+#[allow(clippy::too_many_arguments)]
+#[pyfunction(signature = (project, inputs, policy, initial, authorize, opened, draft=None, *, retained=None))]
 pub(super) fn git_base<'py>(
     project: String,
     inputs: (String, String, String, String),
@@ -331,11 +345,13 @@ pub(super) fn git_base<'py>(
     authorize: Bound<'py, PyAny>,
     opened: Bound<'py, PyAny>,
     draft: Option<Bound<'py, PyAny>>,
+    retained: Option<Bound<'py, PyAny>>,
 ) -> PyResult<String> {
     let py = initial.py();
     let (old, new, base, tip) = inputs;
     let (root, executable, digest) = policy;
-    if old == new
+    if (old == new && retained.is_none())
+        || (draft.is_some() && retained.is_some())
         || base == tip
         || !oid(base.as_bytes(), base.len())
         || !oid(tip.as_bytes(), base.len())
@@ -363,6 +379,30 @@ pub(super) fn git_base<'py>(
         .as_ref()
         .map(|a| Selection::parse(a, &base, &tip))
         .transpose()?;
+    let third = retained
+        .as_ref()
+        .map(|value| {
+            let bad = || failure(py, INVALID);
+            let (pin, commit, cursor): (String, String, Option<String>) =
+                value.extract().map_err(|_| bad())?;
+            if hash(&pin).is_err()
+                || !oid(commit.as_bytes(), base.len())
+                || commit == base
+                || commit == tip
+            {
+                return Err(bad());
+            }
+            if cursor.as_ref().is_some_and(|c| c.len() > 72) {
+                return Err(failure(py, plan::CURSOR));
+            }
+            Ok((pin, commit, cursor))
+        })
+        .transpose()?;
+    let current = selection
+        .as_ref()
+        .map(|s| s.commit.as_str())
+        .or_else(|| third.as_ref().map(|s| s.1.as_str()));
+    let mut inventory = third.as_ref().map(|_| plan::Inventory::default());
     let deadline = Instant::now() + Duration::from_secs(150);
     let saved = selection
         .as_ref()
@@ -378,9 +418,9 @@ pub(super) fn git_base<'py>(
         deadline,
         saved,
     };
-    let trees = probe.history(&base, &tip, selection.as_ref())?;
-    let left = probe.observe(&project, &old, &base, &trees[0], 1)?;
-    let right = probe.observe(&project, &new, &tip, &trees[1], 2)?;
+    let trees = probe.history(&base, &tip, current)?;
+    let left = probe.observe(&project, &old, &base, &trees[0], 1, inventory.as_mut())?;
+    let right = probe.observe(&project, &new, &tip, &trees[1], 2, inventory.as_mut())?;
     if left.roots != right.roots {
         return Err(failure(py, MISMATCH));
     }
@@ -414,7 +454,20 @@ pub(super) fn git_base<'py>(
         body["tracked_files_verified"] = json!(true);
         body["current"] = current;
     }
-    if probe.history(&base, &tip, selection.as_ref())? != trees {
+    if let (Some((pin, commit, cursor)), Some(mut plan)) = (&third, inventory) {
+        let local = probe.observe(&project, pin, commit, &trees[2], 3, Some(&mut plan))?;
+        if local.roots != left.roots {
+            return Err(failure(py, MISMATCH));
+        }
+        body["schema"] = json!(3);
+        body["scope"] = json!("retained-git-plan-v3");
+        body["tracked_files_verified"] = json!(true);
+        body["current"] = local.row;
+        body["plan"] = plan
+            .page(&body, cursor.as_deref())
+            .map_err(|code| failure(py, code))?;
+    }
+    if probe.history(&base, &tip, current)? != trees {
         return Err(failure(py, "GIT_HEAD_CHANGED"));
     }
     body["evidence_id"] = json!(format!("{:x}", Sha256::digest(body.to_string().as_bytes())));

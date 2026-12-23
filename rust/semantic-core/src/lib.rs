@@ -484,6 +484,7 @@ fn _rentgen_semantic(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ABI", 1_u32)?;
     m.add("RETAINED_INPUTS_SCHEMA", 1_u32)?;
     m.add("GIT_MERGE_BASE_SCHEMA", 2_u32)?;
+    m.add("GIT_PLAN_SCHEMA", 3_u32)?;
     #[cfg(unix)]
     m.add_class::<checkpoints::Checkpoints>()?;
     m.add_function(wrap_pyfunction!(metadata, m)?)?;

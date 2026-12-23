@@ -133,8 +133,9 @@ owned synthetic inputs. No native 1C or vendor update is executed.
 
 The Rust `editor_git` fixture verifies the 14 original synthetic files and
 creates an exclusive `.git` directory with three successive captures on
-the selected history and two independent children of the first commit.
-Each child contains one saved revision. The original working files stay
+the selected history and three independent children of the first commit.
+Two children contain saved revisions. Another holds the same 14 files as
+the middle capture under a distinct commit ID. The original working files stay
 in place. The ordinary editor test still owns every edit.
 The supervisor compares the Git inventory before and after the test.
 
@@ -148,10 +149,14 @@ The editor also refuses the wrong saved side before displaying a diff.
 For each plan the correct third commit must share precisely the expected
 best common ancestor with the tip. All 14 tracked files must match,
 including the replacement at the correct path. Packaging requires
-`git_verified` and eleven distinct digests in both reports, including the
+`git_verified` and thirteen distinct digests in both reports, including the
 observation and comparison for each saved side. The two-commit receipt
 stays the same across the two decisions. The three-commit receipts differ.
-Vendor and native checks remain open.
+For the file plan, the editor must reject the actual middle commit as the
+local side when the requested merge base is the first commit. Its sibling
+must qualify, with 12 unchanged paths, one identical edit and one incoming
+edit. The independent CLI replay verifies both file plan and page IDs.
+Interactive selection, vendor and native checks remain open.
 
 ## Fixed public inputs and licenses
 

@@ -63,6 +63,11 @@ def test_rust_editor_git_fixture_exact_bytes_all_three_captures(tmp_path):
     for i, rev in enumerate(revisions):
         if i == 1:
             files["base/" + fixture.MODULE] = fixture.LATER.encode()
+            local = ids["current_commit"]
+            assert local != rev
+            assert git("merge-base", "--all", local, revisions[2]).decode().splitlines() == [revisions[0]]
+            assert git("rev-parse", local+"^{tree}") == git("rev-parse", rev+"^{tree}")
+            verify(local, files)
         if i == 2:
             files[path] = fixture.UPDATE_BASE.replace("Return 20;", "Return 21;").encode()
         verify(rev, files)
@@ -202,7 +207,8 @@ def phase(which="first"):
                 "git_proof": dict(plan_id="1"*64, comparison_id="2"*64, evidence_id="3"*64,
                                  selection_id="4"*64, selection_evidence_id="5"*64, resolution_id="6"*64,
                                  resolution_comparison_id="7"*64, merge_evidence_id="8"*64, merge_comparison_id="9"*64,
-                                 merge_resolution_evidence_id="a"*64, merge_resolution_comparison_id="b"*64)}
+                                 merge_resolution_evidence_id="a"*64, merge_resolution_comparison_id="b"*64,
+                                 file_plan_id="c"*64, file_evidence_id="d"*64)}
            if which == "restart" else {})}
 
 
@@ -252,6 +258,8 @@ def test_git_proof_is_mandatory_exact_and_contains_no_source_or_paths(modules):
     for invalid in [None, {}, proof | {"path": "/private"}, proof | {"plan_id": "upper"},
                     proof | {"resolution_comparison_id": proof["comparison_id"]},
                     proof | {"merge_resolution_evidence_id": proof["merge_evidence_id"]},
+                    proof | {"file_plan_id": proof["plan_id"]},
+                    {k: v for k, v in proof.items() if not k.startswith("file_")},
                     {k: v for k, v in proof.items() if not k.startswith("merge_")},
                     {k: v for k, v in proof.items() if not k.startswith("resolution")},
                     proof | {"selection_id": proof["comparison_id"]}, proof | {"evidence_id": []}]:

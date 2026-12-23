@@ -64,6 +64,31 @@ pub(super) fn substituted(
         .into())
 }
 
+/// Resolve an offset returned by Inventory::bind only on the multi-file path.
+/// Leave the memory cost of the two earlier protocols unchanged.
+pub(super) fn matched_path(listing: &[u8], offset: usize, width: usize) -> Result<(&str, bool)> {
+    let start = offset.checked_sub(b"100644 blob ".len()).ok_or(PROBE)?;
+    let executable = match listing.get(start..offset).ok_or(PROBE)? {
+        b"100644 blob " => false,
+        b"100755 blob " => true,
+        _ => return Err(PROBE),
+    };
+    let end = offset.checked_add(width).ok_or(PROBE)?;
+    let bytes = listing
+        .get(end..)
+        .and_then(|line| line.strip_prefix(b"\t"))
+        .ok_or(PROBE)?;
+    let n = bytes
+        .iter()
+        .position(|ch| *ch == 0)
+        .filter(|n| *n > 0)
+        .ok_or(PROBE)?;
+    Ok((
+        std::str::from_utf8(&bytes[..n]).map_err(|_| MISMATCH)?,
+        executable,
+    ))
+}
+
 fn key(path: &str) -> Result<Arc<str>> {
     path_key(&format!("root/{path}")).map_err(|_| MISMATCH)
 }

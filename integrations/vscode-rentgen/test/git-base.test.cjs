@@ -54,3 +54,109 @@ test('only two typed IDs cross the command boundary, pinned paths are separate a
   await assert.rejects(client.gitBase(base,current,pins),/TRUST_REQUIRED/);
   assert.equal(calls.length,1);
 });
+
+const filePins={...pins,current_commit:'5'.repeat(40),base_snapshot:base.snapshot_id};
+const local=snap('d');
+const head={project_id,revision:4,source_revision:1,snapshot:current};
+const token='8'.repeat(64)+':128';
+
+test('file plans send three pins and a checked continuation without accepting extra command options',async()=>{
+  const calls=[];
+  const client=createClient(profile,{execute:async(exe,args)=>{
+    calls.push(args);
+    return {code:0,stdout:Buffer.from('{"result":{"git_base":{"schema":3}}}')};
+  }});
+  for(const bad of [null,{}, {...filePins,base_snapshot:'HEAD'}, {...filePins,current_commit:filePins.base_commit},
+    {...filePins,current_commit:pins.tip_commit},{...filePins,current_commit:'a'.repeat(64)},
+    {...filePins,current_commit:'--help'}, {...filePins,git_executable:'git'}, {...filePins,draft_id:'x'}])
+    await assert.rejects(client.gitFiles(local,current,bad),/GIT_BASE_INVALID/);
+  for(const bad of ['','--help','e'.repeat(64)+':01',token+' ',null,42])
+    await assert.rejects(client.gitFiles(local,current,filePins,bad),/GIT_PLAN_CURSOR_INVALID/);
+  assert.equal(calls.length,0);
+  assert.equal((await client.gitFiles(local,current,filePins,token)).schema,3);
+  const args=calls[0];
+  assert.equal(args[3],'snapshot-git-base');
+  for(const [option,value] of Object.entries({...filePins,current_snapshot:local.snapshot_id,
+    snapshot:current.snapshot_id,plan_cursor:token,repository:git.repository,git_executable:git.executable,
+    git_sha256:git.sha256,semantic_module:profile.semantic.module,semantic_sha256:profile.semantic.sha256})) {
+    const key='--'+option.replaceAll('_','-');
+    assert.equal(args.filter(v=>v===key).length,1,key);
+    assert.equal(args[args.indexOf(key)+1],value);
+  }
+  assert.ok(!args.includes('--draft-commit'));
+  client.dispose();
+});
+
+function fileUi(options={}) {
+  let generation=1,seq=0;
+  const calls=[],prompts=[],pages=[],errors=[],commands={},context={subscriptions:[]};
+  const answers=[filePins.base_snapshot,pins.base_commit,filePins.current_commit,pins.tip_commit];
+  const root={workspace:{isTrusted:true},commands:{registerCommand(id,fn){commands[id]=fn;return {dispose(){}};}},
+    window:{
+      showInputBox(request){prompts.push(request.prompt);return options.cancel===prompts.length ? undefined : answers.shift();},
+      showQuickPick(items,opts){
+        pages.push([items,opts]);
+        if(options.switch) generation++;
+        if(options.untrusted) root.workspace.isTrusted=false;
+        return pages.length===1?items.at(-1):undefined;
+      },
+      showErrorMessage(text){errors.push(text);},
+      showInformationMessage(){},
+    }};
+  const views={selectedSnapshot:()=>local,contextVersion:()=>generation};
+  const rustIndex={correlateGitBase(){throw Error('WRONG_PROOF');}};
+  if(!options.legacy)rustIndex.correlateGitFiles=(r,report)=>{
+    assert.equal(r.current_commit,filePins.current_commit);
+    assert.equal(r.current_snapshot,local.snapshot_id);
+    assert.equal(r.selection.project_id,project_id);
+    assert.equal(r.selection.base_snapshot,base.snapshot_id);
+    assert.equal(r.selection.snapshot,current.snapshot_id);
+    assert.deepEqual(r.selection.head,head);
+    assert.equal(r.selection.git_sha256,git.sha256);
+    assert.equal(r.cursor,report.cursor);
+    if(options.corrupt) throw Error('GIT_BASE_MISMATCH');
+    return {title:'Checked page',items:[{label:'module.bsl'}],
+      next_cursor:report.cursor?null:token,write_allowed:false};
+  };
+  const client={async head(){return ++seq===2 && options.moved?{...head,revision:5}:head;},
+    async gitFiles(selected,incoming,chosen,cursor){
+      assert.deepEqual(selected,local);assert.deepEqual(incoming,current);
+      assert.deepEqual(chosen,filePins);
+      calls.push(cursor);
+      return {cursor};
+    }};
+  createGitBase(root,context,{views,config:profile,rustIndex,client});
+  return {run:commands['rentgen.reviewGitPlan'],calls,prompts,pages,errors};
+}
+
+test('the active snapshot is the local side, while project HEAD supplies incoming changes',async()=>{
+  const f=fileUi();
+  await f.run();
+  assert.equal(f.prompts.length,4);
+  assert.deepEqual(f.calls,[undefined,token]);
+  assert.equal(f.pages.length,2);
+  assert.equal(f.pages[0][0][0].label,'module.bsl');
+  assert.equal(f.pages[1][0].length,1);
+  assert.equal(f.pages[0][1].title,'Checked page');
+  const command=fileUi();
+  const page=await command.run(filePins);
+  assert.equal(page.correlation.write_allowed,false);
+  assert.equal(command.prompts.length+command.pages.length,0);
+  assert.equal(fileUi({legacy:true}).run,undefined);
+});
+
+test('no stale or cancelled three-snapshot request can show another page',async()=>{
+  for (let i=1;i<=4;i++) {
+    const f=fileUi({cancel:i});
+    assert.equal(await f.run(),undefined);
+    assert.equal(f.calls.length+f.errors.length,0);
+  }
+  for(const [kind,code] of [['moved',/HEAD_CONFLICT/],['corrupt',/GIT_BASE_MISMATCH/],
+    ['switch',/HEAD_CONFLICT/],['untrusted',/TRUST_REQUIRED/]]) {
+    const f=fileUi({[kind]:true});
+    await assert.rejects(f.run(),code);
+    assert.deepEqual(f.calls,[undefined]);
+    assert.equal(f.pages.length,['switch','untrusted'].includes(kind)?1:0);
+    assert.equal(f.errors.length,1);
+  }
+});

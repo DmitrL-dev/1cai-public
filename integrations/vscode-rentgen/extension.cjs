@@ -43,6 +43,7 @@ exports.activate = async context => {
   await vscode.commands.executeCommand('setContext', 'rentgen.bslUpdateAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.bslResolutionAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.gitBaseAvailable', false);
+  await vscode.commands.executeCommand('setContext', 'rentgen.gitPlanAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.repairAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.repairRunning', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.platformAvailable', false);
@@ -150,6 +151,7 @@ exports.activate = async context => {
       !!rustIndex?.compareBreakpoints && !!config.workbench_debug);
     await vscode.commands.executeCommand('setContext','rentgen.bslUpdateAvailable',bslUpdateAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.gitBaseAvailable',!!gitBase);
+    await vscode.commands.executeCommand('setContext','rentgen.gitPlanAvailable',!!gitBase && !!rustIndex?.correlateGitFiles);
     await vscode.commands.executeCommand('setContext','rentgen.bslResolutionAvailable',
       bslUpdateAvailable && !!rustIndex?.resolveBslUpdate);
     await vscode.commands.executeCommand('setContext','rentgen.repairAvailable',repairAvailable);

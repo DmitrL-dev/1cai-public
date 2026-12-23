@@ -274,3 +274,126 @@ fn stale_heads_and_unsupported_claims_cannot_be_repaired_by_rehashing() {
     assert!(correlate(&[0; 8193], b"").is_err());
     assert!(correlate(b"", &[0; 16385]).is_err());
 }
+
+fn file_plan(width: usize) -> (Value, Value) {
+    let (mut request, mut evidence) = example(width);
+    request.as_object_mut().unwrap().remove("plan_id");
+    evidence.as_object_mut().unwrap().remove("evidence_id");
+    evidence["schema"] = json!(3);
+    evidence["scope"] = json!("retained-git-plan-v3");
+    evidence["tracked_files_verified"] = json!(true);
+    evidence["current"] = evidence["base"].clone();
+    let snapshot = "c".repeat(64);
+    let commit = "3".repeat(width);
+    evidence["current"]["commit"] = json!(commit);
+    evidence["current"]["snapshot"]["snapshot_id"] = json!(snapshot);
+    evidence["current"]["snapshot"]["manifest_hash"] = json!(snapshot);
+    for name in ["base", "current", "upstream"] {
+        evidence[name]["tree_entries_outside_snapshot"] = json!(0);
+        evidence[name]["tree_entries_outside_layers"] = json!(0);
+    }
+    let side = |s: &str| json!({"sha256":s.repeat(64),"size_bytes":42,"mode":"100644"});
+    let items = json!([{"path":"src/Файл.bsl","action":"conflict","base":side("1"),"current":side("2"),"upstream":side("3")}]);
+    let page = json!({"inventory_id":"d".repeat(64),"total_paths":17,"changed_paths":1,"status":"conflict",
+        "counts":{"unchanged":16,"keep_current":0,"take_upstream":0,"conflict":1,"same_change":0},
+        "items":items,"offset":0,"next_cursor":null});
+    evidence["plan"] = page;
+    refresh_files(&mut evidence);
+    (
+        json!({"selection":request,"current_snapshot":snapshot,"current_commit":commit}),
+        evidence,
+    )
+}
+
+fn refresh_files(evidence: &mut Value) {
+    use rentgen_workbench_runtime::git_binding::files::{identifier, page_hash};
+    let fields = evidence.as_object_mut().unwrap();
+    fields.remove("evidence_id");
+    let mut page = fields.remove("plan").unwrap();
+    let hashes = [page_hash(page["items"].as_array().unwrap())];
+    page["page_hashes"] = json!(hashes);
+    page["plan_id"] = json!(identifier(
+        evidence,
+        page["inventory_id"].as_str().unwrap(),
+        &page["counts"],
+        &hashes
+    ));
+    evidence["plan"] = page;
+    seal(evidence);
+}
+
+fn correlate_files(r: &Value, o: &Value) -> Result<Value, &'static str> {
+    rentgen_workbench_runtime::git_binding::files::correlate(
+        r.to_string().as_bytes(),
+        o.to_string().as_bytes(),
+    )
+}
+
+#[test]
+fn a_file_page_cannot_switch_selection_or_replace_the_plan_after_resigning_the_envelope() {
+    for width in [40, 64] {
+        let (r, original) = file_plan(width);
+        let view = correlate_files(&r, &original).unwrap();
+        assert_eq!(view["items"][0]["label"], "src/Файл.bsl");
+        assert_eq!(view["items"][0]["description"], "Конфликт");
+        assert_eq!(view["write_allowed"], false);
+        assert!(verify(&r["selection"], &original).is_err());
+        for (field, value) in [
+            ("/current_snapshot", json!("d".repeat(64))),
+            ("/current_commit", json!("1".repeat(width))),
+            ("/selection/base_snapshot", json!("c".repeat(64))),
+            ("/selection/head/revision", json!(4)),
+            ("/selection/tip_commit", json!("3".repeat(width))),
+            ("/selection/git_sha256", json!("1".repeat(64))),
+        ] {
+            let mut wrong = r.clone();
+            *wrong.pointer_mut(field).unwrap() = value;
+            assert!(correlate_files(&wrong, &original).is_err(), "{field}");
+        }
+        for (field, value) in [
+            ("/plan/items/0/path", json!("src/Другой.bsl")),
+            ("/plan/items/0/upstream/sha256", json!("e".repeat(64))),
+            ("/plan/page_hashes/0", json!("a".repeat(64))),
+            ("/plan/plan_id", json!("c".repeat(64))),
+            ("/plan/inventory_id", json!("0".repeat(64))),
+            ("/current/tree", json!("4".repeat(width))),
+        ] {
+            let mut report = original.clone();
+            *report.pointer_mut(field).unwrap() = value;
+            seal(&mut report);
+            assert!(correlate_files(&r, &report).is_err(), "{field}");
+        }
+    }
+}
+
+#[test]
+fn recomputing_all_checksums_cannot_authorize_actions_or_hide_conflicts() {
+    let (r, original) = file_plan(40);
+    for (field, value) in [
+        ("/plan/items/0/action", json!("keep_current")),
+        ("/plan/status", json!("review")),
+        (
+            "/plan/items/0/current",
+            original["plan"]["items"][0]["upstream"].clone(),
+        ),
+        ("/plan/items/0/base/mode", json!("120000")),
+        ("/plan/items/0/path", json!("../secret")),
+        ("/plan/items/0/path", json!("src/../a.bsl")),
+        ("/plan/items/0/path", json!(".GIT/config")),
+        ("/plan/offset", json!(128)),
+        ("/plan/next_cursor", json!("invalid")),
+        ("/plan/counts/unchanged", json!(15)),
+        ("/plan/total_paths", json!(100001)),
+        ("/current/tree_entries_outside_snapshot", json!(1)),
+        ("/current/files", json!(16)),
+        ("/tracked_files_verified", json!(false)),
+        ("/live_verified", json!(true)),
+        ("/write_allowed", json!(true)),
+        ("/vendor_verified", json!(true)),
+    ] {
+        let mut report = original.clone();
+        *report.pointer_mut(field).unwrap() = value;
+        refresh_files(&mut report);
+        assert!(correlate_files(&r, &report).is_err(), "{field}");
+    }
+}
