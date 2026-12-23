@@ -1,0 +1,50 @@
+{
+  "comparison_sha256": "5d7055105ba8b687e8186c65087f76f14886fd5099330bed44ba031e2a535d17",
+  "counts": {
+    "callback_definitions": 37,
+    "callback_references": 37,
+    "callbacks": 57,
+    "declarations": 512,
+    "distinct_names_by_module": 32,
+    "events": 82,
+    "exact_declarations": 512,
+    "exact_definitions": 723,
+    "extra_references": 0,
+    "local_calls": 723,
+    "matched_references": 723,
+    "missing_references": 0,
+    "modules": 14,
+    "receivers": {
+      "idle": {
+        "both": 0,
+        "literals": 3,
+        "neither": 3,
+        "one_way": 0
+      },
+      "this_form": {
+        "both": 0,
+        "literals": 17,
+        "neither": 17,
+        "one_way": 0
+      },
+      "this_object": {
+        "both": 37,
+        "literals": 37,
+        "neither": 0,
+        "one_way": 0
+      }
+    },
+    "reference_queries": 285,
+    "server_symbols": 512,
+    "events_without_symbol": 82,
+    "missing_callback_references": 20
+  },
+  "event_rows": "ccaa376b3621f9c319a9cc2b87e91cd816dd7a99ed1993d87a681b464d01cce5",
+  "jar_sha256": "de97f571e6474c5c151cf859294f589ee01152de3b4826b43e1a80b69ee2602a",
+  "local_modules_only": true,
+  "native_executed": false,
+  "schema": 1,
+  "scope": "bsl-lsp-local-calls-v1",
+  "snapshot": "cef94e200ddede3a34ca692258dc1c5202cafa38a3840068e1827c9b23c67e7e",
+  "write_allowed": false
+}

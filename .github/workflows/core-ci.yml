@@ -725,6 +725,50 @@ jobs:
                  .codes == {"COMMENTED_DECLARATION":60,"NAME_ABSENT":21,"NAME_FRAGMENT":1} and
                  .rows_sha256 == "ccaa376b3621f9c319a9cc2b87e91cd816dd7a99ed1993d87a681b464d01cce5" end))
           ' measurements/events-[0-5]-*.json
+      - name: Check form handlers and local references with BSL Language Server
+        shell: bash
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          new="$GITHUB_WORKSPACE/rust/workbench-runtime/target/release/examples"
+          control="$GITHUB_WORKSPACE/rust/workbench-runtime/examples/bsl_symbols/expected.json"
+          # Never upload the event list, workspace, sources or server logs.
+          mkdir -m 700 lsp-sample
+          "$new/handler_audit" data cache unlinked --rows > lsp-sample/events.json
+          curl -fsSL --retry 3 --max-time 180 --proto '=https' \
+            'https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.12.1%2B1/OpenJDK21U-jre_x64_linux_hotspot_21.0.12.1_1.tar.gz' -o lsp-sample/jre.tar.gz
+          echo '2413149700df0f7d440500a84a8f764c535f21e5a5e87d38328b64eec2c5b500  lsp-sample/jre.tar.gz' | sha256sum -c -
+          tar -xzf lsp-sample/jre.tar.gz -C lsp-sample
+          java="$RUNNER_TEMP/lsp-sample/jdk-21.0.12.1+1-jre/bin/java"
+          test -x "$java"
+          curl -fsSL --retry 3 --max-time 180 --proto '=https' \
+            'https://github.com/1c-syntax/bsl-language-server/releases/download/v1.0.5/bsl-language-server-1.0.5-exec.jar' -o lsp-sample/bsl.jar
+          echo 'de97f571e6474c5c151cf859294f589ee01152de3b4826b43e1a80b69ee2602a  lsp-sample/bsl.jar' | sha256sum -c -
+          for variant in per-event per-module tier1 edit-revert; do
+            args=("$variant")
+            if [[ $variant == tier1 ]]; then args=(per-module --tier1); fi
+            if [[ $variant == edit-revert ]]; then args=(edit-revert --tier1); fi
+            dest="measurements/bsl-lsp-$variant"
+            /usr/bin/time -f '%M' -o "$dest.kib" "$new/bsl_symbols" "$java" "$RUNNER_TEMP/lsp-sample/bsl.jar" \
+              "$RUNNER_TEMP/lsp-sample/$variant" data lsp-sample/events.json "${args[@]}" > "$dest.json"
+            test "$(cat "$dest.kib")" -gt 0
+          done
+          jq -e -s --slurpfile control "$control" '
+            length == 4 and
+            (map([.mode,.tier1]) | sort == [["edit-revert",true],["per-event",false],
+              ["per-module",false],["per-module",true]]) and
+            all(.[]; .server_us >= (.initialized_us + .symbols_us + .navigation_us + (.edit_revert.change_us // 0))
+              and .initialized_us > 0 and .navigation_us > 0
+              and .symbols_us >= .first_symbols_us and .first_symbols_us > 0
+              and .requests == (if .mode == "per-event" then 82 else 14 end)
+              and (if .mode == "edit-revert" then
+                .edit_revert.index_us > 0 and .edit_revert.change_us > 0 and
+                (.edit_revert | del(.index_us,.change_us) ==
+                  {"added":32,"all_events":5104,"in_memory":true,"rechecked_modules":14,"restored_events":82})
+                else (has("edit_revert") | not) end)
+              and (del(.mode,.tier1,.requests,.server_us,.symbols_us,.initialized_us,.first_symbols_us,
+                .navigation_us,.edit_revert) == $control[0]))
+          ' measurements/bsl-lsp-*.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: semantic-corpus-measurements

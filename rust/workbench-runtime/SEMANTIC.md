@@ -87,6 +87,59 @@ $arguments = @($python, $registry, $projectId, $snapshotId, $cache, 0)
   отсутствие использования в 1С. Гипотезы нельзя использовать как
   подтверждение запуска или основание для массовой правки.
 
+## Сверка с BSL Language Server
+
+Пример [bsl_symbols](examples/bsl_symbols.rs) служит для проверки индекса.
+В рабочем редакторе сервер для выполнения этого запроса не требуется.
+Проверяется только закреплённая выборка из [BlizD/Tasks](https://github.com/BlizD/Tasks/tree/8c2a054484eb243989825f74d56b6855c3618dfb/src/cf).
+Случайная замена JSON, состава событий или байтов BSL останавливает проверку.
+Нужны UTF-8, UNIX, Rust 1.92.0, [BSL Language Server 1.0.5](https://github.com/1c-syntax/bsl-language-server/releases/tag/v1.0.5)
+и [Temurin 21.0.12.1+1](https://github.com/adoptium/temurin21-binaries/releases/tag/jdk-21.0.12.1%2B1).
+Ссылки и SHA-256 для Linux указаны в задаче `semantic-corpus` в
+[core-ci.yml](../../.github/workflows/core-ci.yml). Для macOS arm64 хеши
+приведены в [протоколе замеров](../../docs/product/evidence/bsl-lsp-pairs-20261223.json).
+
+Подготовьте каталог `data/base` тем же способом, что и в `semantic-corpus`,
+и отдельный пустой каталог `cache`. Задайте абсолютные пути `DATA`, `CACHE`,
+`JAVA` и `JAR`. Запустите из корня репозитория со стандартным каталогом Cargo.
+
+```bash
+set -eu
+cargo +1.92.0 build --locked --release --manifest-path rust/workbench-runtime/Cargo.toml \
+  --example handler_audit --example bsl_symbols
+bin="$PWD/rust/workbench-runtime/target/release/examples"
+sample="$(mktemp -d)"
+"$bin/handler_audit" "$DATA" "$CACHE" unlinked --rows > "$sample/events.json"
+for mode in per-event per-module; do
+  "$bin/bsl_symbols" "$JAVA" "$JAR" "$sample/$mode" "$DATA" "$sample/events.json" "$mode"
+done
+"$bin/bsl_symbols" "$JAVA" "$JAR" "$sample/tier1" "$DATA" "$sample/events.json" per-module --tier1
+"$bin/bsl_symbols" "$JAVA" "$JAR" "$sample/edit" "$DATA" "$sample/events.json" edit-revert --tier1
+```
+
+Вход `--rows` содержит пути и имена. Храните его только в каталоге проверки.
+В каждом свежем сеансе `stdio` сервер видит 14 копий модулей с условными
+именами. Клиент убирает начальный BOM для `didOpen`, переводит столбцы
+из позиций Unicode в кодовые единицы UTF-16 и проверяет выделенный текст.
+Для обработчика по имени отдельно проверяются границы строкового литерала.
+`per-event` повторяет `documentSymbol` для каждого события одной формы.
+`per-module` запрашивает символы один раз для того же открытого документа.
+Для обоих режимов совпадают запросы `definition` и `references`.
+Флаг `--tier1` передаёт `-XX:TieredStopAtLevel=1` только дочернему процессу
+измерения. В режиме `edit-revert` добавляются 32 тестовых объявления.
+Они проходят через временный слой в памяти над полным каталогом и через
+`didChange`, версии 2 и 3. До изменения, после него и после отмены сверяются
+все 5 104 строки. На каждой смене повторно разбираются 14 модулей. После
+отмены полная выдача и контрольная сумма 82 строк должны восстановиться.
+Для редактора и исходной конфигурации эти операции ничего не сохраняют.
+
+[Эталон](examples/bsl_symbols/expected.json) фиксирует число проверок и
+SHA-256 упорядоченных списков символов, строк, диапазонов и ответов.
+Тайминг и число повторов в этот хеш не входят. Изменившийся ответ требует
+разбора. В частности, удерживаем разницу для `ЭтаФорма` и обработчиков
+ожидания. [Что именно совпало](../../docs/product/INDEX-MEASUREMENTS.md#сверка-с-bsl-language-server).
+Проверка не моделирует разрешение между модулями, компиляцию и работу 1С.
+
 ## Проверка принадлежности модуля
 
 В CLI Core и MCP [запрос `identity`](../semantic-core/README.md#объект-модуля)
