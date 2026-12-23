@@ -1043,6 +1043,129 @@ def test_cli_then_mcp_open_one_verified_session_each(installed, monkeypatch, cap
 
 
 @native
+def test_native_catalog_match_requires_the_project_pin_and_exact_sqlite_types(installed):
+    from rentgen_core import local
+    g, _, config = installed
+    compare = local._semantic_module(*config[:2]).Checkpoints.same_catalog
+    pin = g.snapshot.snapshot_id
+    with g.state.transaction(g.principal) as tx:
+        record = tx.get_snapshot(pin)
+    fields = (record.snapshot.manifest_hash, record.source_digest, record.graph_hash,
+              record.generation_relpath, record.manifest_version, record.published_at)
+    assert compare(PROJECT, pin, record, fields)
+    assert not compare("11111111-1111-4111-8111-111111111112", pin, record, fields)
+    assert not compare(PROJECT, "f" * 64, record, fields)
+    for row in [None, fields[:4], fields + (None,), list(fields),
+                fields[:4] + (True,) + fields[5:], fields[:4] + (1.0,) + fields[5:],
+                (fields[0].encode(),) + fields[1:], fields[:5] + (None,)]:
+        assert not compare(PROJECT, pin, record, row)
+
+
+@native
+def test_every_native_checkpoint_reads_all_catalog_fields_but_decodes_only_changes(installed, monkeypatch):
+    from rentgen_core.snapshots import SnapshotCatalogEntry
+    decoded = []
+    checkpoints = []
+    active = []
+    decode = SnapshotCatalogEntry.__post_init__
+    original = posix._PosixSnapshotSession._checkpoint
+
+    def observe(row):
+        if active:
+            decoded.append(row)
+        return decode(row)
+
+    def checkpoint(session):
+        active.append(session)
+        try:
+            value = original(session)
+            checkpoints.append(value)
+            return value
+        finally:
+            active.pop()
+
+    monkeypatch.setattr(SnapshotCatalogEntry, "__post_init__", observe)
+    monkeypatch.setattr(posix._PosixSnapshotSession, "_checkpoint", checkpoint)
+    assert write(installed, sdk(installed))["result"]["semantic"]["scanned"] == 2
+    assert len(checkpoints) >= 2 * len(installed[0].contents)
+    assert len(decoded) == 1
+    assert all(value is decoded[0] for value in checkpoints)
+
+
+@native
+@pytest.mark.parametrize("field,changed", [
+    ("manifest_hash", "a" * 64),
+    ("source_digest", "b" * 64),
+    ("graph_hash", "c" * 64),
+    ("generation_relpath", "generations/b578ee17-9958-44c3-b9ae-48e13ba8b11a"),
+    ("manifest_version", 2),
+    ("published_at", "2022-04-19T17:27:12+00:00"),
+    ("published_at", "no timestamp"),
+])
+def test_catalog_rechecks_match_the_older_reader_on_changes(installed, monkeypatch, field, changed):
+    from rentgen_core import local
+    g, runtime, config = installed
+    module = local._semantic_module(*config[:2])
+    pin = g.snapshot.snapshot_id
+    with g.state.transaction(g.principal) as tx:
+        original = tx.get_snapshot(pin)
+    value = original.snapshot.manifest_hash if field == "manifest_hash" else getattr(original, field)
+    assert value != changed
+    before = posix._PosixSnapshotSession._entry
+
+    def edited(reader):
+        armed = []
+        # The fixture schema disallows invalid manifest hashes and versions.
+        # Supply these rows only via the SQLite result hook, after a real read.
+        simulated = field in ("manifest_version", "manifest_hash")
+        connect = sqlite3.connect
+
+        def open_db(*args, **kwargs):
+            db = connect(*args, **kwargs)
+            def observe(cursor, row):
+                if armed and tuple(c[0] for c in cursor.description) == (
+                    "manifest_hash", "source_digest", "graph_hash", "generation_relpath",
+                    "manifest_version", "published_at"):
+                    changes = list(row)
+                    changes[0 if field == "manifest_hash" else 4] = changed
+                    return tuple(changes)
+                return row
+            db.row_factory = observe
+            return db
+
+        def change(session, ref):
+            entry = before(session, ref)
+            assert not armed
+            armed.append(True)
+            if simulated:
+                return entry
+            with _sqlite.transaction(g.state.path, write=True) as db:
+                assert db.execute(f"UPDATE snapshots SET {field}=? WHERE snapshot_id=?",
+                                  (changed, pin)).rowcount == 1
+            return entry
+        try:
+            with monkeypatch.context() as m:
+                if simulated:
+                    m.setattr(sqlite3, "connect", open_db)
+                m.setattr(posix._PosixSnapshotSession, "_entry", change)
+                m.setattr(local, "_semantic_module", lambda *_: reader)
+                with pytest.raises(CoreError) as failure:
+                    runtime.semantic_query(runtime.state_context(g.principal, PROJECT), pin, config, ARGS)
+                assert armed and not list(config[2].glob("*.rgs"))
+                return failure.value.code
+        finally:
+            if not simulated:
+                with _sqlite.transaction(g.state.path, write=True) as db:
+                    assert db.execute(f"UPDATE snapshots SET {field}=? WHERE snapshot_id=?",
+                                      (value, pin)).rowcount == 1
+
+    control = edited(SimpleNamespace(ABI=1, query=module.query))
+    assert control == edited(module)
+    if (field, changed) not in [("manifest_version", 2), ("published_at", "no timestamp")]:
+        assert control == "SNAPSHOT_CORRUPT"
+
+
+@native
 def test_snapshot_checks_reopen_transactions_without_reopening_wal(installed, monkeypatch):
     g, _, _ = installed
     connections = []

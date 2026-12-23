@@ -91,6 +91,13 @@ fn expected_read(page: &Value, side: &str) -> Value {
     })
 }
 
+fn expected_drafts(reads: &Value) -> Value {
+    let saved = &reads["draft"]["saved_sha256"];
+    json!({"scope":"linux-pinned-snapshot-drafts-v1","wrong_pin_refused":true,
+        "start_sha256":reads["base"]["saved_sha256"],"edit_sha256":saved,"save_sha256":saved,
+        "edit_replayed":true,"revisions":[1,2,1]})
+}
+
 fn verified_preview(page: &Value) -> bool {
     use super::retained_receipts::bindings;
     let (sets, reads) = (&page["source_sets"], &page["verified_inputs"]);
@@ -112,12 +119,16 @@ fn verified_preview(page: &Value) -> bool {
         && access["final_access"] == false
         && access["head_unchanged"] == true
         && access["index_unchanged"] == true
+        && access["pinned_drafts"] == expected_drafts(reads)
+        && access["pinned_source_denials"]
+            == json!(["initial", "revoked", "receipt_replay", "final"])
         && access["module_and_draft_denials"]
             == json!(["initial", "revoked", "receipt_replay", "final"])
         && access["reads"].as_array().is_some_and(|returned| {
             returned.len() == 2
                 && returned.iter().all(|r| {
                     r["draft_sha256"] == reads["draft"]["saved_sha256"]
+                        && r["pinned_source_sha256"] == reads["base"]["saved_sha256"]
                         && r["module_input_id"] == page["module_inputs"]["base"]
                 })
         })
@@ -141,8 +152,12 @@ fn preview_receipts(page: &mut Value) {
         "head":page["git"]["observation"]["head"],
         "selected_inputs_id":page["build_inputs"]["draft"],"head_inputs_id":page["build_inputs"]["upstream"]});
     page["breakpoint_replay"] = debug;
-    let read = json!({"draft_sha256":page["verified_inputs"]["draft"]["saved_sha256"],"module_input_id":page["module_inputs"]["base"]});
+    let read = json!({"draft_sha256":page["verified_inputs"]["draft"]["saved_sha256"],
+        "pinned_source_sha256":page["verified_inputs"]["base"]["saved_sha256"],
+        "module_input_id":page["module_inputs"]["base"]});
     page["access"] = json!({"scope":"linux-two-profiles-one-uid-v1","start_revision":0,"end_revision":4,
+        "pinned_drafts":expected_drafts(&page["verified_inputs"]),
+        "pinned_source_denials":["initial","revoked","receipt_replay","final"],
         "head_unchanged":true,"index_unchanged":true,"final_access":false,"reads":[read,read],
         "module_and_draft_denials":["initial","revoked","receipt_replay","final"]});
 }
@@ -416,6 +431,16 @@ fn linux_evidence_is_bound_to_both_snapshots_and_executables() {
         "/git/merge/elapsed_us",
         "/git/merge/peak_rss_bytes",
         "/access/module_and_draft_denials",
+        "/access/pinned_drafts",
+        "/access/pinned_drafts/start_sha256",
+        "/access/pinned_drafts/edit_sha256",
+        "/access/pinned_drafts/save_sha256",
+        "/access/pinned_drafts/edit_replayed",
+        "/access/pinned_drafts/wrong_pin_refused",
+        "/access/pinned_drafts/revisions",
+        "/access/pinned_source_denials",
+        "/access/reads/0/pinned_source_sha256",
+        "/access/reads/1/pinned_source_sha256",
         "/access/reads/1/module_input_id",
     ] {
         let mut changed = preview.clone();

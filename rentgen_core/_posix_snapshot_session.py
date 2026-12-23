@@ -68,6 +68,7 @@ class _PosixSnapshotSession:
             raise CoreError("INVALID_QUERY_OPTIONS", "Typed trusted POSIX session inputs required")
         self._state, self._principal, self.snapshot = state, principal, snapshot
         self._checkpoints = checkpoints
+        self._same_catalog = None
         if expected_catalog is not None:
             self._catalog = expected_catalog
         self._factory, self._limits, self._graph_limits = factory, limits, graph_limits
@@ -105,7 +106,10 @@ class _PosixSnapshotSession:
             context = self._state._checked_transaction(self._principal, False, unit)
         with context as tx:
             tx.require_all({"project:read"})
-            catalog = tx.get_snapshot(self.snapshot.snapshot_id)
+            if self._same_catalog is None:
+                catalog = tx.get_snapshot(self.snapshot.snapshot_id)
+            else:
+                catalog = tx._read_snapshot(self.snapshot.snapshot_id, self._catalog, self._same_catalog)
         if catalog.snapshot != self.snapshot or (
             hasattr(self, "_catalog") and catalog != self._catalog
         ):
@@ -279,6 +283,8 @@ class _PosixSnapshotSession:
                 # conservative SQLite state db/WAL/SHM authorization allowance.
                 self._budget_leases.append(self._operation_budget.reserve_descriptors(self._base_descriptors + 5))
             self._catalog = self._checkpoint()
+            # Only a fully decoded row from this session can serve as its reference.
+            self._same_catalog = getattr(self._checkpoints, "same_catalog", None)
             self._check_descriptors(extra=0)
             self._stack = ExitStack()
             self._retained_open_started = True
@@ -440,7 +446,7 @@ class _PosixSnapshotSession:
         self._buffers.clear()
         self._source_bytes = 0
         self._manifest = self._document = self._authorize_read = None
-        self._factory = self._state = self._principal = self._checkpoints = None
+        self._factory = self._state = self._principal = self._checkpoints = self._same_catalog = None
         self._entries, self._index = (), {}
         # A failed native close is not an acknowledgement of zero resources.
         # Keep reservations outstanding on that failed operation; preserve its

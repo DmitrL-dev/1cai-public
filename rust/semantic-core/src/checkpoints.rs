@@ -1,7 +1,10 @@
 //! Reuse only the connection of one private Core read. Each checkout
 //! starts a new SQLite transaction in the host. Never retain a transaction,
 //! principal, decision or catalog row. The host closes us before publishing.
-use pyo3::prelude::*;
+use pyo3::{
+    prelude::*,
+    types::{PyInt, PyString, PyTuple},
+};
 use std::{
     fs,
     os::unix::fs::MetadataExt,
@@ -104,6 +107,57 @@ impl Checkpoints {
 
 #[pymethods]
 impl Checkpoints {
+    /// Compare every column from the *current* read transaction with the
+    /// session's previously decoded row. Never retain that row here. On any
+    /// difference the host runs its usual decoder on these exact values.
+    #[staticmethod]
+    fn same_catalog(
+        project: &Bound<'_, PyAny>,
+        snapshot: &Bound<'_, PyAny>,
+        previous: &Bound<'_, PyAny>,
+        row: &Bound<'_, PyAny>,
+    ) -> PyResult<bool> {
+        if !row.is_exact_instance_of::<PyTuple>() {
+            return Ok(false);
+        }
+        let row = row.cast::<PyTuple>()?;
+        if row.len() != 6 {
+            return Ok(false);
+        }
+        let reference = previous.getattr("snapshot")?;
+        let text = |a: &Bound<'_, PyAny>, b: &Bound<'_, PyAny>| -> PyResult<bool> {
+            Ok(a.is_exact_instance_of::<PyString>()
+                && b.is_exact_instance_of::<PyString>()
+                && a.eq(b)?)
+        };
+        if !text(project, &reference.getattr("project_id")?)?
+            || !text(snapshot, &reference.getattr("snapshot_id")?)?
+            || !text(snapshot, &row.get_item(0)?)?
+            || !text(snapshot, &reference.getattr("manifest_hash")?)?
+        {
+            return Ok(false);
+        }
+        let version = row.get_item(4)?;
+        let expected = previous.getattr("manifest_version")?;
+        if !version.is_exact_instance_of::<PyInt>()
+            || !expected.is_exact_instance_of::<PyInt>()
+            || !version.eq(expected)?
+        {
+            return Ok(false);
+        }
+        for (position, key) in [
+            (1, "source_digest"),
+            (2, "graph_hash"),
+            (3, "generation_relpath"),
+            (5, "published_at"),
+        ] {
+            if !text(&row.get_item(position)?, &previous.getattr(key)?)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     #[staticmethod]
     fn bind_directory(
         chain: Vec<crate::directory::Input>,

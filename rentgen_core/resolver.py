@@ -44,6 +44,7 @@ class ContextResolver:
         *,
         request_id: str | None = None,
         authorize_read: Callable[[], None] | None = None,
+        posix_checkpoint_loader: Callable[[], type | None] | None = None,
     ) -> ProjectContext:
         """Use only adapter-authenticated principal and explicit selection DTOs.
 
@@ -75,6 +76,8 @@ class ContextResolver:
                     else tx.get_snapshot(head.snapshot.snapshot_id)
                 )
         snapshot, sources, graph = None, None, None
+        if posix_checkpoint_loader is not None and sys.platform != "linux":
+            raise CoreError("CAPABILITY_UNAVAILABLE", "Native snapshot checkpoints require Linux")
         if catalog is not None:
             if sys.platform == "linux":
                 from ._posix_snapshot_facade import PosixSnapshotSources, PosixSnapshotGraph
@@ -89,6 +92,7 @@ class ContextResolver:
                     (VerifiedGraphLimits(image_buffer_budget=2 * 1024**3)
                      if self.posix_graph_limits is None else self.posix_graph_limits),
                     authorize_read if authorize_read is not None else lambda: None,
+                    _checkpoint_reader=(posix_checkpoint_loader() if posix_checkpoint_loader is not None else None),
                 )
                 sources._verify()
                 snapshot = catalog.snapshot

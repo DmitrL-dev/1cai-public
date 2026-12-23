@@ -59,6 +59,9 @@ _EDT_IDENTITY_THREE_WAY_LIMITS = {
 }
 
 
+_PINNED_SNAPSHOT_COMMANDS = frozenset({"source-list", "source-read", "draft-start", "draft-edit", "draft-save"})
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
         raise CoreError("INVALID_ARGUMENT", message)
@@ -183,6 +186,9 @@ def _parser():
         command.add_argument("--identity-profile", type=Path, action=_Once)
         if name not in ("registry-init", "project-register", "project-list"):
             command.add_argument("--project", required=True, action=_Once)
+        if name in _PINNED_SNAPSHOT_COMMANDS:
+            command.add_argument("--semantic-module", type=Path, action=_Once)
+            command.add_argument("--semantic-sha256", action=_Once)
         if name in {"semantic-query", "source-batch", "module-source", "snapshot-git-base"}:
             command.add_argument("--snapshot", required=True, action=_Once)
             command.add_argument("--semantic-module", type=Path, required=True, action=_Once)
@@ -595,6 +601,12 @@ def _fields(value, expected):
 
 
 def _runtime(args):
+    if args.command in _PINNED_SNAPSHOT_COMMANDS:
+        pin = args.semantic_module, args.semantic_sha256
+        if any(v is not None for v in pin):
+            if any(v is None for v in pin):
+                raise CoreError("INVALID_ARGUMENT", "Provide both --semantic-module and --semantic-sha256")
+            return LocalRuntime(args.registry, snapshot_core=pin)
     return LocalRuntime(args.registry)
 
 

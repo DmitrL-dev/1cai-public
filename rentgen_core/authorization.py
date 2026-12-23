@@ -499,13 +499,21 @@ class StateTransaction:
         return result
 
     def get_snapshot(self, snapshot_id: str) -> SnapshotCatalogEntry:
+        return self._read_snapshot(snapshot_id)
+
+    def _read_snapshot(self, snapshot_id, previous=None, matches=None):
         self._require_snapshot_schema()
-        ref = SnapshotRef(self._project_id, snapshot_id, snapshot_id)
+        if matches is None:
+            ref = SnapshotRef(self._project_id, snapshot_id, snapshot_id)
         row = self._connection.execute(
             "SELECT manifest_hash,source_digest,graph_hash,generation_relpath,manifest_version,published_at "
             "FROM snapshots WHERE project_id=? AND snapshot_id=?",
             (self._project_id, snapshot_id),
         ).fetchone()
+        if matches is not None:
+            if matches(self._project_id, snapshot_id, previous, row):
+                return previous
+            ref = SnapshotRef(self._project_id, snapshot_id, snapshot_id)
         if row is None:
             raise CoreError(
                 "SNAPSHOT_NOT_FOUND", "Snapshot is not published in this project"

@@ -2,10 +2,13 @@
 //! Both profiles belong to the runner UID. Only capture::prepare's new,
 //! private test project is used. Nothing from either profile is exported.
 use super::{capture::installed, digest, fs, hex, json, measure, Engine, Path, Value, STANDARD};
+#[path = "access/snapshots.rs"]
+mod snapshots;
 
 pub(super) fn denied(bytes: &[u8], code: &str) -> bool {
     let message = match code {
         "PROJECT_FORBIDDEN" => "Project permissions are insufficient",
+        "SEMANTIC_MODULE_UNAVAILABLE" => "Expected the pinned Rust semantic module",
         "MEMBERSHIP_CONFLICT" => "Project access changed",
         "MEMBERSHIP_SELF_LOCKOUT" => "An administrator cannot remove its own access",
         "GIT_TREE_MISMATCH" => "A retained source or layer does not match the specified Git tree",
@@ -160,7 +163,19 @@ pub(super) fn verify(
         run("profile", "module-source", &warm, None)["module_source"]["module_input_id"] == *input
     );
     let digest_before = cache_digest(cache);
+    let reference = write("checkpoint-ref.json", &header["source_ref"]);
+    let snapshots = snapshots::Snapshots {
+        python,
+        root,
+        selected: &selected,
+        header,
+        library,
+        sha,
+        reference: &reference,
+    };
+    let drafts = snapshots.verify_drafts();
     let refused = || {
+        snapshots.refuse();
         for (command, extra) in [
             ("module-source", module.as_slice()),
             ("draft-get", draft.as_slice()),
@@ -205,7 +220,9 @@ pub(super) fn verify(
             Some("PROJECT_FORBIDDEN"),
         );
         assert!(run("reader", "project-head", &selected, None) == header["head"]);
-        json!({"elapsed_us":time,"peak_rss_bytes":rss,"module_input_id":input,"draft_sha256":hex(digest(&bytes))})
+        let pinned = snapshots.verify_read(source);
+        json!({"elapsed_us":time,"peak_rss_bytes":rss,"module_input_id":input,"draft_sha256":hex(digest(&bytes)),
+            "pinned_source_sha256":pinned})
     };
     refused();
     change(&principal, false, 0_u64, 5, Some("MEMBERSHIP_SELF_LOCKOUT"));
@@ -227,6 +244,7 @@ pub(super) fn verify(
             && run("profile", "project-head", &selected, None) == header["head"]
     );
     json!({"scope":"linux-two-profiles-one-uid-v1","start_revision":start,"end_revision":start+4,
+        "pinned_drafts":drafts,"pinned_source_denials":["initial","revoked","receipt_replay","final"],
         "module_and_draft_denials":["initial","revoked","receipt_replay","final"],
         "reads":[first,second],"index_unchanged":true,"head_unchanged":true,"final_access":false})
 }

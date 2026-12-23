@@ -39,6 +39,10 @@ _SEMANTIC_TOOL = "rentgen_semantic_query"
 _BATCH_TOOL = "rentgen_source_batch"
 _MODULE_TOOL = "rentgen_module_source"
 _NATIVE_READ = {_SEMANTIC_TOOL: "semantic", _BATCH_TOOL: "source_batch", _MODULE_TOOL: "module_source"}
+_PINNED_SNAPSHOTS = frozenset({
+    "rentgen_source_list", "rentgen_source_read",
+    "rentgen_draft_start", "rentgen_draft_edit", "rentgen_draft_save",
+})
 _READ_FAMILIES = frozenset({"report", *_NATIVE_READ.values()})
 
 
@@ -373,6 +377,7 @@ class McpScope:
     project_id: str | None = None
     allowed_tools: frozenset[str] | None = None
     semantic: tuple[Path, str, Path | None] | None = None
+    native_snapshot_reads: bool = False
 
     def __post_init__(self):
         from .context import validate_project_id
@@ -383,6 +388,9 @@ class McpScope:
             except CoreError as exc:
                 raise ValueError("Scope requires one canonical project UUID") from exc
         tools = self.allowed_tools
+        if (type(self.native_snapshot_reads) is not bool
+                or (self.native_snapshot_reads and tools is None)):
+            raise ValueError("Native snapshot reads require explicit tools")
         if tools is None:
             tools = frozenset(TOOL_SCHEMAS)
             if self.project_id is not None:
@@ -399,7 +407,9 @@ class McpScope:
                 "Expected unique known tools compatible with project scope"
             )
         object.__setattr__(self, "allowed_tools", frozenset(tools))
-        if self.allowed_tools.intersection(_NATIVE_READ):
+        if self.native_snapshot_reads and not self.allowed_tools.intersection(_PINNED_SNAPSHOTS):
+            raise ValueError("Native snapshot reads require a source or draft tool")
+        if self.native_snapshot_reads or self.allowed_tools.intersection(_NATIVE_READ):
             if (self.project_id is None or type(self.semantic) is not tuple
                     or len(self.semantic) != 3
                     or not isinstance(self.semantic[0], Path) or not self.semantic[0].is_absolute()
@@ -1118,6 +1128,8 @@ def _execute(
     try:
         prepared = validate_arguments(name, arguments, scope=scope)
         require_operation(name)
+        if name in _PINNED_SNAPSHOTS and type(scope) is McpScope and scope.native_snapshot_reads:
+            runtime = replace(runtime, snapshot_core=scope.semantic[:2])
         if name in mcp_generations.TOOLS:
             return mcp_generations.execute(runtime, principal, name, arguments, request_id, protocol_request_id)
         elif name == _DIFF_TOOL:
@@ -1820,6 +1832,7 @@ def main(argv=None) -> int:
     parser.add_argument("--semantic-module", type=Path)
     parser.add_argument("--semantic-sha256")
     parser.add_argument("--semantic-cache", type=Path)
+    parser.add_argument("--native-snapshot-reads", action="store_true")
     args = parser.parse_args(argv)
     if args.project is not None and len(args.project) != 1:
         parser.error("--project must be supplied exactly once")
@@ -1829,6 +1842,7 @@ def main(argv=None) -> int:
             project_id=args.project[0] if args.project else None,
             allowed_tools=args.allow_tool,
             semantic=semantic if any(v is not None for v in semantic) else None,
+            native_snapshot_reads=args.native_snapshot_reads,
         )
     except ValueError as exc:
         parser.error(str(exc))

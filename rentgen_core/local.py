@@ -1,5 +1,5 @@
 """Explicit local composition; administrative state reads never open sources."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 from uuid import uuid4
@@ -42,6 +42,16 @@ class LocalRuntime:
     graph_reader_factory: object = None
     graph_builder: object = None
     diagnostic_provider: object = None
+    snapshot_core: tuple[Path, str] | None = field(default=None, repr=False)
+
+    def _checkpoint_reader(self):
+        # Loaded only after the resolver has authenticated this project and
+        # selected a published snapshot. Older ABI 1 modules may lack the reader.
+        pin = self.snapshot_core
+        if (type(pin) is not tuple or len(pin) != 2
+                or not isinstance(pin[0], Path) or type(pin[1]) is not str):
+            raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Expected the pinned Rust semantic module")
+        return getattr(_semantic_module(*pin), "Checkpoints", None)
 
     @property
     def registry(self):
@@ -281,6 +291,8 @@ class LocalRuntime:
         authorize_read: Callable[[], None] | None = None,
     ):
         options = {} if authorize_read is None else {"authorize_read": authorize_read}
+        if self.snapshot_core is not None:
+            options["posix_checkpoint_loader"] = self._checkpoint_reader
         return ContextResolver(
             self.registry, graph_reader_factory=self.graph_reader_factory
         ).resolve_context(principal, Explicit(project_id), snapshot_id, **options)

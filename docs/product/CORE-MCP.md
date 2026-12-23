@@ -93,6 +93,30 @@ This limits this MCP process, not other processes running as the same OS
 account. It is separate from Cline's UI approval settings and from protected
 output permission checks. State schema 4 is unchanged.
 
+## Development snapshot reads on Linux
+
+For a process dedicated to one project, the administrator can enable Rust
+checkpoints for `rentgen_source_list`, `rentgen_source_read`,
+`rentgen_draft_start`, `rentgen_draft_edit` and `rentgen_draft_save`.
+Only explicitly allowed tools are exposed. For example, use a trusted Linux
+profile with the [matching shared library](../../rust/semantic-core/README.md#чтение-исходника-и-сохранение-черновика-на-linux)
+and its SHA-256 to serve a read-only client.
+
+~~~sh
+python -I -B -X utf8 -m rentgen_core.stdio_mcp \
+  --registry "$REGISTRY" --identity-profile "$PROFILE" --project "$PROJECT" \
+  --allow-tool rentgen_source_list --allow-tool rentgen_source_read \
+  --native-snapshot-reads --semantic-module "$MODULE" --semantic-sha256 "$MODULE_SHA256"
+~~~
+
+The switch requires at least one of these five tools. The module path must
+be absolute. Client arguments cannot supply the switch, path or hash.
+These tools do not need a semantic cache. If the server also exposes index
+queries or module sources, their cache requirements still apply.
+Each session checks the selected snapshot and current permissions again
+before returning data. Drafts retain their usual revision and operation IDs.
+Omit the switch and the module settings for the original source-only mode.
+
 ## Development generation diagnostics
 
 After dev19, Windows/Linux additionally expose `rentgen_generation_attribution`

@@ -1,6 +1,6 @@
 """Request-owned POSIX read facades; a fresh verified session per operation."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, field
 import os
 from threading import get_ident
@@ -33,6 +33,7 @@ class PosixSnapshotSources:
     _limits: PosixSnapshotLimits
     _graph_limits: VerifiedGraphLimits
     _authorize_read: Callable[[], None]
+    _checkpoint_reader: type | None = field(default=None, repr=False, compare=False)
     _owner: tuple = field(default_factory=_owner, init=False, repr=False, compare=False)
     _busy: bool = field(default=False, init=False, repr=False, compare=False)
 
@@ -42,29 +43,21 @@ class PosixSnapshotSources:
                 or self.snapshot.project_id != self._state.project_id
                 or type(self._limits) is not PosixSnapshotLimits
                 or type(self._graph_limits) is not VerifiedGraphLimits
+                or (self._checkpoint_reader is not None and not callable(self._checkpoint_reader))
                 or not callable(self._authorize_read)):
             raise CoreError("INVALID_QUERY_OPTIONS", "Typed trusted POSIX facade inputs required")
         if not callable(getattr(self._factory, "open_verified", None)):
             raise CoreError("GRAPH_ADAPTER_UNAVAILABLE", "A verified-byte graph reader is required")
 
     def _run(self, operation):
-        if self._owner != _owner() or self._busy:
-            raise CoreError("SNAPSHOT_READ_SESSION_INVALID", "POSIX facade is not active on its owner")
-        object.__setattr__(self, "_busy", True)
         result = None
         try:
-            with open_posix_snapshot_session(
-                state=self._state, principal=self._principal, snapshot=self.snapshot,
-                graph_reader_factory=self._factory, limits=self._limits,
-                graph_limits=self._graph_limits, authorize_read=self._authorize_read,
-            ) as session:
+            with self._owned_session() as session:
                 result = operation(session)
             return result  # Disclosure follows successful exit and reauthorization.
         except BaseException:
             result = None
             raise
-        finally:
-            object.__setattr__(self, "_busy", False)
 
     def _verify(self):
         self._run(lambda session: None)
@@ -89,11 +82,20 @@ class PosixSnapshotSources:
             raise CoreError("SNAPSHOT_READ_SESSION_INVALID", "POSIX facade is not active on its owner")
         object.__setattr__(self, "_busy", True)
         try:
-            with open_posix_snapshot_session(
-                state=self._state, principal=self._principal, snapshot=self.snapshot,
-                graph_reader_factory=self._factory, limits=self._limits,
-                graph_limits=self._graph_limits, authorize_read=self._authorize_read,
-            ) as session:
+            with ExitStack() as stack:
+                options = {}
+                if self._checkpoint_reader is not None:
+                    from ._sqlite import close_checkpoints
+
+                    reader = self._checkpoint_reader(self._state.path)
+                    stack.callback(close_checkpoints, reader)
+                    options["checkpoints"] = reader
+                session = stack.enter_context(open_posix_snapshot_session(
+                    state=self._state, principal=self._principal, snapshot=self.snapshot,
+                    graph_reader_factory=self._factory, limits=self._limits,
+                    graph_limits=self._graph_limits, authorize_read=self._authorize_read,
+                    **options,
+                ))
                 yield session
         finally:
             object.__setattr__(self, "_busy", False)
