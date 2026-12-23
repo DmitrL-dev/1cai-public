@@ -71,6 +71,8 @@ test('one checked page selection is a path and plan ID, never extra Git argument
   for (const bad of [null,{},{...choice,write:true},{...choice,path:'/Bad.bsl'},
       {...choice,plan_id:'HEAD'},{...choice,path:'../A.bsl'},{...choice,path:'Bad.xml'},
       {...choice,path:'\0.bsl'},{...choice,path:'я'.repeat(2048)+'.bsl'},
+      {...choice,descriptor:true},{...choice,path:'a.xml',descriptor:false},{...choice,path:'a.mdo',descriptor:null},
+      {...choice,path:'a.xml',descriptor:true,follow_moves:true},{...choice,path:'a.mdo',descriptor:1},
       {...choice,follow_moves:false},{...choice,follow_moves:1},{...choice,follow_moves:null}])
     await assert.rejects(client.gitFiles(local,current,filePins,token,bad),/GIT_PLAN_SELECTION_MISMATCH/);
   assert.equal(calls.length,0);
@@ -85,6 +87,10 @@ test('one checked page selection is a path and plan ID, never extra Git argument
   await client.gitFiles(local,current,filePins,token,{...choice,follow_moves:true});
   assert.equal(calls.at(-1).filter(v=>v==='--follow-plan-module='+choice.path).length,1);
   assert.equal(calls.at(-1).some(v=>v.startsWith('--plan-module=')),false);
+  for (const path of ['Documents/Order.xml','Documents/Order/Order.mdo']){
+    await client.gitFiles(local,current,filePins,token,{...choice,path,descriptor:true});
+    assert.deepEqual(calls.at(-1).filter(v=>v.startsWith('--plan-')),['--plan-cursor','--plan-descriptor='+path]);
+  }
   await assert.rejects(client.gitFiles(local,current,filePins,token),/GIT_BASE_MISMATCH/);
 });
 
@@ -116,6 +122,7 @@ test('file plans send three pins and a checked continuation without accepting ex
 });
 
 function fileUi(options={}) {
+  const selectedChoice=options.descriptor?{...choice,path:options.descriptor,descriptor:true}:choice;
   let generation=1,seq=0;
   const calls=[],prompts=[],pages=[],errors=[],details=[],commands={},context={subscriptions:[]};
   const answers=[filePins.base_snapshot,pins.base_commit,filePins.current_commit,pins.tip_commit];
@@ -126,6 +133,11 @@ function fileUi(options={}) {
         pages.push([items,opts]);
         if(options.switch) generation++;
         if(options.untrusted) root.workspace.isTrusted=false;
+        if (options.multiple && pages.length===3) {
+          if (options.switchLink) generation++;
+          if (options.cancelLink) return;
+          return options.cloneLink?{...items[1]}:items[1];
+        }
         if (options.inspect && pages.length===2) return options.clone?{...items[0]}:items[0];
         return pages.length===1?items.at(-1):undefined;
       },
@@ -149,8 +161,11 @@ function fileUi(options={}) {
     if (r.module) {
       assert.equal(r.cursor,token);
       const moved=Boolean(options.directFollow || (options.follow && calls.length===4));
-      assert.deepEqual(r.module,moved?{...choice,follow_moves:true}:choice);
+      assert.deepEqual(r.module,moved?{...choice,follow_moves:true}:selectedChoice);
       assert.deepEqual(report,{git_base:{cursor:token},module_review:{write_allowed:false}});
+      if (options.multiple) return {module_review:report.module_review,module_display:{
+        message:"Два модуля",detail:"Объект и форма",
+        modules:[{label:'first',body:'A'},{label:'second',body:'B'}]}};
       if (options.absent)
         return {module_review:{...report.module_review,state:moved?'path_changed':'presence_changed',
           base:options.added?null:{}},module_display:{message:moved?'Перемещение':'Нет пути',detail:'Сверено'}};
@@ -161,18 +176,19 @@ function fileUi(options={}) {
     return {title:'Checked page',plan_id:choice.plan_id,items:[{label:'module.bsl'}],
       next_cursor:report.cursor?null:token,write_allowed:false};
   };
-  const client={async head(){seq++;return (seq===2 && options.moved || seq===4 && options.late)?{...head,revision:5}:head;},
+  const client={async head(){seq++;return (seq===2 && options.moved || seq===4 && options.late || seq===5 && options.lateLink)?{...head,revision:5}:head;},
     async gitFiles(selected,incoming,chosen,cursor,module){
       assert.deepEqual(selected,local);assert.deepEqual(incoming,current);
       assert.deepEqual(chosen,filePins);
       calls.push(cursor);
       if (module) {
         if (options.gone) generation++;
+        if (options.limit) throw Error('GIT_DESCRIPTOR_LIMIT');
         assert.deepEqual(module,options.directFollow || (options.follow && calls.length===4)?
-          {...choice,follow_moves:true}:choice);
+          {...choice,follow_moves:true}:selectedChoice);
         return {git_base:{cursor},module_review:{write_allowed:false}};
       }
-      return {cursor,plan:{items:[{path:choice.path}]}};
+      return {cursor,plan:{items:[{path:selectedChoice.path}]}};
     }};
   createGitBase(root,context,{views,config:profile,rustIndex,client});
   return {run:commands['rentgen.reviewGitPlan'],calls,prompts,pages,errors,details};
@@ -196,6 +212,52 @@ test('a pick rechecks the same page, raw module and plan before displaying retai
   assert.equal(direct.details.length,0);
   await assert.rejects(direct.run(filePins,{...choice,repo:'/other'}),/GIT_PLAN_SELECTION_MISMATCH/);
   assert.equal(direct.calls.length,1);
+});
+
+test('pick a descriptor by the verified path even if its displayed label resembles BSL',async()=>{
+  for (const path of ['Documents/Order.xml','Documents/Order/Order.mdo']) {
+    const ui=fileUi({inspect:true,descriptor:path});
+    await ui.run();
+    assert.deepEqual(ui.calls,[undefined,token,token]);
+    assert.equal(ui.details.length,1);
+    const direct=fileUi({descriptor:path});
+    const options={...choice,path,descriptor:true,cursor:token};
+    const result=await direct.run(filePins,options);
+    assert.equal(result.correlation.module_review.write_allowed,false);
+    assert.deepEqual(direct.calls,[token]);
+    for (const extra of [{follow_moves:true},{descriptor:false},{descriptor:1},{descriptor:null}]){
+      await assert.rejects(direct.run(filePins,{...options,...extra}),/GIT_PLAN_SELECTION_MISMATCH/);
+    }
+    assert.deepEqual(direct.calls,[token]);
+    const changed=fileUi({inspect:true,descriptor:path,gone:true});
+    await assert.rejects(changed.run(),/HEAD_CONFLICT/);
+    assert.deepEqual(changed.details,[]);
+  }
+});
+
+test('too many linked modules never displays a partial selection or a stale-page error',async()=>{
+  const ui=fileUi({inspect:true,descriptor:'Documents/Order.xml',limit:true});
+  await assert.rejects(ui.run(),/GIT_DESCRIPTOR_LIMIT/);
+  assert.equal(ui.errors.length,1);
+  assert.match(ui.errors[0],/32/);
+  assert.equal(ui.pages.length,2);
+  assert.deepEqual(ui.details,[]);
+});
+
+test('a descriptor with more than one module keeps the verified choice and rechecks context',async()=>{
+  const args={inspect:true,descriptor:'Documents/Order.xml',multiple:true};
+  const ui=fileUi(args);
+  await ui.run();
+  assert.equal(ui.pages[2][1].title,'Два модуля');
+  assert.deepEqual(ui.details,[['Два модуля',{modal:true,detail:'B'}]]);
+  for(const key of ['switchLink','cloneLink','lateLink']){
+    const stale=fileUi({...args,[key]:true});
+    await assert.rejects(stale.run(),key==='cloneLink'?/GIT_PLAN_SELECTION_MISMATCH/:/HEAD_CONFLICT/);
+    assert.deepEqual(stale.details,[]);
+  }
+  const cancelled=fileUi({...args,cancelLink:true});
+  await cancelled.run();
+  assert.deepEqual(cancelled.details,[]);
 });
 
 test('follow an ancestor only after a confirmed missing path and repeat the same verified selection',async()=>{

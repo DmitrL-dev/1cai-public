@@ -207,7 +207,12 @@ fn git_proof() -> Value {
         "merge_evidence_id":"8".repeat(64),"merge_comparison_id":"9".repeat(64),
         "merge_resolution_evidence_id":"a".repeat(64),"merge_resolution_comparison_id":"b".repeat(64),
         "file_plan_id":"c".repeat(64),"file_evidence_id":"d".repeat(64),
-        "common_review_id":"e".repeat(64),"form_review_id":"f".repeat(64)})
+        "common_review_id":"e".repeat(64),"form_review_id":"f".repeat(64),
+        "renamed_plan_id":"00".repeat(32),
+        "renamed_evidence_id":"01".repeat(32),
+        "move_review_id":"02".repeat(32),
+        "xml_review_id":"03".repeat(32),
+        "edt_review_id":"04".repeat(32)})
 }
 
 #[test]
@@ -266,6 +271,11 @@ fn reject_substitution_or_incomplete_acceptance() {
         "file_evidence_id",
         "common_review_id",
         "form_review_id",
+        "renamed_plan_id",
+        "renamed_evidence_id",
+        "move_review_id",
+        "xml_review_id",
+        "edt_review_id",
     ] {
         let mut missing = receipt.clone();
         missing["phases"]["restart"]["git_proof"]

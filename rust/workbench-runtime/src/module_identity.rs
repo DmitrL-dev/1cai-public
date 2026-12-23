@@ -155,6 +155,9 @@ fn object_module(kind: &str, file: &str) -> bool {
     }
 }
 
+/// Maximum number of module paths returned in a single descriptor review.
+pub const MAX_LINKED_MODULES: usize = 32;
+
 pub(crate) fn valid_uuid(s: &str) -> bool {
     uuid(s) && s != "00000000-0000-0000-0000-000000000000"
 }

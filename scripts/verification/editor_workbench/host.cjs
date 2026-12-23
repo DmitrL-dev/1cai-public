@@ -373,6 +373,70 @@ async function checkUpdates(api,cli,scenario,expected,report) {
   await assert.rejects(vscode.commands.executeCommand('rentgen.reviewGitPlan',filePins,
     {path:'base/'+scenario.ref.relative_path,plan_id:files.git_base.evidence_id}),/GIT_PLAN_SELECTION_MISMATCH/);
   assert.deepEqual(api.workbenchSnapshot(),selection);
+  // A fourth retained snapshot has the same form UUID under its earlier name.
+  // The two other layers change their metadata without touching the BSL.
+  const previousPins={...filePins,base_snapshot:scenario.git.ancestor_snapshot,
+    base_commit:scenario.git.ancestor_commit,current_commit:scenario.git.renamed_commit};
+  const prior=await vscode.commands.executeCommand('rentgen.reviewGitPlan',previousPins);
+  const renamed_plan_id=prior.correlation.plan_id, renamed_evidence_id=prior.correlation.evidence_id;
+  assert.notEqual(renamed_plan_id,files.correlation.plan_id);
+  assert.equal(prior.git_base.plan.total_paths,17);
+  assert.deepEqual(prior.git_base.plan.counts,
+    {unchanged:7,same_change:9,keep_current:0,take_upstream:1,conflict:0});
+  const historic=async (path,mode)=>{
+    const step=await vscode.commands.executeCommand('rentgen.reviewGitPlan',previousPins,
+      {path,plan_id:renamed_plan_id,...mode});
+    assert.deepEqual(step.git_base,prior.git_base);
+    const result=step.correlation.module_review;
+    assert.equal(result.plan_id,renamed_plan_id);
+    assert.equal(result.evidence_id,renamed_evidence_id);
+    assert.equal(result.action,'same_change');
+    assert.equal(result.write_allowed,false);
+    assert.equal(result.live_verified,false);
+    assert.equal(result.vendor_verified,false);
+    assert.ok(step.correlation.module_display.detail.includes('Только чтение'));
+    return result;
+  };
+  const actual='base/'+scenario.ref.relative_path, earlier=actual.replace('/Item/','/Entry/');
+  const moved=await historic(earlier,{follow_moves:true});
+  assert.equal(moved.state,'path_changed');
+  assert.deepEqual(moved.locations,{base:earlier,current:actual,upstream:actual});
+  assert.equal(moved.base.identity.object.name,'Entry');
+  assert.equal(moved.current.identity.object.name,'Item');
+  assert.equal(moved.descriptors_match,false);
+  const move_review_id=moved.review_id;
+  const checkLink=(row,uuid,owner)=>{
+    const ids=new Set();
+    for (const role of ['base','current','upstream']){
+      const side=row[role];
+      assert.equal(side.identity.snapshot,prior.git_base[role].snapshot.snapshot_id);
+      assert.equal(side.identity.object.uuid,uuid);
+      assert.equal(side.identity.owner.uuid,owner);
+      ids.add(side.module_input_id);
+    }
+    assert.equal(ids.size,3);
+  };
+  checkLink(moved,'adc52bb8-354f-427a-9de7-0e6dc8114a01','6d493a08-e8f2-4c4b-a94b-0e5ef9e61331');
+  const description=async (descriptor,module,uuid,owner)=>{
+    assert.ok(!prior.git_base.plan.items.some(row=>row.path===module));
+    const review=await historic(descriptor,{descriptor:true});
+    assert.equal(review.modules.length,1);
+    const [row]=review.modules;
+    assert.equal(row.state,'same_identity');
+    assert.equal(row.path,module);
+    assert.equal(row.same_bsl,true);
+    assert.equal(row.descriptors_match,false);
+    checkLink(row,uuid,owner);
+    return review.review_id;
+  };
+  const xml_review_id=await description('addon/Documents/Order.xml','addon/'+scenario.ref.relative_path,
+    'adc52bb8-354f-427a-9de7-0e6dc8114a02','6d493a08-e8f2-4c4b-a94b-0e5ef9e61332');
+  const edt_review_id=await description('edt/Catalogs/EdtProducts/EdtProducts.mdo',
+    'edt/Catalogs/EdtProducts/Forms/Item/Module.bsl','512b3395-962c-45c1-873c-999123d430c9',
+    '7990fb77-09a4-41f7-bc86-02482542b7cb');
+  await assert.rejects(vscode.commands.executeCommand('rentgen.reviewGitPlan',previousPins,
+    {path:earlier,plan_id:files.correlation.plan_id,follow_moves:true}),/GIT_PLAN_SELECTION_MISMATCH/);
+  assert.deepEqual(api.workbenchSnapshot(),selection);
   async function savedSide(left,plan,text,request) {
     const {preview_commit,resolution_commit}=scenario.git;
     await vscode.window.showTextDocument(left,{preview:false});
@@ -450,7 +514,7 @@ async function checkUpdates(api,cli,scenario,expected,report) {
       assert.equal(left.isDirty,false);
       report.git_proof={plan_id:plan.plan_id,comparison_id:bound.comparison_id,evidence_id:bound.evidence_id,
         file_plan_id:files.correlation.plan_id,file_evidence_id:files.correlation.evidence_id,
-        common_review_id,form_review_id,
+        common_review_id,form_review_id,renamed_plan_id,renamed_evidence_id,move_review_id,xml_review_id,edt_review_id,
         selection_id:standalone.comparison_id,selection_evidence_id:standalone.evidence_id};
       const local=await savedSide(left,plan,merged);
       report.git_proof.merge_evidence_id=local.evidence_id;

@@ -294,6 +294,13 @@ pub fn verify(
     };
     let common = inspect("base/CommonModules/WorkbenchProbe/Ext/Module.bsl");
     let form = inspect("base/Documents/Order/Forms/Item/Ext/Form/Module.bsl");
+    let [other_plan, other_page, moved, xml, edt] = previous_versions(
+        &call,
+        &args,
+        request.clone(),
+        commits,
+        field(native, "cache"),
+    );
     assert!(call("project-head", &[]) == head);
     let proof = json!({"plan_id":preview["plan_id"],"selection_id":selected["comparison_id"],
         "selection_evidence_id":selected["evidence_id"],"comparison_id":bound["comparison_id"],
@@ -302,6 +309,8 @@ pub fn verify(
         "merge_resolution_evidence_id":decision["evidence_id"],"merge_resolution_comparison_id":decision["comparison_id"],
         "file_plan_id":files["plan_id"],"file_evidence_id":files["evidence_id"],
         "common_review_id":common,"form_review_id":form,
+        "renamed_plan_id":other_plan,"renamed_evidence_id":other_page,
+        "move_review_id":moved,"xml_review_id":xml,"edt_review_id":edt,
         "evidence_id":bound["evidence_id"]});
     assert!(
         super::measurements::git_proof_valid(&proof)
@@ -309,4 +318,122 @@ pub fn verify(
         "The CLI and editor Git evidence must match"
     );
     proof
+}
+
+// Reopen all nine inputs through the installed module-source command. The
+// retained layer IDs are the synthetic repository roots in this fixture.
+fn previous_versions(
+    call: &impl Fn(&str, &[&str]) -> Value,
+    base_args: &[&str],
+    mut request: Value,
+    commits: &Value,
+    cache: &str,
+) -> [Value; 5] {
+    let snapshot = field(commits, "ancestor_snapshot");
+    let ancestor = field(commits, "ancestor_commit");
+    let sibling = field(commits, "renamed_commit");
+    let mut args = base_args.to_vec();
+    for (key, value) in [
+        ("--base-snapshot", snapshot),
+        ("--base-commit", ancestor),
+        ("--current-commit", sibling),
+    ] {
+        let i = args.iter().position(|k| *k == key).unwrap();
+        args[i + 1] = value;
+    }
+    request["selection"]["base_snapshot"] = json!(snapshot);
+    request["selection"]["base_commit"] = json!(ancestor);
+    request["current_commit"] = json!(sibling);
+    let result = call("snapshot-git-base", &args);
+    let page = &result["git_base"];
+    let correlate = |q: &Value, r: &Value| {
+        git_binding::files::correlate(q.to_string().as_bytes(), r.to_string().as_bytes()).unwrap()
+    };
+    let plan = correlate(&request, page);
+    assert_eq!(
+        page["plan"]["counts"],
+        json!({"unchanged":7,"same_change":9,"keep_current":0,"take_upstream":1,"conflict":0})
+    );
+    assert!(page["plan"]["total_paths"] == 17 && plan["next_cursor"].is_null());
+    let inspect = |path: &str, descriptor: bool| {
+        let mut flags = args.clone();
+        let option = if descriptor {
+            "--plan-descriptor"
+        } else {
+            "--follow-plan-module"
+        };
+        flags.extend([option, path, "--expect-plan-id", field(&plan, "plan_id")]);
+        let observed = call("snapshot-git-base", &flags);
+        assert_eq!(observed["git_base"], *page);
+        let mut selected = request.clone();
+        let mode = if descriptor {
+            "descriptor"
+        } else {
+            "follow_moves"
+        };
+        selected["module"] = json!({"path":path,"plan_id":plan["plan_id"],(mode):true});
+        let checked = correlate(&selected, &observed);
+        let review = &checked["module_review"];
+        assert!(review["action"] == "same_change" && review["write_allowed"] == false);
+        let link = if descriptor {
+            let [one] = review["modules"].as_array().unwrap().as_slice() else {
+                panic!("Expected exactly one linked module")
+            };
+            assert!(one["same_bsl"] == true && one["state"] == "same_identity");
+            assert!(page["plan"]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|v| v["path"] != one["path"]));
+            one
+        } else {
+            assert_eq!(review["state"], "path_changed");
+            assert_eq!(review["locations"]["base"], path);
+            for role in ["current", "upstream"] {
+                assert_eq!(
+                    review["locations"][role],
+                    "base/Documents/Order/Forms/Item/Ext/Form/Module.bsl"
+                );
+            }
+            review
+        };
+        assert!(
+            link["descriptors_match"] == false
+                && link["objects_match"] == true
+                && link["owners_match"] == true
+        );
+        for role in ["base", "current", "upstream"] {
+            let side = &link[role];
+            let module = if descriptor {
+                field(link, "path")
+            } else {
+                field(&review["locations"], role)
+            };
+            let source = call(
+                "module-source",
+                &[
+                    "--snapshot",
+                    field(&page[role]["snapshot"], "snapshot_id"),
+                    "--semantic-cache",
+                    cache,
+                    "--path",
+                    module,
+                ],
+            );
+            for key in ["identity", "module_input_id"] {
+                assert!(!side[key].is_null() && side[key] == source["module_source"][key]);
+            }
+        }
+        review["review_id"].clone()
+    };
+    [
+        plan["plan_id"].clone(),
+        plan["evidence_id"].clone(),
+        inspect(
+            "base/Documents/Order/Forms/Entry/Ext/Form/Module.bsl",
+            false,
+        ),
+        inspect("addon/Documents/Order.xml", true),
+        inspect("edt/Catalogs/EdtProducts/EdtProducts.mdo", true),
+    ]
 }

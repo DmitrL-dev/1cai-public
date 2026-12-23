@@ -1,26 +1,26 @@
-//! Look up the ancestor's UUIDs only when its exact Git path is absent.
-//! A candidate must occupy the same module slot in the same layer. Parsing
-//! consumes the verified source once; no search of the user's checkout.
+//! One authenticated walk for UUID lookup and descriptor projections.
 use super::*;
 
 impl Request<'_> {
-    pub fn locate_moved(
+    pub(super) fn checked_layer(
         &self,
-        origin: &Binding,
         source: &mut impl Capture,
-    ) -> Result<Option<(Binding, String)>> {
+        expected: &str,
+        mdo: bool,
+        mut select: impl FnMut(&Entry) -> Result<bool>,
+        mut visit: impl FnMut(Object, Document),
+    ) -> Result<Vec<(Entry, bool)>> {
         check(source)?;
         source.authorize()?;
-        if !origin.valid()
-            || origin.project_id != self.project
-            || self.path != origin.path
-            || self.layers.is_empty()
+        if self.layers.is_empty()
             || self.layers.len() > 64
+            || !matches!(expected, "edt" | "designer_xml")
+            || (mdo && expected != "edt")
         {
             return Err(Failure::InvalidQuery);
         }
         let (layer, _) = self.path.split_once('/').ok_or(Failure::InvalidQuery)?;
-        let slot = self.path.rsplit('/').next().ok_or(Failure::InvalidQuery)?;
+
         let known = self
             .layers
             .iter()
@@ -30,7 +30,7 @@ impl Request<'_> {
             || !self
                 .layers
                 .iter()
-                .any(|(id, format)| id == layer && format == &origin.source_format)
+                .any(|(id, format)| id == layer && format == expected)
         {
             return Err(Failure::InvalidSource);
         }
@@ -43,15 +43,11 @@ impl Request<'_> {
         let mut ids = HashSet::new();
         let mut bytes = 0usize;
         let mut count = 0;
-        let mut root = None;
-        let mut form = None;
-        let owner = origin.owner.as_ref().unwrap_or(&origin.object);
-        let mdo = origin.encoding == "mdo";
         for entry in entries {
             check(source)?;
             let (id, relative) = entry.path.split_once('/').ok_or(Failure::InvalidSource)?;
             if !known.contains(id)
-                || entry.path == self.path
+                || (entry.path == self.path && self.path.ends_with(".bsl"))
                 || !unique.insert(folded_path(&entry.path)?)
             {
                 return Err(Failure::InvalidSource);
@@ -65,9 +61,14 @@ impl Request<'_> {
                 None
             };
             let Some((kind, name, actual_mdo)) = descriptor else {
-                with_verified(source, &entry, |_| Ok(()))?;
-                if id == layer && relative.rsplit('/').next() == Some(slot) {
-                    modules.push(entry);
+                let selected = id == layer && select(&entry)?;
+                // Resolve the role after all descriptions have been read.
+                // Keep only the text check, never a second copy of the BSL.
+                let utf8 = with_verified(source, &entry, |raw| {
+                    Ok(selected && std::str::from_utf8(raw).is_ok())
+                })?;
+                if selected {
+                    modules.push((entry, utf8));
                 }
                 continue;
             };
@@ -79,7 +80,7 @@ impl Request<'_> {
             if bytes > TOTAL_LIMIT
                 || entry.size > XML_LIMIT
                 || count > MAX_DESCRIPTORS
-                || (origin.source_format == "edt" && count > 2048)
+                || (expected == "edt" && count > 2048)
             {
                 return Err(Failure::Limit);
             }
@@ -99,15 +100,41 @@ impl Request<'_> {
                 }
             }
             let uuid = doc.ids.first().ok_or(Failure::InvalidSource)?;
-            if kind == owner.kind && uuid == &owner.uuid {
-                root = Some((descriptor.object(uuid), doc.forms));
-            } else if !mdo && kind == "Form" && uuid == &origin.object.uuid {
-                form = Some(descriptor.object(uuid));
-            }
+            visit(descriptor.object(uuid), doc);
         }
         check(source)?;
         source.finish()?;
         source.authorize()?;
+        Ok(modules)
+    }
+
+    /// Match a missing path by its ancestor's identity and exact module role.
+    pub fn locate_moved(
+        &self,
+        origin: &Binding,
+        source: &mut impl Capture,
+    ) -> Result<Option<(Binding, String)>> {
+        if !origin.valid() || origin.project_id != self.project || self.path != origin.path {
+            return Err(Failure::InvalidQuery);
+        }
+        let slot = self.path.rsplit('/').next();
+        let mut root = None;
+        let mut form = None;
+        let owner = origin.owner.as_ref().unwrap_or(&origin.object);
+        let mdo = origin.encoding == "mdo";
+        let modules = self.checked_layer(
+            source,
+            &origin.source_format,
+            mdo,
+            |entry| Ok(entry.path.rsplit('/').next() == slot),
+            |object, doc| {
+                if object.kind == owner.kind && object.uuid == owner.uuid {
+                    root = Some((object, doc.forms));
+                } else if !mdo && object.kind == "Form" && object.uuid == origin.object.uuid {
+                    form = Some(object);
+                }
+            },
+        )?;
         let Some((root, forms)) = root else {
             return Ok(None);
         };
@@ -138,7 +165,7 @@ impl Request<'_> {
             (root, None)
         };
         let mut found = None;
-        for module in modules {
+        for (module, utf8) in modules {
             check(source)?;
             let Some(selected) = target(&module.path, &origin.source_format, &origin.encoding)
             else {
@@ -155,6 +182,9 @@ impl Request<'_> {
             }
             if module.size > 16 * 1024 * 1024 || module.path.len() > 4353 {
                 return Err(Failure::Limit);
+            }
+            if !utf8 {
+                return Err(Failure::InvalidSource);
             }
             let identity = Binding {
                 project_id: self.project.into(),

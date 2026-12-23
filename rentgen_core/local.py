@@ -78,7 +78,7 @@ class LocalRuntime:
     def snapshot_git_base(self, ctx, *, base_snapshot, snapshot, base_commit, tip_commit,
                           repository, git_executable, git_sha256, semantic_module, semantic_sha256,
                           _saved_side=None, current_snapshot=None, current_commit=None, plan_cursor=None,
-                          plan_module=None, expect_plan_id=None, follow_plan_module=None):
+                          plan_module=None, expect_plan_id=None, follow_plan_module=None, plan_descriptor=None):
         """Supply typed catalog sessions and the pinned Git policy to the Rust verifier."""
         from contextlib import ExitStack, contextmanager
         import json
@@ -87,7 +87,8 @@ class LocalRuntime:
         from rentgen_graph.snapshot_adapter import RentgenGraphReaderFactory
 
         require_operation("snapshot-git-base")
-        inspect = plan_module is not None or expect_plan_id is not None or follow_plan_module is not None
+        choices = sum(value is not None for value in (plan_module, follow_plan_module, plan_descriptor))
+        inspect = choices > 0 or expect_plan_id is not None
 
         def binding():
             with ctx.state.transaction(ctx.principal) as tx:
@@ -122,9 +123,13 @@ class LocalRuntime:
         if inspect:
             if getattr(library, "GIT_MODULE_REVIEW_SCHEMA", None) != 1:
                 raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Git module review requires schema 1")
-            if follow_plan_module is not None:
-                if plan_module is not None:
-                    raise CoreError("GIT_BASE_INVALID", "Choose one module review mode")
+            if choices > 1:
+                raise CoreError("GIT_BASE_INVALID", "Choose one module review mode")
+            if plan_descriptor is not None:
+                if getattr(library, "GIT_DESCRIPTOR_REVIEW_SCHEMA", None) != 1:
+                    raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Git descriptor review requires schema 1")
+                options["inspection"] = (plan_descriptor, expect_plan_id, "descriptor")
+            elif follow_plan_module is not None:
                 if getattr(library, "GIT_MODULE_MOVES_SCHEMA", None) != 1:
                     raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Git module moves require schema 1")
                 options["inspection"] = (follow_plan_module, expect_plan_id, "follow")

@@ -11,8 +11,8 @@ use pyo3::{
     prelude::*,
     types::{PyBytes, PyDict},
 };
-use rentgen_workbench_runtime::git_binding::files::module::Side;
 use rentgen_workbench_runtime::semantic::hash;
+use review::Selected;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -36,7 +36,8 @@ fn failure(py: Python<'_>, code: &str) -> PyErr {
         plan::CURSOR => "Expected a continuation of the same verified plan",
         plan::COLLISION => "The three snapshots contain ambiguous file or directory names",
         plan::LIMIT => "The union of the three snapshots exceeds the supported limits",
-        review::STALE => "Expected a BSL file on the selected page of the same verified plan",
+        review::STALE => "Expected the selected file on this page of the same verified plan",
+        review::DESCRIPTOR_LIMIT => "The descriptor review exceeds the linked module or source limits",
         review::IDENTITY => "A selected module cannot be bound to unambiguous retained metadata",
         HISTORY => "Expected complete local history without grafts or alternate object directories",
         MISMATCH => "A retained source or layer does not match the specified Git tree",
@@ -69,7 +70,7 @@ struct Verified {
     row: Value,
     roots: Roots,
     substituted: Option<[u8; 32]>,
-    side: Option<Side>,
+    side: Selected,
 }
 
 impl<'py> Probe<'py> {
@@ -317,7 +318,7 @@ fn verify_files<'py>(
     let matched = expected.bind(listing, width).map_err(err)?;
     let files = matched.blobs.len();
     let mut blobs = matched.blobs;
-    let mut side = None;
+    let mut side = Selected::default();
     if let Some(review) = &probe.review {
         let (plan, slot) = planning.take().ok_or_else(|| err(INVALID))?;
         side = review.read(
@@ -497,7 +498,7 @@ pub(super) fn git_base<'py>(
         body["tracked_files_verified"] = json!(true);
         body["current"] = current;
     }
-    let mut selected_side = None;
+    let mut selected_side = Selected::default();
     let mut pages = vec![];
     if let (Some((pin, commit, cursor)), Some(mut plan)) = (&third, inventory) {
         let local = probe.observe(&project, pin, commit, &trees[2], 3, Some(&mut plan))?;

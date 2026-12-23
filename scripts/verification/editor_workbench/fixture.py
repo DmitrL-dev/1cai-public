@@ -131,11 +131,17 @@ def prepare_git(source, fixture):
                          stdin=subprocess.DEVNULL, capture_output=True)
     commits = json.loads(run.stdout)
     expected = {"base_commit", "intermediate_commit", "tip_commit", "preview_commit", "resolution_commit",
-                "current_commit"}
+                "current_commit", "ancestor_commit", "renamed_commit"}
     if (commits.pop("git_sha256") != digest or set(commits) != expected
             or len(set(commits.values())) != len(expected)):
         raise RuntimeError("Unexpected synthetic Git history")
     return dict(repository=str(source), executable=str(git), sha256=digest), commits
+
+
+def fixture_version(executable, source, flag):
+    """Only the Rust verifier can transition this checked synthetic source."""
+    subprocess.run([executable.resolve(strict=True), flag, source], check=True, timeout=60,
+                   stdin=subprocess.DEVNULL, capture_output=True)
 
 
 def prepare(args):
@@ -162,6 +168,11 @@ def prepare(args):
         {"layer_id": "edt", "ordinal": 2, "kind": "extension",
          "root_relative_path": "edt", "source_format": "edt"}])
     cli(registry, project, "layers-set", "--expected-revision", 1, "--layers-json", layers)
+    if args.git_fixture:
+        fixture_version(args.git_fixture, source, "--ancestor")
+        cli(registry, project, "capture", "--scanner", args.scanner.resolve(strict=True))
+        ancestor = cli(registry, project, "project-head")["snapshot"]
+        fixture_version(args.git_fixture, source, "--restore")
     cli(registry, project, "capture", "--scanner", args.scanner.resolve(strict=True))
     head = cli(registry, project, "project-head")
     rows = cli(registry, project, "source-list", "--snapshot", head["snapshot"]["snapshot_id"], "--kind", "module")
@@ -208,7 +219,7 @@ def prepare(args):
                 "update_ref": update, "update_base": UPDATE_BASE,
                 "local_app_data": str(local), "workspace": str(workspace)}
     if commits:
-        scenario["git"] = commits
+        scenario["git"] = dict(commits, ancestor_snapshot=ancestor["snapshot_id"])
     write(root / "scenario.json", scenario)
     return {"prepared": True, "project_id": project, "snapshot_id": ref["snapshot"]["snapshot_id"], "runtime": runtime}
 

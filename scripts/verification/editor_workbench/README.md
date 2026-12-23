@@ -147,17 +147,18 @@ owned synthetic inputs. No native 1C or vendor update is executed.
 
 ### Replaying a local Git selection
 
-The Rust `editor_git` fixture verifies the 14 original synthetic files and
-creates an exclusive `.git` directory with three successive captures on
-the selected history and three independent children of the first commit.
-Two children contain saved revisions. Another holds the same 14 files as
-the middle capture under a distinct commit ID. The original working files stay
-in place. The ordinary editor test still owns every edit.
-The supervisor compares the Git inventory before and after the test.
+The Rust `editor_git` fixture verifies all 14 generated files. Before
+the normal three captures, record an older snapshot in which the base
+form is named `Entry`. The fixture keeps both byte sets and restores the
+verified original before capturing the usual start of the editor session.
+Only this owned synthetic tree is eligible for `--ancestor` and `--restore`.
+The exclusive Git history now has four commits on HEAD and four siblings.
+Two siblings hold saved revisions. The other two hold the middle capture
+against different merge bases. The host still owns the normal editor edits.
 
-After the third capture the host checks the second snapshot against the tip,
+At the tip the host checks the middle snapshot against the tip commit,
 rejects the wrong tip without displaying a document and verifies the draft
-from the first snapshot. It checks both the independent edits and the
+from the restored snapshot. It checks both the independent edits and the
 explicit resolution against the same Git evidence. A separate Rust verifier
 reopens both draft revisions and the original and incoming modules through
 installed CLI processes, recomputes both plans and replays the observations.
@@ -165,11 +166,11 @@ The editor also refuses the wrong saved side before displaying a diff.
 For each plan the correct third commit must share precisely the expected
 best common ancestor with the tip. All 14 tracked files must match,
 including the replacement at the correct path. Packaging requires
-`git_verified` and fifteen distinct digests in both reports, including the
+`git_verified` and twenty distinct digests in both reports, including the
 observation and comparison for each saved side. The two-commit receipt
 stays the same across the two decisions. The three-commit receipts differ.
 For the file plan, the editor must reject the actual middle commit as the
-local side when the requested merge base is the first commit. Its sibling
+local side when the requested merge base is the restored commit. Its sibling
 must qualify, with 12 unchanged paths, one identical edit and one incoming
 edit. The independent CLI replay verifies both file plan and page IDs.
 
@@ -180,7 +181,19 @@ ID must fail. The installed CLI repeats both reviews and independently
 opens all six inputs via `module-source`. Compare every identity and
 module input ID. Include `common_review_id` and `form_review_id` in both
 reports. An omitted, duplicated or mismatched ID blocks packaging.
-Interactive selection, vendor and native checks remain open.
+Use the older snapshot and its sibling to repeat the plan on 17 paths.
+Expect seven unchanged files, nine identical changes and one incoming
+change. The base form moves to `Item`. The addon XML and EDT MDO each
+refer to one form module absent from the change list. Verify the nine
+additional inputs through the installed CLI. Both reports must also agree
+on `renamed_plan_id`, `renamed_evidence_id`, `move_review_id`, `xml_review_id`
+and `edt_review_id`. A plan from the other merge base must be rejected.
+
+The POSIX test `tests/unit/test_git_editor_layers.py` reuses this history
+with actual snapshots and Git. Linux runs the owned capture backend.
+The internal macOS check uses the supplied scanner without the Linux
+supervisor. Neither run qualifies an installed Windows editor.
+Interactive selection, vendor and native 1C checks remain open.
 
 ## Fixed public inputs and licenses
 

@@ -1,0 +1,81 @@
+{
+  "schema": 1,
+  "scope": "retained-descriptor-review-cli-pairs-v1",
+  "platform": "macOS arm64",
+  "python": "3.12.13",
+  "rust": "1.92.0",
+  "control_commit": "7666d44d6060f05a6fb633ccf696715bec85b304",
+  "control": "86bcafce4cc36f78952a222c273be91733083297552abf73e701365e64a59d15",
+  "git": "34129c71a01a74f7f3b2443521519b2e5447553fa187f5fcafaaf8c42cc192e2",
+  "tracked_files_per_snapshot": 1024,
+  "installed": false,
+  "native_1c": false,
+  "series": [
+    {
+      "run": 1,
+      "source_format": "designer_xml",
+      "current": "2848ee89c4e60b6dde49615f75b22524877cf7b76e50b7d1602c22a728007ebe",
+      "evidence_id": "fabef884bd78cd66baf8a4f3257fbb7e6b29ec553e2e560c63dc134906cc6ed9",
+      "plan_id": "4596afcb4a046ca27111d97a87ffed3b55b0f1443276d9057ce6bb154b9a3534",
+      "review_id": "8411905233594515fd5060a6c25279ab2abe56c60583ac859f7435ced0579187",
+      "input_ids": [
+        "1d1e58d1f377e1f41e9105b376e7cf90ecac17d59a7dd421361f0cb400576115",
+        "8e84d156084d8e70bfffd1c932c813302a39e43c6eee6cf35b1df1acd6c7cffb",
+        "9131e5474a5d277830f6fd6288e2362fd89b897c390cdd8fc821b99d2f2bcd82"
+      ],
+      "samples": [
+        {"trial":1,"name":"before","plan":{"ns":16143515333,"rss_bytes":53542912},"sides":[{"ns":5442235292,"rss_bytes":53346304},{"ns":6616517416,"rss_bytes":47710208},{"ns":5436998375,"rss_bytes":49299456}]},
+        {"trial":1,"name":"plain","plan":{"ns":15656013167,"rss_bytes":52461568},"sides":[]},
+        {"trial":1,"name":"inspect","plan":{"ns":15829380167,"rss_bytes":52051968},"sides":[]},
+        {"trial":2,"name":"before","plan":{"ns":15804427750,"rss_bytes":55279616},"sides":[{"ns":4936488833,"rss_bytes":53379072},{"ns":5203529916,"rss_bytes":53493760},{"ns":4924404625,"rss_bytes":49774592}]},
+        {"trial":2,"name":"inspect","plan":{"ns":16208465250,"rss_bytes":55410688},"sides":[]},
+        {"trial":2,"name":"plain","plan":{"ns":15479227458,"rss_bytes":54771712},"sides":[]},
+        {"trial":3,"name":"plain","plan":{"ns":15296432667,"rss_bytes":54886400},"sides":[]},
+        {"trial":3,"name":"before","plan":{"ns":15808081375,"rss_bytes":53428224},"sides":[{"ns":5170830542,"rss_bytes":53362688},{"ns":5458457750,"rss_bytes":53444608},{"ns":5526876125,"rss_bytes":51429376}]},
+        {"trial":3,"name":"inspect","plan":{"ns":16458800500,"rss_bytes":53952512},"sides":[]},
+        {"trial":4,"name":"plain","plan":{"ns":15177898792,"rss_bytes":54820864},"sides":[]},
+        {"trial":4,"name":"inspect","plan":{"ns":16604530375,"rss_bytes":55345152},"sides":[]},
+        {"trial":4,"name":"before","plan":{"ns":15444717333,"rss_bytes":55181312},"sides":[{"ns":5140402667,"rss_bytes":53362688},{"ns":5042442917,"rss_bytes":53379072},{"ns":5123041333,"rss_bytes":53428224}]},
+        {"trial":5,"name":"inspect","plan":{"ns":15869238833,"rss_bytes":55525376},"sides":[]},
+        {"trial":5,"name":"before","plan":{"ns":15283067000,"rss_bytes":55033856},"sides":[{"ns":4890701458,"rss_bytes":53460992},{"ns":5393659792,"rss_bytes":53395456},{"ns":5497986459,"rss_bytes":53329920}]},
+        {"trial":5,"name":"plain","plan":{"ns":16211262792,"rss_bytes":54706176},"sides":[]},
+        {"trial":6,"name":"inspect","plan":{"ns":16186316875,"rss_bytes":55427072},"sides":[]},
+        {"trial":6,"name":"plain","plan":{"ns":15728411083,"rss_bytes":54968320},"sides":[]},
+        {"trial":6,"name":"before","plan":{"ns":16354222167,"rss_bytes":54771712},"sides":[{"ns":5170453000,"rss_bytes":53411840},{"ns":5062777167,"rss_bytes":53493760},{"ns":5288030375,"rss_bytes":53379072}]}
+      ]
+    },
+    {
+      "run": 1,
+      "source_format": "edt",
+      "current": "2848ee89c4e60b6dde49615f75b22524877cf7b76e50b7d1602c22a728007ebe",
+      "evidence_id": "e6d4ecbf4e082ef0e580a9c16a11b473c2989f86b1f67f0575a9ff47f6b47325",
+      "plan_id": "02e37471e162da3fa4c393e5234969681d3d69e7e68dc98df7cbbae67f9612c3",
+      "review_id": "39c6e6bb92c846b3ae2ffff82124da045a47abd9055972e9f0f3a7a6136e0b07",
+      "input_ids": [
+        "5950995f881dd0e78bd4c4bc5c0eb395095b2462874dee607677ae6ec1d07313",
+        "1eb38bb2014965372544907110de43afe76214e02368ef6260326211be875c9d",
+        "ddc5690feb16744db37a0486acad2e3c0119bbcc69639bb3c6bd007d00250070"
+      ],
+      "samples": [
+        {"trial":1,"name":"before","plan":{"ns":14786532792,"rss_bytes":53706752},"sides":[{"ns":4768111875,"rss_bytes":53395456},{"ns":4833490417,"rss_bytes":53346304},{"ns":5024911083,"rss_bytes":51625984}]},
+        {"trial":1,"name":"plain","plan":{"ns":14904565416,"rss_bytes":53673984},"sides":[]},
+        {"trial":1,"name":"inspect","plan":{"ns":15380584834,"rss_bytes":54280192},"sides":[]},
+        {"trial":2,"name":"before","plan":{"ns":15250114459,"rss_bytes":52690944},"sides":[{"ns":5038652792,"rss_bytes":53379072},{"ns":5576520083,"rss_bytes":52445184},{"ns":5067899208,"rss_bytes":52445184}]},
+        {"trial":2,"name":"inspect","plan":{"ns":16372664500,"rss_bytes":55508992},"sides":[]},
+        {"trial":2,"name":"plain","plan":{"ns":16370160208,"rss_bytes":53460992},"sides":[]},
+        {"trial":3,"name":"plain","plan":{"ns":15467288667,"rss_bytes":53493760},"sides":[]},
+        {"trial":3,"name":"before","plan":{"ns":15532422708,"rss_bytes":54247424},"sides":[{"ns":5370553542,"rss_bytes":53280768},{"ns":5185708083,"rss_bytes":53362688},{"ns":5327506875,"rss_bytes":53379072}]},
+        {"trial":3,"name":"inspect","plan":{"ns":15881755875,"rss_bytes":53886976},"sides":[]},
+        {"trial":4,"name":"plain","plan":{"ns":15479656417,"rss_bytes":53854208},"sides":[]},
+        {"trial":4,"name":"inspect","plan":{"ns":16233743834,"rss_bytes":50249728},"sides":[]},
+        {"trial":4,"name":"before","plan":{"ns":15397895667,"rss_bytes":54673408},"sides":[{"ns":5414866916,"rss_bytes":50331648},{"ns":5138302292,"rss_bytes":53379072},{"ns":4657307292,"rss_bytes":51232768}]},
+        {"trial":5,"name":"inspect","plan":{"ns":15028189375,"rss_bytes":54525952},"sides":[]},
+        {"trial":5,"name":"before","plan":{"ns":14595642541,"rss_bytes":52477952},"sides":[{"ns":4860812791,"rss_bytes":53444608},{"ns":4996878333,"rss_bytes":53395456},{"ns":5274765917,"rss_bytes":53379072}]},
+        {"trial":5,"name":"plain","plan":{"ns":15677831834,"rss_bytes":53477376},"sides":[]},
+        {"trial":6,"name":"inspect","plan":{"ns":15892818958,"rss_bytes":55541760},"sides":[]},
+        {"trial":6,"name":"plain","plan":{"ns":15682840708,"rss_bytes":55083008},"sides":[]},
+        {"trial":6,"name":"before","plan":{"ns":15834913666,"rss_bytes":53936128},"sides":[{"ns":5260340459,"rss_bytes":53198848},{"ns":4907950000,"rss_bytes":53248000},{"ns":5308777458,"rss_bytes":53362688}]}
+      ]
+    }
+  ]
+}

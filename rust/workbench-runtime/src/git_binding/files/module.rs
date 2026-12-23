@@ -4,7 +4,10 @@ use super::{check_paths, digest, hash, File, Report, Tree, INVALID};
 use crate::{module_identity::Binding, revision::snapshot_input_id};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+mod description;
 mod relocation;
+#[cfg(not(target_arch = "wasm32"))]
+pub use description::observe_described;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -13,13 +16,17 @@ pub struct Choice {
     pub plan_id: String,
     #[serde(default, deserialize_with = "super::super::present")]
     pub follow_moves: Option<bool>,
+    #[serde(default, deserialize_with = "super::super::present")]
+    pub descriptor: Option<bool>,
 }
 impl Choice {
     pub fn valid(&self) -> bool {
-        self.follow_moves != Some(false)
-            && hash(&self.plan_id)
+        (match (self.descriptor, self.follow_moves) {
+            (Some(true), None) => self.path.ends_with(".xml") || self.path.ends_with(".mdo"),
+            (None, None | Some(true)) => self.path.ends_with(".bsl"),
+            _ => false,
+        }) && hash(&self.plan_id)
             && self.path.len() <= 4096
-            && self.path.ends_with(".bsl")
             && check_paths(std::iter::once(self.path.as_str())).is_ok()
     }
 }
@@ -35,7 +42,10 @@ pub struct Side {
 
 impl Side {
     pub fn repository_path(&self) -> Option<String> {
-        let (_, relative) = self.identity.path.split_once('/')?;
+        self.relative_path(&self.identity.path)
+    }
+    fn relative_path(&self, path: &str) -> Option<String> {
+        let (_, relative) = path.split_once('/')?;
         Some(if self.layer_root == "." {
             relative.to_owned()
         } else {
@@ -44,14 +54,12 @@ impl Side {
     }
 
     fn matches(&self, project: &str, path: &str, tree: &Tree, file: &File) -> bool {
+        self.matches_input(project, path, tree) && self.identity.sha256 == file.sha256
+    }
+    fn matches_input(&self, project: &str, path: &str, tree: &Tree) -> bool {
         let b = &self.identity;
-        let Some((layer, rel)) = b.path.split_once('/') else {
+        let Some((layer, _)) = b.path.split_once('/') else {
             return false;
-        };
-        let repo_path = if self.layer_root == "." {
-            rel.to_owned()
-        } else {
-            format!("{}/{rel}", self.layer_root)
         };
         layer.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
             && layer.len() <= 64
@@ -59,13 +67,34 @@ impl Side {
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
             && matches!(self.layer_kind.as_str(), "base" | "extension")
-            && repo_path == path
+            && self.repository_path().as_deref() == Some(path)
             && b.valid()
             && b.project_id == project
             && tree.snapshot.matches(project, &b.snapshot)
-            && b.sha256 == file.sha256
             && snapshot_input_id(b).is_ok_and(|id| id == self.module_input_id)
     }
+    fn detail(&self, label: &str, show_path: bool) -> Result<String, &'static str> {
+        let binding = &self.identity;
+        let layer = binding.path.split_once('/').ok_or(INVALID)?.0;
+        let object =
+            |o: &crate::module_identity::Object| format!("{}.{} · {}", o.kind, o.name, o.uuid);
+        let mut row = format!(
+            "{label} · {layer} · {}\n{}",
+            binding.source_format,
+            object(&binding.object)
+        );
+        if show_path {
+            row.push_str(&format!(
+                "\nПуть · {}",
+                self.repository_path().ok_or(INVALID)?
+            ));
+        }
+        if let Some(owner) = &binding.owner {
+            row.push_str(&format!("\nВладелец · {}", object(owner)));
+        }
+        Ok(row)
+    }
+
     fn layer(&self) -> (&str, &str, &str) {
         (
             &self.layer_root,
@@ -78,44 +107,12 @@ impl Side {
     }
 }
 
-fn summarize(
-    report: &Report,
-    choice: &Choice,
+fn compare(
+    path: &str,
     sides: &[Option<Side>; 3],
-    pages: &[Value],
+    paths: Option<&[Option<String>; 3]>,
 ) -> Result<Value, &'static str> {
-    if !choice.valid() || report.plan.plan_id != choice.plan_id {
-        return Err(INVALID);
-    }
-    let row = report
-        .plan
-        .items
-        .iter()
-        .find(|item| item.path == choice.path)
-        .ok_or(INVALID)?;
-    let paths = if choice.follow_moves == Some(true) {
-        Some(relocation::verify(report, choice, sides, pages)?)
-    } else {
-        if !pages.is_empty() {
-            return Err(INVALID);
-        }
-        for ((side, stamp), tree) in
-            sides
-                .iter()
-                .zip(row.sides())
-                .zip([&report.base, &report.current, &report.upstream])
-        {
-            match (side, stamp) {
-                (Some(s), Some(f)) if s.matches(&report.project_id, &choice.path, tree, f) => {}
-                (None, None) => {}
-                _ => return Err(INVALID),
-            }
-        }
-        None
-    };
-    let moved = paths
-        .as_ref()
-        .is_some_and(|rows| rows.iter().flatten().any(|path| path != &choice.path));
+    let moved = paths.is_some_and(|rows| rows.iter().flatten().any(|value| value != path));
     let mut present = sides.iter().flatten();
     let first = present.next().ok_or(INVALID)?;
     let same_layer = present.clone().all(|s| s.layer() == first.layer());
@@ -144,7 +141,7 @@ fn summarize(
         "owner_changed"
     } else if !same_object {
         "object_changed"
-    } else if matches!(paths.as_ref(), Some([Some(base), Some(current), Some(upstream)])
+    } else if matches!(paths, Some([Some(base), Some(current), Some(upstream)])
         if base != current && base != upstream && current != upstream)
     {
         "path_conflict"
@@ -153,13 +150,58 @@ fn summarize(
     } else {
         "same_identity"
     };
-    let mut review = json!({"schema":1,"scope":"git-module-review-v1","path":choice.path,"action":row.action,
-        "plan_id":choice.plan_id,"evidence_id":report.evidence_id,"state":state,
+
+    Ok(json!({"path":path,"state":state,
         "base":sides[0],"current":sides[1],"upstream":sides[2],
         "layers_match":complete && same_layer,"formats_match":complete && same_format,
         "owners_match":complete && same_owner,"objects_match":complete && same_object,
-        "descriptors_match":complete && same_descriptors,
-        "vendor_verified":false,"write_allowed":false,"live_verified":false});
+        "descriptors_match":complete && same_descriptors}))
+}
+
+fn summarize(
+    report: &Report,
+    choice: &Choice,
+    sides: &[Option<Side>; 3],
+    pages: &[Value],
+) -> Result<Value, &'static str> {
+    if !choice.valid() || choice.descriptor.is_some() || report.plan.plan_id != choice.plan_id {
+        return Err(INVALID);
+    }
+    let row = report
+        .plan
+        .items
+        .iter()
+        .find(|item| item.path == choice.path)
+        .ok_or(INVALID)?;
+    let paths = if choice.follow_moves == Some(true) {
+        Some(relocation::verify(report, choice, sides, pages)?)
+    } else {
+        if !pages.is_empty() {
+            return Err(INVALID);
+        }
+        for ((side, stamp), tree) in
+            sides
+                .iter()
+                .zip(row.sides())
+                .zip([&report.base, &report.current, &report.upstream])
+        {
+            match (side, stamp) {
+                (Some(s), Some(f)) if s.matches(&report.project_id, &choice.path, tree, f) => {}
+                (None, None) => {}
+                _ => return Err(INVALID),
+            }
+        }
+        None
+    };
+    let mut review = compare(&choice.path, sides, paths.as_ref())?;
+    review["schema"] = json!(1);
+    review["scope"] = json!("git-module-review-v1");
+    review["action"] = json!(row.action);
+    review["plan_id"] = json!(choice.plan_id);
+    review["evidence_id"] = json!(report.evidence_id);
+    for flag in ["vendor_verified", "write_allowed", "live_verified"] {
+        review[flag] = json!(false);
+    }
     if let Some([base, current, upstream]) = paths {
         review["schema"] = json!(2);
         review["scope"] = json!("git-module-review-v2");
@@ -197,6 +239,9 @@ pub(super) fn confirm(
     choice: &Choice,
     raw: Value,
 ) -> Result<(Value, Value), &'static str> {
+    if choice.descriptor == Some(true) {
+        return description::confirm(report, choice, raw);
+    }
     let parse = |name: &str| {
         Option::<Side>::deserialize(raw.get(name).ok_or(INVALID)?).map_err(|_| INVALID)
     };
@@ -245,25 +290,7 @@ fn describe(raw: &Value, sides: &[Option<Side>; 3]) -> Result<Value, &'static st
             lines.push(format!("{label} · {reason}"));
             continue;
         };
-        let binding = &side.identity;
-        let layer = binding.path.split_once('/').ok_or(INVALID)?.0;
-        let object =
-            |o: &crate::module_identity::Object| format!("{}.{} · {}", o.kind, o.name, o.uuid);
-        let mut row = format!(
-            "{label} · {layer} · {}\n{}",
-            binding.source_format,
-            object(&binding.object)
-        );
-        if raw["schema"] == 2 {
-            row.push_str(&format!(
-                "\nПуть · {}",
-                side.repository_path().ok_or(INVALID)?
-            ));
-        }
-        if let Some(owner) = &binding.owner {
-            row.push_str(&format!("\nВладелец · {}", object(owner)));
-        }
-        lines.push(row);
+        lines.push(side.detail(label, raw["schema"] == 2)?);
     }
     lines.push("Только чтение. Версия поставщика не подтверждена.".to_owned());
     Ok(json!({"message":message,"detail":lines.join("\n\n")}))

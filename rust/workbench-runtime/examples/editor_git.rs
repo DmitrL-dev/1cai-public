@@ -1,8 +1,10 @@
-//! Three captures on HEAD. A sibling holds the middle tree and two other
-//! siblings hold individual saved revisions.
-//! The source files remain at version one until the host makes its normal edits.
+//! Four captures on HEAD. Two independent commits preserve the same middle
+//! tree with different merge bases. Two more hold individual saved revisions.
+//! Restore the original 14 files before the editor makes its normal edits.
 #[path = "support/fixture_history.rs"]
 mod fixture_history;
+#[path = "support/previous_sources.rs"]
+mod previous_sources;
 use fixture_history::Fixture;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -26,7 +28,9 @@ fn inventory(root: &Path, parent: &Path, files: &mut Vec<String>) {
         let kind = entry.file_type().unwrap();
         if kind.is_dir() {
             assert_ne!(entry.file_name(), ".git");
+            let before = files.len();
             inventory(root, &file, files);
+            assert!(files.len() > before, "Unexpected empty fixture directory");
         } else {
             assert!(kind.is_file() && entry.metadata().unwrap().len() <= 4096);
             files.push(relative.to_str().unwrap().replace('\\', "/"));
@@ -51,10 +55,15 @@ fn verify(root: &Path) {
 impl Fixture {
     fn build(&self) -> serde_json::Value {
         assert!(self.root.is_absolute() && self.git.is_absolute() && self.git.is_file());
-        verify(&self.root);
+        let previous = previous_sources::previous(&self.root);
         self.init();
+        for (path, raw) in previous {
+            self.stage(&path, &raw);
+        }
+        let ancestor = self.commit(None);
+        self.run(&["read-tree", "--empty"], &[]);
         self.run(&["add", "--force", "--", "base", "addon", "edt"], &[]);
-        let first = self.commit(None);
+        let first = self.commit(Some(&ancestor));
         let original = fs::read_to_string(self.root.join(COMMON)).unwrap();
         self.stage(
             COMMON,
@@ -87,10 +96,13 @@ impl Fixture {
             &[],
         );
         assert_ne!(current, second);
+        // Exactly the same middle bytes against the older common ancestor.
+        let renamed = self.commit(Some(&ancestor));
+        assert_ne!(renamed, current);
         self.stage(COMMON, INCOMING);
         let tip = self.commit(Some(&second));
         self.finish(&tip);
-        json!({"base_commit":first,"intermediate_commit":second,"tip_commit":tip,
+        json!({"ancestor_commit":ancestor, "renamed_commit":renamed, "base_commit":first,"intermediate_commit":second,"tip_commit":tip,
             "preview_commit":preview,"resolution_commit":resolution,"current_commit":current,
             "git_sha256":format!("{:x}",Sha256::digest(fs::read(&self.git).unwrap()))})
     }
@@ -103,5 +115,9 @@ fn main() {
         .collect::<Vec<_>>()
         .try_into()
         .expect("editor_git <absolute git> <owned generated source>");
+    if git == Path::new("--ancestor") || git == Path::new("--restore") {
+        previous_sources::transition(&root, git == Path::new("--ancestor"));
+        return;
+    }
     println!("{}", Fixture { git, root }.build());
 }

@@ -4,13 +4,25 @@ use super::{failure, hash, plan, tree, Probe, Roots, INVALID, MISMATCH};
 use pyo3::{prelude::*, types::PyBytes};
 use rentgen_workbench_runtime::{
     git_binding::files::module::{self, Choice, Side},
+    module_identity::MAX_LINKED_MODULES,
     semantic::{self, Capture, Entry, Failure, Result},
 };
 use serde_json::Value;
-use std::{collections::HashMap, path::Path, time::Instant};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    time::Instant,
+};
 
 pub(super) const IDENTITY: &str = "GIT_MODULE_IDENTITY_UNAVAILABLE";
+pub(super) const DESCRIPTOR_LIMIT: &str = "GIT_DESCRIPTOR_LIMIT";
 pub(super) const STALE: &str = "GIT_PLAN_SELECTION_MISMATCH";
+
+#[derive(Default)]
+pub(super) struct Selected {
+    module: Option<Side>,
+    described: Vec<Side>,
+}
 
 pub(super) struct Review {
     choice: Choice,
@@ -31,17 +43,19 @@ impl Review {
                 path,
                 plan_id,
                 follow_moves: None,
+                descriptor: None,
             }
         } else {
             let (path, plan_id, mode): (String, String, String) =
                 args.extract().map_err(|_| bad())?;
-            if mode != "follow" {
+            if !matches!(mode.as_str(), "follow" | "descriptor") {
                 return Err(bad());
             }
             Choice {
                 path,
                 plan_id,
-                follow_moves: Some(true),
+                follow_moves: (mode == "follow").then_some(true),
+                descriptor: (mode == "descriptor").then_some(true),
             }
         };
         if !choice.valid() {
@@ -58,13 +72,13 @@ impl Review {
         })
     }
 
-    pub(super) fn related(&self, sides: [&Option<Side>; 2]) -> Vec<String> {
+    pub(super) fn related(&self, sides: [&Selected; 2]) -> Vec<String> {
         if self.choice.follow_moves != Some(true) {
             return vec![];
         }
         sides
             .into_iter()
-            .flatten()
+            .filter_map(|s| s.module.as_ref())
             .filter_map(Side::repository_path)
             .filter(|path| path != &self.choice.path)
             .collect()
@@ -73,10 +87,32 @@ impl Review {
         &self,
         py: Python<'_>,
         body: &Value,
-        sides: [Option<Side>; 3],
+        sides: [Selected; 3],
         pages: &[Value],
     ) -> PyResult<Value> {
-        module::observe_pages(body, &self.choice, sides, pages).map_err(|_| failure(py, STALE))
+        if self.choice.descriptor.is_some() {
+            let links = sides.map(|s| s.described);
+            if links.iter().all(Vec::is_empty) {
+                return Err(failure(py, IDENTITY));
+            }
+            // A rename can leave fewer than 32 inputs in each snapshot but
+            // more than 32 distinct Git paths in the combined projection.
+            if links.iter().map(Vec::len).sum::<usize>() > MAX_LINKED_MODULES
+                && links
+                    .iter()
+                    .flatten()
+                    .filter_map(Side::repository_path)
+                    .collect::<HashSet<_>>()
+                    .len()
+                    > MAX_LINKED_MODULES
+            {
+                return Err(failure(py, DESCRIPTOR_LIMIT));
+            }
+            return module::observe_described(body, &self.choice, links)
+                .map_err(|_| failure(py, STALE));
+        }
+        module::observe_pages(body, &self.choice, sides.map(|s| s.module), pages)
+            .map_err(|_| failure(py, STALE))
     }
 
     pub(super) fn roots(&self, session: &Bound<'_, PyAny>, slot: usize) -> PyResult<Roots> {
@@ -106,7 +142,7 @@ impl Review {
         pin: &Bound<'py, PyAny>,
         roots: &'a Roots,
         blobs: Vec<(Bound<'py, PyAny>, usize)>,
-    ) -> PyResult<Option<Side>> {
+    ) -> PyResult<Selected> {
         let py = input.session.py();
         let bad = || failure(py, IDENTITY);
         let layers = &self.layers[input.slot - 1];
@@ -166,7 +202,7 @@ impl Review {
             for (source, offset) in refs.into_values() {
                 input.check(source, offset)?;
             }
-            return Ok(None);
+            return Ok(Selected::default());
         };
         let project: String = pin.getattr("project_id")?.extract()?;
         let snapshot =
@@ -192,6 +228,31 @@ impl Review {
             layers: &formats,
             path: &path,
         };
+        let read_error = |e: Failure, capture: &mut BoundRead<'_, '_>| {
+            capture.error.take().unwrap_or_else(|| match e {
+                Failure::Cancelled => failure(py, "OPERATION_INTERRUPTED"),
+                Failure::Limit if self.choice.descriptor.is_some() => failure(py, DESCRIPTOR_LIMIT),
+                _ => bad(),
+            })
+        };
+        if self.choice.descriptor.is_some() {
+            let entries = request
+                .described_modules(&mut capture)
+                .map_err(|e| read_error(e, &mut capture))?;
+            let described = entries
+                .into_iter()
+                .map(|(identity, module_input_id)| Side {
+                    identity,
+                    module_input_id,
+                    layer_root: layer_root.clone(),
+                    layer_kind: layer_kind.clone(),
+                })
+                .collect();
+            return Ok(Selected {
+                module: None,
+                described,
+            });
+        }
         let result = if moved {
             request.locate_moved(&self.origin.get().ok_or_else(bad)?.0, &mut capture)
         } else {
@@ -199,26 +260,24 @@ impl Review {
                 .verify_inputs(&mut capture)
                 .map(|reply| Some((reply.identity, reply.module_input_id)))
         };
-        let Some((identity, module_input_id)) = result.map_err(|e| {
-            capture.error.take().unwrap_or_else(|| match e {
-                Failure::Cancelled => failure(py, "OPERATION_INTERRUPTED"),
-                _ => bad(),
-            })
-        })?
+        let Some((identity, module_input_id)) = result.map_err(|e| read_error(e, &mut capture))?
         else {
-            return Ok(None);
+            return Ok(Selected::default());
         };
         if follow && base {
             self.origin
                 .set((identity.clone(), layer_root.clone(), layer_kind.clone()))
                 .map_err(|_| bad())?;
         }
-        Ok(Some(Side {
-            identity,
-            module_input_id,
-            layer_root,
-            layer_kind,
-        }))
+        Ok(Selected {
+            module: Some(Side {
+                identity,
+                module_input_id,
+                layer_root,
+                layer_kind,
+            }),
+            described: vec![],
+        })
     }
 }
 

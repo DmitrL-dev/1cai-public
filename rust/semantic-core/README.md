@@ -526,9 +526,9 @@ if ($item) {
 ### Поиск по UUID после переименования
 
 При `presence_changed` и наличии `$review.base` повторите запрос с той же
-страницы. Нужен модуль с `GIT_MODULE_MOVES_SCHEMA=1`. Выберите один ключ
-из `--plan-module` и `--follow-plan-module`. Пример использует переменные
-из цикла выше до смены `$cursor`.
+страницы. Нужен модуль с `GIT_MODULE_MOVES_SCHEMA=1`. Вместо `--plan-module`
+укажите `--follow-plan-module`. Пример использует переменные из цикла
+выше до смены `$cursor`.
 
 ~~~powershell
 if ($item -and $review.state -eq 'presence_changed' -and $null -ne $review.base) {
@@ -552,6 +552,41 @@ if ($item -and $review.state -eq 'presence_changed' -and $null -ne $review.base)
 Исходная страница, идентификатор плана и формат обычного ответа сохраняются.
 [Разбор конфликтов](../../docs/product/THREE-WAY-UPDATES.md#поиск-перенесённого-модуля-по-uuid)
 выполняется в режиме чтения. Для поиска не нужен путь в рабочей копии.
+
+### Модули по описанию
+
+На странице плана выберите путь к описанию объекта или формы Designer XML
+либо к MDO объекта EDT. Для `GIT_DESCRIPTOR_REVIEW_SCHEMA=1` можно запросить
+все модули, прямо связанные с этим описанием. В примере поменяйте путь
+на значение из `$report.plan.items` в том же цикле.
+
+~~~powershell
+$path = 'addon/Documents/Order.xml'
+if ($report.plan.items.path -ccontains $path) {
+    $pick = @("--plan-descriptor=$path", '--expect-plan-id', $report.plan.plan_id)
+    $answer = & $python -I -B -X utf8 -m rentgen_core snapshot-git-base @binding @sides @cursor @pick
+    if ($LASTEXITCODE -ne 0) { throw "Git descriptor lookup failed" }
+    $review = ($answer | ConvertFrom-Json).result.module_review
+    if ($review.scope -ne 'git-descriptor-review-v1' -or $review.evidence_id -ne $report.evidence_id) {
+        throw "Selected page changed"
+    }
+    $review.modules | Select-Object path, state, same_bsl, descriptors_match
+}
+~~~
+
+Укажите ровно один режим выбора. Зафиксируйте идентификатор плана
+и исходный курсор. `action` относится к XML/MDO. В `modules` входят
+и файлы, которых нет среди изменённых строк. В `base`, `current`, `upstream`
+у каждой связи есть `identity` и `module_input_id` либо `null`, когда
+на этой стороне связь не подтверждена. В таком случае проверьте
+`presence_changed` до интерпретации `same_bsl`. [Как читать результат](../../docs/product/THREE-WAY-UPDATES.md#модули-изменённого-описания).
+
+Предел на объединённый список — 32 пути. При 33 путях, отсутствии
+связей или неоднозначных описаниях частичная выдача запрещена. Код
+`GIT_DESCRIPTOR_LIMIT` означает превышение лимита источников или общего
+числа путей. Попробуйте описание отдельной формы. Каждый файл проверяется
+в той же сессии, что и Git. Рабочая копия BSL
+и семантический кэш для выбора не используются.
 
 ## Чтение нескольких исходников
 

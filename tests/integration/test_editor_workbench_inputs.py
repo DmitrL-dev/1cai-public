@@ -28,12 +28,36 @@ def test_rust_editor_git_fixture_exact_bytes_all_three_captures(tmp_path):
     with pytest.raises(subprocess.CalledProcessError):
         fixture.prepare_git(source, executable)
     assert not (source / ".git").exists()
+    with pytest.raises(subprocess.CalledProcessError):
+        fixture.fixture_version(executable, source, "--ancestor")
+    assert not (tmp_path / "editor-pinned-input").exists()
     module.write_bytes(fixture.ORIGINAL.encode())
     files = {p.relative_to(source).as_posix(): p.read_bytes() for p in source.rglob("*") if p.is_file()}
     assert len(files) == 14
     addon = "addon/Documents/Order/Forms/Item/Ext/Form"
     assert files[addon + ".xml"].splitlines()[1].startswith(b'<Event name="OnClose">Withdrawn</Event>')
     assert files[addon + "/Module.bsl"].splitlines()[4] == b"// Procedure Withdrawn()"
+    fixture.fixture_version(executable, source, "--ancestor")
+    initial = {p.relative_to(source).as_posix(): p.read_bytes() for p in source.rglob("*") if p.is_file()}
+    assert len(initial) == 14
+    before = "base/" + fixture.MODULE.replace("/Item/", "/Entry/")
+    assert initial[before] == fixture.ORIGINAL.replace("Value = 1;", "Value = 0;").encode()
+    assert "base/" + fixture.MODULE not in initial
+    assert b"<Form>Entry</Form>" in initial["base/Documents/Order.xml"]
+    assert b"<Name>Entry</Name>" in initial["base/Documents/Order/Forms/Entry.xml"]
+    assert sorted(k for k in set(initial) & set(files) if initial[k] != files[k]) == [
+        "addon/Documents/Order.xml", "base/Documents/Order.xml", "edt/Catalogs/EdtProducts/EdtProducts.mdo"]
+    with pytest.raises(subprocess.CalledProcessError):
+        fixture.fixture_version(executable, source, "--ancestor")
+    historical = source / before
+    historical.write_bytes(b"incomplete")
+    with pytest.raises(subprocess.CalledProcessError):
+        fixture.fixture_version(executable, source, "--restore")
+    assert historical.read_bytes() == b"incomplete" and not (tmp_path / "editor-earlier-input").exists()
+    historical.write_bytes(initial[before])
+    fixture.fixture_version(executable, source, "--restore")
+    assert all((source / p).read_bytes() == raw for p, raw in files.items())
+    assert all((tmp_path / "editor-earlier-input" / p).read_bytes() == raw for p, raw in initial.items())
     profile, ids = fixture.prepare_git(source, executable)
     assert profile["sha256"] == hashlib.sha256(Path(profile["executable"]).read_bytes()).hexdigest()
     assert profile["repository"] == str(source)
@@ -43,7 +67,7 @@ def test_rust_editor_git_fixture_exact_bytes_all_three_captures(tmp_path):
         return subprocess.check_output([profile["executable"], "-C", source, *args], timeout=15, env=env)
 
     revisions = [ids[name] for name in ("base_commit", "intermediate_commit", "tip_commit")]
-    assert git("rev-list", "--reverse", "HEAD").decode().splitlines() == revisions
+    assert git("rev-list", "--reverse", "HEAD").decode().splitlines() == [ids["ancestor_commit"], *revisions]
     assert all((source / p).read_bytes() == raw for p, raw in files.items())
 
     def verify(rev, contents):
@@ -54,6 +78,8 @@ def test_rust_editor_git_fixture_exact_bytes_all_three_captures(tmp_path):
         assert {line.split(b"\t")[1].decode(): line.split(b"\t")[0].split()[2].decode()
                 for line in objects} == expected
 
+    verify(ids["ancestor_commit"], initial)
+    assert git("merge-base", "--all", ids["renamed_commit"], revisions[2]).decode().splitlines() == [ids["ancestor_commit"]]
     path = "base/" + fixture.UPDATE_PATH
     for name, local in [
         ("preview_commit", fixture.UPDATE_BASE.replace("Value = 10;", "Value = 11;")),
@@ -71,6 +97,7 @@ def test_rust_editor_git_fixture_exact_bytes_all_three_captures(tmp_path):
             assert git("merge-base", "--all", local, revisions[2]).decode().splitlines() == [revisions[0]]
             assert git("rev-parse", local+"^{tree}") == git("rev-parse", rev+"^{tree}")
             verify(local, files)
+            verify(ids["renamed_commit"], files)
         if i == 2:
             files[path] = fixture.UPDATE_BASE.replace("Return 20;", "Return 21;").encode()
         verify(rev, files)
@@ -212,7 +239,9 @@ def phase(which="first"):
                                  resolution_comparison_id="7"*64, merge_evidence_id="8"*64, merge_comparison_id="9"*64,
                                  merge_resolution_evidence_id="a"*64, merge_resolution_comparison_id="b"*64,
                                  file_plan_id="c"*64, file_evidence_id="d"*64,
-                                 common_review_id="e"*64, form_review_id="f"*64)}
+                                 common_review_id="e"*64, form_review_id="f"*64,
+                                 renamed_plan_id="00"*32, renamed_evidence_id="01"*32,
+                                 move_review_id="02"*32, xml_review_id="03"*32, edt_review_id="04"*32)}
            if which == "restart" else {})}
 
 
@@ -264,6 +293,10 @@ def test_git_proof_is_mandatory_exact_and_contains_no_source_or_paths(modules):
                     proof | {"merge_resolution_evidence_id": proof["merge_evidence_id"]},
                     proof | {"file_plan_id": proof["plan_id"]},
                     proof | {"common_review_id": proof["form_review_id"]},
+                    proof | {"move_review_id": proof["form_review_id"]},
+                    proof | {"renamed_plan_id": proof["file_plan_id"]},
+                    proof | {"xml_review_id": proof["edt_review_id"]},
+                    {k: v for k, v in proof.items() if k != "renamed_evidence_id"},
                     {k: v for k, v in proof.items() if not k.endswith("_review_id")},
                     {k: v for k, v in proof.items() if not k.startswith("file_")},
                     {k: v for k, v in proof.items() if not k.startswith("merge_")},
