@@ -1,0 +1,88 @@
+{
+  "schema": 1,
+  "scope": "retained-git-base-local-comparison",
+  "platform": "macOS arm64",
+  "python": "3.12.13",
+  "rust": "1.92.0",
+  "control_commit": "66924c2c51c7e077771859030c7f612b42405ee3",
+  "control": "139b813ef0c2046710bd517a0879d6f809d06cd54b111385343830c585a3ed53",
+  "current": "731f1a0ab67ddc05ae65d4d608ddc39659e25a5240c2bb72652312871c25f3e5",
+  "git": "34129c71a01a74f7f3b2443521519b2e5447553fa187f5fcafaaf8c42cc192e2",
+  "tracked_files_per_snapshot": 1024,
+  "installed": false,
+  "native_1c": false,
+  "series": [
+    {
+      "evidence_id": "d33af446caa83efbaa90f6d6c52fbeaa00bae073ae0e08edaa19a6abe7f8e102",
+      "merge_evidence_id": "16407ebcaa53c0ac5803e350da7c5a90fc24807459db9c31897adef67de35d0c",
+      "samples": [
+        {"trial":0,"name":"before","ns":4412466917,"rss_bytes":50823168},
+        {"trial":0,"name":"after","ns":4955627958,"rss_bytes":49823744},
+        {"trial":0,"name":"three","ns":4750386458,"rss_bytes":50282496},
+        {"trial":1,"name":"three","ns":3991181292,"rss_bytes":53264384},
+        {"trial":1,"name":"after","ns":3925842875,"rss_bytes":52150272},
+        {"trial":1,"name":"before","ns":3811584208,"rss_bytes":50593792},
+        {"trial":2,"name":"after","ns":3324517333,"rss_bytes":51412992},
+        {"trial":2,"name":"three","ns":3655902125,"rss_bytes":53166080},
+        {"trial":2,"name":"before","ns":3745587875,"rss_bytes":51970048},
+        {"trial":3,"name":"before","ns":3696765375,"rss_bytes":51347456},
+        {"trial":3,"name":"three","ns":3347157917,"rss_bytes":52543488},
+        {"trial":3,"name":"after","ns":3969663625,"rss_bytes":53002240},
+        {"trial":4,"name":"three","ns":3882137792,"rss_bytes":51314688},
+        {"trial":4,"name":"before","ns":3390586750,"rss_bytes":53395456},
+        {"trial":4,"name":"after","ns":3652018167,"rss_bytes":51822592},
+        {"trial":5,"name":"after","ns":2879741209,"rss_bytes":51953664},
+        {"trial":5,"name":"before","ns":4306335875,"rss_bytes":49954816},
+        {"trial":5,"name":"three","ns":4668734292,"rss_bytes":51134464}
+      ]
+    },
+    {
+      "evidence_id": "4807b6b1e58e75318786136b65ebedfa453ccf01bd97b8cc59ac23bbd1f778b3",
+      "merge_evidence_id": "fe3e84d02d61f73165b850432b959d909712bd185ae631eb06e1af5eedcc0d96",
+      "samples": [
+        {"trial":0,"name":"before","ns":2845463667,"rss_bytes":53280768},
+        {"trial":0,"name":"after","ns":3379380459,"rss_bytes":52051968},
+        {"trial":0,"name":"three","ns":2799662125,"rss_bytes":53346304},
+        {"trial":1,"name":"three","ns":2529263291,"rss_bytes":53329920},
+        {"trial":1,"name":"after","ns":2374440250,"rss_bytes":53641216},
+        {"trial":1,"name":"before","ns":2421273584,"rss_bytes":53329920},
+        {"trial":2,"name":"after","ns":2404555958,"rss_bytes":53215232},
+        {"trial":2,"name":"three","ns":2518886792,"rss_bytes":53395456},
+        {"trial":2,"name":"before","ns":2479951416,"rss_bytes":53248000},
+        {"trial":3,"name":"before","ns":3678507125,"rss_bytes":50577408},
+        {"trial":3,"name":"three","ns":3100436417,"rss_bytes":52953088},
+        {"trial":3,"name":"after","ns":3503477375,"rss_bytes":51888128},
+        {"trial":4,"name":"three","ns":3416915375,"rss_bytes":50135040},
+        {"trial":4,"name":"before","ns":3092530583,"rss_bytes":52166656},
+        {"trial":4,"name":"after","ns":2648138250,"rss_bytes":53477376},
+        {"trial":5,"name":"after","ns":2892296458,"rss_bytes":53133312},
+        {"trial":5,"name":"before","ns":2773984458,"rss_bytes":53329920},
+        {"trial":5,"name":"three","ns":2751695250,"rss_bytes":52953088}
+      ]
+    },
+    {
+      "evidence_id": "15694318a681e2384db9b0a8e78d136e89f006d8269cf545979470c5aeb9b6e5",
+      "merge_evidence_id": "504a480e66785c26ad47f4349e0d4612074a8f32ffddcd939098afc8177bedfd",
+      "samples": [
+        {"trial":0,"name":"before","ns":2796800875,"rss_bytes":52248576},
+        {"trial":0,"name":"after","ns":3022335667,"rss_bytes":52920320},
+        {"trial":0,"name":"three","ns":2762377542,"rss_bytes":53297152},
+        {"trial":1,"name":"three","ns":2656490000,"rss_bytes":53346304},
+        {"trial":1,"name":"after","ns":2829630709,"rss_bytes":51527680},
+        {"trial":1,"name":"before","ns":2592111833,"rss_bytes":52707328},
+        {"trial":2,"name":"after","ns":2514845958,"rss_bytes":53493760},
+        {"trial":2,"name":"three","ns":2564281334,"rss_bytes":53264384},
+        {"trial":2,"name":"before","ns":3023664209,"rss_bytes":51462144},
+        {"trial":3,"name":"before","ns":2504849500,"rss_bytes":53084160},
+        {"trial":3,"name":"three","ns":2414014459,"rss_bytes":54460416},
+        {"trial":3,"name":"after","ns":2450386333,"rss_bytes":53215232},
+        {"trial":4,"name":"three","ns":2351177625,"rss_bytes":54362112},
+        {"trial":4,"name":"before","ns":2517658708,"rss_bytes":53051392},
+        {"trial":4,"name":"after","ns":2325427917,"rss_bytes":53100544},
+        {"trial":5,"name":"after","ns":2273145500,"rss_bytes":53002240},
+        {"trial":5,"name":"before","ns":2328213458,"rss_bytes":53084160},
+        {"trial":5,"name":"three","ns":2452839750,"rss_bytes":52527104}
+      ]
+    }
+  ]
+}

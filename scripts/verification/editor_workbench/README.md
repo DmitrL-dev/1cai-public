@@ -132,8 +132,10 @@ owned synthetic inputs. No native 1C or vendor update is executed.
 ### Replaying a local Git selection
 
 The Rust `editor_git` fixture verifies the 14 original synthetic files and
-creates an exclusive `.git` directory with three commits. It does not check
-out the two later versions. The ordinary editor test still owns every edit.
+creates an exclusive `.git` directory with three successive captures on
+the selected history and two independent children of the first commit.
+Each child contains one saved revision. The original working files stay
+in place. The ordinary editor test still owns every edit.
 The supervisor compares the Git inventory before and after the test.
 
 After the third capture the host checks the second snapshot against the tip,
@@ -142,9 +144,14 @@ from the first snapshot. It checks both the independent edits and the
 explicit resolution against the same Git evidence. A separate Rust verifier
 reopens both draft revisions and the original and incoming modules through
 installed CLI processes, recomputes both plans and replays the observations.
-Packaging requires `git_verified` and the same seven distinct digests in
-both reports. The comparison covers local retained bytes and the two
-specified commit relationships. Vendor and native checks remain open.
+The editor also refuses the wrong saved side before displaying a diff.
+For each plan the correct third commit must share precisely the expected
+best common ancestor with the tip. All 14 tracked files must match,
+including the replacement at the correct path. Packaging requires
+`git_verified` and eleven distinct digests in both reports, including the
+observation and comparison for each saved side. The two-commit receipt
+stays the same across the two decisions. The three-commit receipts differ.
+Vendor and native checks remain open.
 
 ## Fixed public inputs and licenses
 
@@ -271,7 +278,8 @@ these IDs and both editor phases. This fixture does not perform a 1C build.
 
 ## Comparing editor shells without a 1C runtime
 
-On pushes to the stage-one development branch, after installed acceptance,
+On pushes to `main` or `codex/stage1-workbench` the same product workflow
+also measures the pinned semantic corpus. After installed acceptance,
 `compare.ps1` verifies the [Eclipse Windows updater manifest pin](https://download.eclipse.org/theia/ide/1.78.100/windows/latest.yml)
 and extracts Theia IDE 1.78.100 without running its installer. VSCodium and
 Theia each open a new instance of the same synthetic fixture. Both use the

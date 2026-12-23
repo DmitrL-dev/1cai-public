@@ -1,5 +1,5 @@
-//! Local history for the three synthetic Windows editor captures. The real
-//! source files remain at version one until the host makes its normal edits.
+//! Three captures on HEAD and two side commits for the two saved revisions.
+//! The source files remain at version one until the host makes its normal edits.
 #[path = "support/fixture_history.rs"]
 mod fixture_history;
 use fixture_history::Fixture;
@@ -54,12 +54,28 @@ impl Fixture {
         self.init();
         self.run(&["add", "--force", "--", "base", "addon", "edt"], &[]);
         let first = self.commit(None);
+        let original = fs::read_to_string(self.root.join(COMMON)).unwrap();
+        self.stage(
+            COMMON,
+            original.replace("Value = 10;", "Value = 11;").as_bytes(),
+        );
+        let preview = self.commit(Some(&first));
+        self.stage(
+            COMMON,
+            original
+                .replace("Value = 10;", "Value = 12;")
+                .replace("Return 20;", "Return 90;")
+                .as_bytes(),
+        );
+        let resolution = self.commit(Some(&first));
+        self.stage(COMMON, original.as_bytes());
         self.stage(FORM, LATER);
         let second = self.commit(Some(&first));
         self.stage(COMMON, INCOMING);
         let tip = self.commit(Some(&second));
         self.finish(&tip);
         json!({"base_commit":first,"intermediate_commit":second,"tip_commit":tip,
+            "preview_commit":preview,"resolution_commit":resolution,
             "git_sha256":format!("{:x}",Sha256::digest(fs::read(&self.git).unwrap()))})
     }
 }

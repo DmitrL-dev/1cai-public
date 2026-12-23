@@ -376,14 +376,17 @@ function createClient(config, { execute, trusted = () => true }) {
     semanticAvailable: !!config.semantic,
     textSearchAvailable: config.semantic?.text_search === true,
     sourceBatchAvailable: config.semantic?.source_batch === true,
-    async gitBase(base, selected, pins) {
+    async gitBase(base, selected, pins, draft) {
       const pin = config.semantic, git = pin?.git_base;
       requireValue(git,'GIT_BASE_UNAVAILABLE');
       const first = snapshot(base, config.project_id), last = snapshot(selected, config.project_id);
-      const {base_commit,tip_commit} = gitCommits(pins);
+      const {base_commit,tip_commit,draft_commit} = gitCommits(pins,draft!==undefined);
       requireValue(first.snapshot_id !== last.snapshot_id, 'GIT_BASE_SAME');
+      if (draft!==undefined) requireValue(draft_commit && typeof draft?.draft_id==='string' &&
+        uuid.test(draft.draft_id) && Number.isSafeInteger(draft.revision) && draft.revision>0, 'GIT_BASE_INVALID');
       const {git_base} = await call('snapshot-git-base', ['--base-snapshot',first.snapshot_id,
         '--snapshot',last.snapshot_id,'--base-commit',base_commit,'--tip-commit',tip_commit,
+        ...(draft_commit?['--draft-commit',draft_commit,'--draft-id',draft.draft_id,'--revision',String(draft.revision)]:[]),
         '--repository',git.repository,'--git-executable',git.executable,'--git-sha256',git.sha256,
         '--semantic-module',pin.module,'--semantic-sha256',pin.sha256]);
       requireValue(git_base && typeof git_base === 'object' && !Array.isArray(git_base), 'GIT_BASE_MISMATCH');
@@ -762,12 +765,16 @@ function createClient(config, { execute, trusted = () => true }) {
     },
   });
 }
-function gitCommits(value) {
+function gitCommits(value,allowDraft=false) {
   const valid = s => typeof s === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(s);
-  const {base_commit,tip_commit} = value ?? {};
+  const {base_commit,tip_commit,draft_commit} = value ?? {};
+  const three=allowDraft && Object.hasOwn(value ?? {},'draft_commit');
+  const fields=three?'base_commit,draft_commit,tip_commit':'base_commit,tip_commit';
   requireValue(valid(base_commit) && valid(tip_commit) && base_commit !== tip_commit &&
-    base_commit.length === tip_commit.length && Object.keys(value).sort().join(',') === 'base_commit,tip_commit',
+    base_commit.length === tip_commit.length && Object.keys(value).sort().join(',') === fields &&
+    (!three || (valid(draft_commit) && draft_commit.length===base_commit.length &&
+      draft_commit!==base_commit && draft_commit!==tip_commit)),
     'GIT_BASE_INVALID');
-  return Object.freeze({base_commit,tip_commit});
+  return Object.freeze(three ? {base_commit,tip_commit,draft_commit} : {base_commit,tip_commit});
 }
 module.exports = { createClient, takeSource, sourceText, draftText, sourceRef, draftTitle, profileConfig, gitCommits, MAX_OUTPUT };

@@ -151,29 +151,42 @@ pub fn verify(
     });
     let commits = &scenario["git"];
     let tip_commit = field(commits, "tip_commit");
-    let check = |pin: &str, key: &str, selected: &Value| {
+    let check = |pin: &str, key: &str, selected: &Value, side: Option<&str>| {
         let first = field(commits, key);
-        let probe = call(
-            "snapshot-git-base",
-            &[
-                "--base-snapshot",
-                pin,
-                "--snapshot",
-                tip,
-                "--base-commit",
-                first,
-                "--tip-commit",
-                tip_commit,
-                "--repository",
-                field(git, "repository"),
-                "--git-executable",
-                field(git, "executable"),
-                "--git-sha256",
-                field(git, "sha256"),
-            ],
-        );
-        let request = json!({"project_id":project,"head":head,"base_snapshot":pin,"snapshot":tip,
+        let mut args = vec![
+            "--base-snapshot",
+            pin,
+            "--snapshot",
+            tip,
+            "--base-commit",
+            first,
+            "--tip-commit",
+            tip_commit,
+            "--repository",
+            field(git, "repository"),
+            "--git-executable",
+            field(git, "executable"),
+            "--git-sha256",
+            field(git, "sha256"),
+        ];
+        let mut request = json!({"project_id":project,"head":head,"base_snapshot":pin,"snapshot":tip,
             "git_sha256":git["sha256"],"base_commit":first,"tip_commit":tip_commit,"plan_id":selected["plan_id"]});
+        let revision;
+        if let Some(name) = side {
+            let commit = field(commits, name);
+            let draft = &selected["inputs"]["draft"];
+            revision = draft["revision"].as_u64().unwrap().to_string();
+            args.extend([
+                "--draft-commit",
+                commit,
+                "--draft-id",
+                field(draft, "draft_id"),
+                "--revision",
+                &revision,
+            ]);
+            request["draft_commit"] = json!(commit);
+        }
+        let probe = call("snapshot-git-base", &args);
         let observation = &probe["git_base"];
         for key in ["base", "upstream"] {
             let row = &observation[key];
@@ -196,14 +209,19 @@ pub fn verify(
         )
         .unwrap()
     };
-    let selected = check(middle, "intermediate_commit", &Value::Null);
-    let bound = check(old, "base_commit", &preview);
-    let resolved = check(old, "base_commit", &resolution);
+    let selected = check(middle, "intermediate_commit", &Value::Null, None);
+    let bound = check(old, "base_commit", &preview, None);
+    let resolved = check(old, "base_commit", &resolution, None);
     assert_eq!(bound["evidence_id"], resolved["evidence_id"]);
+    let merged = check(old, "base_commit", &preview, Some("preview_commit"));
+    let decision = check(old, "base_commit", &resolution, Some("resolution_commit"));
+    assert_ne!(merged["evidence_id"], decision["evidence_id"]);
     assert!(call("project-head", &[]) == head);
     let proof = json!({"plan_id":preview["plan_id"],"selection_id":selected["comparison_id"],
         "selection_evidence_id":selected["evidence_id"],"comparison_id":bound["comparison_id"],
         "resolution_id":resolution["plan_id"],"resolution_comparison_id":resolved["comparison_id"],
+        "merge_evidence_id":merged["evidence_id"],"merge_comparison_id":merged["comparison_id"],
+        "merge_resolution_evidence_id":decision["evidence_id"],"merge_resolution_comparison_id":decision["comparison_id"],
         "evidence_id":bound["evidence_id"]});
     assert!(
         super::measurements::git_proof_valid(&proof)

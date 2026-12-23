@@ -1,16 +1,16 @@
-//! Reproduce the two registered versions from fixed inputs, after all timed
+//! Reproduce both retained versions and the saved draft after all timed
 //! preview reads. The re-created source directory contains only .git.
 use super::{
-    capture::{declaration, DECLARATION, MODULE},
     digest,
     fixture_history::Fixture,
     fs, hex, json,
+    preview_fixture::{declaration, DECLARATION, MODULE},
     preview_module::module,
     Path, Value,
 };
 use rentgen_workbench_runtime::git_binding::correlate_plan;
 
-fn history(root: &Path, git: &str) -> (Fixture, String, String) {
+fn history(root: &Path, git: &str) -> (Fixture, String, String, String) {
     assert!(root.is_absolute() && root.symlink_metadata().unwrap().is_dir());
     let repo = Fixture {
         root: root.join("source"),
@@ -21,11 +21,13 @@ fn history(root: &Path, git: &str) -> (Fixture, String, String) {
     repo.stage(DECLARATION, declaration().as_bytes());
     repo.stage(MODULE, module(false, false).as_bytes());
     let base = repo.commit(None);
+    repo.stage(MODULE, module(true, false).as_bytes());
+    let current = repo.commit(Some(&base));
     repo.stage(MODULE, module(false, true).as_bytes());
     let tip = repo.commit(Some(&base));
     repo.finish(&tip);
     assert_ne!(base, tip);
-    (repo, base, tip)
+    (repo, base, current, tip)
 }
 
 fn unchanged(repo: &Fixture, tip: &str) -> [u8; 32] {
@@ -50,30 +52,28 @@ pub(super) fn verify(
     assert!(cfg!(target_os = "linux") && Path::new(&git).is_absolute());
     assert_eq!(hex(digest(&fs::read(&git).unwrap())), sha);
     assert!(!root.join("bsl-scan").try_exists().unwrap());
-    let (repo, base, tip) = history(root, &git);
+    let (repo, base, current, tip) = history(root, &git);
     let before = unchanged(&repo, &tip);
     let pin = |key: &str| header[key]["snapshot"].as_str().unwrap();
-    let (elapsed, rss, result) = call(
-        "snapshot-git-base",
-        &[
-            "--repository",
-            repo.root.to_str().unwrap(),
-            "--git-executable",
-            &git,
-            "--git-sha256",
-            &sha,
-            "--base-snapshot",
-            pin("base"),
-            "--snapshot",
-            pin("upstream"),
-            "--base-commit",
-            &base,
-            "--tip-commit",
-            &tip,
-        ],
-    );
+    let mut args = vec![
+        "--repository",
+        repo.root.to_str().unwrap(),
+        "--git-executable",
+        git.as_str(),
+        "--git-sha256",
+        &sha,
+        "--base-snapshot",
+        pin("base"),
+        "--snapshot",
+        pin("upstream"),
+        "--base-commit",
+        &base,
+        "--tip-commit",
+        &tip,
+    ];
+    let (elapsed, rss, result) = call("snapshot-git-base", &args);
     let proof = &result["git_base"];
-    let request = json!({"project_id":header["head"]["project_id"],"head":header["head"],
+    let mut request = json!({"project_id":header["head"]["project_id"],"head":header["head"],
         "base_snapshot":pin("base"),"snapshot":pin("upstream"),"git_sha256":sha,
         "base_commit":base,"tip_commit":tip,"plan_id":plan["plan_id"]});
     let comparison = correlate_plan(
@@ -91,17 +91,41 @@ pub(super) fn verify(
                 && row["tree_entries_outside_snapshot"] == 0
         );
     }
+    assert_eq!(before, unchanged(&repo, &tip));
+    args.extend([
+        "--draft-commit",
+        &current,
+        "--draft-id",
+        header["draft"]["draft_id"].as_str().unwrap(),
+        "--revision",
+        "1",
+    ]);
+    let (merge_us, merge_rss, res) = call("snapshot-git-base", &args);
+    let merged = &res["git_base"];
+    request["draft_commit"] = json!(current);
+    let link = correlate_plan(
+        request.to_string().as_bytes(),
+        merged.to_string().as_bytes(),
+        plan.to_string().as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(link["scope"], "git-merge-selection-v2");
+    assert_eq!(merged["current"]["draft"], header["draft"]);
+    for field in ["base", "upstream", "head", "merge_base", "git_sha256"] {
+        assert_eq!(proof[field], merged[field]);
+    }
     assert!(call("project-head", &[]).2 == header["head"]);
     assert_eq!(before, unchanged(&repo, &tip));
     assert!(!root.join("bsl-scan").try_exists().unwrap());
     assert_eq!(hex(digest(&fs::read(&git).unwrap())), sha);
     json!({"observation":proof,"correlation":comparison,"index_unchanged":true,
+        "merge":{"observation":merged,"correlation":link,"elapsed_us":merge_us,"peak_rss_bytes":merge_rss},
         "working_files":0,"elapsed_us":elapsed,"peak_rss_bytes":rss})
 }
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 #[test]
-fn both_trees_are_complete_without_restoring_the_working_files() {
+fn all_three_trees_are_complete_without_restoring_the_working_files() {
     let path = std::env::temp_dir().join(format!(
         "rentgen-pair-{}-{}",
         std::process::id(),
@@ -118,11 +142,15 @@ fn both_trees_are_complete_without_restoring_the_working_files() {
         }
     }
     let _temp = Owned(path.clone());
-    let (repo, base, tip) = history(&path, "/usr/bin/git");
+    let (repo, base, current, tip) = history(&path, "/usr/bin/git");
     let before = unchanged(&repo, &tip);
-    for (id, incoming) in [(&base, false), (&tip, true)] {
+    for (id, local, incoming) in [
+        (&base, false, false),
+        (&current, true, false),
+        (&tip, false, true),
+    ] {
         for (name, bytes) in [
-            (MODULE, module(false, incoming)),
+            (MODULE, module(local, incoming)),
             (DECLARATION, declaration()),
         ] {
             let blob = repo.run(&["hash-object", "--stdin"], bytes.as_bytes());
@@ -130,5 +158,9 @@ fn both_trees_are_complete_without_restoring_the_working_files() {
         }
     }
     assert_eq!(repo.run(&["merge-base", &base, &tip], &[]), base);
+    assert_eq!(
+        repo.run(&["merge-base", "--all", &current, &tip], &[]),
+        base
+    );
     assert_eq!(unchanged(&repo, &tip), before);
 }

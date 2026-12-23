@@ -19,9 +19,9 @@ pub(super) fn oid(value: &[u8], width: usize) -> bool {
             .all(|c| c.is_ascii_digit() || matches!(c, b'a'..=b'f'))
 }
 
-pub(super) fn matches_blob(raw: &[u8], expected: &[u8]) -> bool {
+fn blob_id(raw: &[u8], width: usize) -> Result<String> {
     let header = format!("blob {}\0", raw.len());
-    let hash = match expected.len() {
+    Ok(match width {
         40 => format!(
             "{:x}",
             Sha1::new()
@@ -36,9 +36,32 @@ pub(super) fn matches_blob(raw: &[u8], expected: &[u8]) -> bool {
                 .chain_update(raw)
                 .finalize()
         ),
-        _ => return false,
-    };
-    expected == hash.as_bytes()
+        _ => return Err(PROBE),
+    })
+}
+
+pub(super) fn matches_blob(raw: &[u8], expected: &[u8]) -> bool {
+    blob_id(raw, expected.len()).is_ok_and(|id| expected == id.as_bytes())
+}
+
+/// Commit to the complete, already validated NUL-delimited listing with
+/// just one OID replaced. No second tree image is needed in memory.
+pub(super) fn substituted(
+    listing: &[u8],
+    offset: usize,
+    width: usize,
+    raw: &[u8],
+) -> Result<[u8; 32]> {
+    let end = offset.checked_add(width).ok_or(PROBE)?;
+    if !listing.get(offset..end).is_some_and(|v| oid(v, width)) {
+        return Err(PROBE);
+    }
+    Ok(Sha256::new()
+        .chain_update(&listing[..offset])
+        .chain_update(blob_id(raw, width)?)
+        .chain_update(&listing[end..])
+        .finalize()
+        .into())
 }
 
 fn key(path: &str) -> Result<Arc<str>> {
@@ -51,8 +74,9 @@ pub(super) struct Inventory<'a, T> {
     pub metadata: usize,
 }
 
-pub(super) struct Matched<'a, T> {
-    pub blobs: Vec<(T, &'a [u8])>,
+pub(super) struct Matched<T> {
+    /// Absolute byte offsets of the checked, fixed-width object IDs.
+    pub blobs: Vec<(T, usize)>,
     pub outside: usize,
     pub other_roots: usize,
     pub metadata: usize,
@@ -118,7 +142,7 @@ impl<'a, T> Inventory<'a, T> {
 
     // Walk the NUL-delimited listing in place. Keep only matched object IDs
     // and references, never the raw blobs or a second copy of the full tree.
-    pub fn bind<'b>(self, listing: &'b [u8], width: usize) -> Result<Matched<'b, T>> {
+    pub fn bind(self, listing: &[u8], width: usize) -> Result<Matched<T>> {
         let mut out = Matched {
             blobs: Vec::with_capacity(self.expected.len()),
             outside: 0,
@@ -128,9 +152,12 @@ impl<'a, T> Inventory<'a, T> {
         let mut entries = self.expected;
         let listing = listing.strip_suffix(b"\0").ok_or(PROBE)?;
         let all = self.roots.values().any(|r| r == ".");
+        let mut cursor = 0;
         for row in listing.split(|b| *b == 0) {
             let mut parts = row.splitn(2, |b| *b == b'\t');
             let header = parts.next().ok_or(PROBE)?;
+            let header_end = cursor + header.len();
+            cursor += row.len() + 1;
             let path = parts.next().filter(|p| !p.is_empty()).ok_or(PROBE)?;
             let mut fields = header.split(|b| *b == b' ');
             let (mode, kind, hash) = (
@@ -169,7 +196,8 @@ impl<'a, T> Inventory<'a, T> {
             if path != expected.as_bytes() || !matches!(mode, b"100644" | b"100755") {
                 return Err(MISMATCH);
             }
-            out.blobs.push((target.take().ok_or(MISMATCH)?, hash));
+            out.blobs
+                .push((target.take().ok_or(MISMATCH)?, header_end - width));
         }
         if entries.is_empty() || out.blobs.len() != entries.len() {
             return Err(MISMATCH);
@@ -183,6 +211,37 @@ mod tests {
     use super::*;
     fn record(mode: &str, path: &str) -> Vec<u8> {
         format!("{mode} {}\t{path}\0", "a".repeat(40)).into_bytes()
+    }
+    #[test]
+    fn substitution_is_bound_to_one_leaf_including_order_modes_and_other_paths() {
+        for width in [40, 64] {
+            let roots = Roots::from([("base".into(), "src".into())]);
+            let mut expected = Inventory::new(&roots).unwrap();
+            expected.add("base", "Модуль.bsl", 0).unwrap();
+            let raw = b"// draft\r\n";
+            let image = |id: &str| {
+                format!(
+                "100644 blob {peer}\tother\0100755 blob {id}\tsrc/Модуль.bsl\0100644 blob {peer}\tsrc/tail\0",
+                peer="a".repeat(width))
+            };
+            let original = image(&"a".repeat(width));
+            let matched = expected.bind(original.as_bytes(), width).unwrap();
+            let offset = matched.blobs[0].1;
+            let pin = substituted(original.as_bytes(), offset, width, raw).unwrap();
+            let wanted = image(&blob_id(raw, width).unwrap());
+            assert_eq!(pin, <[u8; 32]>::from(Sha256::digest(wanted.as_bytes())));
+            for changed in [
+                wanted.replace("100755", "100644"),
+                wanted.replace("tail", "other"),
+                wanted.replace(&"a".repeat(width), &"b".repeat(width)),
+            ] {
+                assert_ne!(pin, <[u8; 32]>::from(Sha256::digest(changed.as_bytes())));
+            }
+            assert_eq!(
+                substituted(original.as_bytes(), usize::MAX, width, raw),
+                Err(PROBE)
+            );
+        }
     }
     #[test]
     fn paths_are_exact_in_each_root_and_all_unmatched_entries_are_counted() {

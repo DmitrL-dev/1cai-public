@@ -18,6 +18,8 @@ mod git;
 mod inputs;
 #[path = "paired_sources/preview.rs"]
 mod preview;
+#[path = "support/preview_fixture.rs"]
+mod preview_fixture;
 #[path = "support/preview_module.rs"]
 mod preview_module;
 #[path = "support/verified_inputs.rs"]

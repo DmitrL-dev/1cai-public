@@ -144,17 +144,24 @@ fn plan_id(body: &Value) -> Result<String> {
     Ok(sha(serde_json::to_vec(body).map_err(|_| INVALID)?))
 }
 
+pub(crate) struct GitPlan {
+    pub files: usize,
+    pub draft: Draft,
+    pub proposal_content_id: String,
+    pub source_ref_sha256: String,
+}
+
 // The plan has already been computed from freshly authorized bytes. Rebind
 // its exact contents to this Git observation without retaining source text.
 // Return the minimum number of distinct paths needed in each retained tree.
-pub(crate) fn git_plan_files(
+pub(crate) fn git_plan(
     raw: &[u8],
     id: &str,
     project: &str,
     base: &str,
     tip: &str,
     head: &Value,
-) -> Result<usize> {
+) -> Result<GitPlan> {
     if raw.is_empty() || raw.len() > 1024 * 1024 {
         return Err(LIMIT);
     }
@@ -201,7 +208,12 @@ pub(crate) fn git_plan_files(
     }) {
         return Err(MISMATCH);
     }
-    Ok(paths.len())
+    Ok(GitPlan {
+        files: paths.len(),
+        draft: inputs.draft,
+        proposal_content_id: inputs.proposal_content_id,
+        source_ref_sha256: sha(json!(inputs.source_ref).to_string()),
+    })
 }
 
 fn decide(base: &str, current: &str, upstream: &str) -> Action {

@@ -187,9 +187,11 @@ def reduce_phase(value):
         allowed.add("retained_inputs")
         proof = value.get("git_proof")
         require(type(proof) is dict and set(proof) == {"plan_id", "comparison_id", "evidence_id", "selection_id",
-                "selection_evidence_id", "resolution_id", "resolution_comparison_id"}
+                "selection_evidence_id", "resolution_id", "resolution_comparison_id",
+                "merge_evidence_id", "merge_comparison_id", "merge_resolution_evidence_id",
+                "merge_resolution_comparison_id"}
                 and all(type(item) is str and re.fullmatch("[0-9a-f]{64}", item) for item in proof.values())
-                and len(set(proof.values())) == 7, "Invalid editor Git proof")
+                and len(set(proof.values())) == len(proof), "Invalid editor Git proof")
         allowed.add("git_proof")
     return {k: v for k, v in value.items() if k in allowed}
 

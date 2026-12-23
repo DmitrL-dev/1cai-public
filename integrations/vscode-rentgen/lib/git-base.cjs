@@ -4,13 +4,14 @@
 const {isDeepStrictEqual} = require('node:util');
 const {gitCommits} = require('./core.cjs');
 const gitMessages = {
-  GIT_BASE_INVALID:'Нужны два разных полных хеша коммитов Git в нижнем регистре одного формата.',
+  GIT_BASE_INVALID:'Укажите разные полные хеши коммитов Git одного формата в нижнем регистре.',
+  GIT_MERGE_BASE_MISMATCH:'У коммитов черновика и текущего снимка нет единственного лучшего общего предка с указанным хешем.',
   GIT_BASE_SAME:'Выберите сохранённый исходный снимок, отличный от текущего.',
   GIT_BASE_BUSY:'Проверка истории Git уже идёт.',
   GIT_BASE_MISMATCH:'Ответ Core не совпадает с выбранными коммитами, снимками или версией проекта.',
   GIT_HISTORY_REWRITE:'Выбранный исходный коммит не является предком текущего.',
   GIT_HEAD_CHANGED:'Текущий коммит Git не совпадает с указанным. Проверьте HEAD.',
-  GIT_TREE_MISMATCH:'Пути, слои или байты одного из снимков расходятся с деревом Git.',
+  GIT_TREE_MISMATCH:'Проверьте пути, слои и содержимое снимков. При сверке трёх коммитов допускается только одна замена из черновика.',
   GIT_BASE_HISTORY_UNAVAILABLE:'Для сверки нужна полная локальная история обычного рабочего дерева Git.',
   GIT_EXECUTABLE_MISMATCH:'Файл Git отличается от закреплённой версии в профиле.',
   HEAD_CONFLICT:'Текущий снимок или контекст изменился во время проверки. Повторите проверку.',
@@ -23,9 +24,9 @@ function createGitBase(vscode, context, {config,client,views,rustIndex}) {
   const trust=()=>{
     if (disposed || !vscode.workspace.isTrusted) throw new Error('TRUST_REQUIRED');
   };
-  async function select(supplied, check) {
+  async function select(supplied, check, allowDraft=false) {
     trust(); check();
-    if (supplied!==undefined) return gitCommits(supplied);
+    if (supplied!==undefined) return gitCommits(supplied,allowDraft);
     const ask=prompt=>vscode.window.showInputBox({title:'Рентген · сверка снимков с Git',
       prompt,placeHolder:'Полный хеш коммита, 40 или 64 символа',ignoreFocusOut:true});
     const base_commit=await ask('Коммит исходного снимка');
@@ -34,12 +35,18 @@ function createGitBase(vscode, context, {config,client,views,rustIndex}) {
     const tip_commit=await ask('Коммит текущего снимка (HEAD)');
     trust(); check();
     if (tip_commit===undefined) return null;
+    if (allowDraft) {
+      const draft_commit=await ask('Коммит сохранённого черновика. Оставьте пустым для проверки только двух снимков.');
+      trust(); check();
+      if (draft_commit===undefined) return null;
+      if (draft_commit!=='') return gitCommits({base_commit,tip_commit,draft_commit},true);
+    }
     return gitCommits({base_commit,tip_commit});
   }
   async function probe(base,head,pins,check,plan) {
     trust(); check();
     if (!base || !head.snapshot || base.snapshot_id===head.snapshot.snapshot_id) throw new Error('GIT_BASE_SAME');
-    const git_base=await client.gitBase(base,head.snapshot,pins);
+    const git_base=await client.gitBase(base,head.snapshot,pins,pins.draft_commit ? plan?.inputs?.draft : undefined);
     trust(); check();
     const correlation=rustIndex.correlateGitBase({project_id:config.project_id,base_snapshot:base.snapshot_id,
       snapshot:head.snapshot.snapshot_id,git_sha256:git.sha256,head,...pins,plan_id:plan?.plan_id},git_base,plan);
@@ -48,9 +55,12 @@ function createGitBase(vscode, context, {config,client,views,rustIndex}) {
     if (!isDeepStrictEqual(head,latest)) throw new Error('HEAD_CONFLICT');
     return Object.freeze({git_base,correlation:Object.freeze(correlation)});
   }
-  function summary({git_base:{base,upstream}}) {
+  function summary({git_base:{base,current,upstream}}) {
     const counts=row=>row.files+' файлов сверено, '+row.git_metadata_files+' файлов Git пропущено, '+
       (row.tree_entries_outside_layers+row.tree_entries_outside_snapshot)+' записей вне выборки';
+    if (current) return 'Общий предок '+base.commit.slice(0,12)+' · черновик v'+current.draft.revision+
+      ' в '+current.commit.slice(0,12)+' · входящая версия '+upstream.commit.slice(0,12)+
+      '. Сверены все отслеживаемые файлы. Поставщик и запуск в 1С не проверялись.';
     return 'Git подтверждает предка '+base.commit.slice(0,12)+' ('+counts(base)+') → '+
       upstream.commit.slice(0,12)+' ('+counts(upstream)+'). Поставщик и запуск в 1С не проверялись.';
   }

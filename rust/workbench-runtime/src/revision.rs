@@ -51,7 +51,7 @@ pub(crate) struct Source {
     relative_path: String,
     raw_sha256: String,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Draft {
     draft_id: String,

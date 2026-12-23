@@ -42,17 +42,30 @@ def test_rust_editor_git_fixture_exact_bytes_all_three_captures(tmp_path):
     revisions = [ids[name] for name in ("base_commit", "intermediate_commit", "tip_commit")]
     assert git("rev-list", "--reverse", "HEAD").decode().splitlines() == revisions
     assert all((source / p).read_bytes() == raw for p, raw in files.items())
-    for i, rev in enumerate(revisions):
-        if i == 1:
-            files["base/" + fixture.MODULE] = fixture.LATER.encode()
-        if i == 2:
-            files["base/" + fixture.UPDATE_PATH] = fixture.UPDATE_BASE.replace("Return 20;", "Return 21;").encode()
+
+    def verify(rev, contents):
         expected = {p: hashlib.sha1(f"blob {len(raw)}\0".encode() + raw, usedforsecurity=False).hexdigest()
-                    for p, raw in files.items()}
+                    for p, raw in contents.items()}
         objects = git("ls-tree", "-rz", "--full-tree", rev).rstrip(b"\0").split(b"\0")
         assert len(objects) == len(expected)
         assert {line.split(b"\t")[1].decode(): line.split(b"\t")[0].split()[2].decode()
                 for line in objects} == expected
+
+    path = "base/" + fixture.UPDATE_PATH
+    for name, local in [
+        ("preview_commit", fixture.UPDATE_BASE.replace("Value = 10;", "Value = 11;")),
+        ("resolution_commit", fixture.UPDATE_BASE.replace("Value = 10;", "Value = 12;").replace("Return 20;", "Return 90;")),
+    ]:
+        current = ids[name]
+        assert git("merge-base", "--all", current, revisions[2]).decode().splitlines() == [revisions[0]]
+        assert git("rev-parse", current+"^").decode().strip() == revisions[0]
+        verify(current, files | {path: local.encode()})
+    for i, rev in enumerate(revisions):
+        if i == 1:
+            files["base/" + fixture.MODULE] = fixture.LATER.encode()
+        if i == 2:
+            files[path] = fixture.UPDATE_BASE.replace("Return 20;", "Return 21;").encode()
+        verify(rev, files)
     with pytest.raises(subprocess.CalledProcessError):
         fixture.prepare_git(source, executable)
     assert git("rev-parse", "HEAD").decode().strip() == ids["tip_commit"]
@@ -188,7 +201,9 @@ def phase(which="first"):
             **({"retained_inputs": dict(base="1"*64, upstream="2"*64, draft="3"*64, addon="4"*64, addon_upstream="5"*64),
                 "git_proof": dict(plan_id="1"*64, comparison_id="2"*64, evidence_id="3"*64,
                                  selection_id="4"*64, selection_evidence_id="5"*64, resolution_id="6"*64,
-                                 resolution_comparison_id="7"*64)} if which == "restart" else {})}
+                                 resolution_comparison_id="7"*64, merge_evidence_id="8"*64, merge_comparison_id="9"*64,
+                                 merge_resolution_evidence_id="a"*64, merge_resolution_comparison_id="b"*64)}
+           if which == "restart" else {})}
 
 
 @pytest.mark.parametrize("name",["first","restart"])
@@ -236,6 +251,8 @@ def test_git_proof_is_mandatory_exact_and_contains_no_source_or_paths(modules):
     assert runner.reduce_phase(value)["git_proof"] == proof
     for invalid in [None, {}, proof | {"path": "/private"}, proof | {"plan_id": "upper"},
                     proof | {"resolution_comparison_id": proof["comparison_id"]},
+                    proof | {"merge_resolution_evidence_id": proof["merge_evidence_id"]},
+                    {k: v for k, v in proof.items() if not k.startswith("merge_")},
                     {k: v for k, v in proof.items() if not k.startswith("resolution")},
                     proof | {"selection_id": proof["comparison_id"]}, proof | {"evidence_id": []}]:
         with pytest.raises(RuntimeError, match="Git proof"):

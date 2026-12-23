@@ -378,7 +378,7 @@ jobs:
         run: cargo +1.92.0 build --release --locked --manifest-path rust/semantic-core/Cargo.toml
       - name: Install pinned editor verifier test tools
         run: python -m pip install -r requirements-test.txt
-      - name: Build the deterministic three-commit editor fixture
+      - name: Build the three editor captures and both saved Git sides
         run: cargo +1.92.0 build --release --locked --manifest-path rust/workbench-runtime/Cargo.toml --example editor_git
       - name: Verify editor archive, provenance and receipt guards
         env:
@@ -468,14 +468,14 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Compare installed VSCodium and Theia on the same synthetic task
-        if: github.event_name == 'push' && github.ref == 'refs/heads/codex/stage1-workbench'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/stage1-workbench')
         shell: pwsh
         env:
           EDITOR_WORKDIR: ${{ steps.editor_paths.outputs.work }}
           PYTHONUTF8: '1'
         run: ./scripts/verification/editor_workbench/compare.ps1 -Work $env:EDITOR_WORKDIR
       - name: Keep reduced navigation observations from concurrent windows
-        if: always() && steps.editor_paths.outputs.work != '' && github.event_name == 'push' && github.ref == 'refs/heads/codex/stage1-workbench'
+        if: always() && steps.editor_paths.outputs.work != '' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/stage1-workbench')
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: concurrent-navigation-evidence
@@ -484,7 +484,7 @@ jobs:
           retention-days: 14
 
   semantic-corpus:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/codex/stage1-workbench'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/stage1-workbench')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

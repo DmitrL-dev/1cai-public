@@ -3,6 +3,8 @@
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
+#[path = "portable_merge.rs"]
+mod merge;
 
 fn hash(raw: &[u8]) -> String {
     format!("{:x}", Sha256::digest(raw))
@@ -88,10 +90,9 @@ fn expected_read(page: &Value, side: &str) -> Value {
 }
 
 fn verified_preview(page: &Value) -> bool {
-    use super::retained_receipts::{bindings, read_only};
+    use super::retained_receipts::bindings;
     let (sets, reads) = (&page["source_sets"], &page["verified_inputs"]);
-    let (access, git) = (&page["access"], &page["git"]);
-    let (history, link) = (&git["observation"], &git["correlation"]);
+    let access = &page["access"];
     let comparison = &page["input_comparison"];
     bindings(page, &reads["draft"], 1, 2)
         && sets["base"]["other_sha256"] == XML_INPUT
@@ -117,26 +118,12 @@ fn verified_preview(page: &Value) -> bool {
                         && r["module_input_id"] == page["module_inputs"]["base"]
                 })
         })
-        && git["working_files"] == 0
-        && git["index_unchanged"] == true
-        && read_only(history, "retained-git-base-v1")
-        && read_only(link, "git-selection-v1")
-        && history["git_ancestry_verified"] == true
-        && history["vendor_verified"] == false
-        && history["capture_origin_verified"] == false
-        && history["full_tree_verified"] == false
-        && ["base", "upstream"]
-            .iter()
-            .all(|s| history[s]["snapshot"]["snapshot_id"] == page[s] && history[s]["files"] == 2)
-        && history["evidence_id"]
-            .as_str()
-            .is_some_and(|s| is_hex(s, 64))
-        && link["evidence_id"] == history["evidence_id"]
-        && link["plan_id"] == page["plan_id"]
+        && merge::verified(page)
 }
 
 #[cfg(test)]
 fn preview_receipts(page: &mut Value) {
+    merge::synthetic(page);
     super::retained_receipts::with_sets(page, 1, 2, XML_BYTES as u64, XML_INPUT);
     for name in ["base", "draft", "upstream"] {
         page["verified_inputs"][name] = expected_read(page, name);
@@ -155,12 +142,6 @@ fn preview_receipts(page: &mut Value) {
     page["access"] = json!({"scope":"linux-two-profiles-one-uid-v1","start_revision":0,"end_revision":4,
         "head_unchanged":true,"index_unchanged":true,"final_access":false,"reads":[read,read],
         "module_and_draft_denials":["initial","revoked","receipt_replay","final"]});
-    page["git"] = json!({"working_files":0,"index_unchanged":true,"observation":{
-        "schema":1,"scope":"retained-git-base-v1","write_allowed":false,"live_verified":false,
-        "base":{"files":2,"snapshot":{"snapshot_id":page["base"]}},"upstream":{"files":2,"snapshot":{"snapshot_id":page["upstream"]}},
-        "git_ancestry_verified":true,"vendor_verified":false,"capture_origin_verified":false,"full_tree_verified":false,
-        "evidence_id":"e".repeat(64)},"correlation":{"schema":1,"scope":"git-selection-v1","write_allowed":false,
-        "live_verified":false,"plan_id":page["plan_id"],"evidence_id":"e".repeat(64)}});
 }
 
 struct Artifacts<'a> {
@@ -423,6 +404,14 @@ fn linux_evidence_is_bound_to_both_snapshots_and_executables() {
         "/input_comparison/head/snapshot/snapshot_id",
         "/git/observation/git_ancestry_verified",
         "/git/correlation/evidence_id",
+        "/git/merge",
+        "/git/merge/observation/current/commit",
+        "/git/merge/observation/current/draft/operation_id",
+        "/git/merge/observation/current/draft/sha256",
+        "/git/merge/observation/tracked_files_verified",
+        "/git/merge/correlation/comparison_id",
+        "/git/merge/elapsed_us",
+        "/git/merge/peak_rss_bytes",
         "/access/module_and_draft_denials",
         "/access/reads/1/module_input_id",
     ] {

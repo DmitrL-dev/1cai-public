@@ -128,8 +128,9 @@ def prepare_git(source, fixture):
     run = subprocess.run([fixture.resolve(strict=True), git, source], check=True, timeout=60,
                          stdin=subprocess.DEVNULL, capture_output=True)
     commits = json.loads(run.stdout)
-    if (commits.pop("git_sha256") != digest or set(commits) != {"base_commit", "intermediate_commit", "tip_commit"}
-            or len(set(commits.values())) != 3):
+    expected = {"base_commit", "intermediate_commit", "tip_commit", "preview_commit", "resolution_commit"}
+    if (commits.pop("git_sha256") != digest or set(commits) != expected
+            or len(set(commits.values())) != len(expected)):
         raise RuntimeError("Unexpected synthetic Git history")
     return dict(repository=str(source), executable=str(git), sha256=digest), commits
 

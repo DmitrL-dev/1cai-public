@@ -6,6 +6,8 @@ use std::{env, fs, path::Path, process::Command};
 mod measurements;
 #[path = "support/portable.rs"]
 mod portable;
+#[path = "support/preview_fixture.rs"]
+mod preview_fixture;
 #[path = "support/preview_module.rs"]
 mod preview_module;
 #[path = "support/retained_receipts.rs"]
@@ -187,7 +189,9 @@ fn main() {
 fn git_proof() -> Value {
     serde_json::json!({"plan_id":"1".repeat(64),"comparison_id":"2".repeat(64),
         "evidence_id":"3".repeat(64),"selection_id":"4".repeat(64),"selection_evidence_id":"5".repeat(64),
-        "resolution_id":"6".repeat(64),"resolution_comparison_id":"7".repeat(64)})
+        "resolution_id":"6".repeat(64),"resolution_comparison_id":"7".repeat(64),
+        "merge_evidence_id":"8".repeat(64),"merge_comparison_id":"9".repeat(64),
+        "merge_resolution_evidence_id":"a".repeat(64),"merge_resolution_comparison_id":"b".repeat(64)})
 }
 
 #[test]
@@ -231,6 +235,22 @@ fn reject_substitution_or_incomplete_acceptance() {
     let mut alias = receipt.clone();
     alias["phases"]["restart"]["git_proof"]["selection_id"] = json!("2".repeat(64));
     assert!(!accepted(&alias, &commit, bytes));
+    for key in [
+        "merge_evidence_id",
+        "merge_comparison_id",
+        "merge_resolution_evidence_id",
+        "merge_resolution_comparison_id",
+    ] {
+        let mut missing = receipt.clone();
+        missing["phases"]["restart"]["git_proof"]
+            .as_object_mut()
+            .unwrap()
+            .remove(key);
+        assert!(!accepted(&missing, &commit, bytes));
+        let mut substituted = receipt.clone();
+        substituted["phases"]["restart"]["git_proof"][key] = json!("2".repeat(64));
+        assert!(!accepted(&substituted, &commit, bytes));
+    }
     for key in ["git_sha256", "git_fixture_sha256"] {
         let mut missing = receipt.clone();
         missing["artifact_bindings"][key] = Value::Null;

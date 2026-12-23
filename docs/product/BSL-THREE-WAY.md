@@ -202,3 +202,37 @@ for a selection alone. SHA-256 of the compact sorted UTF-8 record without
 reply. A digest alone cannot authenticate a third-party report.
 `git_ancestry_verified` applies only to the named commits. Even a verified
 resolution leaves `plan.ancestry_verified` and `write_allowed` false.
+
+### Saved side in Git
+
+Pass `{base_commit, tip_commit, draft_commit}` to
+`rentgen.previewBslWithGit` or `rentgen.resolveBslWithGit`. The third
+prompt in the interactive path takes the full commit ID for the saved
+side. An empty answer deliberately selects the two-commit observation.
+Cancelling any prompt stops the operation. The command gets the draft ID
+and revision from the active saved document. The independent snapshot
+selection command still takes only two commits.
+
+[Core](../../rust/semantic-core/README.md#общий-предок-и-сохранённый-черновик)
+reads the historical save, checks the exact source reference against the
+retained base, substitutes one blob in that listing, then compares it with
+the complete list of tracked files in the saved commit. The incoming tree
+must match its own retained snapshot. Extra tracked paths on either side,
+an edited peer, a mode change on the saved side, a mismatched revision
+or multiple best merge bases prevent verification. The selected base must
+be the unique best common ancestor of `draft_commit` and `tip_commit`.
+
+`retained-git-merge-base-v2` binds both catalogs, all three commit and tree
+IDs, the saved operation, content ID and SHA-256 of the canonical source
+reference. `tracked_files_verified` covers all regular tracked files under
+these conditions. It excludes empty subtrees, untracked files, local
+permissions, capture time and vendor provenance. `full_tree_verified`
+remains false. The Git command never checks out a file or uses the
+working index as evidence. It does not write to the repository.
+
+The pinned editor runtime reconstructs `git-merge-selection-v2` from
+the observation and the exact plan. It rejects a two-commit reply for
+a three-commit selection, a missing plan or a substituted save, even
+when both replacements have identical bytes. Reopening the picker reloads
+the evidence and keeps the original conflict plan ID. The editable result,
+native comparison, application and rollback require additional checks.

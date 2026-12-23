@@ -12,6 +12,24 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def test_main_push_collects_the_same_editor_and_semantic_evidence_as_workbench():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/core-ci.yml").read_text("utf-8"))
+    # PyYAML's default schema treats the GitHub trigger key "on" as True.
+    triggers = workflow.get("on", workflow.get(True))
+    assert "main" in triggers["push"]["branches"]
+    assert workflow["permissions"] == {"contents": "read"}
+    pushes = ("github.event_name == 'push' && "
+              "(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/stage1-workbench')")
+    jobs = workflow["jobs"]
+    assert jobs["semantic-corpus"]["if"] == pushes
+    steps = jobs["native-editor-workbench"]["steps"]
+    compare, = [s for s in steps if "editor_workbench/compare.ps1" in s.get("run", "")]
+    upload, = [s for s in steps if s.get("with", {}).get("name") == "concurrent-navigation-evidence"]
+    assert compare["if"] == pushes
+    assert upload["if"] == "always() && steps.editor_paths.outputs.work != '' && " + pushes
+    assert steps.index(compare) < steps.index(upload)
+
+
 def artifact_steps():
     workflow = yaml.safe_load(
         (ROOT / ".github/workflows/core-ci.yml").read_text("utf-8")

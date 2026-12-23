@@ -647,6 +647,12 @@ print(json.dumps({'version':importlib.metadata.version('rentgen-core'),
             require(proof["observation"]["git_sha256"] == git_hash == sha(git_program.read_bytes())
                     and proof["correlation"]["plan_id"] == timing["plan_id"]
                     and proof["correlation"]["evidence_id"] == proof["observation"]["evidence_id"]
+                    and proof["merge"]["correlation"]["scope"] == "git-merge-selection-v2"
+                    and proof["merge"]["correlation"]["plan_id"] == timing["plan_id"]
+                    and proof["merge"]["observation"]["git_sha256"] == git_hash
+                    and proof["merge"]["observation"]["tracked_files_verified"] is True
+                    and proof["merge"]["observation"]["current"]["draft"]["sha256"]
+                    == timing["verified_inputs"]["draft"]["saved_sha256"]
                     and proof["working_files"] == 0 and proof["index_unchanged"] is True,
                     "Installed Git selection differs")
             rights = timing["access"]

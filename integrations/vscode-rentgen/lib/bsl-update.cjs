@@ -142,7 +142,7 @@ function createBslUpdate(vscode, context, {config,views,client,rustIndex,gitBase
     let resolution, pins, evidence;
     if (resolving && supplied!==undefined) resolution=structuredClone(supplied);
     if (git) {
-      pins=await gitBase.select(git.pins,check);
+      pins=await gitBase.select(git.pins,check,true);
       check();
       if (!pins) return undefined;
     }
@@ -174,7 +174,8 @@ function createBslUpdate(vscode, context, {config,views,client,rustIndex,gitBase
     check();
     if (pending || right.isClosed || right.isDirty || !sameDisplay(text,right)) throw new Error('EDIT_BUFFER_CHANGED');
     const title='Черновик v'+revision+' ↔ '+label+' · '+ref.snapshot.snapshot_id.slice(0,10)+' → '+head.snapshot.snapshot_id.slice(0,10)+
-      (proof?' · Git '+pins.base_commit.slice(0,12)+' → '+pins.tip_commit.slice(0,12):'');
+      (proof?' · Git '+(pins.draft_commit ? pins.draft_commit.slice(0,12)+' ← ' : '')+
+        pins.base_commit.slice(0,12)+' → '+pins.tip_commit.slice(0,12):'');
     await vscode.commands.executeCommand('vscode.diff',doc.uri,uri,title,{preview:false});
     checkTrust();
     if (conflict) {

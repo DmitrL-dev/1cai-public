@@ -76,7 +76,8 @@ class LocalRuntime:
                                  mcp=mcp, cli_id=cli_id, cancelled=cancelled, verify_inputs=verify_inputs)
 
     def snapshot_git_base(self, ctx, *, base_snapshot, snapshot, base_commit, tip_commit,
-                          repository, git_executable, git_sha256, semantic_module, semantic_sha256):
+                          repository, git_executable, git_sha256, semantic_module, semantic_sha256,
+                          _saved_side=None):
         """Supply typed catalog sessions and the pinned Git policy to the Rust verifier."""
         from contextlib import ExitStack, contextmanager
         import json
@@ -100,6 +101,11 @@ class LocalRuntime:
         library = _semantic_module(semantic_module, semantic_sha256)
         if not callable(getattr(library, "git_base", None)):
             raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Git verification requires a compatible module")
+        selection = ()
+        if _saved_side is not None:
+            if getattr(library, "GIT_MERGE_BASE_SCHEMA", None) != 2:
+                raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Saved Git sides require schema 2")
+            selection = (_saved_side,)
         factory = self.graph_reader_factory or RentgenGraphReaderFactory()
 
         @contextmanager
@@ -114,7 +120,7 @@ class LocalRuntime:
                     yield session
 
         return json.loads(library.git_base(ctx.project_id, (base_snapshot, snapshot, base_commit, tip_commit),
-            (repository, git_executable, git_sha256), initial, binding, opened))
+            (repository, git_executable, git_sha256), initial, binding, opened, *selection))
 
     def _native_read(self, ctx, snapshot, config, operation, args, *, mcp=False, cli_id=None, cancelled,
                      verify_inputs=False):

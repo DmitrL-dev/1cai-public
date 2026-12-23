@@ -39,6 +39,11 @@ async function runtime(t,file=wasm) {
 }
 const gitConfig={repository:'C:\\Repo',executable:'C:\\Kit\\git.exe',sha256:'6'.repeat(64)};
 const pins=width=>({base_commit:'1'.repeat(width),tip_commit:'2'.repeat(width)});
+function digestObject(value) {
+  const keys=new Set();
+  JSON.stringify(value,(key,v)=>{keys.add(key);return v;});
+  return sha(JSON.stringify(value,[...keys].sort()));
+}
 function observation(args) {
   const arg=key=>args[args.indexOf(key)+1];
   const commit=arg('--base-commit'), tip=arg('--tip-commit');
@@ -49,9 +54,19 @@ function observation(args) {
     head:{project_id,source_revision:1,revision:15,snapshot:snapshot('b')},base:entry('a',commit),upstream:entry('b',tip),
     git_ancestry_verified:true,capture_origin_verified:false,vendor_verified:false,full_tree_verified:false,
     write_allowed:false,live_verified:false};
-  const keys=new Set();
-  JSON.stringify(value,(key,v)=>{keys.add(key);return v;});
-  value.evidence_id=sha(JSON.stringify(value,[...keys].sort()));
+  if (args.includes('--draft-commit')) {
+    assert.equal(arg('--draft-id'),receipt.draft_id);
+    assert.equal(arg('--revision'),String(receipt.revision));
+    for(const side of [value.base,value.upstream]) {
+      side.tree_entries_outside_snapshot=0;
+      side.tree_entries_outside_layers=0;
+    }
+    Object.assign(value,{schema:2,scope:'retained-git-merge-base-v2',tracked_files_verified:true,current:{
+      commit:arg('--draft-commit'),object_format:value.base.object_format,tree:'4'.repeat(commit.length),
+      files:value.base.files,source_ref_sha256:digestObject(before),proposal_content_id:receipt.proposal_content_id,
+      draft:{draft_id:receipt.draft_id,revision:receipt.revision,operation_id:receipt.operation_id,sha256:sha(current)}}});
+  }
+  value.evidence_id=digestObject(value);
   return value;
 }
 function ui(rustIndex, upstream=incoming, beforeReturn=()=>{}, joint=false, git=false) {
@@ -146,6 +161,62 @@ test('the same Git proof describes a selection or accompanies a concrete read-on
   }
 });
 
+test('a third commit is specific to the saved BSL plan and survives an interactive decision',{skip:!wasm},async t=>{
+  const engine=await runtime(t), target=incoming.replace('X = 1','X = 3');
+  for(const width of [40,64]) {
+    const ids={...pins(width),draft_commit:'3'.repeat(width)};
+    const f=ui(engine,target,undefined,true,true);
+    await assert.rejects(f.verify(ids),/GIT_BASE_INVALID/);
+    assert.equal(f.calls.length,0);
+    const preview=await f.prove(ids);
+    assert.equal(preview.git_base.current.draft.operation_id,receipt.operation_id);
+    assert.equal(preview.correlation.scope,'git-merge-selection-v2');
+    assert.equal(preview.plan.ancestry_verified,false);
+    assert.equal(preview.plan.status,'conflict');
+    assert.match(f.diffs[0][2],/333333333333/);
+    const prompts=Object.values(ids);
+    f.vscode.window.showInputBox=async()=>prompts.shift();
+    f.vscode.window.showQuickPick=async items=>items[2];
+    const resolved=await f.resolveGit();
+    assert.equal(prompts.length,0);
+    assert.equal(f.calls.filter(c=>c==='snapshot-git-base').length,3);
+    assert.equal(resolved.correlation.evidence_id,preview.correlation.evidence_id);
+    assert.notEqual(resolved.correlation.comparison_id,preview.correlation.comparison_id);
+    assert.equal(resolved.plan.write_allowed,false);
+    assert.equal(f.right,target);
+    assert.match(f.notes.at(-1),/333333333333/);
+    const cancel=ui(engine,target,undefined,true,true);
+    const partial=Object.values(pins(width));
+    cancel.vscode.window.showInputBox=async()=>partial.shift();
+    assert.equal(await cancel.prove(),undefined);
+    assert.deepEqual(cancel.calls,[]);
+  }
+});
+
+test('a third Git side cannot be omitted, replaced or supplied through a picker argument',{skip:!wasm},async t=>{
+  const engine=await runtime(t), ids={...pins(40),draft_commit:'3'.repeat(40)};
+  for (const bad of [{...ids,draft_id:receipt.draft_id},{...ids,draft_commit:ids.tip_commit},
+    {...ids,draft_commit:'HEAD'},{...ids,draft_commit:null},{...ids,draft_commit:'3'.repeat(64)}]) {
+    const f=ui(engine,incoming,undefined,true,true);
+    await assert.rejects(f.prove(bad),/GIT_BASE_INVALID/);
+    assert.deepEqual(f.calls,[]);
+  }
+  for(const downgrade of [true,false]) {
+    const f=ui(engine,incoming,({cmd,result})=>{
+      if(cmd!=='snapshot-git-base')return;
+      if(downgrade)result.git_base=observation(['--base-commit',ids.base_commit,'--tip-commit',ids.tip_commit]);
+      else {
+        const value=result.git_base;
+        value.current.draft.revision++;
+        delete value.evidence_id;
+        value.evidence_id=digestObject(value);
+      }
+    },true,true);
+    await assert.rejects(f.prove(ids),/GIT_BASE_MISMATCH/);
+    assert.deepEqual(f.diffs,[]);
+  }
+});
+
 test('a Git conflict choice is bound to the same history before and after the picker',{skip:!wasm},async t=>{
   const engine=await runtime(t), target=incoming.replace('X = 1','X = 3');
   assert.equal(ui(engine,target,undefined,true).resolveGit,undefined);
@@ -153,7 +224,7 @@ test('a Git conflict choice is bound to the same history before and after the pi
   const request={schema:1,conflict_plan_id:prior.plan.plan_id,choices:[{index:0,side:'upstream'}]};
   for (const interactive of [true,false]) {
     const f=ui(engine,target,undefined,true,true);
-    const prompts=Object.values(pins(40));
+    const prompts=[...Object.values(pins(40)),''];
     f.vscode.window.showInputBox=async()=>prompts.shift();
     f.vscode.window.showQuickPick=async items=>{
       assert.equal(f.calls.filter(c=>c==='snapshot-git-base').length,1);

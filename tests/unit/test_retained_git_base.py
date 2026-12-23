@@ -1,5 +1,5 @@
 """Pinned local Git commits and two real retained catalogs. No external service."""
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import hashlib
 import json
 import os
@@ -15,7 +15,7 @@ from uuid import uuid4
 import pytest
 
 from project_access_test_support import grant_membership, revoke_membership
-from rentgen_core import capabilities, git_snapshot_evidence
+from rentgen_core import capabilities, git_snapshot_evidence, resolver
 from rentgen_core.errors import CoreError
 from rentgen_core.snapshots import SnapshotLayer
 from test_posix_snapshot_session import MODULE, PROJECT, make_generation
@@ -37,6 +37,7 @@ def test_snapshot_git_base_is_a_separate_read_contract(monkeypatch):
 
 def build_pair(tmp_path, monkeypatch, make_generation, algorithm="sha1", extra=None):
     extra = extra or {}
+    monkeypatch.setattr(resolver, "sys", SimpleNamespace(platform="linux"))
     git = Path(shutil.which("git")).resolve(strict=True)
     # Keep test hooks, credential settings and user identities out of the generated histories.
     for key in tuple(os.environ):
@@ -86,7 +87,8 @@ def build_pair(tmp_path, monkeypatch, make_generation, algorithm="sha1", extra=N
 
 
 def check(pair, **changes):
-    return pair.runtime.snapshot_git_base(pair.ctx, **(pair.params | changes))["git_base"]
+    from rentgen_core.cli import _snapshot_git_base
+    return _snapshot_git_base(pair.runtime, pair.ctx, **(pair.params | changes))["git_base"]
 
 
 def denied(code, pair, **changes):
@@ -99,8 +101,208 @@ def arguments(pair, launcher, **changes):
     command = [sys.executable, "-I", "-B", "-X", "utf8", launcher, COMMAND,
                "--registry", pair.runtime.registry_path, "--project", PROJECT]
     for key, value in (pair.params | changes).items():
-        command.extend(("--"+key.replace("_", "-"), value))
+        command.extend(("--"+key.replace("_", "-"), str(value)))
     return command
+
+
+def draft_side(pair, *, parent=None, content=None, extra=None):
+    """Create a local side commit without changing HEAD. Use only this owned test repository."""
+    from rentgen_core.draft_editing import _save
+    from rentgen_core.sources import SourceRef
+
+    first = pair.first
+    candidate = content or first.contents[MODULE].replace(b"Callee.Target();", b"// local\nCallee.Target();")
+    ref = SourceRef(first.snapshot, "base", MODULE, sha(first.contents[MODULE]))
+    runtime = replace(pair.runtime, graph_reader_factory=first.options["graph_reader_factory"])
+    ctx = runtime.resolve(first.owner, PROJECT, first.snapshot.snapshot_id)
+    receipt = _save(ctx, ref, candidate, draft_id=str(uuid4()), title="Local saved revision",
+                    expected_revision=0, operation_id=str(uuid4()))
+    (pair.root / MODULE).write_bytes(candidate)
+    for name, data in (extra or {}).items():
+        (pair.root / name).write_bytes(data)
+    pair.git("add", ".")
+    tree = pair.git("write-tree")
+    commit = pair.git("commit-tree", tree, "-p", parent or pair.base, "-m", "saved revision")
+    # The working copy stays dirty. Its bytes are deliberately unrelated to the proposal.
+    (pair.root / MODULE).write_bytes(b"// not the draft\n")
+    return dict(draft_commit=commit, draft_id=receipt["draft_id"], revision=receipt["revision"]), receipt, candidate
+
+
+@native
+@pytest.mark.parametrize("algorithm", ["sha1", "sha256"])
+def test_saved_git_side_replays_all_tracked_leaves_without_reading_worktree(
+        tmp_path, monkeypatch, make_generation, algorithm):
+    pair = build_pair(tmp_path, monkeypatch, make_generation, algorithm)
+    side, receipt, raw = draft_side(pair)
+    original_index = sha((pair.root / ".git/index").read_bytes())
+    row = check(pair, **side)
+    assert row["schema"] == 2 and row["scope"] == "retained-git-merge-base-v2"
+    assert row["merge_base"] == pair.base and row["git_ancestry_verified"] is True
+    assert row["tracked_files_verified"] is True
+    assert all(row[k] is False for k in ("capture_origin_verified", "full_tree_verified", "live_verified",
+                                       "write_allowed", "vendor_verified"))
+    assert row["current"] == dict(
+        commit=side["draft_commit"], tree=pair.git("rev-parse", side["draft_commit"]+"^{tree}"),
+        files=len(pair.first.contents), object_format=algorithm, proposal_content_id=receipt["proposal_content_id"],
+        draft=dict(draft_id=side["draft_id"], revision=1, operation_id=receipt["operation_id"], sha256=sha(raw)),
+        source_ref_sha256=sha(json.dumps(receipt["source_ref"], sort_keys=True,
+                                         ensure_ascii=False, separators=(",", ":")).encode()))
+    assert MODULE not in json.dumps(row)
+    body = row.copy()
+    assert body.pop("evidence_id") == sha(json.dumps(body, sort_keys=True, separators=(",", ":")).encode())
+    proc = subprocess.run(arguments(pair, private_launcher(tmp_path), **side), cwd=tmp_path, capture_output=True, timeout=60)
+    assert proc.returncode == 0 and not proc.stderr, proc.stdout[:250]
+    assert json.loads(proc.stdout)["result"] == {"git_base": row}
+    assert pair.git("rev-parse", "HEAD") == pair.tip
+    assert sha((pair.root / ".git/index").read_bytes()) == original_index
+    assert (pair.root / MODULE).read_bytes() == b"// not the draft\n"
+    assert check(pair)["schema"] == 1
+
+
+@native
+def test_partial_selection_or_a_different_draft_must_not_fall_back_to_two_sides(
+        tmp_path, monkeypatch, make_generation):
+    pair = build_pair(tmp_path, monkeypatch, make_generation)
+    side, _, _ = draft_side(pair)
+    for key in side:
+        denied("GIT_BASE_INVALID", pair, **{k: v for k, v in side.items() if k != key})
+    for bad in [True, -1, 0, 2**53]:
+        denied("GIT_BASE_INVALID", pair, **dict(side, revision=bad))
+    for bad in [pair.base, pair.tip, "HEAD", "a"*64, side["draft_commit"][:24]]:
+        denied("GIT_BASE_INVALID", pair, **dict(side, draft_commit=bad))
+    denied("DRAFT_NOT_FOUND", pair, **dict(side, revision=2))
+    other, _, _ = draft_side(pair, content=b"// other saved version\n")
+    denied("GIT_TREE_MISMATCH", pair, **dict(side, draft_id=other["draft_id"]))
+    pair.git("tag", "-a", "-m", "not a commit", "tagged", side["draft_commit"])
+    denied("GIT_BASE_INVALID", pair, **dict(side, draft_commit=pair.git("rev-parse", "refs/tags/tagged")))
+
+
+@native
+def test_identical_bytes_saved_twice_have_distinct_git_evidence_and_a_stable_history(
+        tmp_path, monkeypatch, make_generation):
+    from rentgen_core.draft_editing import _save
+    from rentgen_core.sources import SourceRef
+
+    pair = build_pair(tmp_path, monkeypatch, make_generation)
+    side, first, raw = draft_side(pair)
+    before = check(pair, **side)
+    base = pair.first
+    runtime = replace(pair.runtime, graph_reader_factory=base.options["graph_reader_factory"])
+    ctx = runtime.resolve(base.owner, PROJECT, base.snapshot.snapshot_id)
+    ref = SourceRef(base.snapshot, "base", MODULE, sha(base.contents[MODULE]))
+    second = _save(ctx, ref, raw, draft_id=side["draft_id"], title="Save again",
+                   expected_revision=1, operation_id=str(uuid4()))
+    assert second["proposal_content_id"] == first["proposal_content_id"]
+    assert second["revision"] == 2 and second["operation_id"] != first["operation_id"]
+    after = check(pair, **dict(side, revision=2))
+    assert before["current"]["tree"] == after["current"]["tree"]
+    assert before["current"]["draft"]["sha256"] == after["current"]["draft"]["sha256"]
+    assert after["current"]["draft"]["operation_id"] == second["operation_id"]
+    assert before["evidence_id"] != after["evidence_id"]
+    assert check(pair, **side) == before
+
+
+@native
+def test_legacy_extension_cannot_silently_answer_a_new_selection(tmp_path, monkeypatch, make_generation):
+    from rentgen_core import local
+    pair = build_pair(tmp_path, monkeypatch, make_generation)
+    side, _, _ = draft_side(pair)
+    result = check(pair)
+    module = local._semantic_module(pair.params["semantic_module"], pair.params["semantic_sha256"])
+    calls = []
+
+    def original(project, inputs, policy, initial, authorize, opened):
+        calls.append(project)
+        return module.git_base(project, inputs, policy, initial, authorize, opened)
+
+    monkeypatch.setattr(local, "_semantic_module", lambda *a: SimpleNamespace(git_base=original))
+    assert check(pair) == result
+    denied("SEMANTIC_MODULE_UNAVAILABLE", pair, **side)
+    assert calls == [PROJECT]
+
+
+@native
+def test_current_side_must_preserve_all_other_leaf_ids_modes_and_paths(tmp_path, monkeypatch, make_generation):
+    pair = build_pair(tmp_path, monkeypatch, make_generation)
+    side, _, _ = draft_side(pair)
+
+    def staged():
+        return pair.git("commit-tree", pair.git("write-tree"), "-p", pair.base, "-m", "changed tree")
+
+    pair.git("update-index", "--chmod=+x", MODULE)
+    denied("GIT_TREE_MISMATCH", pair, **dict(side, draft_commit=staged()))
+    pair.git("update-index", "--chmod=-x", MODULE)
+    pair.git("update-index", "--force-remove", "data.xml")
+    denied("GIT_TREE_MISMATCH", pair, **dict(side, draft_commit=staged()))
+    for extras in [{"data.xml": b"<changed/>"}, {"unrelated.txt": b"not in the retained catalog"}]:
+        changed, _, _ = draft_side(pair, extra=extras)
+        denied("GIT_TREE_MISMATCH", pair, **changed)
+        for name in extras:
+            if name in pair.first.contents:
+                (pair.root / name).write_bytes(pair.first.contents[name])
+    # An extra upstream entry was allowed in the two-commit profile. It
+    # invalidates coverage of all tracked paths in the three-commit profile.
+    (pair.root / MODULE).write_bytes(pair.second.contents[MODULE])
+    pair.git("add", ".")
+    pair.git("commit", "-m", "upstream also has an extra leaf")
+    tip = pair.git("rev-parse", "HEAD")
+    assert check(pair, tip_commit=tip)["upstream"]["tree_entries_outside_snapshot"] == 1
+    denied("GIT_TREE_MISMATCH", pair, tip_commit=tip, **side)
+
+
+@native
+def test_only_the_unique_best_common_ancestor_qualifies(tmp_path, monkeypatch, make_generation):
+    pair = build_pair(tmp_path, monkeypatch, make_generation)
+    side, _, _ = draft_side(pair, parent=pair.tip)
+    denied("GIT_MERGE_BASE_MISMATCH", pair, **side)
+    # Both base and a second unrelated root are best common ancestors.
+    other = pair.git("commit-tree", pair.base+"^{tree}", "-m", "other root")
+    left = pair.git("commit-tree", side["draft_commit"]+"^{tree}", "-p", pair.base, "-p", other, "-m", "left")
+    right = pair.git("commit-tree", pair.tip+"^{tree}", "-p", other, "-p", pair.base, "-m", "right")
+    pair.git("update-ref", "HEAD", right, pair.tip)
+    assert set(pair.git("merge-base", "--all", left, right).splitlines()) == {pair.base, other}
+    assert check(pair, tip_commit=right)["git_ancestry_verified"] is True
+    denied("GIT_MERGE_BASE_MISMATCH", pair, tip_commit=right, **dict(side, draft_commit=left))
+
+
+@native
+@pytest.mark.parametrize("change", ["merge-base", "head", "grant", "draft"])
+def test_final_checks_cover_both_tips_the_saved_revision_and_access(
+        tmp_path, monkeypatch, make_generation, change):
+    from rentgen_core import draft_editing
+
+    pair = build_pair(tmp_path, monkeypatch, make_generation)
+    side, _, _ = draft_side(pair)
+    git = git_snapshot_evidence._git
+    read = draft_editing._stored
+    calls, reads = [], []
+
+    def observe(*args, **kwargs):
+        raw = git(*args, **kwargs)
+        calls.append(args[1][0])
+        if calls[-1] == "ls-tree" and calls.count("ls-tree") == 3:
+            if change == "head":
+                pair.git("commit", "--allow-empty", "-m", "moved")
+            if change == "grant":
+                with pair.first.state.transaction(pair.first.owner, write=True) as tx:
+                    revoke_membership(tx, pair.first.principal)
+        if change == "merge-base" and calls.count("merge-base") == 2:
+            return raw + raw
+        return raw
+
+    def selected(*args):
+        value, proposal = read(*args)
+        reads.append(value["receipt"]["revision"])
+        if change == "draft" and len(reads) == 2:
+            value["receipt"]["operation_id"] = str(uuid4())
+        return value, proposal
+
+    monkeypatch.setattr(git_snapshot_evidence, "_git", observe)
+    monkeypatch.setattr(draft_editing, "_stored", selected)
+    denied({"head":"GIT_HEAD_CHANGED", "grant":"PROJECT_FORBIDDEN",
+            "draft":"GIT_TREE_MISMATCH", "merge-base":"GIT_MERGE_BASE_MISMATCH"}[change], pair, **side)
+    assert calls.count("ls-tree") == 3
+    assert reads == ([1] if change == "grant" else [1, 1])
 
 
 @native
@@ -254,19 +456,27 @@ def test_pair_two_git_base_builds(tmp_path, monkeypatch, make_generation):
     previous = {"semantic_module": before, "semantic_sha256": sha(before.read_bytes())}
     assert previous["semantic_sha256"] != pair.params["semantic_sha256"]
     options = {"before": previous, "after": {}}
+    if os.environ.get("RENTGEN_GIT_BASE_THREE") == "1":
+        options["three"], _, _ = draft_side(pair)
     measurements = []
-    expected = None
+    expected = {}
     for trial in range(6):
-        for name in (("after", "before") if trial % 2 else ("before", "after")):
+        names = list(options)
+        shift = trial // 2 if len(names) == 3 else 0
+        order = names[shift:] + names[:shift]
+        for name in order[::-1 if trial % 2 else 1]:
             timer = ["-l"] if sys.platform == "darwin" else ["-f", "rss_kib=%M"]
             command = ["/usr/bin/time", *timer, *arguments(pair, launcher, **options[name])]
             start = time.perf_counter_ns()
             run = subprocess.run(command, check=True, capture_output=True, cwd=tmp_path, timeout=240)
             elapsed = time.perf_counter_ns() - start
             row = json.loads(run.stdout)["result"]["git_base"]
-            if expected is None:
-                expected = row
-            assert row == expected and row["base"]["files"] == row["upstream"]["files"] == 1024
+            key = "three" if name == "three" else "two"
+            assert row == expected.setdefault(key, row)
+            assert row["base"]["files"] == row["upstream"]["files"] == 1024
+            if key == "three":
+                assert row["tracked_files_verified"] is True and row["current"]["files"] == 1024
+                assert row["current"]["commit"] == options[name]["draft_commit"]
             lines = run.stderr.decode("ascii").splitlines()
             if sys.platform == "darwin":
                 peak, = [int(s.split()[0]) for s in lines if "maximum resident set size" in s]
@@ -275,7 +485,11 @@ def test_pair_two_git_base_builds(tmp_path, monkeypatch, make_generation):
             assert elapsed > 0 and peak > 0
             measurements.append(dict(trial=trial, name=name, ns=elapsed, rss_bytes=peak))
     result = dict(control=previous["semantic_sha256"], current=pair.params["semantic_sha256"],
-                  git=pair.params["git_sha256"], evidence_id=expected["evidence_id"], samples=measurements)
+                  git=pair.params["git_sha256"], evidence_id=expected["two"]["evidence_id"], samples=measurements)
+    if "three" in options:
+        for field in ("base", "upstream", "head", "merge_base", "git_sha256"):
+            assert expected["three"][field] == expected["two"][field]
+        result["merge_evidence_id"] = expected["three"]["evidence_id"]
     (tmp_path / "git-base-pairs.json").write_text(json.dumps(result), "utf-8")
     for name in options:
         group = [r for r in measurements if r["name"] == name]

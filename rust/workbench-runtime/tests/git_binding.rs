@@ -79,6 +79,100 @@ fn an_arbitrary_plan_hash_is_insufficient_to_claim_a_bsl_binding() {
     assert_eq!(verify(&request, &report), Err("GIT_BASE_MISMATCH"));
 }
 
+fn three_sides(width: usize) -> (Value, Value, Value) {
+    let (mut req, mut report) = example(width);
+    let plan = comparison(&req, &report);
+    req["plan_id"] = plan["plan_id"].clone();
+    req["draft_commit"] = json!("3".repeat(width));
+    report["scope"] = json!("retained-git-merge-base-v2");
+    report["schema"] = json!(2);
+    report["tracked_files_verified"] = json!(true);
+    for side in ["base", "upstream"] {
+        report[side]["tree_entries_outside_snapshot"] = json!(0);
+        report[side]["tree_entries_outside_layers"] = json!(0);
+    }
+    let inputs = &plan["inputs"];
+    report["current"] = json!({"commit":req["draft_commit"],"tree":"d".repeat(width),
+        "object_format":report["base"]["object_format"],"files":report["base"]["files"],
+        "draft":inputs["draft"],"proposal_content_id":inputs["proposal_content_id"],
+        "source_ref_sha256":format!("{:x}",Sha256::digest(inputs["source_ref"].to_string()))});
+    seal(&mut report);
+    (req, report, plan)
+}
+
+#[test]
+fn third_side_requires_its_own_commit_the_saved_revision_and_complete_plan() {
+    for width in [40, 64] {
+        let (req, report, plan) = three_sides(width);
+        let result = verify_plan(&req, &report, &plan).unwrap();
+        assert_eq!(result["scope"], "git-merge-selection-v2");
+        assert_eq!(result["schema"], 2);
+        assert_eq!(result["evidence_id"], report["evidence_id"]);
+        assert_eq!(result["plan_id"], plan["plan_id"]);
+        assert_eq!(result["write_allowed"], false);
+        assert_eq!(result["live_verified"], false);
+        let (old_req, old_report) = example(width);
+        let mut no_plan = req.clone();
+        no_plan["plan_id"] = Value::Null;
+        assert!(verify(&no_plan, &report).is_err());
+        assert!(verify_plan(&req, &old_report, &plan).is_err());
+        let mut old = old_req;
+        old["plan_id"] = plan["plan_id"].clone();
+        assert!(verify_plan(&old, &report, &plan).is_err());
+        old["draft_commit"] = Value::Null;
+        assert!(verify_plan(&old, &old_report, &plan).is_err());
+        for bad in [
+            req["base_commit"].clone(),
+            req["tip_commit"].clone(),
+            json!("HEAD"),
+            json!("f".repeat(32)),
+        ] {
+            let mut altered = report.clone();
+            let mut new_request = req.clone();
+            altered["current"]["commit"] = bad.clone();
+            new_request["draft_commit"] = bad;
+            seal(&mut altered);
+            assert!(verify_plan(&new_request, &altered, &plan).is_err());
+        }
+    }
+}
+
+#[test]
+fn a_resealed_third_side_cannot_change_the_draft_selection_or_claim_missing_peers() {
+    let (req, report, plan) = three_sides(40);
+    for (field, value) in [
+        ("/current/draft/revision", json!(5)),
+        (
+            "/current/draft/draft_id",
+            json!("11111111-1111-4111-8111-111111111111"),
+        ),
+        (
+            "/current/draft/operation_id",
+            json!("11111111-1111-4111-8111-111111111111"),
+        ),
+        ("/current/draft/sha256", json!("a".repeat(64))),
+        ("/current/source_ref_sha256", json!("a".repeat(64))),
+        ("/current/proposal_content_id", json!("a".repeat(64))),
+        ("/current/files", json!(16)),
+        ("/current/object_format", json!("sha256")),
+        ("/current/tree", json!("a".repeat(64))),
+        ("/current/commit", json!("f".repeat(40))),
+        ("/tracked_files_verified", json!(false)),
+        ("/upstream/tree_entries_outside_snapshot", json!(1)),
+        ("/base/tree_entries_outside_layers", json!(1)),
+        ("/current", Value::Null),
+    ] {
+        let mut altered = report.clone();
+        *altered.pointer_mut(field).unwrap() = value;
+        seal(&mut altered);
+        assert_eq!(
+            verify_plan(&req, &altered, &plan),
+            Err("GIT_BASE_MISMATCH"),
+            "{field}"
+        );
+    }
+}
+
 #[test]
 fn correlation_links_only_the_exact_plan_to_the_observation_without_promoting_its_scope() {
     for width in [40, 64] {

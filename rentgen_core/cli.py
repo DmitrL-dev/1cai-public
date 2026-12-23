@@ -191,6 +191,9 @@ def _parser():
             command.add_argument("--base-snapshot", required=True, action=_Once)
             command.add_argument("--base-commit", required=True, action=_Once)
             command.add_argument("--tip-commit", required=True, action=_Once)
+            command.add_argument("--draft-commit", action=_Once)
+            command.add_argument("--draft-id", action=_Once)
+            command.add_argument("--revision", type=int, action=_Once)
             command.add_argument("--repository", type=Path, required=True, action=_Once)
             command.add_argument("--git-executable", type=Path, required=True, action=_Once)
             command.add_argument("--git-sha256", required=True, action=_Once)
@@ -941,6 +944,16 @@ def _edt_identity_inventory_json(raw):
         raise CoreError("INVALID_ARGUMENT", "EDT inventory JSON is invalid") from exc
 
 
+def _snapshot_git_base(runtime, ctx, *, draft_commit=None, draft_id=None, revision=None, **binding):
+    """The CLI owns draft access. The shared read-only runtime never imports it."""
+    if draft_commit is not None or draft_id is not None or revision is not None:
+        from functools import partial
+        from .draft_editing import _stored
+
+        binding["_saved_side"] = (partial(_stored, ctx), draft_commit, draft_id, revision)
+    return runtime.snapshot_git_base(ctx, **binding)
+
+
 def _edt_identity_three_way_command(args, ctx, permissions):
     from .edt_identity_three_way import (
         EDTIdentityThreeWayLimits,
@@ -1443,8 +1456,9 @@ def _execute(args, *, proposal_scope=None):
         if proposal_scope is not None:
             proposal_scope.context = ctx
             proposal_scope.permissions = frozenset(permissions)
-        value = runtime.snapshot_git_base(ctx, base_snapshot=args.base_snapshot, snapshot=args.snapshot,
+        value = _snapshot_git_base(runtime, ctx, base_snapshot=args.base_snapshot, snapshot=args.snapshot,
             base_commit=args.base_commit, tip_commit=args.tip_commit, repository=args.repository,
+            draft_commit=args.draft_commit, draft_id=args.draft_id, revision=args.revision,
             git_executable=args.git_executable, git_sha256=args.git_sha256,
             semantic_module=args.semantic_module, semantic_sha256=args.semantic_sha256)
         return _ProposalCommandResult(value, ctx, frozenset(permissions))
