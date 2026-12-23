@@ -1,0 +1,94 @@
+{
+  "schema": 1,
+  "scope": "Installed test fixtures only. Separate OS accounts, native 1C execution and human UI acceptance remain open.",
+  "linux": [
+    {
+      "source": "800abe052e795f4f5e2a4523e640a9d49f816ccf",
+      "run": 51451244141,
+      "id": 17714576706,
+      "name": "experimental-linux-python-3.11",
+      "zip_bytes": 7041755,
+      "zip_sha256": "07fb8f5910c61c3e7cf9f42deae0305bad1ce0271fb5790f590ee0367fe6acf3",
+      "module": "700af925e83569d05061a2d50dd19afae04c2de8e95a7bfd00f987a67c25cb70",
+      "wheel": "60617de6ca104faa1fd11e3fdcbc0c6e19c8eb748f0af2da9fd99ee522dc069c",
+      "helper": "81eba29e1be3c05e455e61e55cb027a44efebff2fd0a7426980d0465a5b6b534",
+      "base": "3a51af3a5962414d209bdf0630fcbe11cbef531128528e9064670a5592548f91",
+      "draft": "3428afbccff984df5ac7c516edf5ef8370b5f5b2bee3adf4ffd98bcc1d5868f1",
+      "grants": 2,
+      "refusals": [
+        "initial",
+        "revoked",
+        "receipt_replay",
+        "final"
+      ],
+      "replay": true,
+      "unchanged": true
+    },
+    {
+      "source": "800abe052e795f4f5e2a4523e640a9d49f816ccf",
+      "run": 51451244141,
+      "id": 17715045900,
+      "name": "experimental-linux-python-3.12",
+      "zip_bytes": 7043064,
+      "zip_sha256": "4ece07bbeecfe17645a0f8815a0611ae26f7976f7eb41f5d1dcba4c915dc084b",
+      "module": "700af925e83569d05061a2d50dd19afae04c2de8e95a7bfd00f987a67c25cb70",
+      "wheel": "60617de6ca104faa1fd11e3fdcbc0c6e19c8eb748f0af2da9fd99ee522dc069c",
+      "helper": "81eba29e1be3c05e455e61e55cb027a44efebff2fd0a7426980d0465a5b6b534",
+      "base": "3a51af3a5962414d209bdf0630fcbe11cbef531128528e9064670a5592548f91",
+      "draft": "3428afbccff984df5ac7c516edf5ef8370b5f5b2bee3adf4ffd98bcc1d5868f1",
+      "grants": 2,
+      "refusals": [
+        "initial",
+        "revoked",
+        "receipt_replay",
+        "final"
+      ],
+      "replay": true,
+      "unchanged": true
+    }
+  ],
+  "windows": [
+    {
+      "source": "800abe052e795f4f5e2a4523e640a9d49f816ccf",
+      "run": 51451244115,
+      "id": 17714435714,
+      "name": "native-editor-workbench-evidence",
+      "zip_bytes": 13589,
+      "zip_sha256": "083d6affd41b20eccede6d1534f0e15baefcd7402ec79c5ca636176cdd911fb7",
+      "git_ids": 21,
+      "layer_review_id": "a78fa312d2c9bdcc29902b7474385727f28f49c79b242b85817ea16713a42f73",
+      "wasm_sha256": "59496d62c7cc63fd481e52eeeb659424842d0d5bd1d09d7d175f7a74ae375ae2",
+      "semantic_module_sha256": "f531348ff4f1aafa5c7de99d4729ed9890a67c430758e4d1d4edab2dd330665d",
+      "wheel_sha256": "beb651cb9cccb3878e5af6a9e249c999ab9eb2ce90996c0e6398713bb86639eb",
+      "draft_sha256": "d6fd1152e005d595d2d9034ad49f2effb6d18b637c083682c14ce1679f89c0ad",
+      "phases": [
+        "first",
+        "peer",
+        "restart"
+      ],
+      "closed": true,
+      "human_gui_accessibility": "NOT_RUN"
+    },
+    {
+      "source": "46cc9da60a2f9a84e410122d170207e199a18dce",
+      "run": 51460706016,
+      "id": 17717592406,
+      "name": "native-editor-workbench-evidence",
+      "zip_bytes": 13567,
+      "zip_sha256": "21d854f84449846a11f7300998ba670923ac6e4517d0388e34517b86f1dbecb6",
+      "git_ids": 21,
+      "layer_review_id": "754e0ab125bd8e0cd77c263f9d8607d19d71f1b9a5b3f08b4b9b7efe573ddcfb",
+      "wasm_sha256": "59496d62c7cc63fd481e52eeeb659424842d0d5bd1d09d7d175f7a74ae375ae2",
+      "semantic_module_sha256": "f9fdd86fed0ecb67a1bf85519fc8c032e08097ee67f7b1f54f64b7a38226291e",
+      "wheel_sha256": "beb651cb9cccb3878e5af6a9e249c999ab9eb2ce90996c0e6398713bb86639eb",
+      "draft_sha256": "d6fd1152e005d595d2d9034ad49f2effb6d18b637c083682c14ce1679f89c0ad",
+      "phases": [
+        "first",
+        "peer",
+        "restart"
+      ],
+      "closed": true,
+      "human_gui_accessibility": "NOT_RUN"
+    }
+  ]
+}
