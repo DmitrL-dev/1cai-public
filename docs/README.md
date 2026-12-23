@@ -154,8 +154,9 @@ BSL, платформа и тесты требуют своей подготов
 | Установить BSL runtime и выполнить диагностику через CLI | [BSL-проверка предложения](product/PROPOSAL-CHECK.md) |
 | Получить BSL-диагностику в редакторе | [BSL-проверка из Companion](product/EDITOR-BSL-CHECK.md) |
 | Проверить предложение установленной платформой | [Проверка компилятором 1С](product/PROPOSAL-PLATFORM-CHECK.md) |
-| Сопоставить отчёт 1С с черновиком без повторного запуска | [Команда CLI](product/PROPOSAL-PLATFORM-CHECK.md#сверка-файлов-и-отчёта) · [Палитра Companion](../integrations/vscode-rentgen/README.md#сверка-отчёта-и-черновика) в рабочей ветке |
-| Различить два сохранения с одинаковым текстом | [Новый формат запроса](product/PROPOSAL-PLATFORM-CHECK.md#привязка-к-операции-сохранения) · [Проверка на стенде](product/PLATFORM-ACCEPTANCE.md#повторное-сохранение-одинакового-текста) в рабочей ветке |
+| Сопоставить отчёт 1С с черновиком без повторного запуска | [Команда CLI](product/PROPOSAL-PLATFORM-CHECK.md#сверка-файлов-и-отчёта) · [Палитра Companion](../integrations/vscode-rentgen/README.md#сверка-отчёта-и-черновика) в профиле разработки |
+| Различить два сохранения с одинаковым текстом | [Новый формат запроса](product/PROPOSAL-PLATFORM-CHECK.md#привязка-к-операции-сохранения) · [Проверка на стенде](product/PLATFORM-ACCEPTANCE.md#повторное-сохранение-одинакового-текста) |
+| Проверить, что именно вернулось в редактор после перезапуска | [Два окна и повторное открытие](product/WORKBENCH.md#возврат-в-редактор) · [Протокол VSCodium и Theia](product/INDEX-MEASUREMENTS.md#проверка-возврата-в-редактор) |
 | Запустить платформенную проверку в редакторе | [Проверка 1С из Companion](product/EDITOR-PLATFORM-CHECK.md) |
 | Зарегистрировать доверенный тестовый профиль | [Тестовые профили](product/TEST-PROFILES.md) и [профиль YAxUnit](product/YAXUNIT-PLATFORM-PROFILE.md) |
 | Выполнить тесты выбранной ревизии в редакторе | [Тесты из Companion](product/EDITOR-TESTS.md) |
