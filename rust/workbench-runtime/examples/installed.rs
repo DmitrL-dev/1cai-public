@@ -8,6 +8,8 @@ use rentgen_workbench_runtime::{
 use serde_json::{json, Value};
 use std::{env, fs, io::Write, path::Path, process::Command};
 
+#[path = "support/breakpoint_probe.rs"]
+mod breakpoint_probe;
 #[path = "support/compile_replay.rs"]
 mod compile_replay;
 #[cfg(test)]
@@ -788,6 +790,13 @@ fn main() {
         Some(field(&scenario, "edited").as_bytes()),
     )
     .expect("Installed SDK input verification differs from the saved draft");
+    let debug = breakpoint_probe::replay(
+        &checked,
+        &selected,
+        field(&scenario, "edited").as_bytes(),
+        &verification,
+    )
+    .expect("Recorded debugger events disagree with the verified SDK draft");
     assert!(
         checked["scope"] == hex(scope(registry, project))
             && checked["source"] == historical["source"]
@@ -853,7 +862,7 @@ fn main() {
         "installed_mcp_batch_matched":true,"installed_mcp_text_matched":true,"installed_mcp_identity_matched":true,
         "installed_mcp_module_source_matched":true,"module_inputs":inputs,
         "build_inputs":build_inputs,"source_sets":source_sets,"input_comparison":comparison,
-        "verified_draft":verification,
+        "verified_draft":verification,"breakpoint_replay":debug,
         "module_source":"Same wheel, source-read plus identity vs module-source, sum time and max peak of sequential Jobs",
         "metadata":"Legacy metadata-search versus the persistent descriptor index, five descriptors across three layers",
         "session_counts":counts,"installed_mcp_metadata_matched":true,
@@ -909,6 +918,17 @@ fn sdk_and_historical_draft_must_replay_the_exact_module() {
         check(&verified).unwrap()["build_inputs_id"],
         updated["build_inputs_id"]
     );
+    let proof = check(&verified).unwrap();
+    let replay =
+        |text: &[u8], p: &Value| breakpoint_probe::replay(&verified, &exact_selection, text, p);
+    let tested = replay(text.as_bytes(), &proof).unwrap();
+    assert_eq!(tested["points"][0]["state"], "bound");
+    assert_eq!(tested["changes"]["revision"], "revision_changed");
+    assert_eq!(tested["delayed"]["state"], "stale");
+    assert!(replay(b"different bytes", &proof).is_none());
+    let mut swapped = proof;
+    swapped["build_inputs_id"] = json!("e".repeat(64));
+    assert!(replay(text.as_bytes(), &swapped).is_none());
     for pointer in [
         "/verification/bytes",
         "/source/data",

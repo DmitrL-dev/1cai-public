@@ -167,6 +167,15 @@ function profileConfig(value) {
       ...(pin.text_search === true ? {text_search:true} : {}),
       ...(pin.source_batch === true ? {source_batch:true} : {})});
   }
+  if (Object.hasOwn(value,'workbench_debug')) {
+    const pin=value.workbench_debug, target=pin?.target;
+    requireValue(runtime.semantic?.module_identity && runtime.workbench_database_id && pin &&
+      Object.keys(pin).sort().join(',')==='sha256,target' && typeof pin.sha256==='string' &&
+      hash.test(pin.sha256) && target &&
+      Object.keys(target).sort().join(',')==='connection_id,process_instance_id,session_id' &&
+      Object.values(target).every(id=>typeof id==='string' && uuid.test(id)), 'INVALID_EDITOR_PROFILE');
+    runtime.workbench_debug=Object.freeze({sha256:pin.sha256,target:Object.freeze({...target})});
+  }
   return Object.freeze({ ...runtime, schema: 1, core_version: value.core_version, python: value.python, registry: value.registry, project_id: value.project_id, context_tokens });
 }
 function indexedMetadata(page, config, selected, offset, layer, type) {

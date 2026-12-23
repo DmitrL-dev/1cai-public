@@ -63,7 +63,10 @@ exports.run = async ({moduleRow,replace,problems}) => {
         // Capture only categories at the failure boundary. Never copy a URI, title or text.
         const win=vscode.window, doc=win.activeTextEditor?.document;
         const kind=uri=>!uri?'none':['file','output','untitled','rentgen-view'].includes(uri.scheme)?uri.scheme:'other';
+        const attempt=api?.sourceRestoreAttempt?.();
         report.focus={active:kind(doc?.uri),tab:kind(win.tabGroups?.activeTabGroup?.activeTab?.input?.uri),
+          layout_ms:attempt?.layout_ms,activity:attempt?.activity,had_editor:attempt?.had_editor,
+          same_editor:attempt?.same_editor,acknowledged:attempt?.acknowledged,
           focused:win.state?.focused,dirty:doc?.isDirty,visible:win.visibleTextEditors?.some(
             x=>x.document?.uri?.scheme==='rentgen-view')};
       }
@@ -186,6 +189,9 @@ exports.run = async ({moduleRow,replace,problems}) => {
         assert.ok(Number.isSafeInteger(focus.elapsed_us) && focus.elapsed_us>0);
         report.source_activation=focus.path;
         report.source_activation_us=focus.elapsed_us;
+        report.source_layout_ms=focus.layout_ms;
+        assert.ok(Number.isSafeInteger(focus.layout_ms));
+        assert.ok(trial.shell==='theia' ? focus.layout_ms>=1100 && focus.layout_ms<=2500 : focus.layout_ms===0);
         // Require the same active model across a real fresh Core read.
         // Do not open any document or change selection in this check.
         const checked=await mark('recheck',()=>api.revisionStatus());

@@ -392,6 +392,101 @@ async function focusEngine(t) {
   await fs.writeFile(path.join(dir,'workbench.wasm'),wasm);
   return require('../lib/rust-index.cjs').loadIndex(dir,require('node:crypto').createHash('sha256').update(wasm).digest('hex'));
 }
+test('startup layout can restore a file after activation but before the first source show',
+  {skip:!process.env.RENTGEN_TEST_WORKBENCH_WASM},async t=>{
+    const engine=await focusEngine(t);
+    t.mock.timers.enable({apis:['setTimeout']});
+    const f=await sourceRestore(engine),win=f.vscode.window;
+    f.vscode.env={appName:'Theia IDE'};
+    win.state={focused:true};
+    const visible=new f.vscode.EventEmitter();
+    win.onDidChangeVisibleTextEditors=visible.event;
+    const file={document:{uri:{scheme:'file'},isDirty:false,isClosed:false}};
+    const previous=f.storage.value();
+    let restoring=true,shows=0;
+    win.showTextDocument=async document=>{
+      shows++;
+      // The restored layout can displace an open request before the
+      // shell publishes a visible editor to the extension host.
+      if(restoring) throw new Error('Failed to show text document during layout');
+      const target={document};
+      win.activeTextEditor=target; win.visibleTextEditors=[target];
+      f.active.fire(target);
+      return target;
+    };
+    const opening=f.views.initialize();
+    const settled=opening.then(()=>null,error=>error.message);
+    await new Promise(resolve=>setImmediate(resolve));
+    t.mock.timers.tick(900);
+    win.activeTextEditor=file;win.visibleTextEditors=[file];
+    f.active.fire(file);visible.fire([file]);
+    restoring=false;
+    for(let i=0;i<16;i++) {
+      t.mock.timers.tick(250);
+      await new Promise(resolve=>setImmediate(resolve));
+    }
+    assert.equal(await settled,null);
+    assert.equal(f.views.sourceRestoreStatus().layout_ms,1300);
+    assert.equal(shows,1);
+    assert.equal(win.activeTextEditor.document.uri.scheme,'rentgen-view');
+    assert.equal(file.document.isDirty,false);
+    assert.equal(f.active.listeners.size+visible.listeners.size,0);
+    assert.deepEqual(f.calls,[ref(snapshot('a'))]);
+    assert.equal(f.storage.value(),previous);
+    f.dispose();
+  });
+test('Theia never shows over an interrupted startup and releases every listener',
+  {skip:!process.env.RENTGEN_TEST_WORKBENCH_WASM},async t=>{
+    const engine=await focusEngine(t);
+    t.mock.timers.enable({apis:['setTimeout']});
+    for (const why of ['editor','mouse','keyboard','modified','dirty','blur','trust','churn','background','explicit']) {
+      const f=await sourceRestore(engine), {window:win,workspace,EventEmitter}=f.vscode;
+      f.vscode.env={appName:'Theia IDE'};
+      f.vscode.TextEditorSelectionChangeKind={Keyboard:1,Mouse:2,Command:3};
+      const file={document:{uri:{scheme:'file'},isDirty:false,isClosed:false}};
+      win.state={focused:why!=='background'};
+      win.activeTextEditor=file;
+      const events=Array.from({length:4},()=>new EventEmitter());
+      const [visible,selection,changed,focus]=events;
+      win.onDidChangeVisibleTextEditors=visible.event;
+      win.onDidChangeTextEditorSelection=selection.event;
+      win.onDidChangeWindowState=focus.event;
+      workspace.onDidChangeTextDocument=changed.event;
+      let shows=0;
+      win.showTextDocument=async document=>{shows++;win.activeTextEditor={document};return win.activeTextEditor;};
+      const before=f.storage.value();
+      const loading=why==='explicit'?f.commands.get('rentgen.reloadWorkbench')():f.views.initialize();
+      const done=loading.then(()=>null,e=>e.message);
+      await new Promise(resolve=>setImmediate(resolve));
+      if (why==='editor') f.active.fire({document:{uri:{scheme:'file'},isDirty:false}});
+      if (why==='mouse'||why==='keyboard') selection.fire({kind:why==='mouse'?2:1});
+      if (why==='modified') changed.fire({document:file.document,contentChanges:[{}]});
+      if (why==='dirty') file.document.isDirty=true;
+      if (why==='blur') {focus.fire({focused:false});focus.fire({focused:true});}
+      if (why==='trust') f.trust(false);
+      for(let i=0;i<10;i++) {
+        if (why==='churn') visible.fire([file]);
+        t.mock.timers.tick(i===0?1100:200);
+        await new Promise(resolve=>setImmediate(resolve));
+      }
+      const outcome=await done;
+      if (why==='explicit') {
+        assert.equal(outcome,null);
+        assert.equal(f.views.sourceRestoreStatus().layout_ms,0);
+        assert.equal(shows,1);
+      } else {
+        const error=({dirty:'WORKBENCH_SHOW_UNCONFIRMED',trust:'TRUST_REQUIRED',
+          churn:'WORKBENCH_FOCUS_UNAVAILABLE',background:'WORKBENCH_FOCUS_UNAVAILABLE'})[why];
+        assert.equal(outcome,error??'WORKBENCH_FOCUS_ELSEWHERE',why);
+        assert.equal(shows,0,why);
+        assert.equal(win.activeTextEditor,file);
+        assert.equal(f.views.sourceRestoreStatus(),undefined);
+      }
+      assert.equal(f.storage.value(),before);
+      for(const emitter of [f.active,...events]) assert.equal(emitter.listeners.size,0,why);
+      f.dispose();
+    }
+  });
 test('Rust allows a single focus request only for an unclaimed, already selected tab in the foreground',
   {skip:!process.env.RENTGEN_TEST_WORKBENCH_WASM},async t=>{
     const engine=await focusEngine(t);

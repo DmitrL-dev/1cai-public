@@ -1,0 +1,189 @@
+{
+  "observations": {
+    "applied": {
+      "artifact_id": "59e68b8bb61a1caabd1c03a1493788f6ff10e99ff49c03612f98fc0f0e040cc0",
+      "artifact_sha256": "b8ef38a79a15865d2a635e90fead3da1d8adff96c56365397da07852fc3cbc99",
+      "database_id": "Учебная",
+      "operation_id": "55555555-5555-4555-8555-555555555555",
+      "readback": {
+        "artifact_id": "59e68b8bb61a1caabd1c03a1493788f6ff10e99ff49c03612f98fc0f0e040cc0",
+        "confirmed": true
+      },
+      "running_revision": "227ac89bea105759fee213320294e93fdac5002683faa86f5136efa3ec3dbb92",
+      "schema": 1,
+      "source_sha256": "227ac89bea105759fee213320294e93fdac5002683faa86f5136efa3ec3dbb92",
+      "transition": "apply",
+      "transition_id": "6bd9e887968f46c2edaa5fef92d74817a66b96ddbb075e8a69a0df4d06dea5e3"
+    },
+    "artifact": {
+      "artifact_id": "59e68b8bb61a1caabd1c03a1493788f6ff10e99ff49c03612f98fc0f0e040cc0",
+      "artifact_sha256": "b8ef38a79a15865d2a635e90fead3da1d8adff96c56365397da07852fc3cbc99",
+      "backend": "designer",
+      "build_inputs_id": "dd5d97c44b713f5cfb0f1e85fbd31b305f43cc9d1ff54d080b899dd14a6ef53b",
+      "check": {
+        "sha256": "227ac89bea105759fee213320294e93fdac5002683faa86f5136efa3ec3dbb92",
+        "status": "passed"
+      },
+      "layer": "main",
+      "module_input_id": "f5aa55dc045e9953b88dc7ca8889a3facb00a1c5fd4e36b1571b746449a33089",
+      "object_uuid": "22222222-2222-4222-8222-222222222222",
+      "operation_id": "44444444-4444-4444-8444-444444444444",
+      "project_id": "11111111-1111-4111-8111-111111111111",
+      "relative_path": "CommonModules/Пример/Ext/Module.bsl",
+      "schema": 3,
+      "snapshot_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "source_sha256": "227ac89bea105759fee213320294e93fdac5002683faa86f5136efa3ec3dbb92",
+      "transition": "build",
+      "transition_id": "2ee69d6786ba465a9989d78711689e962f58e9186945567c207e398ff9c0cf0d"
+    },
+    "schema": 3,
+    "source": {
+      "buffer_sha256": null,
+      "layer": "main",
+      "object_uuid": "22222222-2222-4222-8222-222222222222",
+      "project_id": "11111111-1111-4111-8111-111111111111",
+      "relative_path": "CommonModules/Пример/Ext/Module.bsl",
+      "saved_sha256": "227ac89bea105759fee213320294e93fdac5002683faa86f5136efa3ec3dbb92",
+      "snapshot_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "source_format": "designer_xml"
+  },
+  "selection": {
+    "draft": {
+      "draft_id": "12345678-1234-4444-aaaa-aaaaaaaaaaaa",
+      "operation_id": "33333333-3333-4333-8333-333333333333",
+      "revision": 1,
+      "sha256": "227ac89bea105759fee213320294e93fdac5002683faa86f5136efa3ec3dbb92"
+    },
+    "expected_database_id": "Учебная",
+    "identity": {
+      "encoding": "xml",
+      "object": {
+        "kind": "CommonModule",
+        "name": "Пример",
+        "path": "main/CommonModules/Пример.xml",
+        "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "uuid": "22222222-2222-4222-8222-222222222222"
+      },
+      "owner": null,
+      "path": "main/CommonModules/Пример/Ext/Module.bsl",
+      "project_id": "11111111-1111-4111-8111-111111111111",
+      "sha256": "227ac89bea105759fee213320294e93fdac5002683faa86f5136efa3ec3dbb92",
+      "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "source_format": "designer_xml"
+    },
+    "proposal_content_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "snapshot_input_id": "0a5d71f140827e2298ac5bbbc7699a997d69484f2814327f4d0c855a8e86ab04",
+    "source_ref": {
+      "layer_id": "main",
+      "raw_sha256": "227ac89bea105759fee213320294e93fdac5002683faa86f5136efa3ec3dbb92",
+      "relative_path": "CommonModules/Пример/Ext/Module.bsl",
+      "snapshot": {
+        "manifest_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "project_id": "11111111-1111-4111-8111-111111111111",
+        "snapshot_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    "source_set": {
+      "files": 4,
+      "layers": 2,
+      "other_bytes": 290,
+      "other_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "schema": 1,
+      "scope": "retained-sources-v1",
+      "snapshot_input_id": "0a5d71f140827e2298ac5bbbc7699a997d69484f2814327f4d0c855a8e86ab04",
+      "source_set_id": "2dc645299245591f3b18fba58dbf03eb15710ba0f61091130da6503414708217"
+    }
+  },
+  "target": {
+    "connection_id": "77777777-7777-4777-8777-777777777777",
+    "process_instance_id": "88888888-8888-4888-8888-888888888888",
+    "session_id": "66666666-6666-4666-8666-666666666666"
+  },
+  "text": "﻿Процедура Тест()\r\nКонецПроцедуры\r\n",
+  "trace": {
+    "event_count": 5,
+    "events": [
+      {
+        "event": {
+          "request": {
+            "column": 1,
+            "line": 1
+          }
+        },
+        "execution_id": "2ad1ba70009de045a1ed1a78c4b81af9be9dafe5a7c0d53d46e653a94fcd5a6e",
+        "sequence": 1
+      },
+      {
+        "event": {
+          "request": {
+            "column": 11,
+            "line": 1
+          }
+        },
+        "execution_id": "2ad1ba70009de045a1ed1a78c4b81af9be9dafe5a7c0d53d46e653a94fcd5a6e",
+        "sequence": 2
+      },
+      {
+        "event": {
+          "request": {
+            "column": 1,
+            "line": 2
+          }
+        },
+        "execution_id": "2ad1ba70009de045a1ed1a78c4b81af9be9dafe5a7c0d53d46e653a94fcd5a6e",
+        "sequence": 3
+      },
+      {
+        "event": {
+          "mapped": {
+            "module_input_id": "f5aa55dc045e9953b88dc7ca8889a3facb00a1c5fd4e36b1571b746449a33089",
+            "request": 1,
+            "resolved": {
+              "column": 1,
+              "line": 2
+            },
+            "source_sha256": "227ac89bea105759fee213320294e93fdac5002683faa86f5136efa3ec3dbb92"
+          }
+        },
+        "execution_id": "2ad1ba70009de045a1ed1a78c4b81af9be9dafe5a7c0d53d46e653a94fcd5a6e",
+        "sequence": 4
+      },
+      {
+        "event": {
+          "rejected": {
+            "reason": "no_executable_code",
+            "request": 2
+          }
+        },
+        "execution_id": "2ad1ba70009de045a1ed1a78c4b81af9be9dafe5a7c0d53d46e653a94fcd5a6e",
+        "sequence": 5
+      }
+    ],
+    "execution": {
+      "apply_transition_id": "6bd9e887968f46c2edaa5fef92d74817a66b96ddbb075e8a69a0df4d06dea5e3",
+      "artifact_id": "59e68b8bb61a1caabd1c03a1493788f6ff10e99ff49c03612f98fc0f0e040cc0",
+      "build_inputs_id": "dd5d97c44b713f5cfb0f1e85fbd31b305f43cc9d1ff54d080b899dd14a6ef53b",
+      "database_id": "Учебная",
+      "module_input_id": "f5aa55dc045e9953b88dc7ca8889a3facb00a1c5fd4e36b1571b746449a33089",
+      "source_sha256": "227ac89bea105759fee213320294e93fdac5002683faa86f5136efa3ec3dbb92",
+      "target": {
+        "connection_id": "77777777-7777-4777-8777-777777777777",
+        "process_instance_id": "88888888-8888-4888-8888-888888888888",
+        "session_id": "66666666-6666-4666-8666-666666666666"
+      }
+    },
+    "schema": 1,
+    "scope": "breakpoint-observations-v1"
+  },
+  "verification": {
+    "bytes": 354,
+    "files": 4,
+    "live_verified": false,
+    "module_bytes": 64,
+    "schema": 1,
+    "scope": "verified-retained-sources-v1",
+    "source_set_id": "2dc645299245591f3b18fba58dbf03eb15710ba0f61091130da6503414708217",
+    "write_allowed": false
+  }
+}

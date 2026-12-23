@@ -307,6 +307,13 @@ The supervisor still owns each editor tree and records peak job memory.
 Only the reduced results and artifact bindings under `navigation-*.json`
 are collected. These checks cover local disk and compatible host adapters.
 
+For the fresh source window, record `source_layout_ms` separately from the
+total `source_activation_us`, which includes that wait. A Theia startup waits
+for the initial layout and a quiet interval before the first show. VSCodium
+and explicit reloads use no layout wait. Retain the check for the exact active
+model across a fresh Core read. Diagnostic output only permits fixed categories,
+bounded delays and booleans. Never copy a path, tab title or document text.
+
 At the end of the installed Companion restart, the CLI grants a temporary
 fixture principal reader and administrator permissions for the generated
 project. The isolated installed library exercises that principal against the

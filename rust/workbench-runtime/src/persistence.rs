@@ -12,6 +12,36 @@ const MAX_RECORD: usize = MAX_STATE + 512;
 type Result<T> = std::result::Result<T, &'static str>;
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Layout {
+    initial: bool,
+    theia: bool,
+    round: u8,
+    changed: bool,
+    focused: bool,
+    interrupted: bool,
+}
+
+/// In Theia 1.78.1 the plugin host may run before layout restoration.
+/// Allow its first widget notification (bounded in Theia by a 1000 ms
+/// timer), then require a quiet interval. This only gates the first show.
+/// Any observed user input cancels it. A timeout never establishes focus.
+pub fn before_show(bytes: &[u8]) -> Result<u16> {
+    if bytes.len() > 256 {
+        return Err(INVALID);
+    }
+    let frame: Layout = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+    match frame.round {
+        _ if !frame.initial || !frame.theia || frame.round > 8 => Err(INVALID),
+        _ if frame.interrupted => Err("WORKBENCH_FOCUS_ELSEWHERE"),
+        0 => Ok(1100),
+        _ if !frame.changed && frame.focused => Ok(0),
+        8 => Err("WORKBENCH_FOCUS_UNAVAILABLE"),
+        _ => Ok(200),
+    }
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Editor {
     None,

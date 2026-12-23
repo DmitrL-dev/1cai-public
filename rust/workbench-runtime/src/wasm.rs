@@ -124,6 +124,19 @@ pub extern "C" fn run_operation(offset: usize) -> usize {
 }
 
 #[no_mangle]
+pub extern "C" fn workbench_before_show(offset: usize) -> usize {
+    reply(|bytes| {
+        if bytes.len() != offset {
+            return json!({"error":"WORKBENCH_STATE_INVALID"});
+        }
+        match crate::persistence::before_show(bytes) {
+            Ok(wait) => json!({"wait_ms":wait}),
+            Err(error) => json!({"error":error}),
+        }
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn workbench_wait_for_focus(offset: usize) -> usize {
     reply(|bytes| {
         if bytes.len() != offset {
@@ -193,6 +206,21 @@ pub extern "C" fn revision_receipt_schema() -> usize {
 #[no_mangle]
 pub extern "C" fn retained_source_set_schema() -> usize {
     1
+}
+
+#[no_mangle]
+pub extern "C" fn compare_breakpoints(offset: usize, receipts: usize, trace: usize) -> usize {
+    reply(|bytes| {
+        let Some((header, observations, events, sources)) = bytes
+            .split_at_checked(offset)
+            .and_then(|(h, b)| b.split_at_checked(receipts).map(|(o, b)| (h, o, b)))
+            .and_then(|(h, o, b)| b.split_at_checked(trace).map(|(t, b)| (h, o, t, b)))
+        else {
+            return json!({"error":"WORKBENCH_STATE_INVALID"});
+        };
+        crate::revision::compare_breakpoints(header, observations, events, sources)
+            .unwrap_or_else(|e| json!({"error":e}))
+    })
 }
 
 #[no_mangle]

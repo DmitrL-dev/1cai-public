@@ -101,11 +101,34 @@ function verificationDetail(result) {
     .filter(Boolean).join('\n');
 }
 
+function breakpointDetail(result) {
+  const why={session_changed:'Сменился сеанс',connection_changed:'Изменилось подключение',
+    process_changed:'Сменился процесс',database_changed:'Выбрана другая база',
+    revision_changed:'Изменилась версия или состав исходников',
+    receipts_unconfirmed:'Версия, сборка или применение не подтверждены',
+    deployment_changed:'Сменился артефакт или операция применения',
+    execution_changed:'Ответ другого запуска',source_mapping_changed:'Ответ для другого модуля или текста',
+    invalidated:'Отладчик снял привязку',no_executable_code:'Нет исполняемого кода',
+    unsupported:'Операция не поддерживается',source_unavailable:'Исходник недоступен',
+    adapter_refused:'Отладчик отказал'};
+  const where=p=>'стр. '+p.line+', поз. '+p.column;
+  const states={pending:'Нет подтверждения',bound:'Привязана',rejected:'Отклонена',stale:'Устарела'};
+  const rows=result.points.map(p=>where(p.requested)+' · '+states[p.state]+
+    (p.resolved?' → '+where(p.resolved):'')+(!result.mismatch && p.reason?' · '+why[p.reason]:''));
+  return ['Сохранённый сеанс · '+result.observed_target.session_id,
+    'Процесс · '+result.observed_target.process_instance_id,
+    'Подключение · '+result.observed_target.connection_id,
+    result.mismatch && why[result.mismatch],...result.reasons.map(k=>reasons[k]),...rows,
+    'Сверена запись отладчика. Текущее исполнение в 1С не проверялось.'].filter(Boolean).join('\n');
+}
+
 function createRevisionUI(vscode, context, {config, views, edit, client, rustIndex}) {
   async function inspect(mode) {
-    const compare=mode==='compare', verify=mode==='verify';
+    const compare=mode==='compare', debug=mode==='breakpoints', verify=mode==='verify'||debug;
     if (!vscode.workspace.isTrusted) throw new Error('TRUST_REQUIRED');
     if (!rustIndex?.compareRevision) throw new Error('WORKBENCH_RUNTIME_REQUIRED');
+    if (debug && (!config.workbench_debug || !rustIndex.compareBreakpoints))
+      throw new Error('BREAKPOINT_REPLAY_UNAVAILABLE');
     if (compare && !rustIndex.compareRetainedInputs) throw new Error('WORKBENCH_RUNTIME_OUTDATED');
     if (verify && !rustIndex.verifyRetainedInputs) throw new Error('WORKBENCH_RUNTIME_OUTDATED');
     if (verify && !config.semantic?.module_identity) throw new Error('RETAINED_INPUTS_UNAVAILABLE');
@@ -162,11 +185,13 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
       selection.working = {...bound.working,dirty:isDirty};
     } else if (isDirty || !sameDisplay(saved,doc)) throw new Error('EDIT_BUFFER_CHANGED');
     check();
+    if (debug) return rustIndex.compareBreakpoints(selection,source.verification,source.text,saved);
     if (verify) return rustIndex.verifyRetainedInputs(selection,source.verification,source.text,saved);
     return compare ? rustIndex.compareRetainedInputs(selection,target) : rustIndex.compareRevision(selection);
   }
   const revisionStatus=()=>inspect('status'), compareRetainedInputs=()=>inspect('compare');
   const verifyRetainedInputs=()=>inspect('verify');
+  const compareBreakpoints=()=>inspect('breakpoints');
   function register(name,read,title,describe) {
     context.subscriptions.push(vscode.commands.registerCommand(name, async () => {
       try {
@@ -188,6 +213,7 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
           WORKBENCH_HEAD_CHANGED:'Текущая версия проекта изменилась. Повторите сверку.',
           WORKBENCH_BINDING_MISMATCH:'Квитанция не соответствует своим входным данным.',
           WORKBENCH_RUNTIME_OUTDATED:'Для этой сверки обновите модуль WASM рабочего места.',
+          BREAKPOINT_REPLAY_UNAVAILABLE:'В профиле нет записи сеанса для сверки точек останова.',
           WORKBENCH_STATE_INVALID:'Проверьте формат данных и квитанций рабочего места.'})[error.message];
         void vscode.window.showErrorMessage(message || 'Не удалось проверить версии рабочего места.');
         throw error;
@@ -197,6 +223,7 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
   register('rentgen.inspectRevision',revisionStatus,'Версия, сборка и база',detail);
   register('rentgen.compareRetainedInputs',compareRetainedInputs,'Сравнение с текущим снимком',inputsDetail);
   register('rentgen.verifyRetainedInputs',verifyRetainedInputs,'Проверка сохранённых исходников',verificationDetail);
-  return {revisionStatus,compareRetainedInputs,verifyRetainedInputs};
+  register('rentgen.compareBreakpoints',compareBreakpoints,'Точки останова в записанном сеансе',breakpointDetail);
+  return {revisionStatus,compareRetainedInputs,verifyRetainedInputs,compareBreakpoints};
 }
 module.exports = {createRevisionUI,sameDisplay,readModule};

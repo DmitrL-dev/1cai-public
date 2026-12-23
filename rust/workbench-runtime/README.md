@@ -212,6 +212,25 @@ Both the request and the report must match that digest. An explicit
 save operation forbids a fallback to v1. Identical text can belong
 to distinct saves. Build, runtime and application remain unobserved.
 
+## Replaying a recorded debug session
+
+[Rust replay](src/revision/breakpoint.rs) binds the exact saved module and
+its peer inputs to a schema 3 build and a confirmed apply receipt. Matching
+these records cannot establish that a particular process is running. A separate
+target identifies the selected session, connection and process instance.
+The [wire format and native checks](../../docs/product/BREAKPOINTS.md) distinguish
+requested and mapped locations. A new save can invalidate a mapping without
+changing the text. A delayed reply cannot revive a revoked point.
+
+For WASM, call `reserve_update` with the total byte length. Pass the header,
+unmodified receipt and event frames, then the source bytes in the layout of
+`verify_retained_inputs`. `compare_breakpoints(header_len, receipts_len, trace_len)`
+returns a read-only summary. Prior exports and the legacy receipt ABI stay
+unchanged. Run `cargo test --locked --test breakpoint --test revision` and
+`cargo test --locked --lib positions_count_utf16`. The installed Windows
+and Linux probes replay synthetic events over the draft independently read
+from Core. Neither the compiler nor a real adapter is invoked by this probe.
+
 ## Durable navigation
 
 `workbench_storage` encodes and validates a bounded selection record for

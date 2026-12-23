@@ -24,7 +24,7 @@ async function pinned(root, name, expected, limit) {
   return bytes;
 }
 
-async function loadIndex(root, expected, observationHash) {
+async function loadIndex(root, expected, observationHash, debug) {
   const bytes = await pinned(root, 'workbench.wasm', expected, 4 * 1024 * 1024);
   const module = await WebAssembly.compile(bytes);
   if (WebAssembly.Module.imports(module).length) throw new Error('INVALID_WORKBENCH_RUNTIME');
@@ -38,6 +38,9 @@ async function loadIndex(root, expected, observationHash) {
   clear();
   if (observationHash && typeof wasm.compare_revision !== 'function') throw new Error('INVALID_WORKBENCH_RUNTIME');
   const observations = observationHash ? await pinned(root, 'workbench-observations.json', observationHash, 65536) : Buffer.alloc(0);
+  if (debug && (!observationHash || typeof wasm.compare_breakpoints!=='function' ||
+      typeof wasm.reserve_update!=='function')) throw new Error('WORKBENCH_RUNTIME_OUTDATED');
+  const trace = debug ? await pinned(root,'workbench-debug.json',debug.sha256,65536) : null;
   function exchange(operation, header, payload, limit, reserve=wasm.reserve) {
     const meta = Buffer.from(JSON.stringify(header));
     if (meta.length > 32768) throw new Error('WORKBENCH_STATE_INVALID');
@@ -115,16 +118,42 @@ async function loadIndex(root, expected, observationHash) {
     if (result.source_set) Object.freeze(result.source_set);
     return Object.freeze(result);
   }
-  function verifyRetainedInputs(selection,verification,original,saved) {
-    const texts=selection.draft?[original,saved]:[original];
+  function withSources(texts,frames,sendBytes) {
     if (texts.some(s=>typeof s!=='string'||Buffer.byteLength(s)>1048576)) throw new Error('WORKBENCH_STATE_INVALID');
-    const bytes=Buffer.alloc(texts.reduce((n,s)=>n+Buffer.byteLength(s),0));
-    let result;
+    const bytes=Buffer.alloc(texts.reduce((n,s)=>n+Buffer.byteLength(s),frames.reduce((n,f)=>n+f.length,0)));
     try {
       let start=0;
+      for (const frame of frames) start+=frame.copy(bytes,start);
       for (const text of texts) start+=bytes.write(text,start);
-      result=exchange(wasm.verify_retained_inputs,{selection,verification},bytes,8192,wasm.reserve_update);
+      return sendBytes(bytes);
     } finally { bytes.fill(0); }
+  }
+  function compareBreakpoints(selection,verification,original,saved) {
+    const result=withSources(selection.draft?[original,saved]:[original],[observations,trace],bytes=>
+      exchange(offset=>wasm.compare_breakpoints(offset,observations.length,trace.length),
+        {selection,verification,target:debug.target},bytes,32768,wasm.reserve_update));
+    if (result?.schema!==1 || result.scope!=='breakpoint-replay-v1' ||
+        result.write_allowed!==false || result.live_verified!==false ||
+        !isDeepStrictEqual(result.target,debug.target) ||
+        result.saved_sha256!==(selection.draft?.sha256??selection.source_ref.raw_sha256) ||
+        ![result.module_input_id,result.build_inputs_id,result.execution_id].every(id=>/^[a-f0-9]{64}$/.test(id)) ||
+        !Array.isArray(result.reasons) || !Array.isArray(result.points) ||
+        result.points.length<1 || result.points.length>64) throw new Error('INVALID_WORKBENCH_REPLY');
+    for (const row of result.points) {
+      if (!['pending','bound','rejected','stale'].includes(row?.state) || !row.requested ||
+          (row.state==='bound')!==!!row.resolved || (result.mismatch && row.state!=='stale'))
+        throw new Error('INVALID_WORKBENCH_REPLY');
+      Object.freeze(row.requested);
+      if (row.resolved) Object.freeze(row.resolved);
+      Object.freeze(row);
+    }
+    for (const value of [result.target,result.observed_target,result.points,result.reasons]) Object.freeze(value);
+    return Object.freeze(result);
+  }
+  function verifyRetainedInputs(selection,verification,original,saved) {
+    const texts=selection.draft?[original,saved]:[original];
+    const result=withSources(texts,[],bytes=>
+      exchange(wasm.verify_retained_inputs,{selection,verification},bytes,8192,wasm.reserve_update));
     if (result?.schema!==1 || result.scope!=='retained-input-verification-v1' ||
         result.write_allowed!==false || result.live_verified!==false ||
         !isDeepStrictEqual(result.verification,verification) ||
@@ -178,6 +207,14 @@ async function loadIndex(root, expected, observationHash) {
       exchange(wasm.workbench_storage, {op, workspace}, payload, 40*1024),
     storageVersion: typeof wasm.workbench_version !== 'function' ? undefined : (header, payload) =>
       exchange(wasm.workbench_version, header, payload, 128).version,
+    beforeShow: typeof wasm.workbench_before_show !== 'function' ? undefined : state => {
+      const reply=exchange(wasm.workbench_before_show,state,Buffer.alloc(0),128);
+      if (['WORKBENCH_FOCUS_ELSEWHERE','WORKBENCH_FOCUS_UNAVAILABLE'].includes(reply?.error))
+        throw new Error(reply.error);
+      if (!Number.isSafeInteger(reply?.wait_ms) || reply.wait_ms<0 || reply.wait_ms>2500)
+        throw new Error('INVALID_WORKBENCH_REPLY');
+      return reply.wait_ms;
+    },
     waitForFocus: typeof wasm.workbench_wait_for_focus !== 'function' ? undefined : state => {
       const {wait}=exchange(wasm.workbench_wait_for_focus,state,Buffer.alloc(0),128);
       if (typeof wait!=='boolean') throw new Error('INVALID_WORKBENCH_REPLY');
@@ -196,6 +233,7 @@ async function loadIndex(root, expected, observationHash) {
       return refused;
     },
     compareRevision: typeof wasm.compare_revision === 'function' ? compareRevision : undefined,
+    compareBreakpoints: trace ? compareBreakpoints : undefined,
     compareRetainedInputs: typeof wasm.compare_retained_inputs === 'function' ? compareRetainedInputs : undefined,
     verifyRetainedInputs: typeof wasm.verify_retained_inputs === 'function' && typeof wasm.reserve_update === 'function'
       ? verifyRetainedInputs : undefined,

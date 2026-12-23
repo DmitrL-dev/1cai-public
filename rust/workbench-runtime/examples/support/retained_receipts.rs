@@ -1,7 +1,7 @@
 //! Recheck the retained source bindings in installed development receipts.
 use super::measurements::{module_inputs_valid, TRIALS};
 use rentgen_workbench_runtime::revision::SourceSet;
-use serde_json::Value;
+use serde_json::{json, Value};
 #[path = "compile_contract.rs"]
 mod contract;
 
@@ -80,6 +80,24 @@ pub fn retained(phases: &Value, bench: &Value) -> bool {
         && bindings(bench, &bench["verified_draft"], 3, 14)
 }
 
+// Independent of the producer. Require the full set of expected outcomes,
+// including the reported shift to the next line and a stale late reply.
+pub(super) fn breakpoint_record(saved: &Value) -> Value {
+    json!({"schema":1,"scope":"retained-draft-synthetic-breakpoints-v1",
+        "native_executed":false,"live_verified":false,"write_allowed":false,
+        "build_inputs_id":saved["build_inputs_id"],"module_input_id":saved["module_input_id"],
+        "saved_sha256":saved["saved_sha256"],
+        "points":[
+            {"request":1,"requested":{"line":1,"column":1},"state":"bound","resolved":{"line":2,"column":1}},
+            {"request":2,"requested":{"line":1,"column":11},"state":"rejected","reason":"no_executable_code"},
+            {"request":3,"requested":{"line":2,"column":1},"state":"pending"}
+        ],
+        "changes":{"session_id":"session_changed","connection_id":"connection_changed",
+            "process_instance_id":"process_changed","revision":"revision_changed"},
+        "delayed":{"request":1,"requested":{"line":1,"column":1},"state":"stale","reason":"execution_changed"}
+    })
+}
+
 pub(super) fn bindings(bench: &Value, saved: &Value, layers: u64, files: u64) -> bool {
     let (sets, modules, inputs) = (
         &bench["source_sets"],
@@ -117,6 +135,7 @@ pub(super) fn bindings(bench: &Value, saved: &Value, layers: u64, files: u64) ->
         .as_u64()
         .zip(proof["module_bytes"].as_u64());
     read_only(saved, "retained-input-verification-v1")
+        && bench["breakpoint_replay"] == breakpoint_record(saved)
         && read_only(proof, "verified-retained-sources-v1")
         && proof["files"] == files
         && proof["source_set_id"] == base["source_set_id"]
@@ -195,6 +214,7 @@ pub fn with_bindings(phases: &mut Value, bench: &mut Value) {
         "selected_snapshot":"2".repeat(64),"saved_sha256":"3".repeat(64),"live_verified":false,"write_allowed":false,
         "selected_inputs_id":bench["build_inputs"]["draft"],"head_inputs_id":bench["build_inputs"]["upstream"],
         "module_matches":false,"inputs_match":false,"descriptors_match":true,"other_files_match":true,"same_snapshot":false});
+    bench["breakpoint_replay"] = breakpoint_record(&bench["verified_draft"]);
     let samples: Vec<_> = (0..TRIALS)
         .flat_map(|i| {
             contract::sequence(i)

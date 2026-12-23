@@ -142,6 +142,7 @@ fn preview_receipts(page: &mut Value) {
         page["verified_inputs"][name] = expected_read(page, name);
     }
     let draft = &page["verified_inputs"]["draft"];
+    let debug = super::retained_receipts::breakpoint_record(draft);
     page["input_comparison"] = json!({"schema":1,"scope":"retained-input-comparison-v1",
         "origin":"draft","revision":1,"selected_snapshot":page["base"],"saved_sha256":draft["saved_sha256"],
         "write_allowed":false,"live_verified":false,"module_matches":false,"inputs_match":false,
@@ -149,6 +150,7 @@ fn preview_receipts(page: &mut Value) {
         "head_sha256":page["verified_inputs"]["upstream"]["saved_sha256"],
         "head":{"snapshot":{"snapshot_id":page["upstream"]}},
         "selected_inputs_id":page["build_inputs"]["draft"],"head_inputs_id":page["build_inputs"]["upstream"]});
+    page["breakpoint_replay"] = debug;
     let read = json!({"draft_sha256":page["verified_inputs"]["draft"]["saved_sha256"],"module_input_id":page["module_inputs"]["base"]});
     page["access"] = json!({"scope":"linux-two-profiles-one-uid-v1","start_revision":0,"end_revision":4,
         "head_unchanged":true,"index_unchanged":true,"final_access":false,"reads":[read,read],
@@ -409,6 +411,12 @@ fn linux_evidence_is_bound_to_both_snapshots_and_executables() {
         "/verified_inputs/base/verification/live_verified",
         "/verified_inputs/upstream/write_allowed",
         "/verified_inputs/draft/revision",
+        "/breakpoint_replay",
+        "/breakpoint_replay/live_verified",
+        "/breakpoint_replay/module_input_id",
+        "/breakpoint_replay/points/0/resolved/line",
+        "/breakpoint_replay/delayed/state",
+        "/breakpoint_replay/changes/session_id",
         "/source_sets/base/other_sha256",
         "/input_comparison/selected_inputs_id",
         "/build_inputs/base",

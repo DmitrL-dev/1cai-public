@@ -302,6 +302,12 @@ pub(super) fn run(
                 let proof = super::verified_inputs::replay(&page, &selected, replacement).unwrap();
                 assert_eq!(proof["build_inputs_id"], ids[name]);
                 assert_eq!(proof["module_input_id"], inputs[name]);
+                if let Some(text) = replacement {
+                    report["breakpoint_replay"] = super::breakpoint_probe::replay(
+                        &page, &selected, text, &proof,
+                    )
+                    .expect("Recorded debugger events disagree with the verified CLI draft");
+                }
                 checked[name] = proof;
             };
             verify(side, None);

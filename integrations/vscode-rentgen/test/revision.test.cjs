@@ -31,8 +31,107 @@ function ui(runtime, edit = null, config = profile) {
   const client = {source:async target=>{assert.deepEqual(target,ref);return original;}};
   const {revisionStatus:inspect,compareRetainedInputs:compare} = createRevisionUI(vscode,context,{config,views,edit,client,rustIndex:runtime});
   return {doc,client,views,vscode,inspect,notes,compare,command:commands.get('rentgen.inspectRevision'),
+    breakpoints:commands.get('rentgen.compareBreakpoints'),
     verifyCommand:commands.get('rentgen.verifyRetainedInputs'),compareCommand:commands.get('rentgen.compareRetainedInputs')};
 }
+
+test('a captured session requires independent pins, a database and an exact target',async()=>{
+  const {target}=JSON.parse(await fs.readFile(path.join(path.dirname(observations),'breakpoint-session.json')));
+  const pin={...profile,workbench_wasm_sha256:'d'.repeat(64),workbench_database_id:'Учебная',
+    semantic:{module:'C:\\kit\\_rentgen_semantic.pyd',cache:'C:\\cache',sha256:'f'.repeat(64),module_identity:true},
+    workbench_observations_sha256:'c'.repeat(64),workbench_debug:{target,sha256:'b'.repeat(64)}};
+  const value=profileConfig(pin);
+  assert.ok(Object.isFrozen(value.workbench_debug.target));
+  assert.deepEqual(value.workbench_debug,pin.workbench_debug);
+  for (const k of ['workbench_database_id','workbench_observations_sha256','semantic','workbench_wasm_sha256']) {
+    const candidate={...pin};
+    delete candidate[k];
+    assert.throws(()=>profileConfig(candidate),/INVALID_EDITOR_PROFILE/);
+  }
+  for (const update of [{sha256:''},{path:'untrusted'},{target:null},{target:{...target,connection_id:'7'}},
+    {target:{...target,other:true}}]) {
+    assert.throws(()=>profileConfig({...pin,workbench_debug:{...pin.workbench_debug,...update}}),/INVALID_EDITOR_PROFILE/);
+  }
+  await assert.rejects(ui({compareRevision(){}}).breakpoints(),/BREAKPOINT_REPLAY_UNAVAILABLE/);
+});
+
+test('the active document, verified bytes and pinned session agree before reporting a historical location',
+  {skip:!wasm},async t=>{
+    const {root,file,config}=await runtime(t);
+    const v=JSON.parse(await fs.readFile(path.join(path.dirname(observations),'breakpoint-session.json')));
+    const sessionFile=path.join(root,'workbench-debug.json');
+    const saved=Buffer.from(JSON.stringify(v.observations)),session=Buffer.from(JSON.stringify(v.trace));
+    const pin={target:v.target,sha256:sha(session)};
+    const open=(debug=pin)=>loadIndex(root,config.workbench_wasm_sha256,sha(saved),debug);
+    await fs.writeFile(file,saved);
+    await fs.writeFile(sessionFile,session);
+    const engine=await open();
+    const {identity,snapshot_input_id,draft,proposal_content_id,source_set}=v.selection;
+    function prepare(index,combined=true) {
+      const f=ui(index,null,{...config,semantic:{module_identity:true,module_source:combined},workbench_debug:pin});
+      const receipt={project_id:profile.project_id,draft_id:draft.draft_id,operation_id:draft.operation_id,
+        revision:draft.revision,proposal_content_id,source_ref:ref};
+      f.views.revisionBinding=()=>({ref,receipt});
+      const source={ref,text:original,identity,snapshot_input_id,source_set,verification:v.verification};
+      f.client.moduleSource=async(r,s,options)=>{
+        assert.deepEqual(r,ref);assert.equal(s,undefined);assert.deepEqual(options,{verifyInputs:true});
+        return source;
+      };
+      f.client.moduleIdentity=async(r,notify,options)=>{
+        assert.deepEqual(r,ref);assert.deepEqual(options,{verifyInputs:true});
+        notify(snapshot_input_id,source_set,v.verification);
+        return identity;
+      };
+      f.client.proposal=async()=>({receipt,proposal:{source_ref:ref,original:{raw_sha256:ref.raw_sha256},
+        content_id:receipt.proposal_content_id,replacement:{raw_sha256:sha(original),
+          size_bytes:Buffer.byteLength(original),base64:Buffer.from(original).toString('base64')}}});
+      return {f,source,receipt};
+    }
+    for (const combined of [true,false]) {
+      const {f,receipt}=prepare(engine,combined);
+      const report=await f.breakpoints();
+      assert.equal(report.live_verified,false);
+      assert.equal(report.write_allowed,false);
+      assert.deepEqual(report.points.map(p=>p.state),['bound','rejected','pending']);
+      assert.equal(report.points[0].requested.line,1);
+      assert.equal(report.points[0].resolved.line,2);
+      assert.ok(Object.isFrozen(report.points[0].resolved));
+      assert.match(f.notes[0],/Привязана → стр\. 2/);
+      assert.match(f.notes[0],/Отклонена · Нет исполняемого кода/);
+      assert.match(f.notes[0],/Нет подтверждения/);
+      assert.match(f.notes[0],/Текущее исполнение в 1С не проверялось/);
+      receipt.revision=2;
+      const stale=await f.breakpoints();
+      assert.ok(stale.points.every(p=>p.state==='stale'&&!p.resolved));
+      assert.match(f.notes[1],/Изменилась версия/);
+    }
+    const other=await open({...pin,target:{...v.target,connection_id:profile.project_id}});
+    const moved=await prepare(other).f.breakpoints();
+    assert.equal(moved.mismatch,'connection_changed');
+    assert.ok(moved.points.every(p=>p.state==='stale'));
+    for (const fault of ['text','proof','source','version','access','trust']) {
+      const {f,source}=prepare(engine);
+      if (fault==='text') source.text+=' ';
+      if (fault==='proof') delete source.verification;
+      if (fault==='source') f.client.moduleSource=async()=>{throw new Error('PROJECT_FORBIDDEN');};
+      if (fault==='version') f.client.moduleSource=async()=>{f.doc.version++;return source;};
+      if (fault==='access') f.client.proposal=async()=>{throw new Error('PROJECT_FORBIDDEN');};
+      if (fault==='trust') f.vscode.workspace.isTrusted=false;
+      await assert.rejects(f.breakpoints(),/WORKBENCH_BINDING_MISMATCH|RETAINED_INPUTS_UNAVAILABLE|EDIT_BUFFER_CHANGED|PROJECT_FORBIDDEN|TRUST_REQUIRED/);
+      assert.deepEqual(f.notes,[]);
+    }
+    const dup=Buffer.from(session.toString().replace('"schema":1','"schema":1,"schema":1'));
+    await fs.writeFile(sessionFile,dup);
+    await assert.rejects(open(),/WORKBENCH_HASH_MISMATCH/);
+    const invalid=await open({...pin,sha256:sha(dup)});
+    await assert.rejects(prepare(invalid).f.breakpoints(),/WORKBENCH_STATE_INVALID/);
+    assert.equal((await prepare(engine).f.breakpoints()).points[0].state,'bound');
+    if (process.env.RENTGEN_TEST_V2_REVISION_WASM) {
+      const old=await fs.readFile(process.env.RENTGEN_TEST_V2_REVISION_WASM);
+      await fs.writeFile(path.join(root,'workbench.wasm'),old);
+      await assert.rejects(loadIndex(root,sha(old),sha(saved),pin),/WORKBENCH_RUNTIME_OUTDATED/);
+    }
+  });
 
 test('revision profile requires independent pins and a bounded explicit target',()=>{
   const config = {...profile,workbench_wasm_sha256:'b'.repeat(64),workbench_observations_sha256:'c'.repeat(64),

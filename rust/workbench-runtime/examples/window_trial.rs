@@ -106,12 +106,17 @@ fn observed_focus(host: &Value) -> String {
             .unwrap_or("unknown")
     };
     format!(
-        "active={}, tab={}, foreground={:?}, dirty={:?}, visible_view={:?}",
+        "active={}, tab={}, foreground={:?}, dirty={:?}, visible_view={:?}, layout_ms={:?}, activity={:?}, had_editor={:?}, same_editor={:?}, acknowledged={:?}",
         kind("active"),
         kind("tab"),
         v["focused"].as_bool(),
         v["dirty"].as_bool(),
-        v["visible"].as_bool()
+        v["visible"].as_bool(),
+        v["layout_ms"].as_u64().filter(|m| *m <= 2500),
+        v["activity"].as_bool(),
+        v["had_editor"].as_bool(),
+        v["same_editor"].as_bool(),
+        v["acknowledged"].as_bool()
     )
 }
 fn positive(value: &Value) -> bool {
@@ -167,6 +172,11 @@ fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
         output[key] = host[key].clone();
     }
     if phase == "nav-reopen" {
+        let wait = host["source_layout_ms"].as_u64()?;
+        if wait != 0 && (!(1100..=2500).contains(&wait) || (wait - 1100) % 200 != 0) {
+            return None;
+        }
+        output["source_layout_ms"] = json!(wait);
         match host["source_activation"].as_str()? {
             path @ ("direct" | "deferred" | "refocused") => {
                 output["source_activation"] = json!(path)
@@ -277,6 +287,7 @@ fn main() {
         (run(MODES[0]), peer.join().unwrap())
     });
     let rows = [owner, peer, run(MODES[2])];
+    assert_eq!(rows[2]["source_layout_ms"] == 0, shell == "codium");
     assert!(distinct(&rows));
     check();
     let evidence = json!({"schema":1,"source_commit":commit,"shell":shell,"scope":"two-windows-durable-v1",
@@ -299,7 +310,7 @@ mod tests {
             "selection_restored":true,"ready_ms":22,"host_rss_bytes":525,"selection_published":true,"stale_save_refused":true,
             "stale_reset_refused":true,"selection_reloaded":true,"dirty_retained":true,"source_verified":true,
             "dirty_before_reload":true,"explicit_save_verified":true,"source_activation":"direct","source_activation_us":42,
-            "source_rechecked":true,"recheck_us":143,
+            "source_rechecked":true,"recheck_us":143,"source_layout_ms":0,
             "stale_save_us":12,"stale_reset_us":23,"reload_us":22,"change_us":11,"private":"unpublished"}),
             json!({"schema":1,"mode":phase,"editor_process_id":7,"runtime":"actual_windows_process_tree",
             "credential_environment":"explicit_allowlist","cleanup_complete":true,"accepted":true,"peak_job_bytes":909}),
@@ -307,15 +318,17 @@ mod tests {
     }
     #[test]
     fn failure_diagnostics_contain_only_known_categories_and_flags() {
-        let input = json!({"focus":{"active":"file","tab":"rentgen-view","visible":true,"focused":false,"dirty":false}});
-        assert_eq!(observed_focus(&input),"active=file, tab=rentgen-view, foreground=Some(false), dirty=Some(false), visible_view=Some(true)");
+        let input = json!({"focus":{"active":"file","tab":"rentgen-view","visible":true,"focused":false,"dirty":false,
+            "layout_ms":1300,"activity":false,"had_editor":true,"same_editor":true,"acknowledged":false}});
+        assert_eq!(observed_focus(&input),"active=file, tab=rentgen-view, foreground=Some(false), dirty=Some(false), visible_view=Some(true), layout_ms=Some(1300), activity=Some(false), had_editor=Some(true), same_editor=Some(true), acknowledged=Some(false)");
         for input in [
             Value::Null,
-            json!({"focus":{"active":"file:///private","tab":"rentgen-view:private","focused":"private","dirty":1,"visible":["private"]}}),
+            json!({"focus":{"active":"file:///private","tab":"rentgen-view:private","focused":"private","dirty":1,"visible":["private"],
+                "layout_ms":5000,"had_editor":"sensitive","acknowledged":"file","activity":1,"same_editor":[]}}),
         ] {
             assert_eq!(
                 observed_focus(&input),
-                "active=unknown, tab=unknown, foreground=None, dirty=None, visible_view=None"
+                "active=unknown, tab=unknown, foreground=None, dirty=None, visible_view=None, layout_ms=None, activity=None, had_editor=None, same_editor=None, acknowledged=None"
             );
         }
     }
@@ -352,6 +365,24 @@ mod tests {
     #[test]
     fn source_activation_is_a_closed_set_and_requires_a_verified_editor() {
         let (mut host, owner) = input("nav-reopen");
+        for bad in [
+            Value::Null,
+            json!(1),
+            json!(1000),
+            json!(1101),
+            json!(2501),
+            json!("private"),
+        ] {
+            host["source_layout_ms"] = bad;
+            assert!(project("nav-reopen", &host, &owner).is_none());
+        }
+        for good in [0, 1100, 1300, 2500] {
+            host["source_layout_ms"] = json!(good);
+            assert_eq!(
+                project("nav-reopen", &host, &owner).unwrap()["source_layout_ms"],
+                good
+            );
+        }
         for name in ["direct", "deferred", "refocused"] {
             host["source_activation"] = json!(name);
             let output = project("nav-reopen", &host, &owner).unwrap();

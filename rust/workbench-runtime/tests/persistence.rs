@@ -7,6 +7,40 @@ fn snapshot() -> Value {
 }
 
 #[test]
+fn only_initial_theia_layout_may_defer_the_first_show_and_never_indefinitely() {
+    use rentgen_workbench_runtime::persistence::before_show;
+    let mut frame = json!({"initial":true,"theia":true,"round":0,"focused":true,"changed":false,"interrupted":false});
+    let step = |v: &Value| before_show(v.to_string().as_bytes());
+    assert_eq!(step(&frame), Ok(1100));
+    for key in ["initial", "theia"] {
+        let mut other = frame.clone();
+        other[key] = json!(false);
+        assert_eq!(step(&other), Err("WORKBENCH_STATE_INVALID"));
+    }
+    frame["round"] = json!(1);
+    assert_eq!(step(&frame), Ok(0));
+    frame["focused"] = json!(false);
+    assert_eq!(step(&frame), Ok(200));
+    frame["focused"] = json!(true);
+    frame["changed"] = json!(true);
+    let mut delay = 1100;
+    for round in 1..8 {
+        frame["round"] = json!(round);
+        delay += step(&frame).unwrap();
+    }
+    assert_eq!(delay, 2500);
+    frame["round"] = json!(8);
+    assert_eq!(step(&frame), Err("WORKBENCH_FOCUS_UNAVAILABLE"));
+    frame["changed"] = json!(false);
+    assert_eq!(step(&frame), Ok(0));
+    frame["interrupted"] = json!(true);
+    assert_eq!(step(&frame), Err("WORKBENCH_FOCUS_ELSEWHERE"));
+    frame["round"] = json!(9);
+    assert_eq!(step(&frame), Err("WORKBENCH_STATE_INVALID"));
+    assert!(before_show(&[b' '; 257]).is_err());
+}
+
+#[test]
 fn delayed_activation_never_authorizes_a_second_show_over_the_active_editor() {
     use rentgen_workbench_runtime::persistence::wait_for_focus;
     let row = json!({"acknowledged":true,"prior_unchanged":true,"activity":false,

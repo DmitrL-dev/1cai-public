@@ -4,6 +4,8 @@
 #![forbid(unsafe_code)]
 #[path = "paired_sources/access.rs"]
 mod access;
+#[path = "support/breakpoint_probe.rs"]
+mod breakpoint_probe;
 #[path = "paired_sources/capture.rs"]
 mod capture;
 #[path = "paired_sources/compile.rs"]

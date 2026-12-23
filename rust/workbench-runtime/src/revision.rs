@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+mod breakpoint;
+pub use breakpoint::compare_breakpoints;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod compile;
 pub(crate) mod compile_save;

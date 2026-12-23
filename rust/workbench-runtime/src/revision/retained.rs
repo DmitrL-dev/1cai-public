@@ -66,27 +66,7 @@ pub fn verify_inputs(header: &[u8], payload: &[u8]) -> Result<Value> {
     } = serde_json::from_slice(header).map_err(|_| INVALID)?;
     let set = selection.source_set.as_ref().ok_or(INVALID)?;
     let saved = assessment(&selection, None)?;
-    let module_size = usize::try_from(verification.module_bytes).map_err(|_| INVALID)?;
-    let (original, replacement) = payload.split_at_checked(module_size).ok_or(INVALID)?;
-    if original.len() > LIMIT
-        || replacement.len() > LIMIT
-        || selection.draft.is_none() && !replacement.is_empty()
-    {
-        return Err(INVALID);
-    }
-    if verification != set.verification(original.len())?
-        || format!("{:x}", Sha256::digest(original)) != selection.source_ref.raw_sha256
-    {
-        return Err(MISMATCH);
-    }
-    let size = if let Some(draft) = &selection.draft {
-        if format!("{:x}", Sha256::digest(replacement)) != draft.sha256 {
-            return Err(MISMATCH);
-        }
-        replacement.len()
-    } else {
-        original.len()
-    };
+    let size = verified_module(&selection, &verification, payload)?.len();
     Ok(json!({
         "schema":1, "scope":"retained-input-verification-v1", "verification":verification,
         "selected_snapshot":selection.source_ref.snapshot.snapshot_id,
@@ -96,6 +76,36 @@ pub fn verify_inputs(header: &[u8], payload: &[u8]) -> Result<Value> {
         "module_input_id":saved["module_input_id"], "build_inputs_id":saved["build_inputs_id"],
         "live_verified":false, "write_allowed":false
     }))
+}
+
+pub(super) fn verified_module<'a>(
+    selection: &Selection,
+    verification: &Verification,
+    payload: &'a [u8],
+) -> Result<&'a [u8]> {
+    const LIMIT: usize = 1024 * 1024;
+    let set = selection.source_set.as_ref().ok_or(INVALID)?;
+    let module_size = usize::try_from(verification.module_bytes).map_err(|_| INVALID)?;
+    let (original, replacement) = payload.split_at_checked(module_size).ok_or(INVALID)?;
+    if original.len() > LIMIT
+        || replacement.len() > LIMIT
+        || selection.draft.is_none() && !replacement.is_empty()
+    {
+        return Err(INVALID);
+    }
+    if *verification != set.verification(original.len())?
+        || format!("{:x}", Sha256::digest(original)) != selection.source_ref.raw_sha256
+    {
+        return Err(MISMATCH);
+    }
+    if let Some(draft) = &selection.draft {
+        if format!("{:x}", Sha256::digest(replacement)) != draft.sha256 {
+            return Err(MISMATCH);
+        }
+        Ok(replacement)
+    } else {
+        Ok(original)
+    }
 }
 
 #[derive(Deserialize)]

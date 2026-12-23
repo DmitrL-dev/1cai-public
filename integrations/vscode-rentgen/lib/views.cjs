@@ -46,7 +46,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
   subscribe(sourceEvents); subscribe(draftEvents); subscribe(contextEvents);
   const conflictMessage = 'Сохранение рабочего контекста в другом окне. Проверьте его и выполните «Рентген: перечитать сохранённый рабочий контекст». Ваш выбор не записан.';
   let reloading = false;
-  let readBlocked = false, readGeneration = 0, contextError, lastSourceRestore;
+  let readBlocked = false, readGeneration = 0, contextError, lastSourceRestore, sourceAttempt;
   function mutable() {
     check();
     if (reloading) throw new Error('WORKBENCH_RELOAD_IN_PROGRESS');
@@ -287,9 +287,52 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
       for (const [key, uri] of draftDocuments) if (uri.authority === doc.uri.authority) draftDocuments.delete(key);
     }
   }));
+  // Theia starts extension hosts while its own tabs are still being restored.
+  // Observe the first editor and layout events before the only initial show.
+  async function waitForLayout(current,initial,theia) {
+    const win=vscode.window, listeners=[];
+    const kinds=vscode.TextEditorSelectionChangeKind;
+    let prior=win.activeTextEditor?.document,changed=false,interrupted=false,delay=0;
+    const observe=editor=>{
+      const doc=editor?.document;
+      if ((doc && prior && doc!==prior) || doc?.isDirty) interrupted=true;
+      if (doc) prior=doc;
+    };
+    try {
+      listeners.push(win.onDidChangeActiveTextEditor(editor=>{changed=true;observe(editor);}));
+      if (win.onDidChangeVisibleTextEditors)
+        listeners.push(win.onDidChangeVisibleTextEditors(()=>{changed=true;}));
+      if (win.onDidChangeWindowState)
+        listeners.push(win.onDidChangeWindowState(s=>{if (!s.focused) interrupted=true;}));
+      if (win.onDidChangeTextEditorSelection && kinds)
+        listeners.push(win.onDidChangeTextEditorSelection(e=>{
+          if (e.kind===kinds.Mouse || e.kind===kinds.Keyboard) interrupted=true;
+        }));
+      if (vscode.workspace.onDidChangeTextDocument)
+        listeners.push(vscode.workspace.onDidChangeTextDocument(e=>{
+          if (e.document===prior && e.contentChanges.length) interrupted=true;
+        }));
+      for (let round=0;round<=8;round++) {
+        check();
+        if (!current()) throw new Error('WORKBENCH_SHOW_UNCONFIRMED');
+        observe(win.activeTextEditor);
+        const ms=rustIndex.beforeShow({initial,theia,round,changed,interrupted,
+          focused:win.state?.focused===true});
+        if (!ms) return delay;
+        delay+=ms;
+        if (delay>2500) throw new Error('WORKBENCH_FOCUS_UNAVAILABLE');
+        changed=false;
+        await new Promise(resolve=>setTimeout(resolve,ms));
+      }
+      throw new Error('WORKBENCH_FOCUS_UNAVAILABLE');
+    } finally { for (const listener of listeners) listener.dispose(); }
+  }
   async function showRestored(document, options, sameUri, current, initial) {
     const win=vscode.window, started=process.hrtime.bigint();
     const invalid='WORKBENCH_SHOW_UNCONFIRMED';
+    const theia=vscode.env?.appName==='Theia IDE';
+    const layout_ms=initial && rustIndex?.beforeShow && theia ?
+      await waitForLayout(current,initial,theia) : 0;
     const prior=win.activeTextEditor;
     let activity=false, requested=false, path='direct';
     const watches=[];
@@ -316,6 +359,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
         if (win.onDidChangeWindowState) watches.push(win.onDidChangeWindowState(s=>{if (!s.focused) activity=true;}));
       }
       for (;;) {
+        if (layout_ms && focused()) break;
         let shown;
         try {
           // Always pass the same open TextDocument. Never request another
@@ -335,6 +379,9 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
           if (focused()) break;
           if (!rustIndex?.restoreFocus) throw new Error(invalid);
           const focus=observe();
+          // Categories only. Never retain document references, paths or contents.
+          sourceAttempt=Object.freeze({layout_ms,activity,had_editor:!!prior,
+            same_editor:!!prior && prior===win.activeTextEditor,acknowledged:shown?.document===document});
           const decision=rustIndex.restoreFocus(focus);
           if (decision==='WORKBENCH_FOCUS_ELSEWHERE' && rustIndex.waitForFocus?.({
             focus,activity,acknowledged:shown?.document===document,
@@ -355,7 +402,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
           path='refocused';
         }
       }
-      lastSourceRestore=Object.freeze({path,elapsed_us:Math.max(1,Number((process.hrtime.bigint()-started)/1000n))});
+      lastSourceRestore=Object.freeze({path,layout_ms,elapsed_us:Math.max(1,Number((process.hrtime.bigint()-started)/1000n))});
     } finally {
       for (const watcher of watches) watcher.dispose();
     }
@@ -549,6 +596,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
   async function restore(explicit) {
     check();
     lastSourceRestore=undefined;
+    sourceAttempt=undefined;
     const generation = ++selectionGeneration;
     try {
       const saved = workbench ? await (explicit ? workbench.reload() : workbench.load()) : null; check();
@@ -627,6 +675,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
   const api = Object.freeze({initialize, refreshSources, selectSnapshot, refreshDrafts, search, sources: loadSources, drafts: loadDrafts, history: loadHistory,
     workbenchError:() => contextError,
     sourceRestoreStatus:() => lastSourceRestore,
+    sourceRestoreAttempt:() => sourceAttempt,
     semanticPage:semantic.semanticPage, openSemantic:semantic.openSemantic,
     selectedSnapshot() {check(); return selected ? Object.freeze({...selected}) : null;},
     contextVersion() {check(); return contextGeneration;},
