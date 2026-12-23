@@ -127,6 +127,7 @@ fn notices(platform: &str, manifest_path: &str) -> String {
             "LICENSE",
             "LICENSE-UNICODE",
             "COPYRIGHT",
+            "NOTICES.md",
         ] {
             let path = root.join(file);
             if path.is_file() {
@@ -261,6 +262,21 @@ fn reject_substitution_or_incomplete_acceptance() {
     }
     receipt["accepted"] = json!(false);
     assert!(!accepted(&receipt, &commit, bytes));
+}
+
+#[test]
+#[cfg(unix)]
+fn linux_core_credits_platform_dependencies() {
+    let text = notices("x86_64-unknown-linux-gnu", "rust/semantic-core/Cargo.toml");
+    for name in ["nix 0.29.0", "cfg_aliases 0.2.2", "bitflags 2.13.2"] {
+        let label = format!("--- {name} ---\n");
+        let (_, rest) = text.split_once(&label).expect("missing locked dependency");
+        let license = rest.split("\n--- ").next().unwrap();
+        assert!(license.contains("Permission is hereby granted"), "{name}");
+        if name.starts_with("cfg_aliases ") {
+            assert!(license.contains("tectonic_cfg_support"));
+        }
+    }
 }
 
 #[test]

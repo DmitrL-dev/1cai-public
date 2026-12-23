@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 #[cfg(unix)]
 mod checkpoints;
+#[cfg(unix)]
+mod directory;
 mod git_base;
 
 use pyo3::{prelude::*, types::PyBytes};

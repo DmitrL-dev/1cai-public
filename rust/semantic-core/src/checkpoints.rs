@@ -104,6 +104,13 @@ impl Checkpoints {
 
 #[pymethods]
 impl Checkpoints {
+    #[staticmethod]
+    fn bind_directory(
+        chain: Vec<crate::directory::Input>,
+    ) -> PyResult<crate::directory::DirectoryChain> {
+        crate::directory::DirectoryChain::bind(chain)
+    }
+
     #[new]
     fn new(path: PathBuf) -> Self {
         Self {

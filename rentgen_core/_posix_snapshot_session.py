@@ -282,7 +282,9 @@ class _PosixSnapshotSession:
             self._check_descriptors(extra=0)
             self._stack = ExitStack()
             self._retained_open_started = True
-            root = self._stack.enter_context(retained.open_directory(root_path, private=True))
+            root = self._stack.enter_context(retained.open_directory(
+                root_path, private=True, bind_directory=getattr(self._checkpoints, "bind_directory", None),
+            ))
             self._descriptor_caps.append(root)
             generations = self._stack.enter_context(root.child("generations", private=True))
             self._descriptor_caps.append(generations)

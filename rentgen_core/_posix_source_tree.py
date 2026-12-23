@@ -170,20 +170,26 @@ def _rename_exclusive(fd, source, destination):
 class Directory:
     """An operation-scoped directory capability. Do not retain it after context exit."""
 
-    def __init__(self, fd, chain, *, private=False, private_ancestors=()):
+    def __init__(self, fd, chain, *, private=False, private_ancestors=(), bind_directory=None):
         self._fd, self._chain, self._private = fd, chain, private
         self._private_ancestors = tuple(private_ancestors) + ((fd,) if private else ())
+        self._bind_directory = bind_directory
+        self._verify_chain = bind_directory(chain) if bind_directory is not None else None
         self._closed = False
 
     def verify(self):
         if self._closed:
             raise _unsafe("Directory capability is closed")
-        for fd, parent, name, identity in self._chain:
-            current = os.fstat(fd)
-            if not stat.S_ISDIR(current.st_mode) or _identity(current) != identity:
+        if self._verify_chain is not None:
+            if not self._verify_chain():
                 raise _unsafe()
-            if parent is not None and _identity(os.stat(name, dir_fd=parent, follow_symlinks=False)) != identity:
-                raise _unsafe()
+        else:
+            for fd, parent, name, identity in self._chain:
+                current = os.fstat(fd)
+                if not stat.S_ISDIR(current.st_mode) or _identity(current) != identity:
+                    raise _unsafe()
+                if parent is not None and _identity(os.stat(name, dir_fd=parent, follow_symlinks=False)) != identity:
+                    raise _unsafe()
         for fd in self._private_ancestors:
             _private(fd, os.fstat(fd), directory=True)
 
@@ -209,7 +215,8 @@ class Directory:
             if info.st_dev != os.fstat(self._fd).st_dev:
                 raise _unsafe("Nested retained filesystem is not admitted")
             cap = Directory(fd, [*self._chain, (fd, self._fd, name, _identity(info))],
-                            private=private, private_ancestors=self._private_ancestors)
+                            private=private, private_ancestors=self._private_ancestors,
+                            bind_directory=self._bind_directory)
             _local_filesystem(fd)
             cap.verify()
             with _on_exit(cap.verify):
@@ -347,7 +354,7 @@ class Directory:
 
 
 @contextmanager
-def open_directory(path, *, private=False):
+def open_directory(path, *, private=False, bind_directory=None):
     """Open all absolute ancestors without following links; only final may be private."""
     path = Path(path)
     if not path.is_absolute() or ".." in path.parts or len(path.parts) > MAX_COMPONENTS or path.anchor != "/":
@@ -368,7 +375,7 @@ def open_directory(path, *, private=False):
             info = os.fstat(fd)
             chain[-1] = (fd, parent, name, _identity(info))
         _local_filesystem(chain[-1][0])
-        cap = Directory(chain[-1][0], chain, private=private)
+        cap = Directory(chain[-1][0], chain, private=private, bind_directory=bind_directory)
         cap.verify()
         with _on_exit(cap.verify):
             yield cap

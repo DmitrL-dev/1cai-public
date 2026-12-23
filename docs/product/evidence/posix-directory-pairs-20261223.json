@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "scope": "retained-posix-directory-local-comparison",
+  "platform": "macOS arm64",
+  "python": "3.12.13",
+  "rust": "1.92.0",
+  "control_commit": "b7954af8651f65837ae765f118e0308946d0f316",
+  "control": "880760d9133565df650d7626c9f9011ebe4db88a64afd161afd362d639200d10",
+  "current": "e8b9195a5cdf8aa9759074e700bf3e4e572e2b5aa09e8472db64fd57ae580a70",
+  "git": "34129c71a01a74f7f3b2443521519b2e5447553fa187f5fcafaaf8c42cc192e2",
+  "tracked_files_per_snapshot": 1024,
+  "installed": false,
+  "native_1c": false,
+  "series": [
+    {
+      "evidence_id": "491b0182a7b5ffe1fc14227eddcd73eb14349208eade609f27c7d4828ab159d1",
+      "plan_id": "82badbc62d8502d043b338bccad5bf8224c64c2029d88bf1347ebda318ad336a",
+      "samples": [
+        {"trial": 0, "name": "before", "ns": 8598281209, "rss_bytes": 54427648},
+        {"trial": 0, "name": "after", "ns": 7238348000, "rss_bytes": 53198848},
+        {"trial": 1, "name": "after", "ns": 7230974458, "rss_bytes": 53985280},
+        {"trial": 1, "name": "before", "ns": 8754245834, "rss_bytes": 53592064},
+        {"trial": 2, "name": "before", "ns": 8809013208, "rss_bytes": 53919744},
+        {"trial": 2, "name": "after", "ns": 6842685917, "rss_bytes": 54394880},
+        {"trial": 3, "name": "after", "ns": 6497290500, "rss_bytes": 54165504},
+        {"trial": 3, "name": "before", "ns": 9060578959, "rss_bytes": 51511296},
+        {"trial": 4, "name": "before", "ns": 8408340750, "rss_bytes": 54067200},
+        {"trial": 4, "name": "after", "ns": 4851059166, "rss_bytes": 54001664},
+        {"trial": 5, "name": "after", "ns": 4450302625, "rss_bytes": 54886400},
+        {"trial": 5, "name": "before", "ns": 5742714875, "rss_bytes": 53936128}
+      ]
+    },
+    {
+      "evidence_id": "854543a250ea4b1a84757348f2687891d9704f24f7a93721f5ba581ec8a3590b",
+      "plan_id": "9c6449dfe77c63b7b84fd00c0a2da4a30a040a1da68fd416e18d6dc401341dfb",
+      "samples": [
+        {"trial": 0, "name": "before", "ns": 5506013334, "rss_bytes": 55001088},
+        {"trial": 0, "name": "after", "ns": 4452870291, "rss_bytes": 53592064},
+        {"trial": 1, "name": "after", "ns": 4469008708, "rss_bytes": 54984704},
+        {"trial": 1, "name": "before", "ns": 5436121583, "rss_bytes": 55050240},
+        {"trial": 2, "name": "before", "ns": 3972183208, "rss_bytes": 55508992},
+        {"trial": 2, "name": "after", "ns": 2883687291, "rss_bytes": 55066624},
+        {"trial": 3, "name": "after", "ns": 2901987042, "rss_bytes": 55148544},
+        {"trial": 3, "name": "before", "ns": 3680555583, "rss_bytes": 55099392},
+        {"trial": 4, "name": "before", "ns": 3734803000, "rss_bytes": 54116352},
+        {"trial": 4, "name": "after", "ns": 2896585000, "rss_bytes": 54771712},
+        {"trial": 5, "name": "after", "ns": 2888647959, "rss_bytes": 55279616},
+        {"trial": 5, "name": "before", "ns": 3769808042, "rss_bytes": 54853632}
+      ]
+    },
+    {
+      "evidence_id": "b8be3daf90d8d2dccfa6298f6ca9bc5eeec12e0d813377c8ce5c99153387c7af",
+      "plan_id": "c02f4d9ceb660ecd034b13c534f67134afaf0eb95fce6804a39c2284f53e1aee",
+      "samples": [
+        {"trial": 0, "name": "before", "ns": 5598359958, "rss_bytes": 54771712},
+        {"trial": 0, "name": "after", "ns": 9931174375, "rss_bytes": 49709056},
+        {"trial": 1, "name": "after", "ns": 4072475000, "rss_bytes": 53805056},
+        {"trial": 1, "name": "before", "ns": 7597667584, "rss_bytes": 53067776},
+        {"trial": 2, "name": "before", "ns": 5521880750, "rss_bytes": 55721984},
+        {"trial": 2, "name": "after", "ns": 4597718959, "rss_bytes": 53624832},
+        {"trial": 3, "name": "after", "ns": 3888997584, "rss_bytes": 55361536},
+        {"trial": 3, "name": "before", "ns": 4892021625, "rss_bytes": 53837824},
+        {"trial": 4, "name": "before", "ns": 4835768042, "rss_bytes": 55508992},
+        {"trial": 4, "name": "after", "ns": 4039245583, "rss_bytes": 54853632},
+        {"trial": 5, "name": "after", "ns": 3969632792, "rss_bytes": 55312384},
+        {"trial": 5, "name": "before", "ns": 4096994667, "rss_bytes": 55672832}
+      ]
+    }
+  ]
+}

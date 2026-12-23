@@ -1032,6 +1032,43 @@ def test_snapshot_checks_reopen_transactions_without_reopening_wal(installed, mo
 
 
 @native
+@pytest.mark.parametrize("change", ["mode", "symlink"])
+def test_native_chain_stops_publication_after_a_retained_directory_changes(installed, monkeypatch, change):
+    g, runtime, config = installed
+    original = posix._PosixSnapshotSession._entry
+    held = []
+    moved = g.path.with_name("other")
+
+    def changed(session, ref):
+        entry = original(session, ref)
+        if not held:
+            held.extend(session._descriptor_caps)
+            assert held and all(callable(cap._verify_chain) for cap in held)
+            if change == "mode":
+                g.path.chmod(0o755)
+            else:
+                g.path.rename(moved)
+                g.path.symlink_to(moved.name, target_is_directory=True)
+        return entry
+
+    monkeypatch.setattr(posix._PosixSnapshotSession, "_entry", changed)
+    try:
+        with pytest.raises(CoreError) as failure:
+            runtime.semantic_query(runtime.state_context(g.principal, PROJECT),
+                                   g.snapshot.snapshot_id, config, ARGS)
+        assert failure.value.code == "SNAPSHOT_CORRUPT"
+        assert held and all(cap._closed for cap in held)
+        assert not list(config[2].glob("*.rgs"))
+    finally:
+        if g.path.is_symlink():
+            g.path.unlink()
+        if moved.is_dir():
+            moved.rename(g.path)
+        if change == "mode":
+            g.path.chmod(0o700)
+
+
+@native
 @pytest.mark.parametrize("event,code", [
     ("revoke", "PROJECT_FORBIDDEN"), ("catalog", "SNAPSHOT_CORRUPT"),
     ("replace", "STATE_UNAVAILABLE"), ("link", "STATE_UNAVAILABLE"),

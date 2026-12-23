@@ -450,7 +450,8 @@ def test_git_and_catalog_heads_are_rechecked_after_the_second_tree(tmp_path, mon
 def test_pair_two_git_base_builds(tmp_path, monkeypatch, make_generation):
     """The control must be another trusted ABI 1 build with the same Git command contract."""
     extra = {f"Templates/T{i:04}.xml": b"<text>"+b"x"*8192+b"</text>" for i in range(1021)}
-    compare_plan = os.environ.get("RENTGEN_GIT_BASE_PLAN") == "1"
+    compare_chain = os.environ.get("RENTGEN_GIT_BASE_CHAIN") == "1"
+    compare_plan = compare_chain or os.environ.get("RENTGEN_GIT_BASE_PLAN") == "1"
     if compare_plan:
         from test_retained_git_plan import triple
         local = b"Procedure Caller() Export\n// local\nCallee.Target();\nEndProcedure\n"
@@ -466,8 +467,11 @@ def test_pair_two_git_base_builds(tmp_path, monkeypatch, make_generation):
         side, _, _ = draft_side(pair, content=local)
         assert pair.git("rev-parse", side["draft_commit"]+"^{tree}") == pair.git(
             "rev-parse", pair.selected["current_commit"]+"^{tree}")
-        options = {"before": previous | side, "after": side,
-                   "plan": dict(pair.selected, current_commit=side["draft_commit"])}
+        plan = dict(pair.selected, current_commit=side["draft_commit"])
+        if compare_chain:
+            options = {"before": previous | plan, "after": plan}
+        else:
+            options = {"before": previous | side, "after": side, "plan": plan}
     elif os.environ.get("RENTGEN_GIT_BASE_THREE") == "1":
         options["three"], _, _ = draft_side(pair)
     measurements = []
@@ -492,7 +496,7 @@ def test_pair_two_git_base_builds(tmp_path, monkeypatch, make_generation):
             if compare_plan:
                 assert row["tracked_files_verified"] is True and row["current"]["files"] == 1024
                 assert row["current"]["commit"] == side["draft_commit"]
-                if key == "plan":
+                if key == "plan" or compare_chain:
                     assert row["plan"]["counts"]["conflict"] == row["plan"]["changed_paths"] == 1
                     assert row["plan"]["items"][0]["path"] == MODULE
                     assert row["plan"]["total_paths"] == 1024 and row["plan"]["next_cursor"] is None
@@ -505,6 +509,8 @@ def test_pair_two_git_base_builds(tmp_path, monkeypatch, make_generation):
             measurements.append(dict(trial=trial, name=name, ns=elapsed, rss_bytes=peak))
     result = dict(control=previous["semantic_sha256"], current=pair.params["semantic_sha256"],
                   git=pair.params["git_sha256"], evidence_id=expected["control"]["evidence_id"], samples=measurements)
+    if compare_chain:
+        result["plan_id"] = expected["control"]["plan"]["plan_id"]
     for key in ("three", "plan"):
         if key not in options:
             continue

@@ -1,0 +1,131 @@
+"""Compare the Rust and compatibility checks against actual held POSIX descriptors."""
+from contextlib import ExitStack
+import errno
+import hashlib
+import os
+from pathlib import Path
+import sys
+
+import pytest
+
+from rentgen_core.errors import CoreError
+
+pytestmark = pytest.mark.skipif(sys.platform not in ("linux", "darwin") or
+    not os.environ.get("RENTGEN_SEMANTIC_MODULE"), reason="Built POSIX reader only")
+
+
+@pytest.fixture
+def factory(tmp_path):
+    from rentgen_core.local import _semantic_module
+    file = Path(os.environ["RENTGEN_SEMANTIC_MODULE"]).resolve(strict=True)
+    module = _semantic_module(file, hashlib.sha256(file.read_bytes()).hexdigest())
+    owner = module.Checkpoints(tmp_path / "state.sqlite3")
+    return owner.bind_directory
+
+
+@pytest.mark.parametrize("change", ["replace-parent", "chmod-parent", "unlink", "symlink", "close"])
+def test_chain_errors_are_visible_before_and_after_the_leaf(tmp_path, factory, change):
+    from rentgen_core._posix_source_tree import open_directory
+    outcomes = []
+    for index, bind in enumerate([None, factory]):
+        root = tmp_path / f"root-{index}"
+        root.mkdir(mode=0o700)
+        parent = root / "Подкаталог"
+        parent.mkdir(mode=0o700)
+        child = parent / "child"
+        child.mkdir(mode=0o700)
+        file = child / "value"
+        file.write_bytes(b"owned")
+        file.chmod(0o600)
+        with pytest.raises((CoreError, OSError)) as failure:
+            with ExitStack() as stack:
+                base = stack.enter_context(open_directory(root, private=True, bind_directory=bind))
+                folder = stack.enter_context(base.child(parent.name, private=True))
+                target = stack.enter_context(folder.child("child", private=True))
+                assert target.read("value", 10) == b"owned"
+                if change in {"replace-parent", "symlink"}:
+                    moved = root / "old"
+                    parent.rename(moved)
+                    if change == "symlink":
+                        parent.symlink_to(moved, target_is_directory=True)
+                    else:
+                        parent.mkdir(mode=0o700)
+                elif change == "chmod-parent":
+                    parent.chmod(0o755)
+                elif change == "unlink":
+                    child.rename(parent / "old")
+                else:
+                    stack.close()
+                target.verify()
+                pytest.fail("changed directory was still accepted")
+        error = failure.value
+        outcomes.append((type(error), getattr(error, "code", None),
+                         getattr(error, "errno", None), getattr(error, "filename", None)))
+    assert outcomes[0] == outcomes[1]
+
+
+def test_original_chain_and_acl_checks_run_every_time_without_duplicate_descriptors(tmp_path, factory, monkeypatch):
+    from rentgen_core import _posix_source_tree as retained
+    private = retained._private
+    calls = []
+    def checked(fd, info, *, directory):
+        calls.append(fd)
+        private(fd, info, directory=directory)
+    monkeypatch.setattr(retained, "_private", checked)
+    tmp_path.chmod(0o700)
+    (tmp_path / "data").mkdir(mode=0o700)
+    with retained.open_directory(tmp_path, private=True, bind_directory=factory) as parent:
+        with parent.child("data", private=True) as child:
+            calls.clear()
+            for _ in range(7):
+                child.verify()
+            assert calls == [parent._fd, child._fd] * 7
+            # Even replacing the name with a symlink to the same inode must be observed.
+            other = tmp_path / "moved"
+            (tmp_path / "data").rename(other)
+            (tmp_path / "data").symlink_to(other, target_is_directory=True)
+            try:
+                with pytest.raises(CoreError) as failure:
+                    child.verify()
+                assert failure.value.code == "SNAPSHOT_CORRUPT"
+            finally:
+                (tmp_path / "data").unlink()
+                other.rename(tmp_path / "data")
+            child.verify()
+
+
+def test_binding_preserves_raw_names_and_checks_descriptor_ownership(tmp_path, factory):
+    from rentgen_core._posix_source_tree import open_directory
+    # APFS rejects invalid UTF-8. Linux also checks real non-UTF-8 directory entries.
+    name = os.fsdecode(b"raw-\xff") if sys.platform == "linux" else "Отчёт"
+    (tmp_path / name).mkdir(mode=0o700)
+    with open_directory(tmp_path, bind_directory=factory) as parent:
+        with parent.child(name, private=True) as cap:
+            call = cap._verify_chain
+            assert call()
+            fd = cap._fd
+            identity = cap._chain[-1][-1]
+            # Preserve the same raw name on an error, even on APFS.
+            missing = os.fsdecode(b"missing-\xfe")
+            with pytest.raises(OSError) as expected:
+                os.stat(missing, dir_fd=parent._fd, follow_symlinks=False)
+            with pytest.raises(OSError) as observed:
+                factory([*parent._chain, (fd, parent._fd, missing, identity)])()
+            assert observed.value.filename == expected.value.filename == missing
+            assert observed.value.errno == expected.value.errno
+            for wrong in ("", ".", "..", "/abs", "a/b", "bad\x00name"):
+                with pytest.raises(ValueError):
+                    factory([*parent._chain, (fd, parent._fd, wrong, identity)])
+            for chain in ([], cap._chain[1:], [*parent._chain, (fd, None, name, identity)]):
+                with pytest.raises(ValueError):
+                    factory(chain)
+            for field in range(len(identity)):
+                bad = list(identity)
+                bad[field] ^= 1
+                assert not factory([*parent._chain, (fd, parent._fd, name, tuple(bad))])()
+            assert call()
+        # The native check did not duplicate the descriptor or extend its lifetime.
+        with pytest.raises(OSError) as failure:
+            call()
+        assert failure.value.errno == errno.EBADF
+        parent.verify()
