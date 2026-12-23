@@ -166,7 +166,7 @@ The editor also refuses the wrong saved side before displaying a diff.
 For each plan the correct third commit must share precisely the expected
 best common ancestor with the tip. All 14 tracked files must match,
 including the replacement at the correct path. Packaging requires
-`git_verified` and twenty distinct digests in both reports, including the
+`git_verified` and 21 distinct digests in both reports, including the
 observation and comparison for each saved side. The two-commit receipt
 stays the same across the two decisions. The three-commit receipts differ.
 For the file plan, the editor must reject the actual middle commit as the
@@ -181,13 +181,17 @@ ID must fail. The installed CLI repeats both reviews and independently
 opens all six inputs via `module-source`. Compare every identity and
 module input ID. Include `common_review_id` and `form_review_id` in both
 reports. An omitted, duplicated or mismatched ID blocks packaging.
-Use the older snapshot and its sibling to repeat the plan on 17 paths.
-Expect seven unchanged files, nine identical changes and one incoming
-change. The base form moves to `Item`. The addon XML and EDT MDO each
-refer to one form module absent from the change list. Verify the nine
-additional inputs through the installed CLI. Both reports must also agree
-on `renamed_plan_id`, `renamed_evidence_id`, `move_review_id`, `xml_review_id`
-and `edt_review_id`. A plan from the other merge base must be rejected.
+Use the older snapshot and its sibling to repeat the plan on 19 paths.
+Expect six unchanged files, twelve identical changes and one conflict.
+The base form moves to `Item`. The addon XML and EDT MDO each refer to
+one form module absent from the change list. Both sides move a common
+module from `addon` to `base`. The incoming side also changes its text.
+The old path has a shared deletion and the new path has a conflict.
+Request both layer IDs explicitly and compare all three module inputs.
+Verify the twelve additional inputs through the installed CLI. Both reports
+must also agree on `renamed_plan_id`, `renamed_evidence_id`, `move_review_id`,
+`xml_review_id`, `edt_review_id` and `layer_review_id`. A plan from the
+other merge base must be rejected.
 
 The POSIX test `tests/unit/test_git_editor_layers.py` reuses this history
 with actual snapshots and Git. Linux runs the owned capture backend.

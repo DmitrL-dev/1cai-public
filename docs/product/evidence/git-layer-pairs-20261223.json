@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "scope": "retained-layer-review-cli-pairs-v1",
+  "platform": "macOS arm64",
+  "python": "3.12.13",
+  "rust": "1.92.0",
+  "control_commit": "3e1f91879421f1c96994d84c23cd7cada663a061",
+  "control": "2848ee89c4e60b6dde49615f75b22524877cf7b76e50b7d1602c22a728007ebe",
+  "git": "34129c71a01a74f7f3b2443521519b2e5447553fa187f5fcafaaf8c42cc192e2",
+  "installed": false,
+  "native_1c": false,
+  "series": [
+    {
+      "run": 1,
+      "current": "0c84ffb7a9c92a72af73a09dc5264896b6ebb16d46f89826f920e15530a686bd",
+      "evidence_id": "20d8f325316783c2c8cfcf22ce695a89c7ce979f16960f942875208ad9224d96",
+      "plan_id": "259b238bc45bce07f24ee9d0e8f465d429fbb8897c7da8306be3f712d2776e60",
+      "files": {
+        "base": 14,
+        "current": 14,
+        "upstream": 14
+      },
+      "paths": 19,
+      "reviews": {
+        "origin": "bc7fb4e88769ab29b9995a93a22b46c35a2bdde52496580d329ca3051975084d",
+        "target": "2cc28b2cbf61e6751faa187d3ee4308ab9908c22c6720cbea52520c121e1c15d",
+        "transfer": "4f3bc23e1553aa483ea152c6ec7b1e32c1638eff50a0d55e5d56347be115b64a"
+      },
+      "input_ids": [
+        "9e361e10e2e1bfa2b3e3139456899040054752bb18279711058992694ec8b557",
+        "e9790a9f91d215afefc92e4111e97e38a1aeab0492923f871ad03af8c9ca9f92",
+        "c1cf5782af740e5cc6b8913af4ccfc76a5bda72fef8ff6a26696ae3b730ad55d"
+      ],
+      "samples": [
+        {"trial":1,"name":"before","plan":{"ns":2996439875,"rss_bytes":45056000},"sides":[{"ns":2944780625,"rss_bytes":44761088}]},
+        {"trial":1,"name":"plain","plan":{"ns":2516051166,"rss_bytes":44531712},"sides":[]},
+        {"trial":1,"name":"inspect","plan":{"ns":2593420625,"rss_bytes":44400640},"sides":[]},
+        {"trial":2,"name":"before","plan":{"ns":2879181375,"rss_bytes":45056000},"sides":[{"ns":2923008584,"rss_bytes":44793856}]},
+        {"trial":2,"name":"inspect","plan":{"ns":2585630291,"rss_bytes":44646400},"sides":[]},
+        {"trial":2,"name":"plain","plan":{"ns":2373814917,"rss_bytes":44531712},"sides":[]},
+        {"trial":3,"name":"plain","plan":{"ns":2500595000,"rss_bytes":44613632},"sides":[]},
+        {"trial":3,"name":"before","plan":{"ns":3195425167,"rss_bytes":44023808},"sides":[{"ns":2870295917,"rss_bytes":44662784}]},
+        {"trial":3,"name":"inspect","plan":{"ns":2685166625,"rss_bytes":44466176},"sides":[]},
+        {"trial":4,"name":"plain","plan":{"ns":2665903458,"rss_bytes":44449792},"sides":[]},
+        {"trial":4,"name":"inspect","plan":{"ns":2447623458,"rss_bytes":44548096},"sides":[]},
+        {"trial":4,"name":"before","plan":{"ns":3312104916,"rss_bytes":45072384},"sides":[{"ns":2921788833,"rss_bytes":44924928}]},
+        {"trial":5,"name":"inspect","plan":{"ns":2545948333,"rss_bytes":44384256},"sides":[]},
+        {"trial":5,"name":"before","plan":{"ns":3031781333,"rss_bytes":45006848},"sides":[{"ns":3000028250,"rss_bytes":44957696}]},
+        {"trial":5,"name":"plain","plan":{"ns":2678208417,"rss_bytes":44335104},"sides":[]},
+        {"trial":6,"name":"inspect","plan":{"ns":2502437333,"rss_bytes":44646400},"sides":[]},
+        {"trial":6,"name":"plain","plan":{"ns":2573770042,"rss_bytes":44498944},"sides":[]},
+        {"trial":6,"name":"before","plan":{"ns":2927588375,"rss_bytes":45023232},"sides":[{"ns":2912431875,"rss_bytes":44941312}]}
+      ]
+    }
+  ]
+}

@@ -38,6 +38,7 @@ fn failure(py: Python<'_>, code: &str) -> PyErr {
         plan::LIMIT => "The union of the three snapshots exceeds the supported limits",
         review::STALE => "Expected the selected file on this page of the same verified plan",
         review::DESCRIPTOR_LIMIT => "The descriptor review exceeds the linked module or source limits",
+        review::LAYER => "Cannot confirm a unique module in the selected layer of this plan",
         review::IDENTITY => "A selected module cannot be bound to unambiguous retained metadata",
         HISTORY => "Expected complete local history without grafts or alternate object directories",
         MISMATCH => "A retained source or layer does not match the specified Git tree",

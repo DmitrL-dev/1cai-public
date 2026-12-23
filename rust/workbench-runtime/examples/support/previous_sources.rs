@@ -26,6 +26,9 @@ pub(super) fn previous(root: &Path) -> Sources {
     for (path, data) in read(root) {
         let mut key = path.clone();
         let mut text = String::from_utf8(data).unwrap();
+        if path.starts_with("base/CommonModules/") {
+            key = path.replacen("base/", "addon/", 1);
+        }
         if path.starts_with("base/Documents/Order/Forms/Item") {
             key = path.replacen("Forms/Item", "Forms/Entry", 1);
             if path.ends_with("Item.xml") {

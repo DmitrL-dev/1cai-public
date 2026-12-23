@@ -553,6 +553,41 @@ if ($item -and $review.state -eq 'presence_changed' -and $null -ne $review.base)
 [Разбор конфликтов](../../docs/product/THREE-WAY-UPDATES.md#поиск-перенесённого-модуля-по-uuid)
 выполняется в режиме чтения. Для поиска не нужен путь в рабочей копии.
 
+### Выбор слоя назначения
+
+Если в одной из веток больше нет модуля по старому пути и ожидается
+перенос в другой слой, при `GIT_LAYER_MOVES_SCHEMA=1` добавьте к
+`--follow-plan-module` идентификатор назначения этой ветки. Для своей версии
+доступен `--current-module-layer`, для входящей `--upstream-module-layer`.
+При отсутствии обоих параметров по-прежнему действует поиск v2 в одном слое.
+
+Пример для переноса из `addon` в `base` обеими ветками. Используйте
+предыдущие `$item`, `$review` и `$report` от одной страницы.
+
+~~~powershell
+if ($item -and $review.base -and $null -eq $review.current -and $null -eq $review.upstream) {
+    $pick = @("--follow-plan-module=$($item.path)", '--expect-plan-id', $report.plan.plan_id,
+              '--current-module-layer=base', '--upstream-module-layer=base')
+    $answer = & $python -I -B -X utf8 -m rentgen_core snapshot-git-base @binding @sides @cursor @pick
+    if ($LASTEXITCODE -ne 0) { throw "Git layer lookup failed" }
+    $transfer = ($answer | ConvertFrom-Json).result.module_review
+    if ($transfer.scope -ne 'git-module-review-v3' -or $transfer.evidence_id -ne $report.evidence_id) {
+        throw "Selected page changed"
+    }
+    $transfer | Select-Object state, action, review_id
+    $transfer.target_layers
+    $transfer.locations
+}
+~~~
+
+Для стороны без параметра `target_layers` содержит `null`. Нельзя указывать
+назначение при сохранённом старом пути, смешивать форматы слоёв или
+совмещать выбор с `--plan-module` и `--plan-descriptor`. Назначения узнаются
+из проекта по идентификаторам слоёв. Core проверяет описания при том же
+чтении исходников. WASM сверяет выбранные слои, страницы и идентификаторы
+входов. Даже при `action=same_change` старого пути сверяйте назначение
+отдельно. См. [состояния и границы проверки](../../docs/product/THREE-WAY-UPDATES.md#перенос-между-слоями).
+
 ### Модули по описанию
 
 На странице плана выберите путь к описанию объекта или формы Designer XML

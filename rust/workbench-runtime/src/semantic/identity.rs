@@ -17,6 +17,7 @@ use sha2::{Digest as _, Sha256};
 use std::{collections::HashSet, path::Path};
 
 mod affected;
+mod layers;
 mod relocation;
 pub const PROFILE: &str = "module-identity-v1";
 const MAX_IDS: usize = 20_000;

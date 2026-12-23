@@ -1,6 +1,8 @@
 use rentgen_workbench_runtime::{digest, semantic::*};
 #[path = "semantic/compile.rs"]
 mod compile;
+#[path = "semantic/layers.rs"]
+mod layer_transfers;
 #[path = "semantic/unlinked.rs"]
 mod unlinked;
 use std::{

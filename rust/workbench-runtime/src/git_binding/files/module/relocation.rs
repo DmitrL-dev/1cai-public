@@ -65,8 +65,13 @@ pub(super) fn verify(
         .into_iter()
         .enumerate()
     {
+        let requested = [
+            None,
+            choice.current_layer.as_deref(),
+            choice.upstream_layer.as_deref(),
+        ][i];
         let Some(side) = sides[i].as_ref() else {
-            if selected.sides()[i].is_some() {
+            if selected.sides()[i].is_some() || requested.is_some() {
                 return Err(INVALID);
             }
             continue;
@@ -81,12 +86,23 @@ pub(super) fn verify(
         if !side.matches(&report.project_id, &path, tree, stamp) {
             return Err(INVALID);
         }
-        if path != choice.path {
-            if i == 0
-                || selected.sides()[i].is_some()
-                || row.base.is_some()
-                || !side.same_module(base)
+        if let Some(layer) = requested {
+            if path == choice.path
+                || side.layer().2 != layer
+                || layer == base.layer().2
+                || side.layer_root == base.layer_root
+                || !side.same_identity(base)
+                || (side.layer_kind == "base" && base.layer_kind == "base")
             {
+                return Err(INVALID);
+            }
+        } else if (path != choice.path || choice.cross_layer())
+            && (side.layer() != base.layer() || !side.same_identity(base))
+        {
+            return Err(INVALID);
+        }
+        if path != choice.path {
+            if i == 0 || selected.sides()[i].is_some() || row.base.is_some() {
                 return Err(INVALID);
             }
             if offset != plan.offset {
@@ -94,6 +110,17 @@ pub(super) fn verify(
             }
         }
         paths[i] = Some(path);
+    }
+    if choice.cross_layer() {
+        if let [_, Some(a), Some(b)] = sides {
+            if (a.layer().2 == b.layer().2) != (a.layer() == b.layer())
+                || (a.layer().2 != b.layer().2
+                    && (a.layer_root == b.layer_root
+                        || (a.layer_kind == "base" && b.layer_kind == "base")))
+            {
+                return Err(INVALID);
+            }
+        }
     }
     if used.len() != pages.len() {
         return Err(INVALID);
@@ -118,12 +145,11 @@ pub(super) fn verify(
 }
 
 impl Side {
-    fn same_module(&self, base: &Self) -> bool {
+    fn same_identity(&self, base: &Self) -> bool {
         fn id(obj: &crate::module_identity::Object) -> (&str, &str) {
             (&obj.kind, &obj.uuid)
         }
-        self.layer() == base.layer()
-            && self.format() == base.format()
+        self.format() == base.format()
             && self.identity.path.rsplit('/').next() == base.identity.path.rsplit('/').next()
             && id(&self.identity.object) == id(&base.identity.object)
             && self.identity.owner.as_ref().map(id) == base.identity.owner.as_ref().map(id)

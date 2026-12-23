@@ -43,6 +43,9 @@ def test_rust_editor_git_fixture_exact_bytes_all_three_captures(tmp_path):
     before = "base/" + fixture.MODULE.replace("/Item/", "/Entry/")
     assert initial[before] == fixture.ORIGINAL.replace("Value = 1;", "Value = 0;").encode()
     assert "base/" + fixture.MODULE not in initial
+    assert "base/" + fixture.UPDATE_PATH not in initial
+    assert initial["addon/" + fixture.UPDATE_PATH] == files["base/" + fixture.UPDATE_PATH]
+    assert initial["addon/CommonModules/WorkbenchProbe.xml"] == files["base/CommonModules/WorkbenchProbe.xml"]
     assert b"<Form>Entry</Form>" in initial["base/Documents/Order.xml"]
     assert b"<Name>Entry</Name>" in initial["base/Documents/Order/Forms/Entry.xml"]
     assert sorted(k for k in set(initial) & set(files) if initial[k] != files[k]) == [
@@ -241,7 +244,7 @@ def phase(which="first"):
                                  file_plan_id="c"*64, file_evidence_id="d"*64,
                                  common_review_id="e"*64, form_review_id="f"*64,
                                  renamed_plan_id="00"*32, renamed_evidence_id="01"*32,
-                                 move_review_id="02"*32, xml_review_id="03"*32, edt_review_id="04"*32)}
+                                 move_review_id="02"*32, xml_review_id="03"*32, edt_review_id="04"*32, layer_review_id="05"*32)}
            if which == "restart" else {})}
 
 
@@ -296,6 +299,7 @@ def test_git_proof_is_mandatory_exact_and_contains_no_source_or_paths(modules):
                     proof | {"move_review_id": proof["form_review_id"]},
                     proof | {"renamed_plan_id": proof["file_plan_id"]},
                     proof | {"xml_review_id": proof["edt_review_id"]},
+                    proof | {"layer_review_id": proof["move_review_id"]},
                     {k: v for k, v in proof.items() if k != "renamed_evidence_id"},
                     {k: v for k, v in proof.items() if not k.endswith("_review_id")},
                     {k: v for k, v in proof.items() if not k.startswith("file_")},

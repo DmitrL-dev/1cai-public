@@ -191,7 +191,7 @@ def reduce_phase(value):
                 "merge_evidence_id", "merge_comparison_id", "merge_resolution_evidence_id",
                 "merge_resolution_comparison_id", "file_plan_id", "file_evidence_id",
                 "common_review_id", "form_review_id", "renamed_plan_id", "renamed_evidence_id",
-                "move_review_id", "xml_review_id", "edt_review_id"}
+                "move_review_id", "xml_review_id", "edt_review_id", "layer_review_id"}
                 and all(type(item) is str and re.fullmatch("[0-9a-f]{64}", item) for item in proof.values())
                 and len(set(proof.values())) == len(proof), "Invalid editor Git proof")
         allowed.add("git_proof")

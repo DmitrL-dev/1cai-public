@@ -380,9 +380,9 @@ async function checkUpdates(api,cli,scenario,expected,report) {
   const prior=await vscode.commands.executeCommand('rentgen.reviewGitPlan',previousPins);
   const renamed_plan_id=prior.correlation.plan_id, renamed_evidence_id=prior.correlation.evidence_id;
   assert.notEqual(renamed_plan_id,files.correlation.plan_id);
-  assert.equal(prior.git_base.plan.total_paths,17);
+  assert.equal(prior.git_base.plan.total_paths,19);
   assert.deepEqual(prior.git_base.plan.counts,
-    {unchanged:7,same_change:9,keep_current:0,take_upstream:1,conflict:0});
+    {unchanged:6,same_change:12,keep_current:0,take_upstream:0,conflict:1});
   const historic=async (path,mode)=>{
     const step=await vscode.commands.executeCommand('rentgen.reviewGitPlan',previousPins,
       {path,plan_id:renamed_plan_id,...mode});
@@ -434,6 +434,20 @@ async function checkUpdates(api,cli,scenario,expected,report) {
   const edt_review_id=await description('edt/Catalogs/EdtProducts/EdtProducts.mdo',
     'edt/Catalogs/EdtProducts/Forms/Item/Module.bsl','512b3395-962c-45c1-873c-999123d430c9',
     '7990fb77-09a4-41f7-bc86-02482542b7cb');
+  const commonThen='addon/'+scenario.update_ref.relative_path, commonNow='base/'+scenario.update_ref.relative_path;
+  const unconfirmed=await historic(commonThen,{follow_moves:true});
+  assert.equal(unconfirmed.state,'presence_changed');
+  const transfer={follow_moves:true,current_layer:'base',upstream_layer:'base'};
+  const changedLayer=await historic(commonThen,transfer);
+  assert.equal(changedLayer.state,'layer_changed');
+  assert.deepEqual(changedLayer.locations,{base:commonThen,current:commonNow,upstream:commonNow});
+  assert.equal(changedLayer.layers_match,false);
+  assert.equal(changedLayer.current.identity.object.uuid,'e907b315-5664-4ac4-b783-83cb92ddb542');
+  assert.notEqual(changedLayer.current.identity.sha256,changedLayer.upstream.identity.sha256);
+  assert.equal(prior.git_base.plan.items.find(row=>row.path===commonNow).action,'conflict');
+  const layer_review_id=changedLayer.review_id;
+  await assert.rejects(vscode.commands.executeCommand('rentgen.reviewGitPlan',previousPins,
+    {path:commonThen,plan_id:renamed_plan_id,...transfer,current_layer:'edt'}),/GIT_LAYER_TARGET_UNAVAILABLE/);
   await assert.rejects(vscode.commands.executeCommand('rentgen.reviewGitPlan',previousPins,
     {path:earlier,plan_id:files.correlation.plan_id,follow_moves:true}),/GIT_PLAN_SELECTION_MISMATCH/);
   assert.deepEqual(api.workbenchSnapshot(),selection);
@@ -514,7 +528,7 @@ async function checkUpdates(api,cli,scenario,expected,report) {
       assert.equal(left.isDirty,false);
       report.git_proof={plan_id:plan.plan_id,comparison_id:bound.comparison_id,evidence_id:bound.evidence_id,
         file_plan_id:files.correlation.plan_id,file_evidence_id:files.correlation.evidence_id,
-        common_review_id,form_review_id,renamed_plan_id,renamed_evidence_id,move_review_id,xml_review_id,edt_review_id,
+        common_review_id,form_review_id,renamed_plan_id,renamed_evidence_id,move_review_id,xml_review_id,edt_review_id,layer_review_id,
         selection_id:standalone.comparison_id,selection_evidence_id:standalone.evidence_id};
       const local=await savedSide(left,plan,merged);
       report.git_proof.merge_evidence_id=local.evidence_id;

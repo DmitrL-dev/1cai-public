@@ -2,13 +2,14 @@
 // Git and repository paths come exclusively from the local profile. Every
 // request asks Core for fresh evidence and correlates it in the pinned WASM.
 const {isDeepStrictEqual} = require('node:util');
-const {gitCommits,gitFilePins} = require('./core.cjs');
+const {gitCommits,gitFilePins,gitModuleSelection} = require('./core.cjs');
 const gitMessages = {
   GIT_BASE_INVALID:'Укажите разные полные хеши коммитов Git одного формата в нижнем регистре.',
   GIT_MERGE_BASE_MISMATCH:'У выбранных коммитов нет единственного лучшего общего предка с указанным хешем.',
   GIT_PLAN_CURSOR_INVALID:'План изменился. Откройте сравнение заново.',
   GIT_PLAN_SELECTION_MISMATCH:'Выбранного файла нет на этой странице плана. Откройте сравнение заново.',
   GIT_MODULE_IDENTITY_UNAVAILABLE:'Не удалось однозначно связать модуль с описаниями объектов 1С в снимках.',
+  GIT_LAYER_TARGET_UNAVAILABLE:'Не удалось подтвердить перенос в выбранный слой. Сверьте объект и владельца в плане Git.',
   GIT_DESCRIPTOR_LIMIT:'Превышен лимит проверки описания. Допускается до 32 разных путей модулей на три снимка. Проверьте отдельную форму или модуль.',
   GIT_PLAN_PATH_COLLISION:'В снимках пересекаются имена файлов или каталогов. Проверьте регистр и написание путей.',
   GIT_PLAN_LIMIT:'Список файлов трёх снимков превышает допустимый размер.',
@@ -94,6 +95,33 @@ function createGitBase(vscode, context, {config,client,views,rustIndex}) {
       throw error;
     } finally { active=false; }
   }
+  // The retained summary supplies labels. Only the subsequent Rust check
+  // can confirm a module in a different layer of the same file plan.
+  async function targetLayers(review,local,incoming,check) {
+    const origin=review.base.identity.path.split('/')[0];
+    const targets={};
+    let offered=false;
+    for (const [role,snapshot,title] of [['current',local,'Своя версия'],['upstream',incoming,'Входящая версия']]) {
+      if (review[role]!==null) continue;
+      const summary=await client.metadataSummary(snapshot);
+      check();
+      const items=[{label:origin,description:'Оставить исходный слой'}];
+      for (const {layer_id} of summary.layers) {
+        if (layer_id!==origin && /^[a-z][a-z0-9_-]{0,63}$/.test(layer_id)) items.push({label:layer_id});
+      }
+      if (items.length===1) continue;
+      offered=true;
+      const pick=await vscode.window.showQuickPick(items,{title:title+' · слой назначения',
+        placeHolder:'Выберите слой для проверки по UUID. Только просмотр.'});
+      check();
+      if (!pick) return;
+      if (!items.includes(pick)) throw new Error('GIT_PLAN_SELECTION_MISMATCH');
+      if (pick!==items[0]) targets[role+'_layer']=pick.label;
+    }
+    if (!offered) throw new Error('GIT_LAYER_TARGET_UNAVAILABLE');
+    return targets;
+  }
+
   async function review(supplied, requested) {
     if (active) throw new Error('GIT_BASE_BUSY');
     active=true;
@@ -109,10 +137,14 @@ function createGitBase(vscode, context, {config,client,views,rustIndex}) {
       check();
       if (!head.snapshot) throw new Error('HEAD_CONFLICT');
       const interactive=supplied===undefined;
-      const mode=requested?.descriptor===true?'descriptor,':requested?.follow_moves===true?'follow_moves,':'';
-      const requestedKeys=['cursor,'+mode+'path,plan_id',mode+'path,plan_id'];
-      if (requested!==undefined && (interactive || !requestedKeys.includes(Object.keys(requested??{}).sort().join(','))))
-        throw new Error('GIT_PLAN_SELECTION_MISMATCH');
+      let module, cursor;
+      if (requested!==undefined) {
+        if (interactive || !requested || typeof requested!=='object' || Array.isArray(requested))
+          throw new Error('GIT_PLAN_SELECTION_MISMATCH');
+        const {cursor:page,...choice}=requested;
+        module=gitModuleSelection(choice);
+        cursor=page;
+      }
       if (interactive) {
         supplied={};
         for (const [key,prompt] of [
@@ -133,9 +165,6 @@ function createGitBase(vscode, context, {config,client,views,rustIndex}) {
       const {base_snapshot,base_commit,tip_commit,current_commit}=pins;
       const selection={project_id:config.project_id,base_snapshot,base_commit,tip_commit,
         snapshot:head.snapshot.snapshot_id,git_sha256:git.sha256,head};
-      let cursor=requested?.cursor;
-      let module=requested && {path:requested.path,plan_id:requested.plan_id,
-        ...(requested.follow_moves===true?{follow_moves:true}:{}),...(requested.descriptor===true?{descriptor:true}:{})};
       for (;;) {
         const observed=await client.gitFiles(local,head.snapshot,pins,cursor,module);
         check();
@@ -163,11 +192,13 @@ function createGitBase(vscode, context, {config,client,views,rustIndex}) {
             return;
           }
           if (!module.follow_moves && review.state==='presence_changed' && review.base) {
-            const follow='Найти по UUID';
-            const choice=await vscode.window.showInformationMessage(message,{modal:true,detail},follow);
+            const follow='Найти по UUID', cross='Сравнить другой слой';
+            const choice=await vscode.window.showInformationMessage(message,{modal:true,detail},follow,cross);
             check();
-            if (choice!==follow) return;
-            module={...module,follow_moves:true};
+            if (choice!==follow && choice!==cross) return;
+            const targets=choice===cross?await targetLayers(review,local,head.snapshot,check):{};
+            if (!targets) return;
+            module={...module,follow_moves:true,...targets};
             continue;
           }
           await vscode.window.showInformationMessage(message,{modal:true,detail});

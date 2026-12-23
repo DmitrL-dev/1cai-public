@@ -16,7 +16,10 @@ jobs:
   linux:
     name: Linux experimental contracts (Python ${{ matrix.python }})
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.python == '3.11' && 45 || 40 }}
+    # The focused and full suites and installed verification reached 40 minutes
+    # on 3.12 before the final byte comparison. Keep every check and the
+    # separate offline kit deadlines on 3.11.
+    timeout-minutes: ${{ matrix.python == '3.11' && 55 || 50 }}
     strategy:
       fail-fast: false
       matrix:
@@ -98,6 +101,13 @@ jobs:
           cargo +1.92.0 build --offline --locked --release --examples --manifest-path rust/workbench-index/Cargo.toml
           cargo +1.92.0 test --locked --manifest-path rust/workbench-runtime/Cargo.toml
           cargo +1.92.0 build --locked --release --examples --manifest-path rust/workbench-runtime/Cargo.toml
+          # Keep the exact release verifier. A later Cargo invocation can
+          # recompile it at the end of a long job.
+          binder="$RUNNER_TEMP/rentgen-linux-bundle"
+          install -m 0700 -- "$CARGO_TARGET_DIR/release/examples/bundle" "$binder"
+          cmp -- "$CARGO_TARGET_DIR/release/examples/bundle" "$binder"
+          binder_digest="$(sha256sum "$binder")"
+          printf 'RENTGEN_LINUX_BINDER_SHA256=%s\n' "${binder_digest%% *}" >> "$GITHUB_ENV"
           python rust/workbench-index/verify.py "$RENTGEN_TEST_LINUX_SCANNER" "$CARGO_TARGET_DIR/release/examples/fixture" "$CARGO_TARGET_DIR/release/examples/oracle" > output/workbench-graph.json
           "$CARGO_TARGET_DIR/release/examples/measure" > output/workbench-scale.csv
       - name: Rebuild the editor WebAssembly twice and exercise its transport
@@ -429,13 +439,16 @@ jobs:
           compression-level: 0
           retention-days: 14
       - name: Bind the measured Linux Rust binaries to installed capture evidence
-        env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/workbench-index
         run: |
           set -euo pipefail
           wheels=(dist/*.whl)
           test "${#wheels[@]}" -eq 1
-          cargo +1.92.0 run --locked --offline --release --manifest-path rust/workbench-runtime/Cargo.toml --example bundle -- \
+          binder="$RUNNER_TEMP/rentgen-linux-bundle"
+          test ! -L "$binder"
+          test -f "$binder"
+          binder_digest="$(sha256sum "$binder")"
+          test "${binder_digest%% *}" = "$RENTGEN_LINUX_BINDER_SHA256"
+          "$binder" \
             linux-semantic output/installed-linux-capture "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')" \
             "$RENTGEN_SEMANTIC_MODULE" "$RENTGEN_PAIRED_SOURCES" "${wheels[0]}" output/verified-linux-semantic
           cmp "$RENTGEN_SEMANTIC_MODULE" output/verified-linux-semantic/_rentgen_semantic.so

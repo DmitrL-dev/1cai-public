@@ -438,16 +438,11 @@ function createClient(config, { execute, trusted = () => true }) {
         'GIT_PLAN_CURSOR_INVALID');
       const extra=[];
       if (module!==undefined) {
-        const {path,plan_id}=module??{};
-        const follow=module?.follow_moves===true;
-        const descriptor=module?.descriptor===true;
-        const fields=descriptor?'descriptor,path,plan_id':follow?'follow_moves,path,plan_id':'path,plan_id';
-        requireValue(Object.keys(module??{}).sort().join(',')===fields && typeof path==='string' &&
-          (descriptor?/\.(xml|mdo)$/.test(path):path.endsWith('.bsl')) && Buffer.byteLength(path)<=4096 &&
-          !controls.test(path) && !path.includes('\\') && path.split('/').every(s=>s && s!=='.' && s!=='..') &&
-          typeof plan_id==='string' && hash.test(plan_id),'GIT_PLAN_SELECTION_MISMATCH');
+        const {path,plan_id,descriptor,follow_moves:follow,current_layer,upstream_layer}=gitModuleSelection(module);
         const option=descriptor?'--plan-descriptor=':follow?'--follow-plan-module=':'--plan-module=';
         extra.push(option+path,'--expect-plan-id',plan_id);
+        if (current_layer!==undefined) extra.push('--current-module-layer='+current_layer);
+        if (upstream_layer!==undefined) extra.push('--upstream-module-layer='+upstream_layer);
       }
       const observed=await call('snapshot-git-base', [
         '--base-snapshot',base_snapshot,'--current-snapshot',local.snapshot_id,'--snapshot',head.snapshot_id,
@@ -858,6 +853,27 @@ function gitCommits(value,allowDraft=false) {
     'GIT_BASE_INVALID');
   return Object.freeze(three ? {base_commit,tip_commit,draft_commit} : {base_commit,tip_commit});
 }
+function gitModuleSelection(module) {
+  const {path,plan_id}=module??{};
+  const follow=module?.follow_moves===true, descriptor=module?.descriptor===true;
+  const keys=['path','plan_id'];
+  if (descriptor) keys.push('descriptor');
+  else if (follow) {
+    keys.push('follow_moves');
+    for (const key of ['current_layer','upstream_layer']) {
+      if (!Object.hasOwn(module,key)) continue;
+      requireValue(typeof module[key]==='string' && /^[a-z][a-z0-9_-]{0,63}$/.test(module[key]),'GIT_PLAN_SELECTION_MISMATCH');
+      keys.push(key);
+    }
+  }
+  requireValue(!Array.isArray(module) && Object.keys(module??{}).sort().join(',')===keys.sort().join(',') &&
+    typeof path==='string' && (descriptor?/\.(xml|mdo)$/.test(path):path.endsWith('.bsl')) &&
+    Buffer.byteLength(path)<=4096 && !controls.test(path) && !path.includes('\\') &&
+    path.split('/').every(s=>s && s!=='.' && s!=='..') &&
+    typeof plan_id==='string' && hash.test(plan_id),'GIT_PLAN_SELECTION_MISMATCH');
+  return Object.freeze(Object.fromEntries(keys.map(k=>[k,module[k]])));
+}
+
 function gitFilePins(value) {
   const {base_commit,current_commit,tip_commit,base_snapshot}=value??{};
   requireValue(Object.keys(value??{}).sort().join(',')==='base_commit,base_snapshot,current_commit,tip_commit' &&
@@ -867,4 +883,4 @@ function gitFilePins(value) {
     /^[0-9a-f]+$/.test(current_commit) && current_commit!==base_commit && current_commit!==tip_commit,'GIT_BASE_INVALID');
   return Object.freeze({base_commit,current_commit,tip_commit,base_snapshot});
 }
-module.exports = { createClient, takeSource, sourceText, draftText, sourceRef, draftTitle, profileConfig, gitCommits, gitFilePins, MAX_OUTPUT };
+module.exports = { createClient, takeSource, sourceText, draftText, sourceRef, draftTitle, profileConfig, gitCommits, gitFilePins, gitModuleSelection, MAX_OUTPUT };

@@ -18,9 +18,37 @@ pub struct Choice {
     pub follow_moves: Option<bool>,
     #[serde(default, deserialize_with = "super::super::present")]
     pub descriptor: Option<bool>,
+    #[serde(default, deserialize_with = "super::super::present")]
+    pub current_layer: Option<String>,
+    #[serde(default, deserialize_with = "super::super::present")]
+    pub upstream_layer: Option<String>,
+}
+
+fn layer_id(layer: &str) -> bool {
+    layer.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        && layer.len() <= 64
+        && layer
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
 }
 impl Choice {
+    pub fn destinations(&self) -> impl Iterator<Item = &str> {
+        [
+            self.current_layer.as_deref(),
+            self.upstream_layer.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+    }
+    pub fn cross_layer(&self) -> bool {
+        self.current_layer.is_some() || self.upstream_layer.is_some()
+    }
     pub fn valid(&self) -> bool {
+        if self.cross_layer()
+            && (self.follow_moves != Some(true) || !self.destinations().all(layer_id))
+        {
+            return false;
+        }
         (match (self.descriptor, self.follow_moves) {
             (Some(true), None) => self.path.ends_with(".xml") || self.path.ends_with(".mdo"),
             (None, None | Some(true)) => self.path.ends_with(".bsl"),
@@ -61,11 +89,7 @@ impl Side {
         let Some((layer, _)) = b.path.split_once('/') else {
             return false;
         };
-        layer.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-            && layer.len() <= 64
-            && layer
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
+        layer_id(layer)
             && matches!(self.layer_kind.as_str(), "base" | "extension")
             && self.repository_path().as_deref() == Some(path)
             && b.valid()
@@ -207,6 +231,16 @@ fn summarize(
         review["scope"] = json!("git-module-review-v2");
         review["locations"] = json!({"base":base,"current":current,"upstream":upstream});
         review["move_pages"] = json!(pages);
+        if choice.cross_layer() {
+            review["schema"] = json!(3);
+            review["scope"] = json!("git-module-review-v3");
+            review["target_layers"] =
+                json!({"current":choice.current_layer,"upstream":choice.upstream_layer});
+            if matches!([&base,&current,&upstream],[Some(a),Some(b),Some(c)] if a!=b && a!=c && b!=c)
+            {
+                review["state"] = json!("layer_conflict");
+            }
+        }
     }
     review["review_id"] = json!(digest(&review));
     Ok(review)
@@ -271,8 +305,12 @@ fn describe(raw: &Value, sides: &[Option<Side>; 3]) -> Result<Value, &'static st
         "owner_changed" => "Владелец формы изменился",
         "object_changed" => "У версий по этому пути разные объекты",
         "format_changed" => "Форматы исходников различаются",
+        "layer_changed" if raw["schema"] == 3 => {
+            "В другом слое найден модуль с теми же UUID и ролью"
+        }
+        "layer_conflict" => "Стороны выбрали разные пути при смене слоя",
         "layer_changed" => "Слои проекта различаются",
-        "presence_changed" if raw["schema"] == 2 => "Не во всех версиях удалось подтвердить модуль",
+        "presence_changed" if raw["schema"] != 1 => "Не во всех версиях удалось подтвердить модуль",
         "presence_changed" => "В одной или нескольких версиях файла нет",
         _ => return Err(INVALID),
     };
@@ -282,7 +320,7 @@ fn describe(raw: &Value, sides: &[Option<Side>; 3]) -> Result<Value, &'static st
         .zip(sides)
     {
         let Some(side) = side else {
-            let reason = if raw["schema"] == 2 {
+            let reason = if raw["schema"] != 1 {
                 "модуль не подтверждён"
             } else {
                 "нет файла"
@@ -290,7 +328,7 @@ fn describe(raw: &Value, sides: &[Option<Side>; 3]) -> Result<Value, &'static st
             lines.push(format!("{label} · {reason}"));
             continue;
         };
-        lines.push(side.detail(label, raw["schema"] == 2)?);
+        lines.push(side.detail(label, raw["schema"] != 1)?);
     }
     lines.push("Только чтение. Версия поставщика не подтверждена.".to_owned());
     Ok(json!({"message":message,"detail":lines.join("\n\n")}))

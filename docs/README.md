@@ -11,7 +11,7 @@
 | Узнать, что будет в IDE | [Один заказ от обращения до исправления](product/PRODUCT.md) · [Восемь этапов](../ROADMAP.md) |
 | Разобраться, для какой версии подтверждена точка останова | [Сверка сеанса и исходника](product/BREAKPOINTS.md) · [Проверка на стенде](product/BREAKPOINTS.md#проверка-на-лицензированном-стенде) |
 | Увидеть результаты разработки | [Замеры поиска](product/WORKBENCH.md#поиск-и-проверка-версии) · [Сравнение редакторов](product/WORKBENCH.md#возврат-в-редактор) · [Статус выпусков](product/READINESS.md) |
-| Проверить стоимость сравнения трёх версий | [Цепочки каталогов в Rust](product/INDEX-MEASUREMENTS.md#проверка-каталогов-в-rust) · [Установленный комплект Windows](product/INDEX-MEASUREMENTS.md#проверки-main-на-b7954af) |
+| Проверить стоимость сравнения трёх версий | [Цепочки каталогов в Rust](product/INDEX-MEASUREMENTS.md#проверка-каталогов-в-rust) · [Установленный комплект Windows](product/INDEX-MEASUREMENTS.md#проверки-main-на-3e1f918) · [Назначение в другом слое](product/INDEX-MEASUREMENTS.md#проверка-переноса-между-слоями) |
 | Сопоставить сравнение файлов и функций | [Один модуль с двумя правками](../rust/semantic-core/README.md#проверка-трёх-снимков-в-установленном-linux-core) · [Проверка Linux](product/INDEX-MEASUREMENTS.md#проверка-комплекта-linux) |
 | Разобраться в устройстве и помочь | [Архитектура](../ARCHITECTURE.md) · [Реестр](product/FULL-FINAL-PLAN.md) · [Участие](../CONTRIBUTING.md) |
 
@@ -190,6 +190,7 @@ BSL, платформа и тесты требуют своей подготов
 | :--- | :--- |
 | Следить за изменением папки выгрузки | [Наблюдатель исходников](product/OBSERVER.md) |
 | Разбирать изменения и находки Git | [Наблюдатель Git](product/GIT-WATCHER.md), [находки](product/GIT-FINDINGS.md), [BSL-анализатор](product/GIT-BSL-ANALYZER.md) |
+| Сверить перенос модуля между слоями | [Выбор слоёв](../integrations/vscode-rentgen/README.md#сравнить-другой-слой) · [Как отличить перенос от копии](product/THREE-WAY-UPDATES.md#перенос-между-слоями) · [Параметры CLI](../rust/semantic-core/README.md#выбор-слоя-назначения) |
 | Найти модули по изменённому описанию XML или MDO | [Выбор в редакторе](../integrations/vscode-rentgen/README.md#какие-модули-связаны-с-описанием) · [Как читать результат](product/THREE-WAY-UPDATES.md#модули-изменённого-описания) · [Замеры](product/INDEX-MEASUREMENTS.md#модули-по-изменённому-описанию) |
 | Найти модуль после переименования | [Где нажать](../integrations/vscode-rentgen/README.md#куда-переместили-модуль) · [Конфликт путей](product/THREE-WAY-UPDATES.md#поиск-перенесённого-модуля-по-uuid) · [Запрос CLI](../rust/semantic-core/README.md#поиск-по-uuid-после-переименования) |
 | Сравнить UUID форм и их владельцев | [Как открыть модуль](../integrations/vscode-rentgen/README.md#объект-и-владелец-модуля-в-плане-git) · [Что значат различия](product/THREE-WAY-UPDATES.md#объект-по-пути-модуля) · [Время и память](product/INDEX-MEASUREMENTS.md#сверка-объекта-модуля) |

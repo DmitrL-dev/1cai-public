@@ -14,6 +14,7 @@ use std::{
     time::Instant,
 };
 
+pub(super) const LAYER: &str = "GIT_LAYER_TARGET_UNAVAILABLE";
 pub(super) const IDENTITY: &str = "GIT_MODULE_IDENTITY_UNAVAILABLE";
 pub(super) const DESCRIPTOR_LIMIT: &str = "GIT_DESCRIPTOR_LIMIT";
 pub(super) const STALE: &str = "GIT_PLAN_SELECTION_MISMATCH";
@@ -44,6 +45,22 @@ impl Review {
                 plan_id,
                 follow_moves: None,
                 descriptor: None,
+                current_layer: None,
+                upstream_layer: None,
+            }
+        } else if let Ok((path, plan_id, current_layer, upstream_layer)) =
+            args.extract::<(String, String, Option<String>, Option<String>)>()
+        {
+            if current_layer.is_none() && upstream_layer.is_none() {
+                return Err(bad());
+            }
+            Choice {
+                path,
+                plan_id,
+                current_layer,
+                upstream_layer,
+                follow_moves: Some(true),
+                descriptor: None,
             }
         } else {
             let (path, plan_id, mode): (String, String, String) =
@@ -56,15 +73,26 @@ impl Review {
                 plan_id,
                 follow_moves: (mode == "follow").then_some(true),
                 descriptor: (mode == "descriptor").then_some(true),
+                current_layer: None,
+                upstream_layer: None,
             }
         };
         if !choice.valid() {
             return Err(bad());
         }
-        let layers = initial
+        let layers: [Vec<(String, String, String)>; 3] = initial
             .get_item(4)
             .and_then(|rows| rows.extract())
             .map_err(|_| bad())?;
+        for layer in choice.destinations() {
+            let row = layers[0]
+                .iter()
+                .find(|(key, _, _)| key == layer)
+                .ok_or_else(|| failure(initial.py(), LAYER))?;
+            if !layers[1..].iter().all(|entries| entries.contains(row)) {
+                return Err(failure(initial.py(), LAYER));
+            }
+        }
         Ok(Self {
             choice,
             layers,
@@ -111,8 +139,13 @@ impl Review {
             return module::observe_described(body, &self.choice, links)
                 .map_err(|_| failure(py, STALE));
         }
+        let selected = self.choice.cross_layer()
+            && body["plan"]["plan_id"] == self.choice.plan_id
+            && body["plan"]["items"]
+                .as_array()
+                .is_some_and(|items| items.iter().any(|x| x["path"] == self.choice.path));
         module::observe_pages(body, &self.choice, sides.map(|s| s.module), pages)
-            .map_err(|_| failure(py, STALE))
+            .map_err(|_| failure(py, if selected { LAYER } else { STALE }))
     }
 
     pub(super) fn roots(&self, session: &Bound<'_, PyAny>, slot: usize) -> PyResult<Roots> {
@@ -196,7 +229,16 @@ impl Review {
                 target = Some((origin.path.clone(), root.clone(), kind.clone()));
             }
         }
-        let Some((path, layer_root, layer_kind)) = target else {
+        let destination = match input.slot {
+            1 => None,
+            2 => self.choice.upstream_layer.as_deref(),
+            3 => self.choice.current_layer.as_deref(),
+            _ => return Err(bad()),
+        };
+        if self.choice.cross_layer() && (target.is_none() || (destination.is_some() && !moved)) {
+            return Err(failure(py, LAYER));
+        }
+        let Some((path, mut layer_root, mut layer_kind)) = target else {
             // No input to identify on this side. All remaining Git blobs must
             // still participate in the proof, including the mode of each file.
             for (source, offset) in refs.into_values() {
@@ -204,6 +246,15 @@ impl Review {
             }
             return Ok(Selected::default());
         };
+        if let Some(id) = destination {
+            layer_root = roots.get(id).ok_or_else(bad)?.clone();
+            layer_kind = layers
+                .iter()
+                .find(|(key, _, _)| key == id)
+                .ok_or_else(bad)?
+                .1
+                .clone();
+        }
         let project: String = pin.getattr("project_id")?.extract()?;
         let snapshot =
             hash(&pin.getattr("snapshot_id")?.extract::<String>()?).map_err(|_| bad())?;
@@ -231,6 +282,7 @@ impl Review {
         let read_error = |e: Failure, capture: &mut BoundRead<'_, '_>| {
             capture.error.take().unwrap_or_else(|| match e {
                 Failure::Cancelled => failure(py, "OPERATION_INTERRUPTED"),
+                _ if self.choice.cross_layer() => failure(py, LAYER),
                 Failure::Limit if self.choice.descriptor.is_some() => failure(py, DESCRIPTOR_LIMIT),
                 _ => bad(),
             })
@@ -253,7 +305,19 @@ impl Review {
                 described,
             });
         }
-        let result = if moved {
+        let result = if self.choice.cross_layer() {
+            let origin = self.origin.get().map(|prior| &prior.0);
+            if !base && origin.is_none() {
+                return Err(bad());
+            }
+            request.verify_layer_transfer(
+                &mut capture,
+                origin,
+                moved,
+                destination,
+                &self.choice.destinations().collect::<Vec<_>>(),
+            )
+        } else if moved {
             request.locate_moved(&self.origin.get().ok_or_else(bad)?.0, &mut capture)
         } else {
             request

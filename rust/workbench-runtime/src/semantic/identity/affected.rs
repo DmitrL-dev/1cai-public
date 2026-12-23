@@ -30,6 +30,7 @@ impl Request<'_> {
             source,
             format,
             mdo,
+            None,
             |entry| {
                 if !entry.path.ends_with(".bsl") {
                     return Ok(false);

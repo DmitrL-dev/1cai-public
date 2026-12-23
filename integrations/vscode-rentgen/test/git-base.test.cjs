@@ -73,6 +73,8 @@ test('one checked page selection is a path and plan ID, never extra Git argument
       {...choice,path:'\0.bsl'},{...choice,path:'я'.repeat(2048)+'.bsl'},
       {...choice,descriptor:true},{...choice,path:'a.xml',descriptor:false},{...choice,path:'a.mdo',descriptor:null},
       {...choice,path:'a.xml',descriptor:true,follow_moves:true},{...choice,path:'a.mdo',descriptor:1},
+      {...choice,current_layer:'addon'},{...choice,follow_moves:true,upstream_layer:'invalid/name'},
+      ...['',null,false,'Я','abc\n','a'.repeat(65),undefined].map(current_layer=>({...choice,current_layer,follow_moves:true})),
       {...choice,follow_moves:false},{...choice,follow_moves:1},{...choice,follow_moves:null}])
     await assert.rejects(client.gitFiles(local,current,filePins,token,bad),/GIT_PLAN_SELECTION_MISMATCH/);
   assert.equal(calls.length,0);
@@ -87,6 +89,9 @@ test('one checked page selection is a path and plan ID, never extra Git argument
   await client.gitFiles(local,current,filePins,token,{...choice,follow_moves:true});
   assert.equal(calls.at(-1).filter(v=>v==='--follow-plan-module='+choice.path).length,1);
   assert.equal(calls.at(-1).some(v=>v.startsWith('--plan-module=')),false);
+  await client.gitFiles(local,current,filePins,token,{...choice,follow_moves:true,current_layer:'own_1',upstream_layer:'incoming-2'});
+  assert.deepEqual(calls.at(-1).filter(v=>v.includes('module-layer')),[
+    '--current-module-layer=own_1','--upstream-module-layer=incoming-2']);
   for (const path of ['Documents/Order.xml','Documents/Order/Order.mdo']){
     await client.gitFiles(local,current,filePins,token,{...choice,path,descriptor:true});
     assert.deepEqual(calls.at(-1).filter(v=>v.startsWith('--plan-')),['--plan-cursor','--plan-descriptor='+path]);
@@ -133,6 +138,14 @@ function fileUi(options={}) {
         pages.push([items,opts]);
         if(options.switch) generation++;
         if(options.untrusted) root.workspace.isTrusted=false;
+        if (options.targets && pages.length>2) {
+          assert.deepEqual(items.map(r=>r.label),['base','addon','partner']);
+          if (options.targetCancel) return;
+          if (options.targetSwitch) generation++;
+          if (options.targetClone) return {...items[1]};
+          const role=pages.length===3?'current_layer':'upstream_layer';
+          return items.find(i=>i.label===(options.targets[role]||'base'));
+        }
         if (options.multiple && pages.length===3) {
           if (options.switchLink) generation++;
           if (options.cancelLink) return;
@@ -145,7 +158,7 @@ function fileUi(options={}) {
       showInformationMessage(...args){
         details.push(args);
         if (options.switchOnFollow) generation++;
-        if (options.follow) return args[2];
+        if (options.follow) return options.targets?args[3]:args[2];
       },
     }};
   const views={selectedSnapshot:()=>local,contextVersion:()=>generation};
@@ -161,14 +174,14 @@ function fileUi(options={}) {
     if (r.module) {
       assert.equal(r.cursor,token);
       const moved=Boolean(options.directFollow || (options.follow && calls.length===4));
-      assert.deepEqual(r.module,moved?{...choice,follow_moves:true}:selectedChoice);
+      assert.deepEqual(r.module,moved?{...choice,follow_moves:true,...options.targets}:selectedChoice);
       assert.deepEqual(report,{git_base:{cursor:token},module_review:{write_allowed:false}});
       if (options.multiple) return {module_review:report.module_review,module_display:{
         message:"Два модуля",detail:"Объект и форма",
         modules:[{label:'first',body:'A'},{label:'second',body:'B'}]}};
       if (options.absent)
         return {module_review:{...report.module_review,state:moved?'path_changed':'presence_changed',
-          base:options.added?null:{}},module_display:{message:moved?'Перемещение':'Нет пути',detail:'Сверено'}};
+          base:options.added?null:{identity:{path:'base/Forms/Item/Module.bsl'}},current:null,upstream:null},module_display:{message:moved?'Перемещение':'Нет пути',detail:'Сверено'}};
       return {module_review:report.module_review,module_display:{message:'Проверено',detail:'Владелец · Document.Order'}};
     }
     assert.equal(r.cursor,report.cursor);
@@ -176,7 +189,13 @@ function fileUi(options={}) {
     return {title:'Checked page',plan_id:choice.plan_id,items:[{label:'module.bsl'}],
       next_cursor:report.cursor?null:token,write_allowed:false};
   };
+  let summaryCalls=0;
   const client={async head(){seq++;return (seq===2 && options.moved || seq===4 && options.late || seq===5 && options.lateLink)?{...head,revision:5}:head;},
+    async metadataSummary(snap){
+      assert.deepEqual(snap,options.noOtherLayer?([local,current][summaryCalls++]):pages.length===2?local:current);
+      if (options.noOtherLayer) return {snapshot:snap,layers:[{layer_id:'base',status:'supported'}]};
+      return {snapshot:snap,layers:['base','addon','partner'].map(layer_id=>({layer_id,status:'supported'}))};
+    },
     async gitFiles(selected,incoming,chosen,cursor,module){
       assert.deepEqual(selected,local);assert.deepEqual(incoming,current);
       assert.deepEqual(chosen,filePins);
@@ -185,7 +204,7 @@ function fileUi(options={}) {
         if (options.gone) generation++;
         if (options.limit) throw Error('GIT_DESCRIPTOR_LIMIT');
         assert.deepEqual(module,options.directFollow || (options.follow && calls.length===4)?
-          {...choice,follow_moves:true}:selectedChoice);
+          {...choice,follow_moves:true,...options.targets}:selectedChoice);
         return {git_base:{cursor},module_review:{write_allowed:false}};
       }
       return {cursor,plan:{items:[{path:selectedChoice.path}]}};
@@ -265,13 +284,13 @@ test('follow an ancestor only after a confirmed missing path and repeat the same
   const ui=fileUi({...missing,follow:true});
   await ui.run();
   assert.deepEqual(ui.calls,[undefined,token,token,token]);
-  assert.deepEqual(ui.details,[['Нет пути',{modal:true,detail:'Сверено'},'Найти по UUID'],
+  assert.deepEqual(ui.details,[['Нет пути',{modal:true,detail:'Сверено'},'Найти по UUID','Сравнить другой слой'],
     ['Перемещение',{modal:true,detail:'Сверено'}]]);
   for(const extra of [{},{added:true,follow:true}]){
     const cancelled=fileUi({...missing,...extra});
     await cancelled.run();
     assert.equal(cancelled.calls.length,3);
-    assert.equal(cancelled.details[0].length,extra.added?2:3);
+    assert.equal(cancelled.details[0].length,extra.added?2:4);
   }
   const stale=fileUi({...missing,follow:true,switchOnFollow:true});
   await assert.rejects(stale.run(),/HEAD_CONFLICT/);
@@ -315,4 +334,45 @@ test('no stale or cancelled three-snapshot request can show another page',async(
     assert.equal(f.pages.length,['switch','untrusted'].includes(kind)?1:0);
     assert.equal(f.errors.length,1);
   }
+});
+
+test('a layer comparison repeats the pinned row after explicit picks on the two missing sides',async()=>{
+  for (const targets of [{current_layer:'addon',upstream_layer:'partner'},{upstream_layer:'addon'}]) {
+    const options={inspect:true,absent:true,follow:true,targets};
+    const ui=fileUi(options);
+    await ui.run();
+    assert.deepEqual(ui.calls,[undefined,token,token,token]);
+    assert.equal(ui.pages.length,4);
+    assert.equal(ui.details.length,2);
+    const explicit=fileUi({directFollow:true,targets,absent:true});
+    await explicit.run(filePins,{...choice,cursor:token,follow_moves:true,...targets});
+    assert.deepEqual(explicit.calls,[token]);
+    assert.equal(explicit.pages.length,0);
+    for(const invalid of [{...targets},{...targets,follow_moves:false},
+          {follow_moves:true,current_layer:null},{follow_moves:true,current_layer:'addon/path'}])
+      await assert.rejects(explicit.run(filePins,{...choice,cursor:token,...invalid}),/GIT_PLAN_SELECTION_MISMATCH/);
+    assert.deepEqual(explicit.calls,[token]);
+  }
+});
+
+test('a cancelled, copied or stale layer choice does not start a lookup',async()=>{
+  for(const kind of ['targetCancel','targetSwitch','targetClone']){
+    const ui=fileUi({inspect:true,absent:true,follow:true,targets:{current_layer:'addon'},[kind]:true});
+    if (kind==='targetCancel') await ui.run();
+    else await assert.rejects(ui.run(),kind==='targetSwitch'?/HEAD_CONFLICT/:/GIT_PLAN_SELECTION_MISMATCH/);
+    assert.equal(ui.calls.length,3);
+    assert.equal(ui.details.length,1);
+  }
+});
+
+test('keeping both original layers follows the checked row without a target override',async()=>{
+  const ui=fileUi({inspect:true,absent:true,follow:true,targets:{}});
+  await ui.run();
+  assert.deepEqual(ui.calls,[undefined,token,token,token]);
+  assert.equal(ui.pages.length,4);
+  assert.equal(ui.details.length,2);
+  const single=fileUi({inspect:true,absent:true,follow:true,targets:{},noOtherLayer:true});
+  await assert.rejects(single.run(),/GIT_LAYER_TARGET_UNAVAILABLE/);
+  assert.equal(single.calls.length,3);
+  assert.equal(single.pages.length,2);
 });

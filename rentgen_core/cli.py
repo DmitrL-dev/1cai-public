@@ -198,6 +198,8 @@ def _parser():
             module_choice.add_argument("--plan-module", action=_Once)
             module_choice.add_argument("--follow-plan-module", action=_Once)
             module_choice.add_argument("--plan-descriptor", action=_Once)
+            command.add_argument("--current-module-layer", action=_Once)
+            command.add_argument("--upstream-module-layer", action=_Once)
             command.add_argument("--expect-plan-id", action=_Once)
             command.add_argument("--draft-commit", action=_Once)
             command.add_argument("--draft-id", action=_Once)
@@ -1472,6 +1474,8 @@ def _execute(args, *, proposal_scope=None):
                if args.plan_module is not None or args.expect_plan_id is not None else {}),
             **({"follow_plan_module": args.follow_plan_module} if args.follow_plan_module is not None else {}),
             **({"plan_descriptor": args.plan_descriptor} if args.plan_descriptor is not None else {}),
+            **({"current_module_layer": args.current_module_layer} if args.current_module_layer is not None else {}),
+            **({"upstream_module_layer": args.upstream_module_layer} if args.upstream_module_layer is not None else {}),
             git_executable=args.git_executable, git_sha256=args.git_sha256,
             semantic_module=args.semantic_module, semantic_sha256=args.semantic_sha256)
         return _ProposalCommandResult(value, ctx, frozenset(permissions))

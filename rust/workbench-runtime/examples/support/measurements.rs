@@ -57,6 +57,7 @@ pub fn git_proof_valid(proof: &Value) -> bool {
             "move_review_id",
             "xml_review_id",
             "edt_review_id",
+            "layer_review_id",
         ],
     )
 }

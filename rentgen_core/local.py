@@ -78,7 +78,8 @@ class LocalRuntime:
     def snapshot_git_base(self, ctx, *, base_snapshot, snapshot, base_commit, tip_commit,
                           repository, git_executable, git_sha256, semantic_module, semantic_sha256,
                           _saved_side=None, current_snapshot=None, current_commit=None, plan_cursor=None,
-                          plan_module=None, expect_plan_id=None, follow_plan_module=None, plan_descriptor=None):
+                          plan_module=None, expect_plan_id=None, follow_plan_module=None, plan_descriptor=None,
+                          current_module_layer=None, upstream_module_layer=None):
         """Supply typed catalog sessions and the pinned Git policy to the Rust verifier."""
         from contextlib import ExitStack, contextmanager
         import json
@@ -88,6 +89,9 @@ class LocalRuntime:
 
         require_operation("snapshot-git-base")
         choices = sum(value is not None for value in (plan_module, follow_plan_module, plan_descriptor))
+        transfer = current_module_layer is not None or upstream_module_layer is not None
+        if transfer and follow_plan_module is None:
+            raise CoreError("GIT_BASE_INVALID", "Layer selection requires a module move lookup")
         inspect = choices > 0 or expect_plan_id is not None
 
         def binding():
@@ -132,7 +136,12 @@ class LocalRuntime:
             elif follow_plan_module is not None:
                 if getattr(library, "GIT_MODULE_MOVES_SCHEMA", None) != 1:
                     raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Git module moves require schema 1")
-                options["inspection"] = (follow_plan_module, expect_plan_id, "follow")
+                if transfer:
+                    if getattr(library, "GIT_LAYER_MOVES_SCHEMA", None) != 1:
+                        raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Git layer selection requires schema 1")
+                    options["inspection"] = (follow_plan_module, expect_plan_id, current_module_layer, upstream_module_layer)
+                else:
+                    options["inspection"] = (follow_plan_module, expect_plan_id, "follow")
             else:
                 options["inspection"] = (plan_module, expect_plan_id)
         factory = self.graph_reader_factory or RentgenGraphReaderFactory()

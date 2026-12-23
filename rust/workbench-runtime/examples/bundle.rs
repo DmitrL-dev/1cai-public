@@ -212,7 +212,7 @@ fn git_proof() -> Value {
         "renamed_evidence_id":"01".repeat(32),
         "move_review_id":"02".repeat(32),
         "xml_review_id":"03".repeat(32),
-        "edt_review_id":"04".repeat(32)})
+        "edt_review_id":"04".repeat(32),"layer_review_id":"05".repeat(32)})
 }
 
 #[test]
@@ -276,6 +276,7 @@ fn reject_substitution_or_incomplete_acceptance() {
         "move_review_id",
         "xml_review_id",
         "edt_review_id",
+        "layer_review_id",
     ] {
         let mut missing = receipt.clone();
         missing["phases"]["restart"]["git_proof"]

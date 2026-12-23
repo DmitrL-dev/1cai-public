@@ -7,6 +7,7 @@ impl Request<'_> {
         source: &mut impl Capture,
         expected: &str,
         mdo: bool,
+        destination: Option<&str>,
         mut select: impl FnMut(&Entry) -> Result<bool>,
         mut visit: impl FnMut(Object, Document),
     ) -> Result<Vec<(Entry, bool)>> {
@@ -19,7 +20,8 @@ impl Request<'_> {
         {
             return Err(Failure::InvalidQuery);
         }
-        let (layer, _) = self.path.split_once('/').ok_or(Failure::InvalidQuery)?;
+        let (original, _) = self.path.split_once('/').ok_or(Failure::InvalidQuery)?;
+        let layer = destination.unwrap_or(original);
 
         let known = self
             .layers
@@ -114,6 +116,15 @@ impl Request<'_> {
         origin: &Binding,
         source: &mut impl Capture,
     ) -> Result<Option<(Binding, String)>> {
+        self.locate_in_layer(origin, source, None)
+    }
+
+    pub(super) fn locate_in_layer(
+        &self,
+        origin: &Binding,
+        source: &mut impl Capture,
+        destination: Option<&str>,
+    ) -> Result<Option<(Binding, String)>> {
         if !origin.valid() || origin.project_id != self.project || self.path != origin.path {
             return Err(Failure::InvalidQuery);
         }
@@ -126,6 +137,7 @@ impl Request<'_> {
             source,
             &origin.source_format,
             mdo,
+            destination,
             |entry| Ok(entry.path.rsplit('/').next() == slot),
             |object, doc| {
                 if object.kind == owner.kind && object.uuid == owner.uuid {

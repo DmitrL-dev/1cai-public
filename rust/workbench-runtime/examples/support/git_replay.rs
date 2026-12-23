@@ -294,7 +294,7 @@ pub fn verify(
     };
     let common = inspect("base/CommonModules/WorkbenchProbe/Ext/Module.bsl");
     let form = inspect("base/Documents/Order/Forms/Item/Ext/Form/Module.bsl");
-    let [other_plan, other_page, moved, xml, edt] = previous_versions(
+    let [other_plan, other_page, moved, xml, edt, layer] = previous_versions(
         &call,
         &args,
         request.clone(),
@@ -310,7 +310,7 @@ pub fn verify(
         "file_plan_id":files["plan_id"],"file_evidence_id":files["evidence_id"],
         "common_review_id":common,"form_review_id":form,
         "renamed_plan_id":other_plan,"renamed_evidence_id":other_page,
-        "move_review_id":moved,"xml_review_id":xml,"edt_review_id":edt,
+        "move_review_id":moved,"xml_review_id":xml,"edt_review_id":edt,"layer_review_id":layer,
         "evidence_id":bound["evidence_id"]});
     assert!(
         super::measurements::git_proof_valid(&proof)
@@ -320,7 +320,7 @@ pub fn verify(
     proof
 }
 
-// Reopen all nine inputs through the installed module-source command. The
+// Reopen all twelve inputs through the installed module-source command. The
 // retained layer IDs are the synthetic repository roots in this fixture.
 fn previous_versions(
     call: &impl Fn(&str, &[&str]) -> Value,
@@ -328,7 +328,7 @@ fn previous_versions(
     mut request: Value,
     commits: &Value,
     cache: &str,
-) -> [Value; 5] {
+) -> [Value; 6] {
     let snapshot = field(commits, "ancestor_snapshot");
     let ancestor = field(commits, "ancestor_commit");
     let sibling = field(commits, "renamed_commit");
@@ -352,10 +352,10 @@ fn previous_versions(
     let plan = correlate(&request, page);
     assert_eq!(
         page["plan"]["counts"],
-        json!({"unchanged":7,"same_change":9,"keep_current":0,"take_upstream":1,"conflict":0})
+        json!({"unchanged":6,"same_change":12,"keep_current":0,"take_upstream":0,"conflict":1})
     );
-    assert!(page["plan"]["total_paths"] == 17 && plan["next_cursor"].is_null());
-    let inspect = |path: &str, descriptor: bool| {
+    assert!(page["plan"]["total_paths"] == 19 && plan["next_cursor"].is_null());
+    let inspect = |path: &str, descriptor: bool, transfer: bool| {
         let mut flags = args.clone();
         let option = if descriptor {
             "--plan-descriptor"
@@ -363,6 +363,14 @@ fn previous_versions(
             "--follow-plan-module"
         };
         flags.extend([option, path, "--expect-plan-id", field(&plan, "plan_id")]);
+        if transfer {
+            flags.extend([
+                "--current-module-layer",
+                "base",
+                "--upstream-module-layer",
+                "base",
+            ]);
+        }
         let observed = call("snapshot-git-base", &flags);
         assert_eq!(observed["git_base"], *page);
         let mut selected = request.clone();
@@ -372,6 +380,10 @@ fn previous_versions(
             "follow_moves"
         };
         selected["module"] = json!({"path":path,"plan_id":plan["plan_id"],(mode):true});
+        if transfer {
+            selected["module"]["current_layer"] = json!("base");
+            selected["module"]["upstream_layer"] = json!("base");
+        }
         let checked = correlate(&selected, &observed);
         let review = &checked["module_review"];
         assert!(review["action"] == "same_change" && review["write_allowed"] == false);
@@ -387,18 +399,30 @@ fn previous_versions(
                 .all(|v| v["path"] != one["path"]));
             one
         } else {
-            assert_eq!(review["state"], "path_changed");
+            assert_eq!(
+                review["state"],
+                if transfer {
+                    "layer_changed"
+                } else {
+                    "path_changed"
+                }
+            );
+            assert_eq!(review["layers_match"], !transfer);
             assert_eq!(review["locations"]["base"], path);
             for role in ["current", "upstream"] {
                 assert_eq!(
                     review["locations"][role],
-                    "base/Documents/Order/Forms/Item/Ext/Form/Module.bsl"
+                    if transfer {
+                        "base/CommonModules/WorkbenchProbe/Ext/Module.bsl"
+                    } else {
+                        "base/Documents/Order/Forms/Item/Ext/Form/Module.bsl"
+                    }
                 );
             }
             review
         };
         assert!(
-            link["descriptors_match"] == false
+            link["descriptors_match"] == transfer
                 && link["objects_match"] == true
                 && link["owners_match"] == true
         );
@@ -432,8 +456,14 @@ fn previous_versions(
         inspect(
             "base/Documents/Order/Forms/Entry/Ext/Form/Module.bsl",
             false,
+            false,
         ),
-        inspect("addon/Documents/Order.xml", true),
-        inspect("edt/Catalogs/EdtProducts/EdtProducts.mdo", true),
+        inspect("addon/Documents/Order.xml", true, false),
+        inspect("edt/Catalogs/EdtProducts/EdtProducts.mdo", true, false),
+        inspect(
+            "addon/CommonModules/WorkbenchProbe/Ext/Module.bsl",
+            false,
+            true,
+        ),
     ]
 }

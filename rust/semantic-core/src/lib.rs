@@ -492,6 +492,7 @@ fn _rentgen_semantic(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("GIT_MODULE_REVIEW_SCHEMA", 1_u32)?;
     m.add("GIT_MODULE_MOVES_SCHEMA", 1_u32)?;
     m.add("GIT_DESCRIPTOR_REVIEW_SCHEMA", 1_u32)?;
+    m.add("GIT_LAYER_MOVES_SCHEMA", 1_u32)?;
     #[cfg(unix)]
     m.add_class::<checkpoints::Checkpoints>()?;
     m.add_function(wrap_pyfunction!(metadata, m)?)?;
