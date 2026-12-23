@@ -17,6 +17,25 @@ function memory(initial) {
     get(key) { assert.equal(key, WORKBENCH_STATE_KEY); return value; },
     async update(key, next) { assert.equal(key, WORKBENCH_STATE_KEY); writes.push(next); value = next; }};
 }
+test('explicit reset replaces even a damaged descriptor in a single checked write',async()=>{
+  const bad={schema:99};
+  const store=memory(bad),state=createWorkbenchState(store,config);
+  await assert.rejects(state.load(),/WORKBENCH_STATE_INVALID/);
+  await assert.rejects(state.reset({...snapshot,project_id:draft},''),/WORKBENCH_STATE_INVALID/);
+  assert.deepEqual(store.writes,[]);
+  const update=store.update.bind(store);
+  store.update=async()=>{throw Error('WRITE_FAILED');};
+  await assert.rejects(state.reset(snapshot,'Модуль'),/WRITE_FAILED/);
+  assert.equal(store.stored,bad);
+  await assert.rejects(state.save(source()),/WORKBENCH_STATE_INVALID/);
+  store.update=update;
+  await state.reset(snapshot,'Модуль');
+  assert.deepEqual(store.writes,[store.stored]);
+  assert.deepEqual(await state.load(),{snapshot,query:'Модуль',selection:null});
+  await state.save(draftState());
+  assert.deepEqual(await state.load(),draftState());
+});
+
 function deferred() {
   let resolve, reject;
   const promise = new Promise((done, fail) => { resolve = done; reject = fail; });

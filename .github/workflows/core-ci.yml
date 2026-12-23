@@ -348,9 +348,41 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.11.9'
+      - name: Rebuild the pinned editor module in two independent Cargo workspaces
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.92.0 --profile minimal --target wasm32-unknown-unknown
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.92.0 fetch --locked --target wasm32-unknown-unknown --manifest-path rust/workbench-runtime/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force -Path rust/workbench-runtime/target/wasm32-unknown-unknown -ErrorAction Stop | Out-Null
+          cargo +1.92.0 run --locked --manifest-path rust/workbench-runtime/Cargo.toml --example reproduce_wasm -- build $env:GITHUB_SHA rust/workbench-runtime/target/wasm32-unknown-unknown/release
+      - name: Check Rust WebAssembly transport and compare editor lookups
+        run: node scripts/verification/benchmark_rust_editor.cjs rust/workbench-runtime/target/wasm32-unknown-unknown/release/rentgen_workbench_runtime.wasm
+      - name: Verify saved versions, BSL previews, interruption records and navigation with the exact workbench module
+        env:
+          RENTGEN_TEST_WORKBENCH_WASM: rust/workbench-runtime/target/wasm32-unknown-unknown/release/rentgen_workbench_runtime.wasm
+        run: >-
+          node --test
+          integrations/vscode-rentgen/test/revision.test.cjs
+          integrations/vscode-rentgen/test/navigation-storage.test.cjs
+          integrations/vscode-rentgen/test/bsl-update.test.cjs
+          integrations/vscode-rentgen/test/run-lifecycle.test.cjs
+          integrations/vscode-rentgen/test/core.test.cjs
+          integrations/vscode-rentgen/test/workbench-activation.test.cjs
+          integrations/vscode-rentgen/test/workbench-views.test.cjs
+          integrations/vscode-rentgen/test/workbench-state.test.cjs
+      - name: Build optional Rust Core module for CPython 3.11
+        env:
+          PYO3_BUILD_EXTENSION_MODULE: '1'
+        run: cargo +1.92.0 build --release --locked --manifest-path rust/semantic-core/Cargo.toml
       - name: Install pinned editor verifier test tools
         run: python -m pip install -r requirements-test.txt
+      - name: Build the deterministic three-commit editor fixture
+        run: cargo +1.92.0 build --release --locked --manifest-path rust/workbench-runtime/Cargo.toml --example editor_git
       - name: Verify editor archive, provenance and receipt guards
+        env:
+          RENTGEN_TEST_EDITOR_GIT: rust/workbench-runtime/target/release/examples/editor_git.exe
         run: python -m pytest -q --tb=short tests/integration/test_editor_workbench_archive.py tests/integration/test_editor_workbench_inputs.py
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
@@ -377,6 +409,51 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/verification/editor_workbench/run.py --checkout . --kit $kits[0].FullName --build-receipt output/editor-input/core-kit/acceptance.json --vsix $vsix[0].FullName --expected-commit $commit --trigger-head $env:CI_TRIGGER_HEAD --output $env:EDITOR_WORKDIR
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Bind the development WebAssembly module to the installed editor receipt
+        shell: pwsh
+        env:
+          EDITOR_WORKDIR: ${{ steps.editor_paths.outputs.work }}
+        run: |
+          cargo +1.92.0 test --locked --manifest-path rust/workbench-runtime/Cargo.toml --all-targets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.92.0 run --offline --locked --manifest-path rust/workbench-runtime/Cargo.toml --example reproduce_wasm -- editor $env:GITHUB_SHA rust/workbench-runtime/target/wasm32-unknown-unknown/release (Join-Path $env:EDITOR_WORKDIR 'evidence/acceptance.json') (Join-Path $env:EDITOR_WORKDIR 'evidence/wasm-build.json')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.92.0 run --locked --manifest-path rust/workbench-runtime/Cargo.toml --example bundle -- (Join-Path $env:EDITOR_WORKDIR 'evidence/acceptance.json') $env:GITHUB_SHA rust/workbench-runtime/target/wasm32-unknown-unknown/release/rentgen_workbench_runtime.wasm (Join-Path $env:EDITOR_WORKDIR 'verified-module')
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: 0c6b93de5460d09c6f360a07fa024a07030e7012
+          path: output/semantic-baseline
+          sparse-checkout: |
+            rust/workbench-runtime
+            rust/workbench-index
+          persist-credentials: false
+      - name: Compare per-file and single-session reads in Windows Jobs and reuse the editor cache over MCP
+        shell: pwsh
+        env:
+          EDITOR_WORKDIR: ${{ steps.editor_paths.outputs.work }}
+        run: |
+          $baseline = git -C output/semantic-baseline rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.92.0 build --locked --release --bin rentgen-semantic --manifest-path output/semantic-baseline/rust/workbench-runtime/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $before = (Resolve-Path output/semantic-baseline/rust/workbench-runtime/target/release/rentgen-semantic.exe).Path
+          cargo +1.92.0 run --locked --release --manifest-path rust/workbench-runtime/Cargo.toml --example installed -- $env:EDITOR_WORKDIR $before $baseline $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.92.0 run --locked --manifest-path rust/workbench-runtime/Cargo.toml --example bundle -- semantic (Join-Path $env:EDITOR_WORKDIR 'evidence/acceptance.json') (Join-Path $env:EDITOR_WORKDIR 'evidence/semantic.json') $env:GITHUB_SHA rust/semantic-core/target/release/_rentgen_semantic.dll (Join-Path $env:EDITOR_WORKDIR 'verified-semantic')
+      - name: Keep the measured Rust module and notices for installed development builds
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: verified-semantic-core-development
+          path: ${{ steps.editor_paths.outputs.work }}/verified-semantic/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Keep the exact verified development module and notices
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: verified-workbench-wasm-development
+          path: ${{ steps.editor_paths.outputs.work }}/verified-module/
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload reduced real editor workbench evidence
         if: always() && steps.editor_paths.outputs.work != ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
@@ -385,6 +462,251 @@ jobs:
           path: |
             ${{ steps.editor_paths.outputs.work }}/evidence/acceptance.json
             ${{ steps.editor_paths.outputs.work }}/evidence/runtime-binding.json
+            ${{ steps.editor_paths.outputs.work }}/evidence/semantic.json
+            ${{ steps.editor_paths.outputs.work }}/evidence/wasm-build.json
             ${{ steps.editor_paths.outputs.work }}/evidence/supervisor-*.json
           if-no-files-found: warn
+          retention-days: 14
+      - name: Compare installed VSCodium and Theia on the same synthetic task
+        if: github.event_name == 'push' && github.ref == 'refs/heads/codex/stage1-workbench'
+        shell: pwsh
+        env:
+          EDITOR_WORKDIR: ${{ steps.editor_paths.outputs.work }}
+          PYTHONUTF8: '1'
+        run: ./scripts/verification/editor_workbench/compare.ps1 -Work $env:EDITOR_WORKDIR
+      - name: Keep reduced navigation observations from concurrent windows
+        if: always() && steps.editor_paths.outputs.work != '' && github.event_name == 'push' && github.ref == 'refs/heads/codex/stage1-workbench'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: concurrent-navigation-evidence
+          path: ${{ steps.editor_paths.outputs.work }}/evidence/navigation-*.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  semantic-corpus:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/codex/stage1-workbench'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          ref: 1e8e3d849c1c4ee5f56466944c070958512447d3
+          path: baseline
+          sparse-checkout: rust
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          ref: f76a39209d6ac9cce9e7cc8ecb880f3ea6a2ea8a
+          path: page-control
+          sparse-checkout: rust
+      - name: Compare full and incremental graphs and reopen the persisted index
+        shell: bash
+        run: |
+          set -eu
+          rustup toolchain install 1.92.0 --profile minimal
+          # Only the measurement harness is shared. The two engines build separately.
+          cp rust/workbench-runtime/examples/project.rs baseline/rust/workbench-runtime/examples/project.rs
+          cargo +1.92.0 build --release --locked --manifest-path baseline/rust/workbench-runtime/Cargo.toml --example project
+          cp rust/workbench-runtime/examples/persistent.rs page-control/rust/workbench-runtime/examples/persistent.rs
+          install -D -m 644 rust/workbench-runtime/examples/support/corpus.rs page-control/rust/workbench-runtime/examples/support/corpus.rs
+          cargo +1.92.0 build --release --locked --manifest-path page-control/rust/workbench-runtime/Cargo.toml --example persistent
+          cargo +1.92.0 build --release --locked --manifest-path rust/workbench-runtime/Cargo.toml --examples
+          sha=8c2a054484eb243989825f74d56b6855c3618dfb
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 2 --max-time 240 "https://codeload.github.com/BlizD/Tasks/zip/$sha" -o corpus.zip
+          echo "a73c99ceda45f5f21156d3f3d73431324da715bcc382a9b0cb8380f351930df7  corpus.zip" | sha256sum -c -
+          unzip -q corpus.zip "Tasks-$sha/src/cf/*.bsl" "Tasks-$sha/src/cf/*.xml"
+          mkdir data cache measurements
+          mv "Tasks-$sha/src/cf" data/base
+          old="$GITHUB_WORKSPACE/baseline/rust/workbench-runtime/target/release/examples"
+          new="$GITHUB_WORKSPACE/rust/workbench-runtime/target/release/examples"
+          for pass in beforeA afterA afterB beforeB; do
+            bin="$old"
+            if [[ $pass == after* ]]; then bin="$new"; fi
+            /usr/bin/time -f '%M' -o "measurements/$pass.kib" "$bin/project" data > "measurements/$pass.jsonl"
+            head -1 "measurements/$pass.jsonl"
+            cat "measurements/$pass.kib"
+          done
+          for pass in cold warm1 warm2 warm3; do
+            scans=0
+            if [[ $pass == cold ]]; then scans=2984; fi
+            /usr/bin/time -f '%M' -o "measurements/$pass.kib" "$new/persistent" data cache "$scans" > "measurements/$pass.json"
+            cat "measurements/$pass.json"
+            cat "measurements/$pass.kib"
+          done
+          jq -e -s '.[0].result.counts as $c | $c.modules == 2109 and $c.linked == 5022 and all(.[]; .result.counts == $c)' measurements/*.json
+          jq -e -s '
+            [ .[] | select(.static_sha256) ] as $graphs |
+            .[0].result.counts as $c |
+            ($graphs | length) == 4 and ($graphs | map(.static_sha256) | unique | length) == 1 and
+            ($graphs[0].dispatcher_sites == (($c.dispatch_kinds.Eval // 0) + ($c.dispatch_kinds.IdleHandler // 0))) and
+            all($graphs[]; .sites - .dispatcher_sites == $c.sites and .matched_module_names == $c.definitions)
+          ' measurements/cold.json measurements/before*.jsonl measurements/after*.jsonl
+          for pass in descriptors-cold descriptors-warm1 descriptors-warm2 descriptors-warm3; do
+            scans=0
+            if [[ $pass == descriptors-cold ]]; then scans=1938; fi
+            /usr/bin/time -f '%M' -o "measurements/$pass.kib" "$new/persistent" data cache "$scans" Пользователь > "measurements/$pass.json"
+            cat "measurements/$pass.json" "measurements/$pass.kib"
+          done
+          jq -e -s 'length == 4 and (map(.result_sha256) | unique | length) == 1 and
+            all(.[]; .matches == 55 and .objects == 1937 and .fields == 3505 and .scanned + .reused == 1938)
+          ' measurements/descriptors-*.json
+          # Check every page separately from the paired wall/RSS measurements.
+          # The control scanner walks Unicode scalars without the Rust filter.
+          terms=(СкопироватьФайл Пользователь ё РентгенНевозможноеИмя)
+          totals=(22 9368 14 0)
+          files=(10 515 12 0)
+          for trial in 0 1 2 3 4 5; do
+            mkdir "literal-$trial"
+            for query in 0 1 2 3; do
+              order=(full cold warm)
+              if (( trial % 2 )); then order=(cold warm full); fi
+              for pass in "${order[@]}"; do
+                if [[ $pass == cold && $query != 0 ]]; then continue; fi
+                mode=literal-index
+                if [[ $pass == full ]]; then mode=literal-full; fi
+                dest="measurements/text-$query-$trial-$pass"
+                /usr/bin/time -f '%M' -o "$dest.kib" "$new/persistent" data "literal-$trial" "$mode" "${terms[query]}" > "$dest.json"
+                test "$(cat "$dest.kib")" -gt 0
+                jq -e --arg mode "$pass" --argjson total "${totals[query]}" '
+                  .modules == 2109 and .total_matches == $total and .operation_ms > 0 and
+                  .scanned + .reused == 2109 and .read_modules <= 2109 and
+                  (if $mode == "warm" then .scanned == 0 else .scanned == 2109 end)
+                ' "$dest.json" > /dev/null
+              done
+            done
+          done
+          for query in 0 1 2 3; do
+            n=12
+            if [[ $query == 0 ]]; then n=18; fi
+            jq -e -s --argjson n "$n" 'length == $n and (map(.result_sha256) | unique | length) == 1' measurements/text-"$query"-*.json
+            "$new/persistent" data literal-5 literal-audit "${terms[query]}" > "measurements/oracle-$query.json"
+            jq -e --argjson total "${totals[query]}" --argjson files "${files[query]}" '
+              .all_rows_identical and .matches == $total and .matched_modules == $files and
+              .pages == ([1,($total / 200 | ceil)] | max)
+            ' "measurements/oracle-$query.json"
+          done
+          control="$GITHUB_WORKSPACE/page-control/rust/workbench-runtime/target/release/examples"
+          sha256sum "$control/persistent" "$new/persistent" | sed "s|$GITHUB_WORKSPACE/||" > measurements/engines.sha256
+          for trial in 0 1 2 3 4 5; do
+            order=(before after)
+            if (( trial % 2 )); then order=(after before); fi
+            for pass in "${order[@]}"; do
+              bin="$control"
+              if [[ $pass == after ]]; then bin="$new"; fi
+              for mode in index pages; do
+                dir="$mode-$trial-$pass"
+                mkdir "$dir"
+                dest="measurements/$dir"
+                term=СкопироватьФайл
+                if [[ $mode == pages ]]; then term=Пользователь; fi
+                /usr/bin/time -f '%M' -o "$dest.kib" "$bin/persistent" data "$dir" "literal-$mode" "$term" > "$dest.json"
+                test "$(cat "$dest.kib")" -gt 0
+                if [[ $mode == index ]]; then
+                  jq -e --slurpfile ref measurements/oracle-0.json '
+                    .modules == 2109 and .scanned == 2109 and .read_modules == 2109 and
+                    .total_matches == 22 and .result_sha256 == $ref[0].sha256 and .operation_ms > 0
+                  ' "$dest.json" > /dev/null
+                else
+                  jq -e --slurpfile ref measurements/oracle-1.json '
+                    .matches == 9368 and .sha256 == $ref[0].sha256 and .pages == 47 and
+                    (.samples | length) == .pages and .samples[0].read_modules == 2109 and
+                    [.samples[].offset] == [range(0; .matches; 200)] and
+                    all(.samples[]; .elapsed_us > 0 and .rows > 0 and .rows <= 200) and
+                    ([.samples[].rows] | add) == .matches and ([.samples[].elapsed_us] | add) == .operation_us and
+                    ([.samples[].read_modules] | add) == .read_modules and ([.samples[].read_bytes] | add) == .read_bytes
+                  ' "$dest.json" > /dev/null
+                fi
+              done
+            done
+            cmp "index-$trial-before/"*.rgs "index-$trial-after/"*.rgs
+            jq -e -s '.[0].read_modules > .[1].read_modules and .[0].read_bytes > .[1].read_bytes' \
+              "measurements/pages-$trial-before.json" "measurements/pages-$trial-after.json"
+          done
+          # Use all descriptors, including the separate form file excluded by the graph harness.
+          document=base/Documents/АктОбУничтоженииПерсональныхДанных
+          form="$document/Forms/ФормаДокумента"
+          module="$form/Ext/Form/Module.bsl"
+          hash_file() { sha256sum "data/$1" | cut -d' ' -f1; }
+          sha256sum "$new/identity" | sed "s|$GITHUB_WORKSPACE/||" > measurements/identity.sha256
+          for trial in 0 1 2 3 4 5; do
+            mkdir "identity-$trial"
+            order=(full cold warm)
+            if (( trial % 2 )); then order=(cold warm full); fi
+            for pass in "${order[@]}"; do
+              mode=identity-index
+              if [[ $pass == full ]]; then mode=identity-full; fi
+              dest="measurements/identity-$trial-$pass"
+              /usr/bin/time -f '%M' -o "$dest.kib" "$new/identity" data "identity-$trial" "$mode" "$module" > "$dest.json"
+              test "$(cat "$dest.kib")" -gt 0
+              jq -e --arg pass "$pass" --arg path "$module" --arg module "$(hash_file "$module")" \
+                --arg form "$(hash_file "$form.xml")" --arg owner "$(hash_file "$document.xml")" '
+                .operation_ms > 0 and .inventory_ms > 0 and
+                (.result | .profile == "module-identity-v1" and .coverage == "partial" and
+                  .materialization_allowed == false and .identities == 8367 and
+                  .scanned == (if $pass == "warm" then 2 else 3576 end) and .reused + .scanned == 3576 and
+                  .snapshot == .identity.snapshot and .identity.path == $path and
+                  .identity.sha256 == $module and .identity.object.sha256 == $form and .identity.owner.sha256 == $owner and
+                  .identity.object.uuid == "2f9d50bd-3e82-4321-81e6-2290b5a8a25e" and
+                  .identity.owner.uuid == "cb8ab5b6-876f-4aae-952f-2284bf0f539d")
+              ' "$dest.json" > /dev/null
+            done
+          done
+          jq -e -s 'length == 18 and (map(.result.identity) | unique | length) == 1' measurements/identity-*.json
+          # Lexical coverage is separate from a three-input, identity-bound preview.
+          preview="$new/block_preview"
+          old_text="$GITHUB_WORKSPACE/rentgen_core/bsl_three_way.py"
+          echo "90b067199bd24c86047a61c1daad205186499b04a067048a427cf13368a66aa2  $old_text" | sha256sum -c -
+          sha256sum "$preview" "$old_text" | sed "s|$GITHUB_WORKSPACE/||" > measurements/bsl-preview.sha256
+          "$preview" corpus data > measurements/bsl-coverage.json
+          jq -e '.modules == 2109 and .outcomes.layout_only >= 1892 and .multiple_bodies >= 1522 and
+                 .blocks >= 27422 and ([.outcomes[]] | add) == .modules' measurements/bsl-coverage.json
+          "$preview" fixture inputs-bsl > measurements/bsl-fixture.json
+          for trial in 0 1 2 3 4 5; do
+            order=(before after)
+            if (( trial % 2 )); then order=(after before); fi
+            for leg in "${order[@]}"; do
+              dest="measurements/bsl-$trial-$leg"
+              if [[ $leg == before ]]; then
+                /usr/bin/time -f '%M' -o "$dest.kib" python3 -I -B -S -c '
+          import json,pathlib,sys,time
+          sys.path.insert(0,sys.argv[1])
+          from rentgen_core.bsl_three_way import materialize_bsl_three_way
+          folder=pathlib.Path(sys.argv[2])
+          a,b,c,expected=[(folder/f).read_bytes() for f in ("base","current","upstream","expected")]
+          start=time.perf_counter_ns()
+          out=materialize_bsl_three_way(a,b,c)
+          dt=time.perf_counter_ns()-start
+          assert out["candidate"]==expected and out["counts"]["merged_hunks"]==2
+          print(json.dumps(dict(operation_ms=dt/1e6,sha256=out["candidate_digest"],python=sys.version.split()[0])))
+          ' "$GITHUB_WORKSPACE" inputs-bsl > "$dest.json"
+              else
+                /usr/bin/time -f '%M' -o "$dest.kib" "$preview" measure inputs-bsl > "$dest.json"
+              fi
+              test "$(cat "$dest.kib")" -gt 0
+            done
+          done
+          jq -e -s 'length == 12 and all(.[]; .operation_ms > 0 and
+            .sha256 == "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6") and
+            ([.[] | select(.plan_id)] | length == 6 and (map(.plan_id) | unique | length) == 1)' measurements/bsl-[0-5]-*.json
+          # Same candidate with a conflict in one of the 1024 functions.
+          # A separate series measures the new explicit resolution path.
+          "$preview" conflict-fixture inputs-conflict > measurements/conflict-fixture.json
+          for trial in 0 1 2 3 4 5; do
+            dest="measurements/resolution-$trial"
+            /usr/bin/time -f '%M' -o "$dest.kib" "$preview" resolve inputs-conflict > "$dest.json"
+            test "$(cat "$dest.kib")" -gt 0
+          done
+          jq -e -s 'length == 6 and all(.[]; .operation_ms > 0 and
+            .plan_id == "33ebc42b9ee3bdbdf04c6802eff71469651a67c60de481fd04351859b8fe7b28" and
+            .sha256 == "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6")' measurements/resolution-[0-5].json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: semantic-corpus-measurements
+          path: ${{ runner.temp }}/measurements/
+          if-no-files-found: error
           retention-days: 14

@@ -5,9 +5,35 @@ from typing import Callable
 from uuid import uuid4
 
 from .context import Explicit, ProjectContext
+from .errors import CoreError
 from .registry import ProjectRegistry
 from .resolver import ContextResolver
 from .state import ProjectState
+
+
+def _semantic_module(path, sha256):
+    """An optional native component pinned by a trusted local operator."""
+    import hashlib
+    import importlib.util
+    import sys
+
+    error = CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Expected the pinned Rust semantic module")
+    try:
+        filename = "_rentgen_semantic.pyd" if sys.platform == "win32" else "_rentgen_semantic.so"
+        if (not path.is_absolute() or path.name != filename or path.is_symlink()
+                or not path.is_file() or not 0 < path.stat().st_size <= 32 * 1024**2):
+            raise error
+        with path.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != sha256:
+                raise error
+        spec = importlib.util.spec_from_file_location("_rentgen_semantic", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        if getattr(module, "ABI", None) != 1:
+            raise error
+        return module
+    except (OSError, ImportError) as exc:
+        raise error from exc
 
 
 @dataclass(frozen=True)
@@ -35,6 +61,170 @@ class LocalRuntime:
         ctx = self.state_context(principal, project_id)
         with ctx.state.transaction(principal) as tx:
             return tx.get_project_head()
+
+    def semantic_query(self, ctx, snapshot, config, args, *, cancelled=lambda: False):
+        return self._native_read(ctx, snapshot, config, "semantic-query", args,
+                                 cancelled=cancelled)
+
+    def source_batch(self, ctx, snapshot, config, refs, *, mcp=False, cli_id=None, cancelled=lambda: False):
+        return self._native_read(ctx, snapshot, config, "source-batch", refs,
+                                 mcp=mcp, cli_id=cli_id, cancelled=cancelled)
+
+    def module_source(self, ctx, snapshot, config, path, *, mcp=False, cli_id=None, cancelled=lambda: False,
+                      verify_inputs=False):
+        return self._native_read(ctx, snapshot, config, "module-source", path,
+                                 mcp=mcp, cli_id=cli_id, cancelled=cancelled, verify_inputs=verify_inputs)
+
+    def snapshot_git_base(self, ctx, *, base_snapshot, snapshot, base_commit, tip_commit,
+                          repository, git_executable, git_sha256, semantic_module, semantic_sha256):
+        """Supply typed catalog sessions and the pinned Git policy to the Rust verifier."""
+        from contextlib import ExitStack, contextmanager
+        import json
+        from .capabilities import require_operation
+        from .generation_verification import _catalog_session
+        from rentgen_graph.snapshot_adapter import RentgenGraphReaderFactory
+
+        require_operation("snapshot-git-base")
+
+        def binding():
+            with ctx.state.transaction(ctx.principal) as tx:
+                tx.require_all({"project:read", "analysis:run"})
+                rows = tx.get_project_head(), tx.get_snapshot(base_snapshot), tx.get_snapshot(snapshot)
+            project = self.registry.get(ctx.project_id)
+            if (project.state_root != ctx.state.path.parent or project.source_root != ctx.source_root
+                    or repository != project.source_root):
+                raise CoreError("GIT_SNAPSHOT_CONTEXT", "Expected the registered project repository")
+            return rows
+
+        initial = binding()
+        library = _semantic_module(semantic_module, semantic_sha256)
+        if not callable(getattr(library, "git_base", None)):
+            raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Git verification requires a compatible module")
+        factory = self.graph_reader_factory or RentgenGraphReaderFactory()
+
+        @contextmanager
+        def opened(catalog):
+            with ExitStack() as stack:
+                reader = getattr(library, "Checkpoints", None)
+                checkpoints = reader(ctx.state.path) if reader else None
+                if checkpoints is not None:
+                    from ._sqlite import close_checkpoints
+                    stack.callback(close_checkpoints, checkpoints)
+                with _catalog_session(ctx, catalog, factory, lambda: None, checkpoints=checkpoints) as session:
+                    yield session
+
+        return json.loads(library.git_base(ctx.project_id, (base_snapshot, snapshot, base_commit, tip_commit),
+            (repository, git_executable, git_sha256), initial, binding, opened))
+
+    def _native_read(self, ctx, snapshot, config, operation, args, *, mcp=False, cli_id=None, cancelled,
+                     verify_inputs=False):
+        """Own the existing Core session. Rust closes it before any cache commit."""
+        from contextlib import ExitStack
+        import json
+        from .capabilities import require_operation
+        from .generation_verification import _catalog_session
+        from .context import SnapshotRef
+        from rentgen_graph.snapshot_adapter import RentgenGraphReaderFactory
+
+        require_operation(operation)
+        library, sha256, cache = config
+        pin = SnapshotRef(ctx.project_id, snapshot, snapshot)
+        metadata = operation == "semantic-query" and args["query"] == "metadata"
+        compile_inputs = operation == "proposal-platform-result"
+        if operation == "semantic-query":
+            verify_inputs = args["query"] == "inputs"
+        module_identity = verify_inputs or operation == "module-source" or (
+            operation == "semantic-query" and args["query"] == "identity")
+        if operation == "semantic-query" and (
+                metadata and args.get("path") is not None or not metadata and (
+                    args.get("layer") is not None or args.get("metadata_type") is not None)):
+            raise CoreError("INVALID_QUERY_OPTIONS", "Invalid filters for this query")
+
+        def checkpoint():
+            if cancelled():
+                raise CoreError("OPERATION_INTERRUPTED", "Semantic query cancelled")
+
+        def binding():
+            checkpoint()
+            with ctx.state.transaction(ctx.principal) as tx:
+                tx.require_all(args["permissions"] if compile_inputs else {"project:read"})
+                return tx.get_snapshot(snapshot), tx.get_snapshot_layers(snapshot) if metadata or module_identity or compile_inputs else ()
+
+        def authorize():
+            if binding() != (catalog, layers):
+                raise CoreError("SNAPSHOT_CORRUPT", "Snapshot catalog binding changed")
+
+        catalog, layers = binding()
+        project = self.registry.get(ctx.project_id)
+        if catalog.snapshot != pin or project.state_root != ctx.state.path.parent:
+            raise CoreError("SOURCE_REF_MISMATCH", "Snapshot binding changed")
+        if not self.registry_path.is_absolute():
+            raise CoreError("SOURCE_REF_MISMATCH", "Expected an absolute registry")
+        if operation in {"semantic-query", "module-source"} and (cache is None or not cache.is_absolute()
+                or cache.is_symlink() or not cache.is_dir()
+                or any(cache.resolve(strict=True).is_relative_to(root)
+                       for root in (project.source_root, project.state_root))):
+            raise CoreError("SEMANTIC_CACHE_UNAVAILABLE", "Expected an external private cache")
+        module = _semantic_module(library, sha256)
+        if compile_inputs and args["expected_save"] is not None and not callable(getattr(module, "bind_compile", None)):
+            raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "A save-aware Rust module is required")
+        if compile_inputs and not callable(getattr(module, "compile_inputs", None)):
+            raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Compiler input verification requires a compatible module")
+        if operation == "source-batch" and not callable(getattr(module, "sources", None)):
+            raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Source batches require a compatible module")
+        if metadata and not callable(getattr(module, "metadata", None)):
+            raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Metadata search requires a compatible module")
+        if operation == "module-source" and not callable(getattr(module, "module_source", None)):
+            raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Module source requires a compatible module")
+        if operation == "semantic-query" and module_identity and not callable(getattr(module, "identity", None)):
+            raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Module identity requires a compatible module")
+        if verify_inputs and getattr(module, "RETAINED_INPUTS_SCHEMA", None) != 1:
+            raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Retained input verification requires a compatible module")
+        factory = self.graph_reader_factory or RentgenGraphReaderFactory()
+        with ExitStack() as stack:
+            # Older ABI 1 builds and Windows keep their existing per-check connections.
+            reader = getattr(module, "Checkpoints", None)
+            options = {}
+            if reader is not None:
+                from ._sqlite import close_checkpoints
+                owned = reader(ctx.state.path)
+                stack.callback(close_checkpoints, owned)
+                options["checkpoints"] = owned
+            session = stack.enter_context(_catalog_session(ctx, catalog, factory, checkpoint, **options))
+            hooks = stack.close, authorize, cancelled
+            identity = ctx.project_id, snapshot
+            if compile_inputs:
+                raw = module.compile_inputs(identity, args["selection"],
+                    [(layer.layer_id, layer.kind, layer.source_format) for layer in layers],
+                    args["documents"], session, (hooks, args["inspect"]),
+                    **({"expected_save": args["expected_save"]} if args["expected_save"] is not None else {}))
+                return {"compile_inputs": json.loads(raw)}
+            if operation == "source-batch":
+                raw = module.sources(str(self.registry_path), identity, args, (mcp, cli_id), session, hooks)
+            elif operation == "module-source":
+                raw = module.module_source(
+                    (str(self.registry_path), str(cache)), identity, (args, mcp, cli_id),
+                    [(layer.layer_id, layer.source_format) for layer in layers], session, hooks,
+                    **({"verify_inputs": True} if verify_inputs else {}))
+            elif module_identity:
+                raw = module.identity(
+                    (str(self.registry_path), str(cache)), identity,
+                    (args["query"], args.get("path"), args.get("name"), args.get("offset", 0)),
+                    [(layer.layer_id, layer.source_format) for layer in layers], session, hooks)
+            elif metadata:
+                raw = module.metadata(
+                    (str(self.registry_path), str(cache)), identity,
+                    (args.get("name"), args.get("layer"), args.get("metadata_type"), args.get("offset", 0)),
+                    [(layer.layer_id, layer.source_format) for layer in layers], session, hooks)
+            else:
+                raw = module.query(
+                    (str(self.registry_path), str(cache)), identity,
+                    (args["query"], args.get("path"), args.get("name"), args.get("offset", 0)),
+                    session, hooks)
+        if operation in {"source-batch", "module-source"} and cli_id is not None:
+            return raw
+        family = {"source-batch": "source_batch", "module-source": "module_source"}.get(operation, "semantic")
+        return {family: json.loads(raw)}
 
     def resolve(
         self,

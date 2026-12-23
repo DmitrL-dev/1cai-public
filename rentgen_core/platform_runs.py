@@ -138,6 +138,14 @@ def _get(ctx, operation_id, *, namespace="platform-checks"):
                     )
                     if namespace == "test-runs":
                         valid = valid and report["profile_id"] == binding["profile_id"]
+                    elif binding.get("profile") == "native-compile-v2":
+                        valid = valid and type(binding.get("saved_draft")) is dict and (
+                            canonical_bytes(binding["saved_draft"]) == canonical_bytes(report["saved_draft"])
+                        )
+                    elif "saved_draft" in binding or "saved_draft" in report:
+                        valid = False
+                elif "saved_draft" in report:
+                    valid = False
             except (KeyError, TypeError):
                 valid = False
             if not valid:

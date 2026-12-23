@@ -59,7 +59,8 @@ def make_generation(tmp_path):
                         for name, raw in sorted(contents.items()))
         source = build_source_document(PROJECT, SourceConfiguration(revision, (SourceLayerSpec("base", 0, "base", ".", source_format),)), (), entries)
         bindings = sorted([dict(asdict(entry), graph_source_path="base/" + entry.relative_path)
-                           for entry in entries if entry.relative_path.endswith(".bsl")], key=lambda row: row["graph_source_path"])
+                           for entry in entries if entry.relative_path.lower().endswith((".bsl", ".os", ".bsp"))],
+                          key=lambda row: row["graph_source_path"])
         receipt = GraphBuildReceipt("2", "source-path-v1", sha256(source), sha256(canonical_bytes(bindings)),
             "rentgen-captured-go-v1", "synthetic-scanner-fixture", "fixture-builder", "b" * 64, SEMANTIC_SCOPE)
         for name, raw in contents.items():
@@ -252,6 +253,25 @@ def test_real_source_change_during_descriptor_copy_is_rejected(generation, monke
     with pytest.raises(CoreError, match="changed"):
         with session: pytest.fail("Concurrent descriptor bytes admitted")
     assert session._phase == "closed" and not session._buffers
+
+
+def test_resident_accounting_does_not_rescan_retained_images(make_generation):
+    class ObservedBuffers(dict):
+        inspected = 0
+
+        def values(self):
+            self.inspected += len(self)
+            return super().values()
+
+    g = make_generation(extra={f"data/{i}.bin": b"x" * i for i in range(96)})
+    session = opened(g)
+    images = session._buffers = ObservedBuffers()
+    with session:
+        assert len(session.entries()) == len(images) == len(g.contents)
+    assert not images
+    assert session.validation_summary["verified_total_bytes"] == g.copied
+    assert session.validation_summary["resident_image_accounting"] == g.resident
+    assert images.inspected <= len(g.contents)
 
 
 @pytest.mark.parametrize("budget", ["copied_byte_budget", "resident_byte_budget"])

@@ -14,6 +14,150 @@ import pytest
 HERE = Path(__file__).resolve().parents[2] / "scripts/verification/editor_workbench"
 
 
+@pytest.mark.skipif(not os.getenv("RENTGEN_TEST_EDITOR_GIT"), reason="Requires compiled editor_git")
+def test_rust_editor_git_fixture_exact_bytes_all_three_captures(tmp_path):
+    spec = importlib.util.spec_from_file_location("synthetic_fixture", HERE / "fixture.py")
+    fixture = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fixture)
+    executable = Path(os.environ["RENTGEN_TEST_EDITOR_GIT"]).resolve(strict=True)
+    source = tmp_path / "Снимки для проверки"
+    source.mkdir()
+    fixture.write_sources(source)
+    module = source / "base" / fixture.MODULE
+    module.write_bytes(b"unknown")
+    with pytest.raises(subprocess.CalledProcessError):
+        fixture.prepare_git(source, executable)
+    assert not (source / ".git").exists()
+    module.write_bytes(fixture.ORIGINAL.encode())
+    files = {p.relative_to(source).as_posix(): p.read_bytes() for p in source.rglob("*") if p.is_file()}
+    assert len(files) == 14
+    profile, ids = fixture.prepare_git(source, executable)
+    assert profile["sha256"] == hashlib.sha256(Path(profile["executable"]).read_bytes()).hexdigest()
+    assert profile["repository"] == str(source)
+
+    def git(*args):
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+        return subprocess.check_output([profile["executable"], "-C", source, *args], timeout=15, env=env)
+
+    revisions = [ids[name] for name in ("base_commit", "intermediate_commit", "tip_commit")]
+    assert git("rev-list", "--reverse", "HEAD").decode().splitlines() == revisions
+    assert all((source / p).read_bytes() == raw for p, raw in files.items())
+    for i, rev in enumerate(revisions):
+        if i == 1:
+            files["base/" + fixture.MODULE] = fixture.LATER.encode()
+        if i == 2:
+            files["base/" + fixture.UPDATE_PATH] = fixture.UPDATE_BASE.replace("Return 20;", "Return 21;").encode()
+        expected = {p: hashlib.sha1(f"blob {len(raw)}\0".encode() + raw, usedforsecurity=False).hexdigest()
+                    for p, raw in files.items()}
+        objects = git("ls-tree", "-rz", "--full-tree", rev).rstrip(b"\0").split(b"\0")
+        assert len(objects) == len(expected)
+        assert {line.split(b"\t")[1].decode(): line.split(b"\t")[0].split()[2].decode()
+                for line in objects} == expected
+    with pytest.raises(subprocess.CalledProcessError):
+        fixture.prepare_git(source, executable)
+    assert git("rev-parse", "HEAD").decode().strip() == ids["tip_commit"]
+
+
+def test_windows_benchmark_waits_for_accounting_and_never_prints_child_messages(monkeypatch):
+    monkeypatch.syspath_prepend(str(HERE))
+    from semantic_probe import wait_drained, failure_label
+    from types import SimpleNamespace
+
+    assert failure_label(b'{"error":{"code":"SOURCE_REF_MISMATCH","message":"secret"}}',
+                         b"private") == "SOURCE_REF_MISMATCH"
+    assert failure_label(b'{"error":{"code":"PRIVATE_PATH"}}', b"private") == "cli_refused"
+    assert failure_label(b"secret", b"rentgen-semantic: InvalidSource\r\n") == "baseline_InvalidSource"
+    assert failure_label(b"secret", b"rentgen-semantic: PRIVATE\r\n") == "child_failed"
+    ticks = iter([0, 1, 2, 6])
+    delays = []
+    assert not wait_drained(SimpleNamespace(active=lambda: 1), clock=lambda: next(ticks), delay=delays.append)
+    assert len(delays) == 2
+    active = iter([1, 0])
+    assert wait_drained(SimpleNamespace(active=lambda: next(active)), delay=delays.append)
+    assert len(delays) == 3
+
+
+def test_installed_counter_observes_duplicates_and_restores_profiler_after_failure(monkeypatch):
+    monkeypatch.syspath_prepend(str(HERE))
+    from semantic_probe import count_session_calls
+
+    class Session:
+        def __enter__(self):
+            return self
+        def read_source(self):
+            pass
+        def __exit__(self, *args):
+            pass
+
+    def cli(args):
+        for _ in range(2):
+            with Session() as session:
+                session.read_source()
+        if args:
+            raise RuntimeError("interrupted")
+        print('{"result":{"ok":true}}')
+        return 0
+
+    prior = sys.getprofile()
+    result = count_session_calls(cli, [], Session)
+    assert result == {"counts": {"__enter__": 2, "__exit__": 2, "read_source": 2}, "result": {"ok": True}}
+    assert sys.getprofile() is prior
+    with pytest.raises(RuntimeError, match="interrupted"):
+        count_session_calls(cli, ["interrupt"], Session)
+    assert sys.getprofile() is prior
+
+
+def test_editor_member_control_only_uses_the_isolated_attempt_and_normal_audited_transactions(tmp_path):
+    from uuid import uuid4
+    from rentgen_core.authorization import OWNER_PERMISSIONS
+    from rentgen_core.context import Principal
+    from rentgen_core.errors import CoreError
+    from rentgen_core.state import ProjectState
+    spec=importlib.util.spec_from_file_location("editor_control",HERE/"fixture.py")
+    fixture=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fixture)
+    base=tmp_path.resolve()/"rg-editor-0123456789ab"
+    folder=base/"profile"/"state"
+    folder.mkdir(parents=True)
+    exe=base/"python"/"python.exe"
+    exe.parent.mkdir()
+    exe.touch()
+    project=str(uuid4())
+    reader=Principal("fixture-reader","local_os")
+    admin=Principal("fixture-admin:"+project,"local_os")
+    target=folder/"state.sqlite3"
+    state=ProjectState.create(target,project,reader)
+    def change(mode,revision):
+        return fixture.control_member(exe,project,reader,mode,revision,str(uuid4()))
+    with pytest.raises(CoreError, match="permissions"):
+        change("revoke",0)
+    with state.transaction(reader,write=True) as tx:
+        initial=tx.membership_revision()
+        tx.set_membership(admin,["project:read","project:admin"],operation_id=str(uuid4()),
+                          expected_revision=initial)
+    with pytest.raises(CoreError,match="changed"):
+        change("revoke",initial)
+    with pytest.raises(RuntimeError):
+        change("unknown",initial+1)
+    for other in [tmp_path/"python"/"python.exe",base/"other"/"python.exe",base/"python"/"other.exe"]:
+        other.parent.mkdir(parents=True,exist_ok=True)
+        other.touch()
+        with pytest.raises(RuntimeError):
+            fixture.control_member(other,project,reader,"revoke",initial+1,str(uuid4()))
+    removed=change("revoke",initial+1)
+    assert removed["revision"]==initial+2 and removed["changed"] and removed["after"] is None
+    with pytest.raises(CoreError,match="permissions"),state.transaction(reader) as tx:
+        tx.require_all({"project:read"})
+    restored=change("restore",initial+2)
+    assert restored["revision"]==initial+3 and restored["changed"] and restored["after"]==sorted(OWNER_PERMISSIONS)
+    with state.transaction(reader,write=True) as tx:
+        assert tx.get_membership_receipt(removed["operation_id"])==removed
+        assert tx.get_membership_receipt(restored["operation_id"])==restored
+        tx.revoke_membership(admin,operation_id=str(uuid4()),expected_revision=initial+3)
+    with pytest.raises(CoreError,match="permissions"):
+        change("revoke",initial+4)
+
+
 @pytest.fixture
 def modules(monkeypatch):
     monkeypatch.syspath_prepend(str(HERE))
@@ -27,16 +171,75 @@ def modules(monkeypatch):
 
 def phase(which="first"):
     fields = {
-        "first": ["opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
+        "peer": ["rust_navigation", "peer_overlap", "stale_refused"],
+        "first": ["cancelled_before_edit", "rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
                   "concurrent_cli", "stale_refused", "revoked_write_refused", "forged_handle_refused",
-                  "crash_stage_committed", "snapshot_pinned_before_restart"],
-        "restart": ["fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
+                  "crash_stage_committed", "snapshot_pinned_before_restart", "semantic_cold", "text_index", "descriptor_identity", "module_input_bound", "retained_inputs_checked", "revision_states", "bsl_cancel_requested"],
+        "restart": ["bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "retained_inputs_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "rust_delta", "edt_navigation", "edt_identity", "descriptor_reopened", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
                     "historical_draft_restored", "reconciled_unobserved_commit", "inspect_did_not_repeat_save",
-                    "historical_bsl_bound", "source_unchanged"],
+                    "historical_bsl_bound", "bsl_unknown_reopened", "source_unchanged",
+                    "fixture_read_revoked","fixture_read_reopened","fixture_dirty_preserved"],
     }
     return {"schema": 1, "accepted": True, "runtime": "actual_windows_electron_extension_host", "phase": which,
             "process_id": 123, "model_calls": 0, "live_1c_apply": False,
-            "fault_model": "durable_intent_commit_unobserved", **dict.fromkeys(fields[which], True)}
+            "fault_model": "durable_intent_commit_unobserved", **dict.fromkeys(fields[which], True),
+            **({"verified_set_id": "a"*64} if which in {"first","restart"} else {}),
+            **({"open_us": [100, 95, 92, 89, 97]} if which == "first" else {}),
+            **({"retained_inputs": dict(base="1"*64, upstream="2"*64, draft="3"*64, addon="4"*64, addon_upstream="5"*64),
+                "git_proof": dict(plan_id="1"*64, comparison_id="2"*64, evidence_id="3"*64,
+                                 selection_id="4"*64, selection_evidence_id="5"*64, resolution_id="6"*64,
+                                 resolution_comparison_id="7"*64)} if which == "restart" else {})}
+
+
+@pytest.mark.parametrize("name",["first","restart"])
+def test_editor_verification_requires_a_set_in_both_hosts(modules,name):
+    _, runner = modules
+    value = phase(name)
+    assert runner.reduce_phase(value)["verified_set_id"] == "a"*64
+    for key in [None, True, "a"*63, "A"*64, "a"*64+"\n"]:
+        with pytest.raises(RuntimeError, match="verified source set"):
+            runner.reduce_phase(value | {"verified_set_id":key})
+    value.pop("verified_set_id")
+    with pytest.raises(RuntimeError, match="verified source set"):
+        runner.reduce_phase(value)
+
+
+@pytest.mark.parametrize("flag",["fixture_read_revoked","fixture_read_reopened","fixture_dirty_preserved"])
+def test_editor_access_requires_restart_evidence(modules,flag):
+    _,runner=modules
+    positive=phase("restart")
+    assert runner.reduce_phase(positive)[flag] is True
+    for value in [False,1,None]:
+        with pytest.raises(RuntimeError):
+            runner.reduce_phase(positive|{flag:value})
+    positive.pop(flag)
+    with pytest.raises(RuntimeError):
+        runner.reduce_phase(positive)
+
+
+def test_editor_retained_inputs_bind_all_three_and_the_unchanged_addon(modules):
+    _, runner = modules
+    value = phase("restart")
+    ids = value["retained_inputs"]
+    assert runner.reduce_phase(value)["retained_inputs"] == ids
+    for invalid in [None, {}, ids | {"source": "private"}, ids | {"base": "?" * 64},
+                    ids | {"draft": ids["base"]}, ids | {"addon_upstream": ids["addon"]},
+                    {key: digest for key, digest in ids.items() if key != "addon"}]:
+        with pytest.raises(RuntimeError, match="Invalid retained inputs"):
+            runner.reduce_phase(value | {"retained_inputs": invalid})
+
+
+def test_git_proof_is_mandatory_exact_and_contains_no_source_or_paths(modules):
+    _, runner = modules
+    value = phase("restart")
+    proof = value["git_proof"]
+    assert runner.reduce_phase(value)["git_proof"] == proof
+    for invalid in [None, {}, proof | {"path": "/private"}, proof | {"plan_id": "upper"},
+                    proof | {"resolution_comparison_id": proof["comparison_id"]},
+                    {k: v for k, v in proof.items() if not k.startswith("resolution")},
+                    proof | {"selection_id": proof["comparison_id"]}, proof | {"evidence_id": []}]:
+        with pytest.raises(RuntimeError, match="Git proof"):
+            runner.reduce_phase(value | {"git_proof": invalid})
 
 
 def failed_phase():
@@ -172,9 +375,49 @@ def test_editor_install_still_uses_exact_vsix_and_unknown_launch_mode_refuses(mo
     command = supervisor.editor_command(launch, tmp_path, "install")
     assert command[1] == str(tmp_path / "resources/app/out/cli.js")
     assert command[-2:] == ["--install-extension", launch["vsix"]]
+    peer = supervisor.editor_command(launch, tmp_path, "peer")
+    assert peer[peer.index("--user-data-dir") + 1] == str(tmp_path / "peer-user")
+    assert peer[-1] == str(tmp_path / "profile/workspace")
     assert not any(arg.startswith("--extensionDevelopmentPath") for arg in command)
     with pytest.raises(ValueError, match="Unknown editor mode"):
         supervisor.editor_command(launch, tmp_path, "unknown")
+
+
+@pytest.mark.parametrize("phase", ["start", "resume"])
+def test_shell_trial_preserves_the_workspace_argument(modules, tmp_path, phase):
+    inputs, _ = modules
+    supervisor = inputs.load(HERE / "supervisor.py", "editor_workbench_trial_controls")
+    launch = {"shell": "theia", "editor": "Theia.exe"}
+    root = tmp_path / "private profile"
+    workspace = str(root / "profile/workspace")
+    command = supervisor.editor_command(launch, root, phase)
+    assert command[1] == workspace
+    assert "--user-data-dir=" + str(root / "trial-user") in command
+    launch.update(shell="codium", editor="VSCodium.exe", extensions="installed", harness="probe")
+    command = supervisor.editor_command(launch, root, phase)
+    assert command[-1] == workspace
+    assert "--extensions-dir=installed" in command
+    with pytest.raises(ValueError):
+        supervisor.editor_command(dict(launch, shell="unknown"), root, phase)
+
+
+@pytest.mark.parametrize("shell", ["theia", "codium"])
+def test_two_hosts_share_workspace_and_pin_but_not_editor_user_data(modules, tmp_path, shell):
+    inputs, _ = modules
+    supervisor = inputs.load(HERE / "supervisor.py", "navigation_trial_controls")
+    launch = dict(editor="standalone.exe", shell=shell, extensions="installed", harness="probe")
+    workspace = str(tmp_path / "profile/workspace")
+    for phase in ("nav-owner", "nav-peer", "nav-reopen"):
+        with pytest.raises(ValueError, match="Durable"):
+            supervisor.editor_command(launch, tmp_path, phase)
+        command = supervisor.editor_command(dict(launch, durable=True), tmp_path, phase)
+        user = "trial-peer" if phase == "nav-peer" else "trial-user"
+        assert command.count(workspace) == 1
+        assert "--user-data-dir=" + str(tmp_path / user) in command
+        if shell == "codium":
+            assert "--extensions-dir=installed" in command
+        else:
+            assert command[1] == workspace
 
 
 @pytest.mark.parametrize("primary_failure", [False, True])
@@ -257,6 +500,8 @@ def test_complete_receipt_reduced_without_private_body(modules, which):
 
 
 @pytest.mark.parametrize("changed", [
+    {"cancelled_before_edit": False}, {"bsl_cancel_requested": False}, {"open_us": [0] * 5}, {"open_us": [True] * 5},
+    {"rust_navigation": False}, {"rust_reused": False}, {"semantic_cold": False}, {"text_index": False}, {"revision_states": False}, {"module_input_bound": False}, {"retained_inputs_checked": False}, {"descriptor_identity": False},
     {"accepted": False}, {"runtime": "node_service_mock"}, {"phase": "other"},
     {"process_id": True}, {"process_id": 0}, {"model_calls": 1}, {"live_1c_apply": True},
     {"fault_model": "real_tcp_loss"}, {"stale_refused": False}, {"real_bsl": "true"},
@@ -265,6 +510,13 @@ def test_incomplete_or_mislabelled_runtime_not_accepted(modules, changed):
     _, runner = modules
     with pytest.raises(RuntimeError):
         runner.reduce_phase(phase() | changed)
+
+
+@pytest.mark.parametrize("flag", ["bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "retained_inputs_reopened", "descriptor_reopened", "edt_identity", "bsl_unknown_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta"])
+def test_restart_requires_warm_read_and_real_delta(modules, flag):
+    _, runner = modules
+    with pytest.raises(RuntimeError):
+        runner.reduce_phase(phase("restart") | {flag: False})
 
 
 def test_child_environment_is_allowlisted(modules, monkeypatch):
@@ -443,3 +695,11 @@ def test_real_runtime_never_skips_on_non_windows(modules, monkeypatch):
     monkeypatch.setattr(runner.sys, "platform", "linux")
     with pytest.raises(RuntimeError, match="Real Windows"):
         runner.verify(None)
+
+def test_peer_requires_overlap_and_its_own_refusal(modules):
+    _, runner = modules
+    valid = phase("peer")
+    assert runner.reduce_phase(valid) == valid
+    for flag in ("rust_navigation", "peer_overlap", "stale_refused"):
+        with pytest.raises(RuntimeError):
+            runner.reduce_phase(valid | {flag: False})

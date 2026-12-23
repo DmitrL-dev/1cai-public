@@ -28,6 +28,56 @@ ROOT = Path(__file__).resolve().parents[2]
 linux = pytest.mark.skipif(sys.platform != "linux", reason="Actual Linux profile and subprocess acceptance")
 
 
+@pytest.mark.parametrize("source_format", [None, "designer_xml", "edt", "unknown"])
+def test_new_project_initial_layer_has_only_the_declared_format(tmp_path, monkeypatch, capsys, source_format):
+    """Exercise the registration adapter, without claiming a native platform capture."""
+    from rentgen_core.registry import ProjectRegistry
+    registry = ProjectRegistry.create(tmp_path / "registry.sqlite3")
+    principal = Principal("reader", "local_os")
+    monkeypatch.setattr(capabilities, "_platform", "linux")
+    monkeypatch.setattr(cli, "current_local_principal", lambda: principal)
+    source = tmp_path / "source"
+    source.mkdir()
+    marker = source / "Configuration.xml"
+    marker.write_bytes(b"not a format declaration")
+    state = tmp_path / "state"
+    args = ["project-register", "--registry", str(registry.path), "--name", "Format",
+            "--source-root", str(source), "--state-root", str(state)]
+    if source_format is not None:
+        args.extend(["--source-format",source_format])
+    assert cli.main(args) == 0
+    project = json.loads(capsys.readouterr().out)["result"]["project_id"]
+    common = ["--registry", str(registry.path), "--project", project]
+    assert cli.main(["layers-get", *common]) == 0
+    assert json.loads(capsys.readouterr().out)["result"] == dict(revision=1, layers=[
+        dict(layer_id="base", ordinal=0, kind="base", root_relative_path=".",
+             source_format=source_format or "unknown")])
+    assert cli.main(["project-head", *common]) == 0
+    assert json.loads(capsys.readouterr().out)["result"] == dict(project_id=project, revision=0,
+                                                                 source_revision=1, snapshot=None)
+    assert not capabilities.operation_supported("layers-set")
+    assert marker.read_bytes() == b"not a format declaration"
+
+
+def test_invalid_or_repeated_format_cannot_create_a_partial_project(tmp_path, monkeypatch, capsys):
+    from rentgen_core.registry import ProjectRegistry
+    registry = ProjectRegistry.create(tmp_path / "registry.sqlite3")
+    principal = Principal("reader", "local_os")
+    monkeypatch.setattr(capabilities, "_platform", "linux")
+    monkeypatch.setattr(cli, "current_local_principal", lambda: principal)
+    source, state = tmp_path / "source", tmp_path / "state"
+    source.mkdir()
+    args = ["project-register", "--registry", str(registry.path), "--name", "Format",
+            "--source-root", str(source), "--state-root", str(state), "--source-format"]
+    for options in [["xml"], ["designer_xml", "--source-format", "edt"]]:
+        assert cli.main([*args,*options]) == 2
+        assert json.loads(capsys.readouterr().out)["error"]["code"] == "INVALID_ARGUMENT"
+    with pytest.raises(CoreError) as bad:
+        registry.register(principal, display_name="Bad", source_root=source, state_root=state, source_format="guess")
+    assert bad.value.code == "SOURCE_LAYER_INVALID"
+    assert not state.exists() and not registry.list_for(principal)
+
+
 def test_every_adapter_operation_has_explicit_capability():
     parser_commands = cli._parser()._subparsers._group_actions[0].choices
     assert set(parser_commands) <= capabilities.COMMAND_CAPABILITIES.keys()
@@ -159,6 +209,62 @@ def portable_project(tmp_path):
     assert code == 0, result
     project = result["result"]["project_id"]
     return profile, registry, project, source, common
+
+
+def test_membership_cli_writes_replay_receipts_and_protect_the_actor(tmp_path, monkeypatch, capsys):
+    """Existing transactions through the portable CLI adapter, with synthetic principals."""
+    actor, reader = Principal("owner", "local_os"), Principal("guest", "local_os")
+    monkeypatch.setattr(capabilities, "_platform", "linux")
+    current = actor
+    monkeypatch.setattr(cli, "current_local_principal", lambda: current)
+    registry = tmp_path / "registry.sqlite3"
+    source = tmp_path / "source"
+    source.mkdir()
+    common = ["--registry", str(registry)]
+
+    def call(name, *args, error=None):
+        status = cli.main([name, *common, *map(str, args)])
+        output = capsys.readouterr()
+        response = json.loads(output.out)
+        assert not output.err
+        if error:
+            assert status == 2 and response["error"]["code"] == error and "result" not in response
+            return
+        assert status == 0, response.get("error")
+        return response["result"]
+
+    call("registry-init")
+    project = call("project-register", "--name", "Two principals", "--source-root", source,
+                   "--state-root", tmp_path / "state")["project_id"]
+    common.extend(["--project", project])
+    origin = call("project-head")
+    revision = call("membership-list")["revision"]
+    target = tmp_path / "member.json"
+    grant = tmp_path / "read.json"
+    grant.write_text('["project:read"]', encoding="utf-8")
+    operation = str(uuid4())
+    target.write_text(json.dumps(vars(actor)), encoding="utf-8")
+    options = ["--principal-json", target, "--expected-revision", revision, "--operation-id", operation]
+    call("membership-revoke", *options, error="MEMBERSHIP_SELF_LOCKOUT")
+    target.write_text(json.dumps(vars(reader)), encoding="utf-8")
+    create = [*options, "--permissions-json", grant]
+    receipt = call("membership-set", *create)
+    assert receipt["revision"] == revision + 1 and receipt["actor"] == vars(actor)
+    assert receipt["target"] == vars(reader) and receipt["after"] == ["project:read"]
+    current = reader
+    assert call("project-head") == origin
+    call("membership-set", *create, error="PROJECT_FORBIDDEN")
+    call("membership-list", error="PROJECT_FORBIDDEN")
+    current = actor
+    call("membership-revoke", *options, error="OPERATION_CONFLICT")
+    call("membership-revoke", *options[:-1], uuid4(), error="MEMBERSHIP_CONFLICT")
+    removed = call("membership-revoke", "--principal-json", target,
+                   "--expected-revision", revision + 1, "--operation-id", uuid4())
+    assert removed["revision"] == revision + 2 and removed["after"] is None
+    assert call("membership-set", *create) == call("membership-receipt", "--operation-id", operation) == receipt
+    assert call("membership-list")["revision"] == revision + 2
+    current = reader
+    call("project-head", error="PROJECT_FORBIDDEN")
 
 
 def seed_historical_draft(project):

@@ -428,6 +428,12 @@ def save_draft(ctx, raw_proposal, *, draft_id, title, expected_revision, operati
     _revision(expected_revision)
     # Close retained source handles before opening the write unit of work.
     proposal = proposals.parse_proposal(ctx, raw_proposal, limits=_LIMITS)
+    return _save_verified(ctx, proposal, draft_id=draft_id, title=title,
+                          expected_revision=expected_revision, operation_id=operation_id)
+
+
+def _save_verified(ctx, proposal, *, draft_id, title, expected_revision, operation_id):
+    # Both paths build against retained bytes. _change rechecks rights and CAS.
     canonical_json = proposals._canonical(proposals._document(proposal))
     request = _request(
         ctx.principal,

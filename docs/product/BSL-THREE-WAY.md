@@ -57,3 +57,148 @@ bounded intervals only, without candidate bytes or source payload. A conflict
 reports the first conflicting pair, not a complete conflict inventory. The
 combined candidate must also satisfy byte, line-count and line-byte limits;
 no partial candidate is exposed on failure.
+
+## Saved draft preview
+
+The [development Companion](../../integrations/vscode-rentgen/README.md#сравнение-черновика-bsl-с-двумя-снимками)
+uses a separate `bsl-body-preview-v1` contract. The existing Python API and
+its line-based semantics are unchanged. The new [Rust operation](../../rust/workbench-runtime/src/bsl_update.rs)
+is available in memory and through a pinned WASM export. It cannot save,
+apply or run a result.
+
+The base is the retained `source_ref` in the exact saved draft receipt.
+The current version is the replacement from that revision, including its
+operation ID, revision and proposal content ID. The incoming version is the
+same path and layer in the current retained project head, read independently.
+The host rereads the head before opening the preview. A different head
+revision, even at the same snapshot, invalidates the operation. The starting
+point of the draft is known. The head's vendor lineage or Git ancestry has
+not been verified. This contract grants no authority to update a tree.
+
+Both retained modules require independent [descriptor observations](../../rust/semantic-core/README.md#объект-модуля).
+The path, layer, project, source format, descriptor format, name, type, UUID
+and digest of each description must agree. For form modules this also
+applies to the owner. All three input byte digests are recomputed in Rust.
+Unavailable descriptions, another object with identical BSL, mismatched
+bytes, a missing current file or a moved module prevent the preview.
+
+The optional `semantic.module_source` profile combines each pair of reads.
+The client still checks the original SourceRef against the draft receipt.
+Only the selected new snapshot may supply a new digest at the same layer
+and path. Both versions use the same Rust verifier and the same five
+logical inputs from Core. The two head checks bracket the operation.
+There is no fallback after an authorization or identity failure.
+
+The Rust result includes `module_inputs` next to the existing `plan`.
+Its `base`, `draft` and `upstream` fields use the [revision comparison
+contract](../../rust/workbench-runtime/README.md#binding-one-saved-module).
+Both success and conflict carry the same three types of ID. The projections
+are computed from the inputs already covered by `plan_id`. The comparison
+checks any supplied Core input IDs before presenting the diff. An older
+runtime must be upgraded when it cannot check IDs provided by a newer Core.
+
+### Atomic decisions
+
+The [lexical reader](../../rust/workbench-runtime/src/scan/blocks.rs)
+requires unique procedure and function names under the workbench's Unicode
+comparison rules. A body spans whole lines after the signature through
+the start of the closing keyword's line. Signatures, end keywords, ordering,
+annotations and all intervening text must remain byte-identical. It accepts
+stable nested regions and conditional directives with balanced boundaries.
+Branches cannot enter or leave a method midway. The sequence and exact
+bytes of directive lines within each body must agree in all versions.
+All arms are considered together. No preprocessor condition is evaluated.
+
+| Current and incoming bodies relative to base | Decision |
+| --- | --- |
+| Both original | Omit unchanged block from evidence |
+| Both changed to identical bytes | `same_change` |
+| Only current changed | `keep_current` |
+| Only incoming changed | `take_upstream` |
+| Both changed differently, including on distinct lines of one body | `conflict` |
+
+A conflict reports the conflicting names, ranges and hashes without a
+candidate, partial diff or snippets. The editor shows the saved draft and
+the actual incoming version. A successful preview is parsed again and
+compared with both inputs before returning candidate bytes. `changes`
+lists the changed bodies in source order. Each row gives SHA-256 and
+half-open ranges in all four versions. Byte offsets start at zero including
+the BOM, physical lines at one. `expected_diff.current` and
+`expected_diff.upstream` are zero-based indices into `changes`. Applying the
+listed replacements backwards to the specified version must reproduce
+the complete candidate byte for byte, including empty bodies. `plan_id`
+is SHA-256 of the compact sorted UTF-8 plan without `plan_id`. It covers
+the inputs and the candidate digest. It confers no permission or signature.
+
+The module accepts at most 32 KiB of typed header data, 1 MiB per UTF-8 input
+and candidate, 200,000 lines, 100,000 tokens, 2,048 bodies, 64 levels of
+directives and 256 changed bodies. NUL, interior BOM, lone CR, mixed newline
+styles or a changed BOM are rejected. A bound failure produces no truncated
+preview. The host supplies a one-time read-only URI and returns just the plan
+to callers. Its comparison does not modify the draft, files or project head.
+
+[Rust tests](../../rust/workbench-runtime/tests/bsl_update.rs) replay both
+diffs, exercise the limits and reject ambiguous, altered or incomplete inputs.
+[Editor tests](../../integrations/vscode-rentgen/test/bsl-update.test.cjs)
+exercise the WASM transport, permissions and selection changes.
+See the [measurements](INDEX-MEASUREMENTS.md#сравнение-тел-процедур-и-функций).
+Compilation, semantic equivalence, whole-project conflicts, vendor rules,
+native diff, application and rollback remain separate checks.
+
+### Explicit conflict decisions
+
+`rentgen.resolveBslUpdate` is available with the optional Rust resolution
+exports. From the saved draft, the editor first reads the three inputs
+and asks for each conflicting body in source order. A separate array
+`common_prefix_lines` contains the length of the shared line prefix of
+each pair of conflicting bodies. The picker can show the first distinct
+line of each version or the end of its body. The excerpt is bounded to
+88 Unicode characters and stays outside the plan and command result.
+Read the entire diff before choosing. The choice covers the entire body.
+Cancellation returns no candidate, even after several choices.
+
+The editor then obtains all inputs again through Core. It verifies the
+active editor, permissions, saved receipt, both bindings and current head.
+A caller already holding a plan may provide the complete request directly.
+That path still requires a fresh authorized read of all three versions.
+
+```json
+{"schema":1,"conflict_plan_id":"2357a8a0228995b7253fd1882072c430ad0443d0949c633576c471dabc37dcc2","choices":[{"index":0,"side":"current"}]}
+```
+
+Rust reconstructs the original conflict plan. It requires the exact digest
+and one choice per conflict, in order from zero. Valid sides are `current`
+(saved draft) and `upstream` (retained head). The 16 KiB request ceiling
+fits all 256 choices. A changed plan yields `BSL_UPDATE_STALE_DECISION`.
+No choice can override an unrelated edit. The resulting
+`bsl-body-resolution-v1` plan includes the complete `resolution` and a
+`conflict_index` on each manually selected change. Both expected diffs
+and the candidate are checked as for an automatic preview. All write,
+ancestry and live verification flags stay false. These choices authorize
+no later operation. See the [paired measurements](INDEX-MEASUREMENTS.md#разбор-конфликтов-bsl).
+
+### Optional Git verification
+
+The development profile can request a [local Git observation](../../rust/semantic-core/README.md#проверка-предка-git)
+for two specific snapshots. The earlier commit must be an ancestor of the
+current Git HEAD. Core compares the retained sources with regular Git blobs
+and reports omissions separately. Neither working files nor index entries
+stand in for those blobs. The observation makes no claim about capture time,
+vendor identity, unrecorded files, the complete tree or a running database.
+
+`rentgen.verifyGitBase` uses the selected snapshot. `rentgen.previewBslWithGit`
+and `rentgen.resolveBslWithGit` use the saved draft's source snapshot. They
+use the same read-only plans as their ordinary counterparts. The interactive
+picker checks Git before asking for decisions and again on the refreshed
+inputs. A caller supplying choices directly must provide the conflict plan
+ID and the complete decisions object. Core still checks the two commits.
+
+Rust accepts a plan association only with the complete plan and verifies
+its digest, project, snapshots, head, source bindings and read-only scope.
+The reply has separate `plan`, `git_base` and `correlation` records. The
+`git-selection-v1` record binds `evidence_id` and `plan_id`, which is null
+for a selection alone. SHA-256 of the compact sorted UTF-8 record without
+`comparison_id` yields that ID. The receipt correlates a fresh trusted
+reply. A digest alone cannot authenticate a third-party report.
+`git_ancestry_verified` applies only to the named commits. Even a verified
+resolution leaves `plan.ancestry_verified` and `write_allowed` false.

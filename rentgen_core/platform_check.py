@@ -194,7 +194,26 @@ def _materialize(ctx, proposal, before, after):
     return tuple(sorted(items, key=lambda i: i["path"]) for items in inventories)
 
 
-def check_proposal_platform_json(ctx, raw_json, platform, *, limits, operation_id=None):
+def _bind_saved(ctx, run_id, selection, binding):
+    """Fetch the authorized receipt. Only the pinned Rust module constructs v2."""
+    import json
+    from .drafts import get_draft
+    from .local import _semantic_module
+
+    draft, revision, save, path, digest = selection
+    _authorize(ctx)
+    saved = get_draft(ctx, draft, revision=revision)["receipt"]
+    module = _semantic_module(path, digest)
+    if not callable(getattr(module, "bind_compile", None)):
+        raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "A save-aware Rust module is required")
+    _authorize(ctx)
+    return json.loads(module.bind_compile(
+        (ctx.project_id, ctx.snapshot.snapshot_id, run_id), (draft, revision, save),
+        canonical_bytes(saved), canonical_bytes(binding),
+    ))
+
+
+def check_proposal_platform_json(ctx, raw_json, platform, *, limits, operation_id=None, saved_selection=None):
     """Trusted local entry; CLI authenticates before opening proposal/executable paths."""
     from ._windows_source_tree import pinned_directory, pinned_retained
 
@@ -233,6 +252,8 @@ def check_proposal_platform_json(ctx, raw_json, platform, *, limits, operation_i
             "platform_executable_sha256": platform.executable_sha256,
             "profile": "native-compile-v1",
         }
+        if saved_selection is not None:
+            binding = _bind_saved(ctx, run_id, saved_selection, binding)
         if run.exists():
             return replay_run(ctx, run_id, binding)
         with pinned_retained(executable, MAX_FILE) as raw:
@@ -290,6 +311,8 @@ def check_proposal_platform_json(ctx, raw_json, platform, *, limits, operation_i
                     "tests": {"status": "not_run"},
                     "apply": {"status": "unavailable"},
                 }
+                if "saved_draft" in binding:
+                    result["saved_draft"] = binding["saved_draft"]
                 result["report_sha256"] = sha256(canonical_bytes(result))
                 write_record(ctx, run, "report", result)
                 _boundary("report_published")

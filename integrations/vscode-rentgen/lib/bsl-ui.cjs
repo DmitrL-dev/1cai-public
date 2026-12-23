@@ -1,4 +1,5 @@
 'use strict';
+const {interruptionMessage}=require('./run-lifecycle.cjs');
 const {isDeepStrictEqual}=require('node:util');
 function createBslUI(vscode,service,views,context,enabled,{problems=null}={}){
  let busy=false;
@@ -11,7 +12,14 @@ function createBslUI(vscode,service,views,context,enabled,{problems=null}={}){
    if(['published','clean'].includes(presented.status)){
     await vscode.window.showTextDocument(presented.uri,{preview:false});
     check();if(!current())return result;
-    if(presented.status==='published')await vscode.commands.executeCommand('workbench.actions.view.problems');
+    // Some Extension Hosts implement DiagnosticCollection without the
+    // VS Code panel command. Keep the verified diagnostics on their URI.
+    if(presented.status==='published'){
+     const command='workbench.actions.view.problems';
+     const available=!vscode.commands.getCommands||(await vscode.commands.getCommands()).includes(command);
+     check();if(!current())return result;
+     if(available)await vscode.commands.executeCommand(command);
+    }
     check();if(!current())return result;
     void vscode.window.showInformationMessage(`Рентген: BSL версии ${result.receipt.revision}: ${presented.count} замечаний. Проверены сохранённые байты; функциональные тесты не запускались.`);
     return result;
@@ -21,7 +29,7 @@ function createBslUI(vscode,service,views,context,enabled,{problems=null}={}){
    }
   }
   const status=result.report?.diagnostic?.diagnostics_status;
-  const message=result.status!=='completed'?'Результат не сохранён. Завершение проверки не подтверждено; автоматического повторения нет.':
+  const message=result.status!=='completed'?interruptionMessage(result)??'Результат не сохранён. Завершение проверки не подтверждено; автоматического повторения нет.':
    status==='clean'?'BSL: замечаний в выбранной версии не найдено.':
    status==='diagnostics_present'?'BSL: в выбранной версии есть замечания.':
    status==='unsupported'?'BSL: этот модуль не поддерживается профилем проверки.':'BSL: анализ завершился технической ошибкой.';
@@ -63,6 +71,13 @@ function createBslUI(vscode,service,views,context,enabled,{problems=null}={}){
  for(const [name,fn]of [['rentgen.bslCheck',start],['rentgen.bslResult',inspect]])context.subscriptions.push(vscode.commands.registerCommand(name,async(...args)=>{
   try{return await fn(...args);}catch(error){problems?.clear('failed');void vscode.window.showErrorMessage('Рентген: '+error.message);throw error;}
  }));
- context.subscriptions.push(service);return Object.freeze({runs:()=>service.list()});
+ context.subscriptions.push(vscode.commands.registerCommand('rentgen.cancelBslCheck',expected=>{
+  check();
+  if(!busy||!service.running||expected!==undefined&&expected!==service.activeRun())return false;
+  service.cancel();
+  return true;
+ }));
+ context.subscriptions.push(service);return Object.freeze({runs:()=>service.list(),activeRun:()=>service.activeRun(),
+  status(id){check();if(busy||service.running)throw new Error('BSL_RUNNING');return service.inspect(id);}});
 }
 module.exports={createBslUI};

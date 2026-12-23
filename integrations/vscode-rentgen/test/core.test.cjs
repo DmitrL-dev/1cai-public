@@ -11,6 +11,24 @@ const ref = {snapshot: {project_id: project, snapshot_id: 'a'.repeat(64), manife
 const config = {schema: 1, python: "C:\\путь ' $()\\python.exe", registry: 'C:\\registry.sqlite3', project_id: project, core_version: '0.1.0.dev4'};
 const output = value => ({code: 0, stdout: Buffer.from(JSON.stringify({result: value}))});
 
+test('project rejection carries only the fixed CLI command and bounded status, before returning to the caller',async()=>{
+  let code='PROJECT_FORBIDDEN';
+  const events=[];
+  const client=createClient(config,{execute:async()=>({code:2,stdout:Buffer.from(JSON.stringify({
+    error:{code,message:'private',details:{path:'private'}},result:'untrusted'
+  }))})});
+  const watch=client.onDidRejectProject((...args)=>events.push(args));
+  await assert.rejects(client.head().finally(()=>events.push('done')),/PROJECT_FORBIDDEN/);
+  assert.deepEqual(events,[['project-head',code],'done']);
+  code='NOT SAFE';
+  await assert.rejects(client.head(),/CLI_FAILED/);
+  assert.deepEqual(events.at(-1),['project-head','CLI_FAILED']);
+  watch.dispose();
+  await assert.rejects(client.head(),/CLI_FAILED/);
+  assert.equal(events.length,3);
+  client.dispose();
+});
+
 test('a profile without context_tokens resolves to the legacy 32768 context', () => {
   assert.equal(profileConfig(config).context_tokens, 32768);
 });

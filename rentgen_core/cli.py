@@ -117,6 +117,10 @@ def _parser():
         "membership-receipt",
         "capture",
         "source-list",
+        "semantic-query",
+        "source-batch",
+        "module-source",
+        "snapshot-git-base",
         "metadata-summary",
         "metadata-search",
         "metadata-object",
@@ -179,7 +183,32 @@ def _parser():
         command.add_argument("--identity-profile", type=Path, action=_Once)
         if name not in ("registry-init", "project-register", "project-list"):
             command.add_argument("--project", required=True, action=_Once)
-        if name == "export-analyze":
+        if name in {"semantic-query", "source-batch", "module-source", "snapshot-git-base"}:
+            command.add_argument("--snapshot", required=True, action=_Once)
+            command.add_argument("--semantic-module", type=Path, required=True, action=_Once)
+            command.add_argument("--semantic-sha256", required=True, action=_Once)
+        if name == "snapshot-git-base":
+            command.add_argument("--base-snapshot", required=True, action=_Once)
+            command.add_argument("--base-commit", required=True, action=_Once)
+            command.add_argument("--tip-commit", required=True, action=_Once)
+            command.add_argument("--repository", type=Path, required=True, action=_Once)
+            command.add_argument("--git-executable", type=Path, required=True, action=_Once)
+            command.add_argument("--git-sha256", required=True, action=_Once)
+        elif name == "source-batch":
+            command.add_argument("--refs", required=True, action=_Once)
+        elif name == "module-source":
+            command.add_argument("--semantic-cache", type=Path, required=True, action=_Once)
+            command.add_argument("--path", required=True, action=_Once)
+            command.add_argument("--verify-inputs", action="store_true")
+        elif name == "semantic-query":
+            command.add_argument("--semantic-cache", type=Path, required=True, action=_Once)
+            command.add_argument("--query", required=True, action=_Once)
+            command.add_argument("--path", action=_Once)
+            command.add_argument("--name", action=_Once)
+            command.add_argument("--layer", action=_Once)
+            command.add_argument("--type", dest="metadata_type", action=_Once)
+            command.add_argument("--offset", type=int, default=0, action=_Once)
+        elif name == "export-analyze":
             command.add_argument("--archive", type=Path, required=True, action=_Once)
             command.add_argument("--archive-sha256", required=True, action=_Once)
             command.add_argument("--input-core", type=Path, required=True, action=_Once)
@@ -305,6 +334,8 @@ def _parser():
                     "--" + option, type=Path, required=True, action=_Once
                 )
             command.add_argument("--name", required=True, action=_Once)
+            command.add_argument("--source-format", choices=("unknown", "designer_xml", "edt"),
+                                 default="unknown", action=_Once)
         elif name == "layers-set":
             command.add_argument(
                 "--expected-revision", type=int, required=True, action=_Once
@@ -318,6 +349,13 @@ def _parser():
             command.add_argument("--operation-id", required=True, action=_Once)
         elif name in {"proposal-platform-result", "proposal-test-result", "test-run-qualify"}:
             command.add_argument("--operation-id", required=True, action=_Once)
+            if name == "proposal-platform-result":
+                command.add_argument("--verify-draft-id", action=_Once)
+                command.add_argument("--save-operation-id", action=_Once)
+                command.add_argument("--revision", type=int, action=_Once)
+                command.add_argument("--platform-sha256", action=_Once)
+                command.add_argument("--semantic-module", type=Path, action=_Once)
+                command.add_argument("--semantic-sha256", action=_Once)
         elif name.startswith("proposal-live-"):
             command.add_argument("--operation-id", required=True, action=_Once)
             if name == "proposal-live-apply":
@@ -467,6 +505,11 @@ def _parser():
                 )
             if name == "proposal-platform-check":
                 command.add_argument("--operation-id", action=_Once)
+                command.add_argument("--bind-draft-id", action=_Once)
+                command.add_argument("--revision", type=int, action=_Once)
+                command.add_argument("--save-operation-id", action=_Once)
+                command.add_argument("--semantic-module", type=Path, action=_Once)
+                command.add_argument("--semantic-sha256", action=_Once)
                 command.add_argument(
                     "--platform", type=Path, required=True, action=_Once
                 )
@@ -684,13 +727,16 @@ def _snapshot_command(args, runtime, principal):
             cursor=args.cursor,
             **filters,
         )
-    if ref is None:
-        ref = ctx.sources.resolve(args.layer, args.path)
-    if args.command == "graph-resolve":
-        return ctx.graph.resolve_module(ref)
-    if args.command == "impact":
+    if args.command in {"graph-resolve", "impact"}:
+        if ref is None:
+            ref = ctx.sources.resolve(args.layer, args.path)
+        if args.command == "graph-resolve":
+            return ctx.graph.resolve_module(ref)
         return ctx.graph.impact(ref, depth=1 if args.depth is None else args.depth)
-    raw = ctx.sources.read_source(ref)
+    if ref is None:
+        ref, raw = ctx.sources.read_path(args.layer, args.path)
+    else:
+        raw = ctx.sources.read_source(ref)
     result = {"ref": ref, "raw_sha256": ref.raw_sha256, "size_bytes": len(raw)}
     if args.base64:
         return {
@@ -712,6 +758,13 @@ class _ProposalScope:
     diff_runtime: object = None
     diff_principal: object = None
     diff_project_id: str | None = None
+    request_id: str | None = None
+
+
+@dataclass(frozen=True)
+class _BatchCommandResult:
+    wire: bytes
+    context: object
 
 
 @dataclass(frozen=True)
@@ -1145,6 +1198,10 @@ def _proposal_command(args, runtime, state_ctx):
                 else str(uuid4())
             )
             platform = NativePlatform(args.platform, args.platform_sha256)
+            binding = (args.bind_draft_id, args.revision, args.save_operation_id,
+                       args.semantic_module, args.semantic_sha256)
+            if any(item is not None for item in binding) and None in binding:
+                raise CoreError("INVALID_ARGUMENT", "Expected the full draft, save and Rust module selection")
             raw = _proposal_input(
                 state_ctx,
                 args.proposal_json,
@@ -1165,6 +1222,7 @@ def _proposal_command(args, runtime, state_ctx):
                 platform,
                 limits=limits,
                 operation_id=operation_id,
+                **({"saved_selection": binding} if args.bind_draft_id is not None else {}),
             )
             return _ProposalCommandResult(result, state_ctx, permissions)
         if args.command == "proposal-check":
@@ -1279,6 +1337,7 @@ def _execute(args, *, proposal_scope=None):
             source_root=args.source_root,
             state_root=args.state_root,
             display_name=args.name,
+            source_format=args.source_format,
         )
         return ProjectSummary(project.project_id, project.display_name)
     if args.command == "project-list":
@@ -1300,7 +1359,7 @@ def _execute(args, *, proposal_scope=None):
     permissions = (
         {"project:read", "analysis:run"}
         if args.command
-        in {"metadata-materialize", "owner-report-build", "owner-report-save", "export-analyze"}
+        in {"metadata-materialize", "owner-report-build", "owner-report-save", "export-analyze", "snapshot-git-base"}
         else {"project:read"}
         if args.command
         in {
@@ -1311,6 +1370,9 @@ def _execute(args, *, proposal_scope=None):
             "metadata-summary",
             "metadata-search",
             "metadata-object",
+            "semantic-query",
+            "source-batch",
+            "module-source",
         }
         else {"project:admin"}
         if args.command
@@ -1377,6 +1439,36 @@ def _execute(args, *, proposal_scope=None):
         else set()
     )
     ctx = runtime.state_context(principal, args.project, permissions=permissions)
+    if args.command == "snapshot-git-base":
+        if proposal_scope is not None:
+            proposal_scope.context = ctx
+            proposal_scope.permissions = frozenset(permissions)
+        value = runtime.snapshot_git_base(ctx, base_snapshot=args.base_snapshot, snapshot=args.snapshot,
+            base_commit=args.base_commit, tip_commit=args.tip_commit, repository=args.repository,
+            git_executable=args.git_executable, git_sha256=args.git_sha256,
+            semantic_module=args.semantic_module, semantic_sha256=args.semantic_sha256)
+        return _ProposalCommandResult(value, ctx, frozenset(permissions))
+    if args.command in {"semantic-query", "source-batch", "module-source"}:
+        if proposal_scope is not None:
+            proposal_scope.context = ctx
+            proposal_scope.permissions = frozenset(permissions)
+        if args.command in {"source-batch", "module-source"}:
+            cli_id = proposal_scope.request_id if proposal_scope is not None else None
+            if args.command == "module-source":
+                value = runtime.module_source(ctx, args.snapshot,
+                    (args.semantic_module, args.semantic_sha256, args.semantic_cache), args.path,
+                    cli_id=cli_id, verify_inputs=args.verify_inputs)
+            else:
+                value = runtime.source_batch(ctx, args.snapshot,
+                    (args.semantic_module, args.semantic_sha256, None), args.refs, cli_id=cli_id)
+            if cli_id is not None:
+                return _BatchCommandResult(value, ctx)
+            return _ProposalCommandResult(value, ctx, frozenset(permissions))
+        if not 0 <= args.offset <= 3_000_000:
+            raise CoreError("INVALID_QUERY_OPTIONS", "Invalid semantic offset")
+        value = runtime.semantic_query(ctx, args.snapshot,
+            (args.semantic_module, args.semantic_sha256, args.semantic_cache), vars(args))
+        return _ProposalCommandResult(value, ctx, frozenset(permissions))
     if args.command in {"generation-attribution", "generation-verify"}:
         permissions = frozenset({"project:read"})
         if proposal_scope is not None:
@@ -1609,9 +1701,20 @@ def _execute(args, *, proposal_scope=None):
         if proposal_scope is not None:
             proposal_scope.context = ctx
             proposal_scope.permissions = frozenset(permissions)
-        return _ProposalCommandResult(
-            get_platform_run(ctx, args.operation_id), ctx, frozenset(permissions)
-        )
+        options = (args.verify_draft_id, args.revision, args.platform_sha256,
+                   args.semantic_module, args.semantic_sha256)
+        if args.save_operation_id is not None or any(item is not None for item in options):
+            if None in options:
+                raise CoreError("INVALID_ARGUMENT", "Expected a draft revision and both executable and module pins")
+            from .metadata_apply_gate import inspect_saved_compile
+
+            value = inspect_saved_compile(
+                runtime, ctx, args.operation_id, (args.verify_draft_id, args.revision),
+                args.platform_sha256, args.semantic_module, args.semantic_sha256, args.save_operation_id,
+            )
+        else:
+            value = get_platform_run(ctx, args.operation_id)
+        return _ProposalCommandResult(value, ctx, frozenset(permissions))
     if args.command.startswith("draft-"):
         if proposal_scope is not None:
             proposal_scope.context = ctx
@@ -1919,7 +2022,7 @@ def _emit_error(payload, scope, request_id):
 def main(argv=None) -> int:
     """Run a trusted local command; return zero on success, two on failure."""
     request_id = str(uuid4())
-    scope = _ProposalScope()
+    scope = _ProposalScope(request_id=request_id)
     try:
         args = _parser().parse_args(argv)
         result = _execute(args, proposal_scope=scope)
@@ -1938,6 +2041,19 @@ def main(argv=None) -> int:
                 raise
             authorize_diff_output(result.runtime, result.principal, operation.output_scope)
             _write_diff_output(encoded)
+        elif isinstance(result, _BatchCommandResult):
+            # Only the pinned Rust producer can construct this frame. Keep
+            # the last access check and the same output bound as other reads.
+            wire = result.wire
+            prefix = (b'{"result":{"module_source":{' if args.command == "module-source"
+                      else b'{"result":{"source_batch":{')
+            if (type(wire) is not bytes or len(wire) > 2 * 1024**2
+                    or not wire.startswith(prefix)
+                    or not wire.endswith(b'},"request_id":"' + request_id.encode("ascii") + b'"}\n')
+                    or wire.count(b"\n") != 1 or b"\r" in wire):
+                raise CoreError("INVALID_SOURCE_BATCH", "Invalid source batch response")
+            _proposal_permissions(result.context, frozenset({"project:read"}))
+            _write_diff_output(wire)
         elif isinstance(result, _ProposalCommandResult):
             try:
                 envelope = {"result": result.value, "request_id": request_id}

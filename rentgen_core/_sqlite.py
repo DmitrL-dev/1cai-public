@@ -1,4 +1,4 @@
-"""Bounded local SQLite transactions; every unit of work owns its connection."""
+"""Bounded local SQLite transactions. A private snapshot may own a read connection."""
 
 import os
 import sqlite3
@@ -8,16 +8,35 @@ from pathlib import Path
 from .errors import CoreError
 
 
-@contextmanager
-def transaction(path: Path, *, write: bool = False):
-    connection = None
+def _connect(path, write):
+    connection = sqlite3.connect(
+        path.as_uri() + "?mode=rw", uri=True, timeout=5, isolation_level=None
+    )
     try:
-        connection = sqlite3.connect(
-            path.as_uri() + "?mode=rw", uri=True, timeout=5, isolation_level=None
-        )
         connection.execute("PRAGMA foreign_keys=ON")
         if not write:
             connection.execute("PRAGMA query_only=ON")
+        return connection
+    except BaseException:
+        connection.close()
+        raise
+
+
+def close_checkpoints(reader):
+    try:
+        reader.close()
+    except sqlite3.Error as exc:
+        raise CoreError("STATE_UNAVAILABLE", "Local state reader close failed") from exc
+
+
+@contextmanager
+def transaction(path: Path, *, write: bool = False, checkpoints=None):
+    if checkpoints is not None and write:
+        raise CoreError("STATE_UNAVAILABLE", "Snapshot checkpoint requires a read transaction")
+    connection = None
+    try:
+        connection = (_connect(path, write) if checkpoints is None
+                      else checkpoints.checkout(path, _connect))
         connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         yield connection
         connection.commit()
@@ -33,7 +52,10 @@ def transaction(path: Path, *, write: bool = False):
         if connection is not None:
             if connection.in_transaction:
                 connection.rollback()
-            connection.close()
+            if checkpoints is None:
+                connection.close()
+            else:
+                checkpoints.release()
 
 
 @contextmanager

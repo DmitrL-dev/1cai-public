@@ -35,6 +35,11 @@ MAX_PROPOSAL_RESULT_BYTES = 131072
 MAX_PROPOSAL_ARGUMENT_BYTES = 24576
 _OUTPUT_SCOPE = "rentgenOutputScope"
 _DIFF_TOOL = "rentgen_snapshot_diff"
+_SEMANTIC_TOOL = "rentgen_semantic_query"
+_BATCH_TOOL = "rentgen_source_batch"
+_MODULE_TOOL = "rentgen_module_source"
+_NATIVE_READ = {_SEMANTIC_TOOL: "semantic", _BATCH_TOOL: "source_batch", _MODULE_TOOL: "module_source"}
+_READ_FAMILIES = frozenset({"report", *_NATIVE_READ.values()})
 
 
 def _object(properties, required=None):
@@ -312,6 +317,47 @@ _DESCRIPTIONS = {
 }
 TOOL_SCHEMAS.update(mcp_drafts.schemas(_object, _UUID, _HASH, _PROPOSAL_DOCUMENT))
 _DESCRIPTIONS.update(mcp_drafts.DESCRIPTIONS)
+# Keep the default installed tool catalog stable. The local operator must
+# explicitly pin one project, the native component and its private cache.
+_SCHEMAS = {
+    **TOOL_SCHEMAS,
+    _MODULE_TOOL: _object({
+        **_PIN,
+        "path": {"type": "string", "minLength": 1, "maxLength": 4353},
+        "verify_inputs": {"type": "boolean"},
+    }, ("project_id", "snapshot_id", "path")),
+    _BATCH_TOOL: _object({
+        **_PIN,
+        "refs": {"type": "array", "minItems": 1, "maxItems": 32, "items": _SOURCE_REF},
+    }),
+    _SEMANTIC_TOOL: _object({
+        **_PIN,
+        "query": {"type": "string", "maxLength": 11,
+                  "pattern": r"^(summary|definitions|module|references|dynamic|handlers|metadata|text|identity|inputs)$"},
+        "layer": _SOURCE["layer_id"],
+        "metadata_type": {"type":"string","minLength":1,"maxLength":256},
+        "path": {"type": "string", "minLength": 1, "maxLength": 4353},
+        "name": {"type": "string", "minLength": 1, "maxLength": 1024},
+        "offset": {"type": "integer", "minimum": 0, "maximum": 3_000_000},
+    }, ("project_id", "snapshot_id", "query")),
+}
+_DESCRIPTIONS[_MODULE_TOOL] = (
+    "Read one verified BSL module and its object identity at an explicit snapshot and layer/path. "
+    "Returns the exact bytes in Base64, up to 640 KiB. Requires matching retained descriptors. "
+    "Set verify_inputs to true to verify all retained file bytes in the same read."
+)
+_DESCRIPTIONS[_BATCH_TOOL] = (
+    "Read 1 to 32 distinct SourceRefs in request order from one pinned snapshot. "
+    "Base64, up to 640 KiB total source bytes. No partial results."
+)
+_DESCRIPTIONS[_SEMANTIC_TOOL] = (
+    "Read a pinned semantic page. definitions requires name, module requires "
+    "layer/path, references requires both. Dynamic candidates are hypotheses. "
+    "metadata searches objects, synonyms and fields with optional name, layer and metadata_type. "
+    "identity requires an exact layer/path to a module and returns partial read-only descriptor evidence. "
+    "inputs requires the same path and verifies every retained file without returning source text. "
+    "text requires a literal name and returns case-sensitive module locations, including comments and strings."
+)
 
 
 @dataclass(frozen=True)
@@ -324,6 +370,7 @@ class McpScope:
 
     project_id: str | None = None
     allowed_tools: frozenset[str] | None = None
+    semantic: tuple[Path, str, Path | None] | None = None
 
     def __post_init__(self):
         from .context import validate_project_id
@@ -340,23 +387,35 @@ class McpScope:
                 tools -= {"rentgen_project_list", "rentgen_capabilities"}
         elif (
             type(tools) not in {list, tuple, set, frozenset}
-            or not 1 <= len(tools) <= len(TOOL_SCHEMAS)
+            or not 1 <= len(tools) <= len(_SCHEMAS)
             or any(type(name) is not str for name in tools)
             or len(set(tools)) != len(tools)
-            or not set(tools) <= TOOL_SCHEMAS.keys()
+            or not set(tools) <= _SCHEMAS.keys()
             or (self.project_id is not None and "rentgen_project_list" in tools)
         ):
             raise ValueError(
                 "Expected unique known tools compatible with project scope"
             )
         object.__setattr__(self, "allowed_tools", frozenset(tools))
+        if self.allowed_tools.intersection(_NATIVE_READ):
+            if (self.project_id is None or type(self.semantic) is not tuple
+                    or len(self.semantic) != 3
+                    or not isinstance(self.semantic[0], Path) or not self.semantic[0].is_absolute()
+                    or (self.allowed_tools.intersection({_SEMANTIC_TOOL, _MODULE_TOOL}) and self.semantic[2] is None)
+                    or (self.semantic[2] is not None and
+                        (not isinstance(self.semantic[2], Path) or not self.semantic[2].is_absolute()))
+                    or type(self.semantic[1]) is not str
+                    or not re.fullmatch(_HASH["pattern"], self.semantic[1])):
+                raise ValueError("Native reads require a project, module, SHA-256 and a cache for semantic queries")
+        elif self.semantic is not None:
+            raise ValueError("Native reads require an explicit --allow-tool")
         if self.project_id is not None and any(
-            "project_id" not in TOOL_SCHEMAS[name]["required"] for name in tools
+            "project_id" not in _SCHEMAS[name]["required"] for name in tools
         ):
             raise ValueError("Project scope requires explicit project selectors")
 
     def require_tool(self, name):
-        if name not in TOOL_SCHEMAS:
+        if name not in _SCHEMAS:
             raise CoreError(
                 "UNKNOWN_TOOL", "Tool is not part of the local MCP allowlist"
             )
@@ -389,7 +448,7 @@ def _invalid(message="Tool arguments do not match the declared schema"):
 
 
 def _known_argument_fields():
-    pending = list(TOOL_SCHEMAS.values())
+    pending = list(_SCHEMAS.values())
     names = set()
     while pending:
         schema = pending.pop()
@@ -513,11 +572,13 @@ def _validate(value, schema, path=""):
 
 
 def validate_arguments(name, arguments, *, scope=None):
-    if name not in TOOL_SCHEMAS:
+    if name not in _SCHEMAS:
         raise CoreError("UNKNOWN_TOOL", "Tool is not part of the local MCP allowlist")
+    if name in _NATIVE_READ and type(scope) is not McpScope:
+        raise CoreError("MCP_TOOL_FORBIDDEN", "Native read requires an explicit startup scope")
     if scope is not None:
         scope.require_tool(name)
-    _validate(arguments, TOOL_SCHEMAS[name])
+    _validate(arguments, _SCHEMAS[name])
     if scope is not None:
         scope.require_project(arguments)
     if name in mcp_drafts.TOOLS:
@@ -788,7 +849,7 @@ def _family_limit(family):
         return MAX_RESULT_BYTES
     if family in {"proposal", "admin"}:
         return MAX_PROPOSAL_RESULT_BYTES
-    if family == "report":
+    if family in _READ_FAMILIES:
         return MAX_RESULT_BYTES
     raise ValueError("Unknown protected output family")
 
@@ -1006,12 +1067,12 @@ def _dispatch(runtime, principal, name, args, *, cancelled=lambda: False):
             kind=args.get("kind", "all"),
             layer=args.get("layer"),
         )
-    ref = ctx.sources.resolve(args["layer_id"], args["relative_path"])
-    if name == "rentgen_graph_resolve":
-        return ctx.graph.resolve_module(ref)
-    if name == "rentgen_impact":
+    if name in {"rentgen_graph_resolve", "rentgen_impact"}:
+        ref = ctx.sources.resolve(args["layer_id"], args["relative_path"])
+        if name == "rentgen_graph_resolve":
+            return ctx.graph.resolve_module(ref)
         return ctx.graph.impact(ref, depth=args.get("depth", 1))
-    raw = ctx.sources.read_source(ref)
+    ref, raw = ctx.sources.read_path(args["layer_id"], args["relative_path"])
     if len(raw) > MAX_SOURCE_BYTES:
         raise CoreError(
             "SOURCE_OUTPUT_LIMIT_EXCEEDED",
@@ -1067,6 +1128,22 @@ def _execute(
                 cancelled=cancelled,
             )
             return _diff_reply(runtime, principal, operation, request_id, protocol_request_id)
+        elif name in _NATIVE_READ:
+            family = _NATIVE_READ[name]
+            permissions = frozenset({"project:read"})
+            proposal_context = runtime.state_context(
+                principal, arguments["project_id"], permissions=permissions)
+            if name == _BATCH_TOOL:
+                value = runtime.source_batch(proposal_context, arguments["snapshot_id"],
+                    scope.semantic, _json(arguments["refs"]), mcp=True, cancelled=cancelled)
+            elif name == _MODULE_TOOL:
+                value = runtime.module_source(proposal_context, arguments["snapshot_id"],
+                    scope.semantic, arguments["path"], mcp=True, cancelled=cancelled,
+                    verify_inputs=arguments.get("verify_inputs", False))
+            else:
+                value = runtime.semantic_query(proposal_context, arguments["snapshot_id"],
+                    scope.semantic, arguments, cancelled=cancelled)
+            result = _ProposalToolResult(value, proposal_context, permissions, family)
         elif name in mcp_drafts.TOOLS:
             family = "draft"
             permissions = mcp_drafts.permissions(name)
@@ -1405,7 +1482,7 @@ def create_server(runtime, principal, *, cancellations=None, scope=None):
                     openWorldHint=False,
                 ),
             )
-            for name, schema in TOOL_SCHEMAS.items()
+            for name, schema in _SCHEMAS.items()
             if name in scope.allowed_tools and operation_supported(name)
         ]
 
@@ -1434,7 +1511,7 @@ def create_server(runtime, principal, *, cancellations=None, scope=None):
                     protocol_request_id=request_id,
                     scope=scope,
                     **({"cancelled": lambda: cancellations.active.get(request_id, False)}
-                       if name in {_DIFF_TOOL, "rentgen_capture"} else {}),
+                       if name in {_DIFF_TOOL, *_NATIVE_READ, "rentgen_capture"} else {}),
                 ),
                 abandon_on_cancel=False,
                 limiter=limiter,
@@ -1544,6 +1621,7 @@ class _GuardedOutput:
                     "archive",
                     "owner_report",
                     "owner_reports",
+                    *_NATIVE_READ.values(),
                 } & body.keys()
                 if type(body.get("draft")) is dict and "diagnostic" in body["draft"]:
                     draft_diagnostic = True
@@ -1566,10 +1644,10 @@ class _GuardedOutput:
                     "project_id",
                     "permissions",
                     "request_id",
-                } | ({"family"} if family in {"draft", "admin", "report"} else set())
+                } | ({"family"} if family in {"draft", "admin", *_READ_FAMILIES} else set())
                 if (
                     type(scope) is not dict
-                    or family not in {"draft", "proposal", "admin", "report"}
+                    or family not in {"draft", "proposal", "admin", *_READ_FAMILIES}
                     or set(scope) != expected_keys
                 ):
                     raise ValueError("Invalid internal output scope")
@@ -1580,6 +1658,7 @@ class _GuardedOutput:
                         and family != "proposal"
                     )
                     or ("archive" in protected_keys and family != "admin")
+                    or any(key in protected_keys and family != key for key in _NATIVE_READ.values())
                     or (
                         bool({"owner_report", "owner_reports"} & protected_keys)
                         and family != "report"
@@ -1600,7 +1679,7 @@ class _GuardedOutput:
                     )
                 elif family == "admin":
                     allowed = (["project:admin", "project:read"],)
-                elif family == "report":
+                elif family in _READ_FAMILIES:
                     allowed = (["project:read"],)
                 else:
                     allowed = (
@@ -1609,6 +1688,14 @@ class _GuardedOutput:
                     )
                 if type(permissions) is not list or permissions not in allowed:
                     raise ValueError("Invalid internal output permissions")
+                if family in _NATIVE_READ.values() and (family in protected_keys or not result.get("isError")):
+                    if (malformed_text or len(payloads) != 2 or payloads[0] != payloads[1]
+                            or result.get("isError") or protected_keys != {family}
+                            or structured["request_id"] != request_id):
+                        raise ValueError("Invalid native read output")
+                    binding = f"semantic-v1\0{self._runtime.registry_path}\0{scope['project_id']}"
+                    if structured["result"][family]["scope"] != hashlib.sha256(binding.encode()).hexdigest():
+                        raise ValueError("Native read output belongs to a different project")
                 if (
                     "diagnostic" in protected_keys or draft_diagnostic
                 ) and "analysis:run" not in permissions:
@@ -1728,13 +1815,18 @@ def main(argv=None) -> int:
     parser.add_argument("--scanner-sha256")
     parser.add_argument("--project", action="append", metavar="PROJECT_UUID")
     parser.add_argument("--allow-tool", action="append", metavar="TOOL")
+    parser.add_argument("--semantic-module", type=Path)
+    parser.add_argument("--semantic-sha256")
+    parser.add_argument("--semantic-cache", type=Path)
     args = parser.parse_args(argv)
     if args.project is not None and len(args.project) != 1:
         parser.error("--project must be supplied exactly once")
     try:
+        semantic = args.semantic_module, args.semantic_sha256, args.semantic_cache
         scope = McpScope(
             project_id=args.project[0] if args.project else None,
             allowed_tools=args.allow_tool,
+            semantic=semantic if any(v is not None for v in semantic) else None,
         )
     except ValueError as exc:
         parser.error(str(exc))

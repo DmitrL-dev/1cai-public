@@ -17,7 +17,28 @@ PR HEAD is recorded separately. The VSIX must reproduce that same checkout.
 Every installed product file is compared with the wheel and bound Git bytes.
 No source checkout is placed on the installed interpreter's import path.
 
-## Two real editor processes
+## Concurrent editor windows and restart
+
+The job builds the locked Rust WebAssembly library with Rust 1.92.0, copies
+it to the private trusted profile and records its SHA-256. The VSIX remains
+text-only. Independent user-data directories open the same project. Atomic
+barriers require both windows to edit version 1 before the CLI commits version
+2. Both stale saves must refuse and preserve distinct local buffers. Each
+supervisor owns its process tree. Only the first window is restarted.
+
+After verifying recovery, the fresh host opens the base and addon handlers
+in two consecutive snapshots. Exactly three scans are expected across four
+opens. The unchanged layer must reuse facts and the changed handler must
+move to the earlier row. A missing engine or a fallback fails acceptance.
+The third layer is an explicit EDT source export. The fresh host expands an
+object form after the Designer checks, follows the handler name rather than
+the event type and checks the exact BSL bytes and selected row. This tests
+source navigation without executing EDT or a 1C database.
+
+The first window records five consecutive openSelection calls in microseconds,
+including Core authorization and the editor command. The first call parses
+the module and four reuse the same tree handle. The host dismisses the actual
+title prompt before editing and verifies that neither draft nor session was created.
 
 1. Open the owned project; search the retained metadata descriptor and use its
    minted module handle. Create a manual draft, edit a real `TextDocument`, save
@@ -46,6 +67,85 @@ explicit environment allowlist without GitHub, model, SSH or cloud credentials.
 The fixture keeps its read/admin permissions to restore its temporary permission
 change; it does not claim complete membership removal or Windows account isolation.
 
+### Independent module descriptors
+
+The owned fixture contains two different Document and Form UUID pairs at
+the same relative paths in separate layers. The editor compares the module
+and descriptors for the original selection, a saved draft, both snapshots
+after restart and the embedded EDT form. The acceptance gate requires
+`descriptor_identity`, `descriptor_reopened` and `edt_identity`. The installed
+SDK also reopens the second snapshot and verifies both declarations.
+The packaging gate requires `installed_mcp_identity_matched` in addition to
+the earlier comparison records. These synthetic declarations never establish
+native platform identity or grant access to a database.
+
+In the development profile `module_source` also requests the BSL bytes from
+the same session. The installed verifier compares the SDK reply with the
+individual `source-read` and `identity` replies and the complete
+`module-source` response. The Windows Job report uses schema 3 and includes
+six alternating pairs in `module_source` on the same wheel and warm index.
+The counters for that case must show one session, three source reads
+(module, form and owner) and one session close. The bundle gate checks all
+96 samples and `installed_mcp_module_source_matched`.
+
+## Reading saved compiler reports
+
+The profile opts into `semantic.compile_save`. The installed reader control
+uses a second, single-layer Designer source project with three known files.
+It captures the source and saves a draft through the installed CLI. The Rust
+fixture creates synthetic request and report files for both protocol versions.
+It never dispatches a compiler or opens an infobase.
+
+In `semantic.json` the `compile_inputs` block contains six permutations of
+three separate processes. The `ordinary` path reads the v2 record. The `legacy`
+path verifies all inputs of the v1 record. The `bound` path also checks
+the explicit save operation for v2. The bundle verifier reconstructs both
+inventories, the proposal digest and the operation binding. It requires
+matching source results across versions and `native_executed=false`.
+The [native scenario](../../../docs/product/PLATFORM-ACCEPTANCE.md#повторное-сохранение-одинакового-текста)
+requires a separate licensed installation.
+
+## BSL update preview after restart
+
+The first host saves two distinct revisions of an owned common module through
+the installed CLI. The previous single-file benchmark still uses the first
+two snapshots. After the original restart checks, the harness changes only
+the common module and takes a third capture. The editor opens each exact
+revision from history and runs `rentgen.previewBslUpdate` in the installed VSIX.
+
+The first revision changes a different body from the incoming version.
+The test verifies the actual text document on the right, the candidate digest,
+the expected diff on both sides and both named actions. The second revision
+conflicts with the same incoming body. Its right document must contain the
+unmodified incoming version and the receipt must contain no candidate.
+The test reopens that draft and passes a stale conflict ID to
+`rentgen.resolveBslUpdate`. No document may open. With the original ID it
+chooses the incoming `Amount` body and checks that `Shared` still has the
+independent draft value. It checks the actual document, both expected diffs,
+the choice and all read-only flags. This exercises the installed command API.
+Human interaction with the picker still requires an independent check.
+The test compares both source files, draft history, pinned selection and
+project head across all commands. Packaging requires `bsl_update_preview`,
+`bsl_update_conflict`, `bsl_update_resolution` and `bsl_update_read_only`. The setup writes only
+owned synthetic inputs. No native 1C or vendor update is executed.
+
+### Replaying a local Git selection
+
+The Rust `editor_git` fixture verifies the 14 original synthetic files and
+creates an exclusive `.git` directory with three commits. It does not check
+out the two later versions. The ordinary editor test still owns every edit.
+The supervisor compares the Git inventory before and after the test.
+
+After the third capture the host checks the second snapshot against the tip,
+rejects the wrong tip without displaying a document and verifies the draft
+from the first snapshot. It checks both the independent edits and the
+explicit resolution against the same Git evidence. A separate Rust verifier
+reopens both draft revisions and the original and incoming modules through
+installed CLI processes, recomputes both plans and replays the observations.
+Packaging requires `git_verified` and the same seven distinct digests in
+both reports. The comparison covers local retained bytes and the two
+specified commit relationships. Vendor and native checks remain open.
+
 ## Fixed public inputs and licenses
 
 The complete versions, byte sizes and SHA256 pins are in `inputs.py`.
@@ -61,7 +161,7 @@ The editor ZIP, JDK ZIP and JAR must pass exact size/SHA verification before use
 ZIP extraction preflights all original names, aliases, duplicate/case-folding
 collisions and bounds before writing any destination. The installed BSL runtime
 also passes the product's own complete runtime pin verifier. Editor, JDK, Core,
-scanner, VSIX and installed runtime bytes are checked again after both hosts.
+scanner, VSIX and installed runtime bytes are checked again after all three hosts.
 Automatic editor/extension updates, telemetry and recommendations are disabled
 in this owned profile. No installed system editor or runtime is changed.
 
@@ -87,8 +187,17 @@ installed from the exact VSIX, not loaded as a development extension. No mock
 ## Receipts and limits
 
 The attempt must be a new direct child `RUNNER_TEMP/rg-editor-<12 hex>`.
-Only reduced `evidence/acceptance.json`, `runtime-binding.json` and supervisor
-receipts are uploaded. Raw editor logs, source fixtures, full inventories and
+The evidence archive contains only reduced `evidence/acceptance.json`,
+`runtime-binding.json`, `semantic.json`, `wasm-build.json` and supervisor receipts.
+The Rust `reproduce_wasm` builder compares two clean builds, then its
+`editor` mode checks the pinned checkout, build record and saved module
+against the accepted installed bytes and process cleanup. A local build
+without a source commit cannot pass this step. A separate development
+artifact `verified-workbench-wasm-development` contains the exact compiled
+module and notices. Its producer checks the accepted source commit, the
+installed bytes and cleanup flags, and the module digest before copying
+from the verified output. Do not substitute a build made on a different host.
+Raw editor logs, source fixtures, full inventories and
 private per-profile state stay in the disposable attempt. Receipts contain
 reduced metadata and bounded Companion filenames; `full_product_ready` remains false.
 
@@ -99,7 +208,7 @@ and assertion value types, safe integers, sizes or string hashes. Exception
 messages, stacks, object fields, source text and absolute paths are excluded.
 Missing, malformed or oversized private phase receipts produce a finite
 unavailable diagnostic and preserve the original process failure. Partial phase
-success never changes overall `accepted:false`; both phases and the final byte
+success never changes overall `accepted:false`; all three phases and the final byte
 and cleanup checks remain mandatory.
 Checkpoints update only the attempt's original regular, single-link acceptance
 file, with identity checks and a bounded write/flush/fsync. Other input and
@@ -142,3 +251,73 @@ the normal-window correction requires its own exact-source Windows run before
 restart acceptance can be claimed.
 Real kill/reconnect, complete permission revocation, human UI/accessibility,
 licensed1C/EDT/YAxUnit and the other IDE scenarios remain separate release gates.
+
+The development fixture includes a base and extension with the same document,
+attribute synonym and form paths. Searching by the field synonym must yield
+both owners. The base event must open its own verified BSL declaration on the
+second line. The subsequent manual edit, diagnostics, conflict and restart
+operate on that exact module. These are synthetic Designer sources. No database
+or running form is needed or qualified.
+
+The first host checks that editing a buffer does not change the ID of the
+saved module. Saving the draft must produce a new ID that survives a
+conflicting edit and reopening the historical revision. After all timed
+samples, `installed` reads that snapshot through the official MCP SDK and
+revision 1 via the installed `draft-get` command. It checks the replacement
+bytes, replays both IDs in Rust and compares them to the private editor
+handoff. The reduced report exports the three distinct input IDs for the
+original snapshot, draft and next snapshot. The packaging checks require
+these IDs and both editor phases. This fixture does not perform a 1C build.
+
+## Comparing editor shells without a 1C runtime
+
+On pushes to the stage-one development branch, after installed acceptance,
+`compare.ps1` verifies the [Eclipse Windows updater manifest pin](https://download.eclipse.org/theia/ide/1.78.100/windows/latest.yml)
+and extracts Theia IDE 1.78.100 without running its installer. VSCodium and
+Theia each open a new instance of the same synthetic fixture. Both use the
+same installed Companion payload, Core, BSL runtime, WebAssembly bytes and
+probe. Theia loads the installed extension directory as a local plugin.
+The probe measures startup, search, five opens, edit, save, reopening the
+draft, diagnostics and restart. It also tests adding and removing a source
+breakpoint in the editor, and counts exposed accessibility command IDs.
+These separate observations do not establish DAP or screen reader support.
+BSL Language Server runs in analysis mode, without an interactive LSP session.
+The supervisor records peak committed memory for the job tree
+and guarantees closure even without a VS Code quit command. A negative Theia
+checkpoint is a comparison result only. Missing probe evidence or a failed
+reference run fails the experiment. This does not qualify another supported
+shell, a native debugger or human interaction. No editor binary is redistributed.
+
+The immediate restart is always measured first. A second, isolated Theia
+profile repeats the task and stays open for another 75 seconds after
+diagnostics. This crosses the 60–70 second timer in
+[Theia's plugin state implementation](https://github.com/eclipse-theia/theia/blob/v1.78.0/packages/plugin-ext/src/main/node/plugins-key-value-storage.ts).
+The delay belongs only to this experiment. The probe captures the selection
+before reading the saved draft and reports the two checks separately.
+The delayed result cannot qualify immediate recovery.
+
+After both durable restarts, `window_trial` starts two Windows process
+trees with separate editor user data and the same workspace and profile.
+Both must restore the prior draft. The first window publishes a source
+selection. The peer must refuse both an obsolete save and an explicit reset.
+It reloads the saved selection with an active dirty file in the generated
+workspace. Check its text, focus and unchanged on-disk bytes before the
+fixture saves it. Require a fresh third process to verify the source.
+The supervisor still owns each editor tree and records peak job memory.
+Only the reduced results and artifact bindings under `navigation-*.json`
+are collected. These checks cover local disk and compatible host adapters.
+
+At the end of the installed Companion restart, the CLI grants a temporary
+fixture principal reader and administrator permissions for the generated
+project. The isolated installed library exercises that principal against the
+same project state. The editor keeps its actual OS identity. This tests
+membership enforcement within one test account. It does not qualify
+cross-account filesystem isolation.
+
+Require a denied historical read to invalidate source, draft, history and
+document handles. Both reload and reset must refuse access. Restore membership,
+read back both receipts and compare the original membership list and project
+head. Reload once with a dirty file and once after explicitly saving it.
+The first reload must preserve the buffer, disk bytes and focus. The second
+must bind the same historical bytes to new handles. The retained module
+selection must survive both denied commands.

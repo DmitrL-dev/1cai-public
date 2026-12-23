@@ -404,13 +404,7 @@ def reserve_run(root, run, *, limits=None):
                     )
                 run.mkdir()
                 created = True
-                return {
-                    "policy": "native-admission-v1",
-                    "retention": "retain_all_no_eviction",
-                    "retained_run_limit": RETAINED_RUN_LIMIT,
-                    "reserve_bytes": limits.run_bytes,
-                    "disk_limits": asdict(limits),
-                }
+                return admission_record(limits)
     except (CoreError, OSError) as exc:
         if created:
             raise CoreError(
@@ -440,6 +434,17 @@ class DiskLimits:
     project_bytes: int = 32 * 1024**3
     free_bytes: int = 4 * 1024**3
     entries: int = 200000
+
+
+def admission_record(limits):
+    """Wire representation shared by the writer and the qualification reader."""
+    return {
+        "policy": "native-admission-v1",
+        "retention": "retain_all_no_eviction",
+        "retained_run_limit": RETAINED_RUN_LIMIT,
+        "reserve_bytes": limits.run_bytes,
+        "disk_limits": asdict(limits),
+    }
 
 
 def _usage(root, current, maximum):

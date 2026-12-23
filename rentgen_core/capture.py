@@ -2,6 +2,7 @@
 import codecs
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
+from functools import cached_property
 import hashlib
 import os
 from pathlib import Path
@@ -42,8 +43,13 @@ class CapturedSources:
     source_revision: int
     temporal_atomicity: str = "not_proven"
 
+    @cached_property
+    def _entry_index(self):
+        # Preserve manifest order in entries. Index the complete immutable records.
+        return frozenset(self.entries)
+
     def read_bytes(self, entry: CapturedInput) -> bytes:
-        if entry not in self.entries:
+        if type(entry) is not CapturedInput or entry not in self._entry_index:
             raise CoreError(
                 "SOURCE_REF_MISMATCH", "Entry does not belong to captured sources"
             )

@@ -335,6 +335,53 @@ def _preview(entry, meta, kind):
     }
 
 
+def _field_hit(meta, query):
+    """Return one matching field per owner, without walking unrelated XML names."""
+    def fields(node):
+        children = _child(node, "ChildObjects")
+        return node if children is None else children
+
+    def match(item):
+        props = _child(item, "Properties")
+        if props is None:
+            props = item
+        name = _text(props, "Name") or item.attrib.get("name")
+        synonym = _localized(props, "Synonym")
+        for value in (name, synonym):
+            if value and query in value.casefold():
+                return {"name": name, "synonym": synonym}
+        return None
+
+    for child in fields(meta):
+        tag = _local(child.tag).casefold()
+        if tag in {"attribute", "dimension", "resource", "attributes", "dimensions", "resources"}:
+            hit = match(child)
+            if hit:
+                return hit
+        elif tag in {"tabularsection", "tabularsections"}:
+            for field in fields(child):
+                if _local(field.tag).casefold() in {"attribute", "attributes"}:
+                    hit = match(field)
+                    if hit:
+                        return hit
+    return None
+
+
+def _form_events(root, limit):
+    """Designer event names are literal links, not proof of runtime dispatch."""
+    events = []
+    total = 0
+    for node in root.iter():
+        if _local(node.tag) != "Event":
+            continue
+        handler = (node.text or "").strip()
+        if handler and len(handler) <= 256 and handler.isidentifier():
+            total += 1
+            if len(events) < limit:
+                events.append(handler)
+    return {"items": events, "total": total, "truncated": total > len(events)}
+
+
 def _load(ctx, layers, reader, *, search_options=None, object_path=None):
     entries = _inventory(reader)
     grouped = {layer.layer_id: [] for layer in layers}
@@ -462,10 +509,15 @@ def _load(ctx, layers, reader, *, search_options=None, object_path=None):
                                 entry.ref.relative_path,
                             )
                         ).casefold()
-                        if (
-                            metadata_type is None
-                            or kind.casefold() == metadata_type.casefold()
-                        ) and (not query or query.casefold() in haystack):
+                        match_type = metadata_type is None or kind.casefold() == metadata_type.casefold()
+                        term = query.casefold() if query else ""
+                        if match_type and term and term not in haystack:
+                            hit = _field_hit(meta, term)
+                            if hit:
+                                preview["matched_field"] = hit
+                            else:
+                                match_type = False
+                        if match_type:
                             local_total += 1
                             if len(local_matches) < max(0, limit - len(matches)):
                                 local_matches.append(preview)
@@ -777,6 +829,7 @@ def _nested_assets(entry, entries, reader, limit):
                         "status": "parsed",
                         "root": "Form",
                         "fields": _document_fields(root, ref, limit),
+                        "events": _form_events(root, limit),
                     }
                 elif meta is None:
                     raise CoreError(

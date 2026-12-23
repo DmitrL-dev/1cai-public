@@ -140,8 +140,15 @@ def _gate():
     return importlib.import_module("rentgen_core.metadata_apply_gate")
 
 
-def test_passed_is_bound_to_retained_evidence_and_never_allows_live_apply(receipt):
+@pytest.mark.parametrize("reserved", [False, True], ids=["legacy", "native-admission-v1"])
+def test_passed_is_bound_to_retained_evidence_and_never_allows_live_apply(receipt, reserved):
     ctx, arguments, run, _, report = receipt
+    if reserved:
+        from rentgen_core.native_resources import DiskLimits, admission_record
+
+        path = run / "request.json"
+        request = json.loads(path.read_bytes())
+        _write(path, dict(request, admission=admission_record(DiskLimits())))
     before = {p: p.read_bytes() for p in ctx.source_root.rglob("*") if p.is_file()}
     result = _gate().qualify_candidate(ctx, **arguments)
     assert result["status"] == "passed"

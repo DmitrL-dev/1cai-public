@@ -36,6 +36,24 @@ test('working copy preserves bytes; unchanged save creates no revision',async t=
  fs.open=async(file,...args)=>{if(file===foreign)throw new Error('FOREIGN_CONTENT_READ');return originalOpen(file,...args);};
  try{await assert.rejects(f.service.forFile(foreign),/UNKNOWN_EDIT_DOCUMENT/);}finally{fs.open=originalOpen;}
 });
+for(const origin of ['source','draft'])for(const failure of ['conflict','interrupted'])
+test('inspection retains the last confirmed '+origin+' edit on '+failure+' save',async t=>{
+ const f=await fixture(t),edit=origin==='source'?await f.service.start(ref,'Fix'):await f.service.open(receipt);
+ await fs.writeFile(edit.file,'confirmed');
+ const confirmed=await f.service.save(edit.id);
+ assert.equal(confirmed.status,'saved');
+ await fs.writeFile(edit.file,'pending');
+ if(failure==='conflict'){
+  f.fail('conflict');
+  assert.equal((await f.service.save(edit.id)).status,'unresolved');
+ }else await fs.mkdir(path.join(edit.folder,'attempts','0001'));
+ const reopened=createEditService({root:f.root,config,client:f.client});
+ const result=await reopened.revision(edit.file);
+ assert.deepEqual(result.receipt,confirmed.receipt);
+ assert.deepEqual(result.working,{disk_sha256:hash('pending'),save_unresolved:true});
+ assert.equal((await reopened.inspect(edit.id)).status,'unresolved');
+ assert.equal(f.count(),failure==='conflict'?2:1);
+});
 test('a rejected proposal can be corrected before any mutation was attempted',async t=>{
  const f=await fixture(t),edit=await f.service.open(receipt);await fs.writeFile(edit.file,'wrong encoding');
  const real=f.client.createProposal;f.client.createProposal=async()=>{throw new Error('PROPOSAL_POLICY');};
@@ -130,4 +148,15 @@ test('a conflicting first-save receipt is rejected without discarding the local 
  await fs.writeFile(edit.file,'local edit');await assert.rejects(f.service.save(edit.id),/EDIT_RESULT_MISMATCH/);
  await assert.rejects(f.service.save(edit.id),/EDIT_RESULT_MISMATCH/);assert.equal(f.count(),1);
  assert.equal(await fs.readFile(edit.file,'utf8'),'local edit');
+});
+
+test('an external disk edit cannot replace the clean selected editor buffer',async t=>{
+ const f=await fixture(t),edit=await f.service.open(receipt);
+ assert.equal((await f.service.save(edit.id,'Return 42;\r\n')).status,'unchanged');
+ await fs.writeFile(edit.file,'\uFEFFReturn 99;\r\n');
+ await assert.rejects(f.service.save(edit.id,'Return 43;\r\n'),/EDIT_BUFFER_CHANGED/);
+ assert.equal(f.count(),0);
+ assert.deepEqual(await fs.readdir(path.join(path.dirname(edit.file),'attempts')),[]);
+ assert.equal((await f.service.save(edit.id,'Return 99;\r\n')).status,'saved');
+ assert.equal(f.count(),1);
 });

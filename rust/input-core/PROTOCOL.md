@@ -44,6 +44,38 @@ an empty page/chunk with null continuation. A zero limit or offset beyond the en
 is invalid. Metadata pages may be shorter than the requested limit to keep
 escaped names and the envelope inside the frame bound.
 
+### Optional literal search
+
+Only a source-search parent sets `RENTGEN_LITERAL_SEARCH=1` in the child's
+private environment. A supporting child then adds the exact integer field
+`"literal_search":1` to hello. Older helpers return the unextended hello and
+the parent continues with `read_entry`. An invalid hello, failed search or
+malformed result terminates the operation without retrying through another path.
+A parent that did not opt in receives the original hello.
+
+After import the parent supplies a manifest ID, a byte offset starting at zero
+and the same case-sensitive UTF-8 literal on every step. Queries contain 1–256
+bytes and no C0 characters except tab. Only BSL, OS and BSP files up to 256 KiB
+qualify. One scan may be pending. A different ID, query or offset cannot replace it.
+A client can close the session at any point.
+
+```json
+{"protocol":1,"seq":3,"op":"search_entry","entry_id":7,"offset":0,"query":"Probe"}
+{"protocol":1,"seq":3,"result":{"entry_id":7,"offset":0,"total_bytes":40000,"raw_sha256":"<whole file SHA256>","next_offset":32768,"status":"more","first_match":null}}
+{"protocol":1,"seq":4,"op":"search_entry","entry_id":7,"offset":32768,"query":"Probe"}
+{"protocol":1,"seq":4,"result":{"entry_id":7,"offset":32768,"total_bytes":40000,"raw_sha256":"<whole file SHA256>","next_offset":null,"status":"hit","first_match":{"line":2,"excerpt":"Procedure Probe()","truncated_before":false,"truncated_after":false}}}
+```
+
+Each request advances by at most 32768 new bytes. The parent checks current
+authorization, cancellation and budgets around every exchange. The child
+recomputes the file digest incrementally and validates the entire text, even
+after a match. A single leading UTF-8 BOM is ignored. Final outcomes in priority
+order are `invalid_utf8`, `controls` (C0 other than tab, LF and CR), `hit` and
+`missing`. Only a final hit carries a snippet. Its one-based line counts CRLF,
+CR and LF. The snippet contains at most 512 Unicode scalars on that line, with
+at most 128 before the first match. The parent binds ID, size and digest to the
+accepted manifest and validates the response shape before using the excerpt.
+
 Replies contain either `result` or `error`, never both. Error codes and messages:
 
 | Code | Exact message |

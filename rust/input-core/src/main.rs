@@ -74,7 +74,10 @@ mod linux {
         if args.len() != 3 || args[1] != "--parent-pid" { return Err(ErrorCode::InvalidRequest); }
         let parent = args[2].parse().map_err(|_| ErrorCode::InvalidRequest)?;
         let deadline = setup(parent)?;
-        send(json!({"protocol":1,"kind":"hello","implementation":"rentgen-input-core","contract":"submitted-zip-v1"}))?;
+        let literal = std::env::var("RENTGEN_LITERAL_SEARCH").as_deref() == Ok("1");
+        let mut hello = json!({"protocol":1,"kind":"hello","implementation":"rentgen-input-core","contract":"submitted-zip-v1"});
+        if literal { hello["literal_search"] = json!(1); }
+        send(hello)?;
         let mut input = std::io::stdin().lock();
         let mut next_seq = 1u64;
         let mut session: Option<Session> = None;
@@ -117,6 +120,11 @@ mod linux {
                         "data_base64":base64::engine::general_purpose::STANDARD.encode(bytes),"next_offset":next_offset
                     })),
                     None => Err(ErrorCode::InvalidState),
+                },
+                Request::SearchEntry { entry_id, offset, query, .. } => match &mut session {
+                    Some(s) if literal => s.search_entry(entry_id, offset, &query)
+                        .and_then(|reply| serde_json::to_value(reply).map_err(|_| ErrorCode::InternalError)),
+                    _ => Err(ErrorCode::InvalidState),
                 },
                 Request::Close { .. } => {
                     drop(session.take());

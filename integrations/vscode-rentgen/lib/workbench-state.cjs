@@ -95,25 +95,39 @@ function createWorkbenchState(storage, config) {
       return freeze(data);
     });
   }
-  async function existing() {
+  async function existing(peek = false) {
     if (blocked) throw error(blocked);
-    const value = await storage.get(WORKBENCH_STATE_KEY);
+    const value = peek && storage.peek ? await storage.peek(WORKBENCH_STATE_KEY) :
+      await storage.get(WORKBENCH_STATE_KEY);
     if (value === undefined) return null;
     try { return record(value); }
     catch (failure) { blocked = failure.code; throw failure; }
   }
+  async function write(value, reset) {
+    // Own the descriptor before queuing. Only an explicit reset can replace
+    // an unreadable descriptor. Storage checks the observed version either way.
+    const data = validate(() => descriptor(value, trusted.project_id));
+    const saved = freeze({schema: 1, profile_hash, ...data});
+    validate(() => requireValue(Buffer.byteLength(JSON.stringify(saved), 'utf8') <= MAX_STATE_BYTES));
+    return enqueue(async () => {
+      if (!reset) await existing(true);
+      await storage.update(WORKBENCH_STATE_KEY, saved);
+      if (reset) blocked = null;
+    });
+  }
   return Object.freeze({
     load() { return enqueue(existing); },
-    async save(value) {
-      // Clone before joining the queue, so callers cannot alter a pending save.
-      const data = validate(() => descriptor(value, trusted.project_id));
-      const saved = freeze({schema: 1, profile_hash, ...data});
-      validate(() => requireValue(Buffer.byteLength(JSON.stringify(saved), 'utf8') <= MAX_STATE_BYTES));
+    reload() {
       return enqueue(async () => {
-        await existing();
-        await storage.update(WORKBENCH_STATE_KEY, saved);
+        if (storage.recover) await storage.recover();
+        // Revalidate the profile on explicit reload, including a record
+        // repaired in another window since the last refusal.
+        blocked = null;
+        return existing();
       });
     },
+    save(value) { return write(value,false); },
+    reset(snapshot, query) { return write({snapshot,query,selection:null},true); },
     clear() {
       return enqueue(async () => {
         await storage.update(WORKBENCH_STATE_KEY, undefined);

@@ -4,8 +4,38 @@ const {createHash} = require('node:crypto');
 const {isDeepStrictEqual} = require('node:util');
 const { Page, Handles } = require('./state.cjs');
 const {sourceRef} = require('./core.cjs');
+const {ModuleIndex} = require('./module-index.cjs');
+const {semanticView} = require('./semantic-view.cjs');
 
-function createViews(vscode, client, context, {workbench = null, trusted = () => true, projectId = null} = {}) {
+// The editor may acknowledge the open RPC before publishing the model or
+// the active editor to the extension host. A state change may also arrive
+// without an event. Check the original model again before timing out.
+async function confirmRestore(subscribe, lookup, current, code, timeoutCode=code) {
+  let subscription, timer;
+  try {
+    return await new Promise((resolve,reject)=>{
+      const fail=()=>reject(new Error(code));
+      const inspect=(expired=false)=>{
+        try {
+          if (!current()) return fail();
+          const doc=lookup();
+          if (doc?.isClosed || doc?.isDirty) return fail();
+          if (doc) resolve(doc);
+          else if (expired) reject(new Error(timeoutCode));
+        } catch (error) { reject(error); }
+      };
+      timer=setTimeout(()=>inspect(true),2500);
+      subscription=subscribe(()=>inspect());
+      inspect();
+    });
+  } finally {
+    clearTimeout(timer);
+    subscription?.dispose();
+  }
+}
+
+function createViews(vscode, client, context, {workbench = null, rustIndex = null, trusted = () => true, projectId = null} = {}) {
+  const modules = rustIndex || new ModuleIndex();
   const sources = new Page(), drafts = new Page(1000);
   const sourceHandles = new Handles(), draftHandles = new Handles();
   const documents = new Handles(128), histories = new Map(), draftDocuments = new Map();
@@ -14,14 +44,52 @@ function createViews(vscode, client, context, {workbench = null, trusted = () =>
   const check = () => {if (disposed || !trusted()) throw new Error('TRUST_REQUIRED');};
   const subscribe = item => { context.subscriptions.push(item); return item; };
   subscribe(sourceEvents); subscribe(draftEvents); subscribe(contextEvents);
-  const persist = () => workbench ? workbench.save({snapshot:selected, query, selection}) : Promise.resolve();
+  const conflictMessage = 'Сохранение рабочего контекста в другом окне. Проверьте его и выполните «Рентген: перечитать сохранённый рабочий контекст». Ваш выбор не записан.';
+  let reloading = false;
+  let readBlocked = false, readGeneration = 0, contextError, lastSourceRestore;
+  function mutable() {
+    check();
+    if (reloading) throw new Error('WORKBENCH_RELOAD_IN_PROGRESS');
+  }
+  async function persist() {
+    if (!workbench) return;
+    try { await workbench.save({snapshot:selected, query, selection}); }
+    catch (error) {
+      if (error.message === 'WORKBENCH_STATE_CONFLICT') sourceView.message = conflictMessage;
+      throw error;
+    }
+  }
   const sameSnapshot = (left, right) => isDeepStrictEqual(left, right);
   function changed() {contextGeneration++; contextEvents.fire();}
   function unavailable(error) {
+    lastSourceRestore=undefined;
+    contextError = error.message;
+    modules.clear();
     selected = null; selection = null; sourceHandles.clear(); draftHandles.clear();
     sources.reset(); drafts.reset(); histories.clear(); sourceDescription();
     sourceView.message = 'Рабочий контекст недоступен: ' + error.message + '. Повторите открытие или явно выберите последний снимок.';
+    if (readBlocked) draftView.message = sourceView.message;
     sourceEvents.fire(); draftEvents.fire(); changed();
+    ready(false);
+  }
+  function ready(value) {
+    void Promise.resolve(vscode.commands.executeCommand('setContext','rentgen.ready',value)).catch(()=>{});
+  }
+  function refused(command, code) {
+    if (disposed || !rustIndex.readRefused(command,code)) return;
+    // Invalidate before firing either tree's change event. Old host models
+    // can stay open, but no handle or delayed provider can serve them again.
+    readGeneration++; selectionGeneration++;
+    readBlocked = true;
+    documents.clear(); draftDocuments.clear();
+    unavailable(new Error(code));
+  }
+  function resumeReads() {
+    if (contextError === undefined && !readBlocked) return;
+    contextError = undefined;
+    readBlocked = false;
+    draftEvents.fire();
+    if (!reloading) ready(true);
   }
   function row(kind, data, handles) {
     const token = handles.add({kind, ...data});
@@ -46,6 +114,9 @@ function createViews(vscode, client, context, {workbench = null, trusted = () =>
   }
   async function loadDrafts(more = false) {
     check();
+    // A tree invalidation asks for children synchronously on some hosts.
+    // Do not cause a denial/refresh loop while waiting for an explicit reopen.
+    if (readBlocked) return [];
     const filter = status, generation = drafts.generation;
     await drafts.load(async after => {
       const result = await client.drafts({status: filter, after});
@@ -103,29 +174,40 @@ function createViews(vscode, client, context, {workbench = null, trusted = () =>
     onDidChangeTreeData: draftEvents.event, getTreeItem,
     getChildren: node => !node ? loadDrafts() : node.kind === 'draft' ? loadHistory(node.token) : [],
   }}));
+  if (rustIndex?.readRefused && client.onDidRejectProject) subscribe(client.onDidRejectProject(refused));
   function sourceDescription() {
     sourceView.description = selected ? selected.snapshot_id.slice(0, 12) + (query ? ' · ' + query : '') : 'Нет снимка';
     sourceView.message = !selected ? 'Сначала создайте снимок проекта через capture.' :
       `Снимок ${selected.snapshot_id.slice(0, 12)}. Новый снимок открывается кнопкой «Обновить снимок».`;
     draftView.message = 'Черновики сравниваются с собственным исходным снимком. Выбор черновика не меняет снимок дерева.';
   }
-  async function refreshSources() {
-    check();
+  async function applyHead(reset) {
     const generation = ++selectionGeneration;
     let head;
     try {head = await client.head(); check();}
     catch (error) {if (generation === selectionGeneration) unavailable(error); throw error;}
     if (generation !== selectionGeneration) return;
+    if (reset && workbench) {
+      // Resolve Core access before replacing the pin. The single publication
+      // must succeed before this window adopts the replacement.
+      await workbench.reset(head.snapshot,query);
+      check();
+      if (generation !== selectionGeneration) return;
+    }
+    if (!sameSnapshot(selected, head.snapshot)) rustIndex?.resetHandles();
     selected = head.snapshot; selection = null;
+    resumeReads();
     sourceHandles.clear(); sources.reset(); sourceDescription(); sourceEvents.fire(); changed();
-    await persist();
+    if (!reset) await persist();
   }
+  async function refreshSources() { mutable(); await applyHead(false); }
   async function selectSnapshot(value) {
-    check();
+    mutable();
     if (value === undefined) {
       const id = await vscode.window.showInputBox({title:'Открыть сохранённый снимок',
         prompt:'Полный SHA-256 снимка текущего проекта. Последний снимок выбирается отдельной командой обновления.'});
       if (id === undefined) return null;
+      mutable();
       value = {project_id:projectId || selected?.project_id, snapshot_id:id, manifest_hash:id};
     }
     const generation = ++selectionGeneration;
@@ -135,12 +217,17 @@ function createViews(vscode, client, context, {workbench = null, trusted = () =>
     // Capability validation is delegated to Core before the UI adopts identity.
     await client.sources(target, {query}); check();
     if (generation !== selectionGeneration) return null;
+    if (!sameSnapshot(selected, target)) rustIndex?.resetHandles();
     selected = target;
+    resumeReads();
     selection = null; sourceHandles.clear(); sources.reset(); sourceDescription(); sourceEvents.fire(); changed();
     await persist(); return selected;
   }
   function search(value) {
-    check();
+    mutable();
+    // A failed restore leaves the saved pin intact. A filter change cannot
+    // replace it with an empty context before a successful Core read.
+    if (!selected) throw new Error('SNAPSHOT_REQUIRED');
     if (typeof value !== 'string' || [...value].length > 256 || Buffer.byteLength(value, 'utf8') > 1024 || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(value)) throw new Error('INVALID_SEARCH');
     query = value; sourceHandles.clear(); sources.reset(); sourceDescription(); sourceEvents.fire(); changed();
     return persist();
@@ -164,13 +251,31 @@ function createViews(vscode, client, context, {workbench = null, trusted = () =>
     const uri = document({kind:'draft', receipt, basename}, basename);
     draftDocuments.set(key, uri); return uri;
   }
+  function boundDocument(uri) {
+    check();
+    const record = documents.get(uri.authority);
+    if (uri.scheme !== 'rentgen-view' || uri.query || uri.fragment || uri.path !== '/' + record.basename)
+      throw new Error('UNKNOWN_VIEW_HANDLE');
+    return record;
+  }
   subscribe(vscode.workspace.registerTextDocumentContentProvider('rentgen-view', {
     async provideTextDocumentContent(uri) {
-      check();
-      const record = documents.get(uri.authority);
-      if (uri.query || uri.fragment || uri.path !== '/' + record.basename) throw new Error('UNKNOWN_VIEW_HANDLE');
-      if (record.kind === 'source') return client.source(record.ref);
+      const record = boundDocument(uri);
+      if (record.kind === 'source') {
+        const pending = record.pending;
+        if (pending && pending.text !== undefined) {
+          if (pending.generation !== contextGeneration) throw new Error('SOURCE_REF_MISMATCH');
+          const text = pending.text;
+          delete pending.text;
+          return text;
+        }
+        const text = record.position && client.sourceBatchAvailable ?
+          (await client.sourceBatch([record.ref]))[0] : await client.source(record.ref, record.onSource);
+        boundDocument(uri);
+        return text;
+      }
       const result = await client.draft(record.receipt.draft_id, record.receipt.revision);
+      boundDocument(uri);
       // A revision from a list/history may never be substituted under its URI.
       if (JSON.stringify(result.receipt) !== JSON.stringify(record.receipt)) throw new Error('DRAFT_REVISION_MISMATCH');
       return result.text;
@@ -182,8 +287,81 @@ function createViews(vscode, client, context, {workbench = null, trusted = () =>
       for (const [key, uri] of draftDocuments) if (uri.authority === doc.uri.authority) draftDocuments.delete(key);
     }
   }));
-  async function openSelection(token, isCurrent = () => true) {
-    check();
+  async function showRestored(document, options, sameUri, current, initial) {
+    const win=vscode.window, started=process.hrtime.bigint();
+    const invalid='WORKBENCH_SHOW_UNCONFIRMED';
+    const prior=win.activeTextEditor;
+    let activity=false, requested=false, path='direct';
+    const watches=[];
+    const focused=()=>{
+      check();
+      const active=win.activeTextEditor?.document;
+      if (!current() || document.isClosed || document.isDirty) throw new Error(invalid);
+      if (sameUri(active) && active!==document)
+        throw new Error(rustIndex?.restoreFocus?'WORKBENCH_MODEL_CHANGED':invalid);
+      boundDocument(document.uri);
+      return active===document ? document : undefined;
+    };
+    const observe=()=>{
+      const visible=(win.visibleTextEditors??[]).filter(e=>sameUri(e.document));
+      const tab=win.tabGroups?.activeTabGroup?.activeTab;
+      return {initial,requested,interrupted:!!prior||activity,focused:win.state?.focused===true,
+        selected:tab?.isActive===true && tab.isDirty===false && sameUri({uri:tab.input?.uri})===true,
+        active:win.activeTextEditor?'other':'none',
+        visible:visible.length===0?'none':visible.length===1 && visible[0].document===document?'target':'replaced'};
+    };
+    try {
+      if (rustIndex?.restoreFocus && initial) {
+        watches.push(win.onDidChangeActiveTextEditor(()=>{activity=true;}));
+        if (win.onDidChangeWindowState) watches.push(win.onDidChangeWindowState(s=>{if (!s.focused) activity=true;}));
+      }
+      for (;;) {
+        let shown;
+        try {
+          // Always pass the same open TextDocument. Never request another
+          // URI or substitute a model returned by an unrelated editor.
+          shown=await win.showTextDocument(document, options);
+        } catch (error) {
+          if (!error?.message?.startsWith('Failed to show text document ')) throw error;
+        }
+        if (focused()) break;
+        if (!requested) path='deferred';
+        try {
+          await confirmRestore(fn=>win.onDidChangeActiveTextEditor(fn),focused,current,invalid,'FOCUS_TIMEOUT');
+          if (!focused()) throw new Error(invalid);
+          break;
+        } catch (error) {
+          if (error.message!=='FOCUS_TIMEOUT') throw error;
+          if (focused()) break;
+          if (!rustIndex?.restoreFocus) throw new Error(invalid);
+          const focus=observe();
+          const decision=rustIndex.restoreFocus(focus);
+          if (decision==='WORKBENCH_FOCUS_ELSEWHERE' && rustIndex.waitForFocus?.({
+            focus,activity,acknowledged:shown?.document===document,
+            prior_unchanged:!!prior && prior===win.activeTextEditor && prior.document?.isDirty===false &&
+              prior.document.isClosed===false
+          })) {
+            // Passive only. Never reissue showTextDocument over a different active editor.
+            await confirmRestore(fn=>win.onDidChangeActiveTextEditor(fn),focused,()=>{
+              check();
+              return current() && prior.document.isDirty===false && prior.document.isClosed===false;
+            },invalid,decision);
+            if (!focused()) throw new Error(invalid);
+            break;
+          }
+          if (decision!=='activate') throw new Error(decision);
+          if (requested) throw new Error(invalid);
+          requested=true;
+          path='refocused';
+        }
+      }
+      lastSourceRestore=Object.freeze({path,elapsed_us:Math.max(1,Number((process.hrtime.bigint()-started)/1000n))});
+    } finally {
+      for (const watcher of watches) watcher.dispose();
+    }
+  }
+  async function openSelection(token, isCurrent = () => true, restoring = false, initial = false) {
+    if (restoring) check(); else mutable();
     let record;
     try { record = sourceHandles.get(token); } catch { record = draftHandles.get(token); }
     if (!isCurrent()) return null;
@@ -192,16 +370,64 @@ function createViews(vscode, client, context, {workbench = null, trusted = () =>
     const current = (...args) => ticket === contextGeneration && isCurrent(...args);
     if (record.kind === 'source') {
       const basename = `[${record.ref.snapshot.snapshot_id.slice(0, 12)}] ${posix.basename(record.ref.relative_path)}`;
-      const uri = document({...record, basename}, basename);
+      // Use the verified bytes before the editor normalizes BOM or newlines.
+      let location;
+      const onSource = rustIndex && record.handler ? transfer => {
+        check();
+        if (current() && sameSnapshot(selected, record.ref.snapshot)) {
+          location = modules.locate(record.ref, transfer, record.handler, record.binding);
+        }
+      } : undefined;
+      const uri = document({...record, basename, onSource}, basename);
+      let displayed = false;
       try {
-        const document = await vscode.workspace.openTextDocument(uri); check();
+        let document = await vscode.workspace.openTextDocument(uri); check();
+        const sameUri=doc=>doc?.uri?.scheme===uri.scheme && doc.uri.authority===uri.authority &&
+          doc.uri.path===uri.path && !doc.uri.query && !doc.uri.fragment;
+        if (restoring && !document) {
+          document=await confirmRestore(fn=>vscode.workspace.onDidOpenTextDocument(fn),
+            ()=>vscode.workspace.textDocuments.find(sameUri),current,'WORKBENCH_OPEN_UNCONFIRMED');
+          check();
+        }
         if (!current()) {documents.delete(uri.authority); return null;}
-        await vscode.window.showTextDocument(document, {preview: false}); check();
-        if (current([uri]) && sameSnapshot(selected, record.ref.snapshot)) {
+        if (restoring && (!sameUri(document) || document.isClosed || document.isDirty))
+          throw new Error('WORKBENCH_OPEN_UNCONFIRMED');
+        const options = {preview:false};
+        if (restoring && vscode.ViewColumn) options.viewColumn=vscode.ViewColumn.Active;
+        if (record.position) {
+          const line = record.position.line - 1;
+          if (line < 0 || line >= document.lineCount) throw new Error('STALE_SEMANTIC_PAGE');
+          // Core counts Unicode scalars. VS Code expects UTF-16 code units.
+          const text = document.lineAt(line).text;
+          let column = 1, offset = !line && text.startsWith('\ufeff') ? 1 : 0;
+          while (column < record.position.column && offset < text.length) {
+            offset += text.codePointAt(offset) > 0xffff ? 2 : 1;
+            column++;
+          }
+          if (column !== record.position.column) throw new Error('STALE_SEMANTIC_PAGE');
+          const literal = record.position.literal;
+          if (literal !== undefined && !text.startsWith(literal,offset)) throw new Error('STALE_SEMANTIC_PAGE');
+          options.selection = new vscode.Range(line, offset, line, offset + (literal?.length ?? 0));
+        }
+        if (record.handler) {
+          const line = rustIndex ? location : modules.locate(record.ref, document.getText(), record.handler);
+          if (line === undefined) throw new Error('INVALID_FORM_BINDING');
+          options.selection = new vscode.Range(line, 0, line, 0);
+        }
+        if (restoring) {
+          await showRestored(document,options,sameUri,current,initial);
+          check();
+          boundDocument(document.uri);
+          if (!current() || vscode.window.activeTextEditor?.document!==document || document.isClosed || document.isDirty)
+            throw new Error('WORKBENCH_SHOW_UNCONFIRMED');
+        } else await vscode.window.showTextDocument(document, options);
+        displayed = true;
+        check();
+        if (!restoring && current([uri]) && sameSnapshot(selected, record.ref.snapshot)) {
           selection = {kind:'source', ref:record.ref}; await persist();
         }
       }
-      catch (error) { documents.delete(uri.authority); throw error; }
+      catch (error) { if (!displayed) documents.delete(uri.authority); throw error; }
       return [uri];
     }
     if (!['draft', 'version'].includes(record.kind)) throw new Error('UNKNOWN_VIEW_HANDLE');
@@ -229,7 +455,9 @@ function createViews(vscode, client, context, {workbench = null, trusted = () =>
       displayed = true;
       check();
       if (current([original, candidate]) && selected) {
-        selection = {kind:'draft', draft_id:saved.draft_id, revision:saved.revision}; await persist();
+        if (!restoring) {
+          selection = {kind:'draft', draft_id:saved.draft_id, revision:saved.revision}; await persist();
+        }
         draftView.message = `Открыта версия ${saved.revision} · исходник ${saved.source_ref.snapshot.snapshot_id.slice(0, 12)}. Дерево: ${selected.snapshot_id.slice(0, 12)}.`;
       }
     } finally {
@@ -244,13 +472,65 @@ function createViews(vscode, client, context, {workbench = null, trusted = () =>
     }
     return [original, candidate];
   }
+  async function compareModules(node) {
+    check();
+    if (!client.sourceBatchAvailable) throw new Error('SOURCE_BATCH_UNAVAILABLE');
+    const other = sourceHandles.get(node?.token);
+    if (selection?.kind !== 'source') throw new Error('Откройте первый модуль в дереве снимка.');
+    const refs = [selection.ref, other.ref];
+    if (refs.some(ref => !sameSnapshot(selected, ref.snapshot))) throw new Error('SOURCE_REF_MISMATCH');
+    if (refs[0].layer_id === refs[1].layer_id && refs[0].relative_path === refs[1].relative_path)
+      throw new Error('Выберите другой модуль этого снимка.');
+    const generation = contextGeneration;
+    const current = () => {check(); return generation === contextGeneration;};
+    const texts = await client.sourceBatch(refs);
+    if (!current()) return null;
+    const uris = [], buffers = [];
+    let displayed = false;
+    try {
+      for (const [i,ref] of refs.entries()) {
+        const basename = '[' + ref.layer_id + ' · ' + selected.snapshot_id.slice(0,12) + '] ' + posix.basename(ref.relative_path);
+        const pending = {generation, text:texts[i]};
+        buffers.push(pending);
+        const uri = document({kind:'source', ref, basename, pending}, basename);
+        uris.push(uri);
+        await vscode.workspace.openTextDocument(uri);
+        if (!current()) return null;
+      }
+      const title = refs.map(ref => ref.layer_id + '/' + ref.relative_path).join(' ↔ ');
+      await vscode.commands.executeCommand('vscode.diff', uris[0], uris[1], title, {preview:false});
+      displayed = true;
+      check();
+      return uris;
+    } finally {
+      for (const pending of buffers) delete pending.text;
+      if (!displayed) for (const uri of uris) documents.delete(uri.authority);
+    }
+  }
   function register(name, callback) {
     subscribe(vscode.commands.registerCommand(name, async (...args) => {
       try { return await callback(...args); }
-      catch (error) { void vscode.window.showErrorMessage('Рентген: ' + error.message); throw error; }
+      catch (error) {
+        const message = error.message === 'WORKBENCH_STATE_CONFLICT' ? conflictMessage :
+          error.message === 'SNAPSHOT_REQUIRED' ? 'Для поиска сначала откройте снимок или перечитайте сохранённый рабочий контекст.' :
+          error.message === 'WORKBENCH_RELOAD_IN_PROGRESS' ? 'Дождитесь загрузки рабочего контекста.' : error.message;
+        void vscode.window.showErrorMessage('Рентген: ' + message);
+        throw error;
+      }
     }));
   }
   register('rentgen.openSelection', token => openSelection(token));
+  register('rentgen.compareModules', compareModules);
+  const semantic = semanticView(vscode, client, () => {
+    check();
+    return {snapshot:selected, generation:contextGeneration, source:selection?.kind === 'source' ? selection.ref : null};
+  }, async (ref, {line, column, literal}) => {
+    if (!sameSnapshot(selected, ref.snapshot)) throw new Error('SOURCE_REF_MISMATCH');
+    const token = sourceHandles.add({kind:'source', ref, position:{line, column, literal}});
+    try {return await openSelection(token);}
+    finally {sourceHandles.delete(token);}
+  });
+  register('rentgen.semanticSearch', () => semantic.search());
   register('rentgen.refreshSources', refreshSources);
   register('rentgen.selectSnapshot', selectSnapshot);
   register('rentgen.refreshDrafts', () => refreshDrafts());
@@ -266,44 +546,95 @@ function createViews(vscode, client, context, {workbench = null, trusted = () =>
     const choice = await vscode.window.showQuickPick([{label: 'Активные', status: 'active'}, {label: 'Архив', status: 'archived'}], {title: 'Показать черновики'});
     if (choice) refreshDrafts(choice.status);
   });
-  async function initialize() {
+  async function restore(explicit) {
     check();
+    lastSourceRestore=undefined;
     const generation = ++selectionGeneration;
     try {
-      const saved = workbench ? await workbench.load() : null; check();
+      const saved = workbench ? await (explicit ? workbench.reload() : workbench.load()) : null; check();
       if (generation !== selectionGeneration) return;
-      if (saved === null) return refreshSources();
+      if (saved === null && !explicit) return refreshSources();
       // This request reauthorizes and verifies the saved snapshot. Never replace
       // a missing/forbidden historical snapshot with the current head.
-      if (saved.snapshot) await client.sources(saved.snapshot, {query:saved.query});
-      else await client.head();
+      let head;
+      if (saved?.snapshot) await client.sources(saved.snapshot, {query:saved.query});
+      else head = await client.head();
       check(); if (generation !== selectionGeneration) return;
-      selected = saved.snapshot; query = saved.query; selection = saved.selection;
+      const target = saved === null ? head.snapshot : saved.snapshot;
+      if (!sameSnapshot(selected,target)) rustIndex?.resetHandles();
+      selected = target; query = saved?.query ?? ''; selection = saved?.selection ?? null;
+      resumeReads();
       sourceHandles.clear(); sources.reset(); sourceDescription(); sourceEvents.fire(); changed();
       const current = () => generation === selectionGeneration && trusted() && !disposed && !vscode.window.activeTextEditor?.document?.isDirty;
       if (selection?.kind === 'source') {
-        const token = row('source', {ref:selection.ref}, sourceHandles).token;
-        await openSelection(token, current);
+        if (vscode.window.activeTextEditor?.document?.isDirty) {
+          // Reauthorize even when display is deferred. The selected source
+          // may be outside the first page or the saved filter.
+          await client.source(selection.ref);
+          check();
+        } else {
+          const token = row('source', {ref:selection.ref}, sourceHandles).token;
+          await openSelection(token, current, true, !explicit);
+        }
       } else if (selection?.kind === 'draft') {
         const savedDraft = await client.draft(selection.draft_id, selection.revision); check();
-        if (current()) await api.openDraft(savedDraft.receipt, current);
+        if (current()) await showDraft(savedDraft.receipt, current, true);
       }
     } catch (error) {
       if (generation === selectionGeneration) unavailable(error);
       throw error;
     }
   }
-  register('rentgen.resetWorkbench', async () => {
-    check(); if (workbench) await workbench.clear();
-    await refreshSources(); await vscode.commands.executeCommand('setContext','rentgen.ready',true);
-    return selected;
+  async function initialize() {
+    try {await restore(false);}
+    catch (error) {
+      contextError ??= error.message;
+      throw error;
+    }
+  }
+  async function showDraft(receipt, isCurrent, restoring = false) {
+    const token = row('version', {receipt}, draftHandles).token;
+    try { return await openSelection(token, isCurrent, restoring); }
+    finally { draftHandles.delete(token); }
+  }
+  register('rentgen.reloadWorkbench', async () => {
+    mutable();
+    reloading = true;
+    try {
+      changed();
+      await restore(true);
+      check();
+      if (readBlocked) throw new Error('PROJECT_ACCESS_UNAVAILABLE');
+      await vscode.commands.executeCommand('setContext','rentgen.ready',true);
+      return selected;
+    } finally { reloading = false; }
   });
-  subscribe({dispose() { disposed = true; selectionGeneration++; sourceHandles.clear(); draftHandles.clear(); documents.clear(); draftDocuments.clear(); histories.clear(); sources.reset(); drafts.reset(); }});
+  register('rentgen.resetWorkbench', async () => {
+    mutable();
+    reloading = true;
+    try {
+      changed();
+      await applyHead(true);
+      check();
+      if (readBlocked) throw new Error('PROJECT_ACCESS_UNAVAILABLE');
+      await vscode.commands.executeCommand('setContext','rentgen.ready',true);
+      return selected;
+    } finally { reloading = false; }
+  });
+  subscribe({dispose() { disposed = true; modules.clear(); selectionGeneration++; sourceHandles.clear(); draftHandles.clear(); documents.clear(); draftDocuments.clear(); histories.clear(); sources.reset(); drafts.reset(); }});
   refreshDrafts(); sourceDescription();
   // Read-only automation API uses the same providers and minted command handles.
   const api = Object.freeze({initialize, refreshSources, selectSnapshot, refreshDrafts, search, sources: loadSources, drafts: loadDrafts, history: loadHistory,
+    workbenchError:() => contextError,
+    sourceRestoreStatus:() => lastSourceRestore,
+    semanticPage:semantic.semanticPage, openSemantic:semantic.openSemantic,
     selectedSnapshot() {check(); return selected ? Object.freeze({...selected}) : null;},
     contextVersion() {check(); return contextGeneration;},
+    revisionBinding(uri) {
+      const record = boundDocument(uri);
+      const receipt = record.kind === 'source' ? null : record.receipt;
+      return {ref:sourceRef(receipt?.source_ref ?? record.ref,projectId),receipt:receipt && structuredClone(receipt)};
+    },
     workbenchSnapshot() {
       check();
       const savedSelection = !selection ? null : selection.kind === 'source' ?
@@ -312,16 +643,26 @@ function createViews(vscode, client, context, {workbench = null, trusted = () =>
       return Object.freeze({snapshot:api.selectedSnapshot(), query, selection:savedSelection});
     },
     onDidChangeContext:contextEvents.event,
-    registerSource(ref) {
+    registerSource(ref, handler = null, binding = null) {
       check(); if (!selected) throw new Error('SNAPSHOT_REQUIRED');
       ref = sourceRef(ref, selected.project_id);
       if (!sameSnapshot(selected, ref.snapshot)) throw new Error('SOURCE_REF_MISMATCH');
-      return row('source', {ref}, sourceHandles);
+      if (!handler) return row('source', {ref}, sourceHandles);
+      if (rustIndex) {
+        const owner = sourceRef(binding?.owner, selected.project_id);
+        const form = sourceRef(binding?.form, selected.project_id);
+        binding = Object.freeze({owner, form, events:Object.freeze([...binding.events])});
+      }
+      const token = sourceHandles.add({kind:'source', ref, handler, binding});
+      return Object.freeze({kind:'source', ref, handler, token});
     },
     async openSourceRef(ref) {const value = api.registerSource(ref); return openSelection(value.token);},
     async draftDocument(receipt) {
       check();
+      if (readBlocked) throw new Error('PROJECT_ACCESS_UNAVAILABLE');
+      const generation = readGeneration;
       const result = await client.draft(receipt.draft_id, receipt.revision); check();
+      if (generation !== readGeneration) throw new Error('PROJECT_ACCESS_UNAVAILABLE');
       if (!isDeepStrictEqual(result.receipt, receipt)) throw new Error('DRAFT_REVISION_MISMATCH');
       const basename = `[v${receipt.revision}] ${posix.basename(receipt.source_ref.relative_path)}`;
       const uri = draftUri(receipt, basename);
@@ -332,9 +673,7 @@ function createViews(vscode, client, context, {workbench = null, trusted = () =>
     selectedSource(token) { const record = sourceHandles.get(token); if (record.kind !== 'source') throw new Error('UNKNOWN_VIEW_HANDLE'); return record.ref; },
     selectedDraft(token) { const record = draftHandles.get(token); if (!['draft','version'].includes(record.kind)) throw new Error('UNKNOWN_VIEW_HANDLE'); return record.receipt; },
     async openDraft(receipt, isCurrent = () => true) {
-      const token = row('version', {receipt}, draftHandles).token;
-      try { return await openSelection(token, isCurrent); }
-      finally { draftHandles.delete(token); }
+      return showDraft(receipt, isCurrent);
     },
   });
   return api;

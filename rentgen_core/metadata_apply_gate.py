@@ -6,17 +6,18 @@ import re
 
 from ._windows_source_tree import pinned_directory, read_retained
 from .context import SnapshotRef
-from .edt_inventory import exported_inventory
+from .edt_inventory import MAX_FILES, exported_inventory, _inventory as _read_inventory
 from .edt_profiles import authorized, parse_json
 from .errors import CoreError
 from .manifests import canonical_bytes, sha256
 from .metadata_runs import get_preview, run_path as preview_run_path
 from .native_platform import CONTEXTS, MAX_LOG
+from .native_resources import DiskLimits, admission_record
 from .platform_check import MAX_FILE, MAX_TOTAL, _pin_inputs
-from .platform_runs import get_platform_run, run_path
+from .platform_runs import PERMISSIONS, get_platform_run, run_path
 from .snapshots import validate_operation_id
 from .source_paths import validate_file_paths
-from .sources import SourceRef
+from .sources import SnapshotReadLimits, SourceRef
 
 HASH = re.compile(r"[0-9a-f]{64}")
 STEPS = (
@@ -83,8 +84,8 @@ def _preview(ctx, operation):
         return result
 
 
-def _inventory(rows):
-    _require(type(rows) is list and 1 <= len(rows) <= 8192)
+def _inventory(rows, max_files=MAX_FILES):
+    _require(type(rows) is list and 1 <= len(rows) <= max_files)
     for row in rows:
         _keys(row, {"path", "size", "sha256"})
         _text(row["path"], 4096)
@@ -97,7 +98,21 @@ def _inventory(rows):
 
 
 def _request(saved, preview, operation, expected_exe):
+    return _bound_request(saved, preview["project_id"], preview["preview"],
+                          operation, expected_exe)
+
+
+def _bound_request(saved, project_id, selected, operation, expected_exe, *, allow_saved=False):
     request = saved["request"]
+    # Legacy requests predate the reservation field. Current platform checks
+    # always use the default limits. Keep the original for the second read.
+    if type(request) is dict and "admission" in request:
+        request = request.copy()
+        try:
+            recorded = canonical_bytes(request.pop("admission"))
+        except CoreError as exc:
+            raise CoreError("METADATA_GATE_INVALID", "Invalid reservation record") from exc
+        _require(recorded == canonical_bytes(admission_record(DiskLimits())))
     _keys(
         request,
         {
@@ -113,7 +128,7 @@ def _request(saved, preview, operation, expected_exe):
     _schema(request)
     _match(
         request["run_id"] == operation
-        and request["project_id"] == preview["project_id"]
+        and request["project_id"] == project_id
     )
     _require(request["execution_policy"] == "native-resources-v1")
     principal = request["requested_by"]
@@ -126,6 +141,7 @@ def _request(saved, preview, operation, expected_exe):
     except ValueError as exc:
         raise CoreError("METADATA_GATE_INVALID", "Invalid receipt timestamp") from exc
     binding = request["input"]
+    exact = allow_saved and type(binding) is dict and binding.get("profile") == "native-compile-v2"
     _keys(
         binding,
         {
@@ -134,9 +150,9 @@ def _request(saved, preview, operation, expected_exe):
             "platform_executable",
             "platform_executable_sha256",
             "profile",
-        },
+        } | ({"saved_draft"} if exact else set()),
     )
-    _require(binding["profile"] == "native-compile-v1")
+    _require(exact or binding["profile"] == "native-compile-v1")
     for name in ("proposal_content_id", "platform_executable_sha256"):
         _hash(binding[name])
     _match(binding["platform_executable_sha256"] == expected_exe)
@@ -157,10 +173,54 @@ def _request(saved, preview, operation, expected_exe):
     )
     _require(ref["relative_path"].lower().endswith(".bsl"))
     _match(
-        ref["snapshot"] == preview["preview"]["snapshot"]
-        and ref["layer_id"] == preview["preview"]["layer_id"]
+        ref["snapshot"] == selected["snapshot"]
+        and ref["layer_id"] == selected["layer_id"]
     )
     return binding
+
+
+def _compiler_tree(root, *, authorize):
+    return _read_inventory(
+        root, (".",), authorize=authorize, hashes=True,
+        max_files=SnapshotReadLimits().max_source_entries,
+        max_file=MAX_FILE, max_total=MAX_TOTAL,
+    )
+
+
+def inspect_saved_compile(runtime, ctx, operation, draft, executable_sha256, library, sha256, expected_save=None):
+    """Adapt the existing pinned native evidence reader to Rust projections."""
+    import json
+    from .capabilities import require_operation
+    from .drafts import get_draft
+
+    require_operation("proposal-platform-result")
+    with _guarded(ctx) as check:
+        saved = get_draft(ctx, draft[0], revision=draft[1])
+        ref = saved["receipt"]["source_ref"]
+        run = run_path(ctx, operation)
+        with pinned_directory(run):
+            record = get_platform_run(ctx, operation)
+            _require(record["status"] == "completed" and not (run / "failure.json").exists())
+            _bound_request(record, ctx.project_id, ref, operation, executable_sha256, allow_saved=True)
+
+            def inspect(before, after):
+                check()
+                trees = {"baseline": json.loads(before), "candidate": json.loads(after)}
+                limit = SnapshotReadLimits().max_source_entries
+                digests = {name: _inventory(rows, limit) for name, rows in trees.items()}
+                return _completed(record, run, trees, digests, check, _compiler_tree)
+
+            documents = (canonical_bytes(saved["receipt"]), saved["canonical_json"], canonical_bytes(record))
+            args = dict(permissions=PERMISSIONS, selection=(*draft, operation, executable_sha256),
+                        documents=documents, inspect=inspect, expected_save=expected_save)
+            result = runtime._native_read(
+                ctx, ref["snapshot"]["snapshot_id"], (library, sha256, None),
+                "proposal-platform-result", args, cancelled=lambda: False,
+            )
+            _match(get_platform_run(ctx, operation) == record and not (run / "failure.json").exists())
+            _match(get_draft(ctx, draft[0], revision=draft[1]) == saved)
+            check()
+            return result
 
 
 def _analysis(report, run, inventories, check):
@@ -234,7 +294,7 @@ def _analysis(report, run, inventories, check):
     )
 
 
-def _completed(saved, run, inventories, digests, check):
+def _completed(saved, run, inventories, digests, check, read_tree=exported_inventory):
     report = saved["report"]
     _keys(
         report,
@@ -253,7 +313,7 @@ def _completed(saved, run, inventories, digests, check):
             "tests",
             "apply",
             "report_sha256",
-        },
+        } | ({"saved_draft"} if saved["request"]["input"]["profile"] == "native-compile-v2" else set()),
     )
     _schema(report)
     for name in (
@@ -278,12 +338,12 @@ def _completed(saved, run, inventories, digests, check):
     with ExitStack() as pins:
         for phase in ("baseline", "candidate"):
             folder = run / phase
-            _match(exported_inventory(folder, authorize=check) == inventories[phase])
+            _match(read_tree(folder, authorize=check) == inventories[phase])
             pins.enter_context(_pin_inputs(folder, inventories[phase]))
         status = _analysis(report, run, inventories, check)
         for phase in ("baseline", "candidate"):
             _match(
-                exported_inventory(run / phase, authorize=check) == inventories[phase]
+                read_tree(run / phase, authorize=check) == inventories[phase]
             )
     return status
 

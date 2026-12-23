@@ -522,6 +522,28 @@ def test_existing_nonprivate_store_is_rejected_without_chmod(root, mode):
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="Actual Darwin extended ACL")
+def test_darwin_binding_reuse_never_reuses_a_held_directory_permission(root):
+    import pwd
+
+    root.chmod(0o700)
+    account = pwd.getpwuid(os.getuid()).pw_name
+    backend._darwin_acl_api.cache_clear()
+    with open_directory(root, private=True) as parent:
+        parent.verify()
+        parent.verify()
+        info = backend._darwin_acl_api.cache_info()
+        assert info.misses == 1 and info.hits >= 1
+        subprocess.run(["/bin/chmod", "+a", f"user:{account} allow read", str(root)], check=True)
+        try:
+            with pytest.raises(CoreError, match="ACL"):
+                parent.verify()
+        finally:
+            subprocess.run(["/bin/chmod", "-N", str(root)], check=True)
+        parent.verify()
+        assert backend._darwin_acl_api.cache_info().misses == 1
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Actual Darwin extended ACL")
 def test_mac_private_acl_is_rejected_on_held_descriptor(root):
     import pwd
 

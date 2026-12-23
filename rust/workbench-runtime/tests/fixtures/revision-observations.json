@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "source_format": "designer_xml",
+  "source": {
+    "project_id": "11111111-1111-4111-8111-111111111111",
+    "snapshot_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "layer": "main",
+    "relative_path": "CommonModules/Пример/Ext/Module.bsl",
+    "object_uuid": "22222222-2222-4222-8222-222222222222",
+    "saved_sha256": "227ac89bea105759fee213320294e93fdac5002683faa86f5136efa3ec3dbb92",
+    "buffer_sha256": null
+  },
+  "artifact": {
+    "schema": 1,
+    "operation_id": "44444444-4444-4444-8444-444444444444",
+    "project_id": "11111111-1111-4111-8111-111111111111",
+    "snapshot_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "layer": "main",
+    "relative_path": "CommonModules/Пример/Ext/Module.bsl",
+    "object_uuid": "22222222-2222-4222-8222-222222222222",
+    "source_sha256": "227ac89bea105759fee213320294e93fdac5002683faa86f5136efa3ec3dbb92",
+    "artifact_sha256": "b8ef38a79a15865d2a635e90fead3da1d8adff96c56365397da07852fc3cbc99",
+    "backend": "designer",
+    "check": {
+      "status": "passed",
+      "sha256": "227ac89bea105759fee213320294e93fdac5002683faa86f5136efa3ec3dbb92"
+    },
+    "artifact_id": "27214b056bb8bf6ac278787821262c870f141a36802974a4c8eae3e5947725e7",
+    "transition": "build",
+    "transition_id": "3dcb7f8b656590f32d3006cb62c3349f37cdfe432c3c80ea186c35154829efb0"
+  },
+  "applied": {
+    "schema": 1,
+    "operation_id": "55555555-5555-4555-8555-555555555555",
+    "database_id": "Учебная",
+    "artifact_sha256": "b8ef38a79a15865d2a635e90fead3da1d8adff96c56365397da07852fc3cbc99",
+    "artifact_id": "27214b056bb8bf6ac278787821262c870f141a36802974a4c8eae3e5947725e7",
+    "source_sha256": "227ac89bea105759fee213320294e93fdac5002683faa86f5136efa3ec3dbb92",
+    "running_revision": "227ac89bea105759fee213320294e93fdac5002683faa86f5136efa3ec3dbb92",
+    "transition": "apply",
+    "readback": {
+      "artifact_id": "27214b056bb8bf6ac278787821262c870f141a36802974a4c8eae3e5947725e7",
+      "confirmed": true
+    },
+    "transition_id": "6bdb9cd135c6216b94df390c7736de809da4dfa6404739dae7d3be3e50bb562c"
+  }
+}

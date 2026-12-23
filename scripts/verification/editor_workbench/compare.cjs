@@ -1,0 +1,271 @@
+'use strict';
+// An isolated Extension Host trial. Both editors receive identical test code.
+// This does not run in the product, modify the VSIX, or simulate a VS Code API.
+const vscode = require('vscode');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const {createHash} = require('node:crypto');
+const {failure} = require('./phase.cjs');
+
+// Verify the editor-side breakpoint lifecycle on a real local BSL document.
+// No debug adapter or simulated debug session is started.
+function breakpointProbe(uri) {
+  const point = new vscode.SourceBreakpoint(new vscode.Location(uri, new vscode.Position(1,0)));
+  const present = () => vscode.debug.breakpoints.some(p =>
+    p.location?.uri.toString() === uri.toString() && p.location.range.start.line === 1);
+  assert.ok(!present());
+  try {
+    vscode.debug.addBreakpoints([point]);
+    assert.ok(present());
+  } finally {
+    vscode.debug.removeBreakpoints([point]);
+  }
+  assert.ok(!present());
+}
+
+exports.run = async ({moduleRow,replace,problems}) => {
+  const phase = process.env.RENTGEN_SHELL_TRIAL;
+  const root = process.env.RENTGEN_EDITOR_PROFILE;
+  const read = async name => JSON.parse(await fs.readFile(path.join(root,name+'.json'),'utf8'));
+  const write = async (name,value) => fs.writeFile(path.join(root,name+'.json'),JSON.stringify(value),{flag:'wx'});
+  const report = {phase,passed:false,checkpoint:'environment',pid:process.pid,api:vscode.version,
+    activation_ms:Date.now()-Number(process.env.RENTGEN_START_MS)};
+  const mark = async (name,run) => {
+    report.checkpoint = name;
+    const start = process.hrtime.bigint();
+    try { return await run(); }
+    finally { report[name+'_us'] = Number((process.hrtime.bigint()-start)/1000n); }
+  };
+  try {
+    const scenario = await read('scenario');
+    report.breakpoints = 'untested';
+    const commands = await vscode.commands.getCommands();
+    report.accessibility_commands = commands.filter(id=>/accessibilityHelp|accessibleView/i.test(id)).length;
+    report.problems_command = commands.includes('workbench.actions.view.problems');
+    report.checkpoint = 'workspace';
+    for (let i=0;i<100 && !vscode.workspace.workspaceFolders?.length;i++) {
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    report.trusted = vscode.workspace.isTrusted;
+    assert.equal(report.trusted,true);
+    assert.equal(vscode.workspace.workspaceFolders?.length,1);
+    assert.equal(path.resolve(vscode.workspace.workspaceFolders[0].uri.fsPath).toLowerCase(),
+      path.resolve(scenario.workspace).toLowerCase());
+    report.checkpoint = 'extension';
+    const ext = vscode.extensions.getExtension('rentgen.project-companion');
+    const trial = await read('trial');
+    assert.equal(ext?.packageJSON?.version, trial.version);
+    const api = await mark('activate',()=>ext.activate());
+    report.checkpoint = 'profile';
+    if (!api?.ready) {
+      if (phase==='nav-reopen') {
+        // Capture only categories at the failure boundary. Never copy a URI, title or text.
+        const win=vscode.window, doc=win.activeTextEditor?.document;
+        const kind=uri=>!uri?'none':['file','output','untitled','rentgen-view'].includes(uri.scheme)?uri.scheme:'other';
+        report.focus={active:kind(doc?.uri),tab:kind(win.tabGroups?.activeTabGroup?.activeTab?.input?.uri),
+          focused:win.state?.focused,dirty:doc?.isDirty,visible:win.visibleTextEditors?.some(
+            x=>x.document?.uri?.scheme==='rentgen-view')};
+      }
+      report.reason = ['TRUST_REQUIRED','EDITOR_PROFILE_REQUIRED','WINDOWS_PROFILE_REQUIRED','UNKNOWN_VIEW_HANDLE',
+        'WORKBENCH_OPEN_UNCONFIRMED','WORKBENCH_SHOW_UNCONFIRMED','WORKBENCH_STATE_INVALID',
+        'WORKBENCH_MODEL_CHANGED','WORKBENCH_FOCUS_ELSEWHERE','WORKBENCH_NOT_VISIBLE',
+        'WORKBENCH_FOCUS_UNCONFIRMED','WORKBENCH_FOCUS_UNAVAILABLE',
+        'WORKBENCH_STATE_CONFLICT','WORKBENCH_PROFILE_MISMATCH','PROJECT_FORBIDDEN','CLI_TIMEOUT',
+        'CLI_FAILED','SOURCE_REF_MISMATCH','SNAPSHOT_CORRUPT','INVALID_CORE_RESPONSE','CONTENT_HASH_MISMATCH'].includes(api?.error)
+        ? api.error : !api ? 'NO_API' : api.projectId ? 'RESTORE_FAILED' : 'NOT_READY';
+      throw new Error('NOT_READY');
+    }
+    report.checkpoint = 'profile-project';
+    assert.equal(api.projectId, scenario.snapshot.project_id);
+    report.checkpoint = 'profile-storage';
+    assert.equal(api.navigationStorage,trial.durable?'durable-v1':'workspaceState');
+    report.navigation_storage=api.navigationStorage;
+    report.checkpoint = 'profile-snapshot';
+    assert.deepEqual(api.selectedSnapshot(),scenario.snapshot);
+    report.ready_ms = Date.now()-Number(process.env.RENTGEN_START_MS);
+    if (phase.startsWith('nav-')) {
+      assert.equal(trial.durable,true);
+      const prior = await read('expected');
+      const restored = {kind:'source',ref:scenario.ref};
+      const signal = id => fs.mkdir(path.join(root,id));
+      const waitFor = async id => {
+        const end = Date.now()+65000;
+        while (Date.now()<end) {
+          try {
+            assert.ok((await fs.lstat(path.join(root,id))).isDirectory());
+            return;
+          } catch (error) { if (error.code!=='ENOENT') throw error; }
+          await new Promise(resolve=>setTimeout(resolve,100));
+        }
+        throw Object.assign(new Error('EDITOR_BARRIER_TIMEOUT'),{code:'ETIMEDOUT'});
+      };
+      report.checkpoint='nav-restored';
+      assert.deepEqual(api.workbenchSnapshot().selection,phase==='nav-reopen'?restored:prior.selection);
+      report.selection_restored=true;
+      if (phase==='nav-owner') {
+        report.checkpoint='nav-wait-peer';
+        await waitFor('navigation-ready');
+        await mark('change',()=>api.openSourceRef(scenario.ref));
+        assert.deepEqual(api.workbenchSnapshot().selection,restored);
+        assert.equal(createHash('sha256').update(vscode.window.activeTextEditor.document.getText()).digest('hex'),scenario.original_sha256);
+        await signal('navigation-changed');
+        report.checkpoint='nav-wait-reload';
+        await waitFor('navigation-reloaded');
+        report.selection_published=true;
+      } else if (phase==='nav-peer') {
+        report.checkpoint='nav-unsaved';
+        const filename=path.join(scenario.workspace,'peer-navigation.bsl');
+        await fs.writeFile(filename,'// original',{flag:'wx'});
+        const doc=await vscode.workspace.openTextDocument(vscode.Uri.file(filename));
+        const editor=await vscode.window.showTextDocument(doc,{preview:false});
+        report.autosave_off=vscode.workspace.getConfiguration('files',doc.uri).get('autoSave')==='off';
+        assert.equal(editor.document.uri.toString(),doc.uri.toString());
+        const local='// unsaved peer selection';
+        // Exercise typing in the active editor, without going through a
+        // workspace-wide edit provider that may save affected resources.
+        const span=new vscode.Range(doc.positionAt(0),doc.positionAt(doc.getText().length));
+        assert.equal(await editor.edit(edit=>edit.replace(span,local)),true);
+        const unchanged=async stage=>{
+          report.checkpoint=stage+'-dirty';
+          assert.equal(doc.isDirty,true);
+          report.checkpoint=stage+'-buffer';
+          assert.equal(doc.getText(),local);
+          report.checkpoint=stage+'-focus';
+          assert.equal(vscode.window.activeTextEditor?.document.uri.toString(),doc.uri.toString());
+          report.checkpoint=stage+'-disk';
+          assert.equal(await fs.readFile(filename,'utf8'),'// original');
+        };
+        await unchanged('typed');
+        await signal('navigation-ready');
+        report.checkpoint='nav-wait-change';
+        await waitFor('navigation-changed');
+        await unchanged('published');
+        const conflict=/WORKBENCH_STATE_CONFLICT/;
+        await mark('stale_save',()=>assert.rejects(api.search('stale'),conflict));
+        report.stale_save_refused=true;
+        await mark('stale_reset',()=>assert.rejects(vscode.commands.executeCommand('rentgen.resetWorkbench'),conflict));
+        report.stale_reset_refused=true;
+        await unchanged('before-reload');
+        report.dirty_before_reload=true;
+        await mark('reload',()=>vscode.commands.executeCommand('rentgen.reloadWorkbench'));
+        report.checkpoint='reloaded-selection';
+        assert.deepEqual(api.workbenchSnapshot().selection,restored);
+        report.checkpoint='reloaded-query';
+        assert.equal(api.workbenchSnapshot().query,'');
+        report.selection_reloaded=true;
+        await unchanged('after-reload');
+        report.dirty_retained=true;
+        await signal('navigation-reloaded');
+        report.checkpoint='explicit-save';
+        assert.equal(await doc.save(),true);
+        assert.equal(doc.isDirty,false);
+        assert.equal(await fs.readFile(filename,'utf8'),local);
+        report.explicit_save_verified=true;
+      } else {
+        assert.equal(phase,'nav-reopen');
+        report.checkpoint='nav-source-active';
+        const document=vscode.window.activeTextEditor?.document;
+        assert.ok(document);
+        report.checkpoint='nav-source-clean';
+        assert.ok(!document.isClosed && !document.isDirty);
+        report.checkpoint='nav-source-scheme';
+        if (document.uri.scheme!=='rentgen-view') {
+          report.reason=({file:'FOCUS_FILE',untitled:'FOCUS_UNTITLED',output:'FOCUS_OUTPUT'})[document.uri.scheme]??'FOCUS_OTHER';
+        }
+        assert.equal(document.uri.scheme,'rentgen-view');
+        report.checkpoint='nav-source-binding';
+        assert.deepEqual(api.revisionBinding(document.uri),{ref:scenario.ref,receipt:null});
+        report.checkpoint='nav-source-content';
+        assert.equal(createHash('sha256').update(document.getText()).digest('hex'),scenario.original_sha256);
+        report.checkpoint='nav-source-query';
+        assert.equal(api.workbenchSnapshot().query,'');
+        report.checkpoint='nav-focus-observation';
+        const focus=api.sourceRestoreStatus();
+        assert.ok(['direct','deferred','refocused'].includes(focus.path));
+        assert.ok(Number.isSafeInteger(focus.elapsed_us) && focus.elapsed_us>0);
+        report.source_activation=focus.path;
+        report.source_activation_us=focus.elapsed_us;
+        // Require the same active model across a real fresh Core read.
+        // Do not open any document or change selection in this check.
+        const checked=await mark('recheck',()=>api.revisionStatus());
+        assert.equal(checked.origin,'snapshot');
+        assert.equal(checked.editor,'read_only');
+        assert.equal(checked.saved_sha256,scenario.original_sha256);
+        assert.equal(vscode.window.activeTextEditor?.document,document);
+        assert.deepEqual(api.revisionBinding(document.uri),{ref:scenario.ref,receipt:null});
+        assert.deepEqual(api.workbenchSnapshot().selection,restored);
+        report.source_rechecked=true;
+        report.source_verified=true;
+      }
+    } else if (phase === 'resume') {
+      const prior = await read('expected');
+      report.checkpoint = 'restore';
+      assert.notEqual(process.pid,prior.pid);
+      // Observe automatic restoration before independently checking that
+      // Core can still return the exact saved bytes. Never select on its behalf.
+      const restored = api.workbenchSnapshot().selection;
+      const draft = await api.draftDocument(prior.receipt);
+      assert.deepEqual(draft.receipt,prior.receipt);
+      assert.equal((await vscode.workspace.openTextDocument(draft.uri)).getText(),scenario.edited);
+      report.draft_verified = true;
+      assert.deepEqual(restored,prior.selection);
+      report.selection_restored = true;
+    } else {
+      assert.equal(phase,'start');
+      const item = await mark('search',()=>moduleRow(api,scenario));
+      const run = vscode.commands.executeCommand.bind(vscode.commands);
+      for (let n=0;n<5;n++) {
+        await mark('open'+n,()=>run('rentgen.openSelection',item.token));
+        report.checkpoint = 'selection'+n;
+        const editor = vscode.window.activeTextEditor;
+        assert.equal(editor.selection.active.line,1);
+        assert.equal(createHash('sha256').update(editor.document.getText()).digest('hex'),scenario.original_sha256);
+      }
+      assert.equal(api.workbenchIndexStats().scans,1);
+      assert.ok(api.workbenchIndexStats().hits>=4);
+      await mark('edit',()=>run('rentgen.editSource',item.token,{title:'Shell comparison'}));
+      report.checkpoint = 'replace';
+      await replace(vscode.window.activeTextEditor.document,scenario.edited);
+      try {
+        breakpointProbe(vscode.window.activeTextEditor.document.uri);
+        report.breakpoints = 'added-removed';
+      } catch (error) {
+        report.breakpoints = failure(error);
+      }
+      const saved = await mark('save',()=>run('rentgen.saveDraftEdit'));
+      assert.equal(saved.status,'saved');
+      assert.equal(saved.receipt.revision,1);
+      await api.refreshDrafts();
+      const row = (await api.drafts()).find(r=>r.receipt?.draft_id===saved.receipt.draft_id);
+      assert.deepEqual(row.receipt,saved.receipt);
+      await mark('draft',()=>run('rentgen.openSelection',row.token));
+      const selection = api.workbenchSnapshot().selection;
+      assert.equal(selection.kind,'draft');
+      assert.equal(selection.draft_id,saved.receipt.draft_id);
+      await write('expected',{selection,receipt:saved.receipt,pid:process.pid});
+      await mark('diagnostics',async()=>{
+        const result = await run('rentgen.bslCheck',row.token);
+        report.checkpoint = 'published-diagnostics';
+        const verified = await problems(api,row.receipt,result);
+        report.diagnostics_count = verified.diagnostics;
+      });
+      if (trial.delayed) {
+        // An additional observation across Theia's periodic storage flush.
+        // This wait is outside the measured commands and the product.
+        await mark('idle',()=>new Promise(resolve=>setTimeout(resolve,75000)));
+        assert.deepEqual(api.workbenchSnapshot().selection,selection);
+      }
+    }
+    report.checkpoint='complete';
+    report.passed=true;
+  } catch (error) {
+    report.error=failure(error);
+    if (['BSL_PROBLEMS_MISMATCH','TRUST_REQUIRED','BSL_REQUIRES_DEV8','BSL_CANCELLED','UNKNOWN_VIEW_HANDLE',
+      'EDIT_BUFFER_CHANGED','SOURCE_REF_MISMATCH','UNKNOWN_EDIT_DOCUMENT','PROJECT_FORBIDDEN'].includes(error.message))
+      report.reason=error.message;
+  } finally {
+    report.host_rss_bytes = process.memoryUsage().rss;
+    await write('result-'+phase,report);
+  }
+};

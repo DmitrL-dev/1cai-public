@@ -36,6 +36,54 @@ def test_input_labels_refuse_ambiguous_source_or_scanner_identity(version, commi
         subject.labels(version, commit, digest)
 
 
+@posix
+def test_benchmark_must_be_staged_independently_of_linked_build_output(tmp_path):
+    source, alias, staged = (tmp_path / name for name in ("example-hash", "example", "staged"))
+    source.write_bytes(b"owned fixture")
+    alias.hardlink_to(source)
+    with pytest.raises(subject.VerificationError, match="single-link"):
+        subject.read_regular(alias, 32 * 1024**2)
+    subject.copy_owned(staged, alias.read_bytes(), 0o700)
+    assert staged.stat().st_nlink == 1 and not staged.samefile(source)
+    assert subject.read_regular(staged, 32 * 1024**2) == source.read_bytes()
+
+
+@pytest.mark.parametrize("fault", ["missing", "partial", "stale", "source", "draft", "replay", "false", "extra"])
+def test_installed_verifier_pins_the_three_saved_read_results(fault):
+    keys = ("base", "draft", "upstream")
+    sets = {key:dict(other_bytes=107, files=2, source_set_id=key) for key in ("base","upstream")}
+    data = dict(base="a"*64, upstream="b"*64, sizes=[33,44,55], source_sets=sets, verified_inputs={},
+                module_inputs={k:k+"-module" for k in keys}, build_inputs={k:k+"-build" for k in keys})
+    rows = data["verified_inputs"]
+    for k,n in zip(keys,data["sizes"]):
+        side = "upstream" if k == "upstream" else "base"
+        size = 55 if k == "upstream" else 33
+        rows[k] = dict(scope="retained-input-verification-v1", selected_snapshot=data[side],
+                       module_input_id=k+"-module", build_inputs_id=k+"-build", saved_bytes=107+n,
+                       write_allowed=False, live_verified=False, verification=dict(schema=1,
+                       scope="verified-retained-sources-v1", files=2, module_bytes=size, bytes=107+size,
+                       source_set_id=side, write_allowed=False, live_verified=False))
+    subject.verify_input_reads(data)
+    if fault == "missing":
+        data.pop("verified_inputs")
+    elif fault == "partial":
+        rows.pop("base")
+    elif fault == "stale":
+        rows["draft"]["build_inputs_id"] = "base-build"
+    elif fault == "source":
+        rows["base"]["verification"]["bytes"] += 1
+    elif fault == "draft":
+        rows["draft"]["saved_bytes"] = 140
+    elif fault == "replay":
+        rows["upstream"]["verification"] = rows["base"]["verification"]
+    elif fault == "false":
+        rows["draft"]["verification"]["write_allowed"] = 0
+    else:
+        rows["upstream"]["verification"]["source"] = "unexpected"
+    with pytest.raises(subject.VerificationError):
+        subject.verify_input_reads(data)
+
+
 def elf():
     raw = bytearray(120)
     raw[:8] = b"\x7fELF\x02\x01\x01\x00"

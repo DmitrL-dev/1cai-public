@@ -9,10 +9,13 @@ import shutil
 import subprocess
 import sys
 
-MODULE = "CommonModules/WorkbenchProbe/Ext/Module.bsl"
-ORIGINAL = 'Procedure Probe() Export\r\n    Value = 1;\r\nEndProcedure\r\n'
+MODULE = "Documents/Order/Forms/Item/Ext/Form/Module.bsl"
+ORIGINAL = '// Owned form event\r\nProcedure Probe() Export\r\n    Value = 1;\r\nEndProcedure\r\n'
 EDITED = 'Procedure Probe() Export\r\n    Message("saved revision");\r\nEndProcedure\r\n'
 LATER = 'Procedure Probe() Export\r\n    Value = 2;\r\nEndProcedure\r\n'
+UPDATE_PATH = "CommonModules/WorkbenchProbe/Ext/Module.bsl"
+UPDATE_BASE = ("Procedure Shared() Export\r\n    Value = 10;\r\nEndProcedure\r\n"
+               "Function Amount() Export\r\n    Return 20;\r\nEndFunction\r\n")
 
 
 def write(path, value):
@@ -69,6 +72,68 @@ def install_bsl(java_home, jar, local_app_data):
             "java_version": descriptor["java"]["version"], "bsl_version": descriptor["bsl"]["version"]}
 
 
+def write_sources(source):
+    """Same relative paths and field synonym in two layers, distinct targets."""
+    for layer, handler, suffix in (("base", "Probe", "1"), ("addon", "Other", "2")):
+        root = source / layer
+        module = root / MODULE
+        module.parent.mkdir(parents=True)
+        module.write_bytes(ORIGINAL.replace("Probe", handler).encode("utf-8"))
+        (module.parent.parent / "Form.xml").write_bytes(
+            f'<Form><Events><Event name="OnOpen">{handler}</Event></Events></Form>'.encode())
+        (root / "Documents/Order.xml").write_bytes((
+            '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">'
+            '<Document uuid="6d493a08-e8f2-4c4b-a94b-0e5ef9e6133' + suffix + '">'
+            '<Properties><Name>Order</Name></Properties><ChildObjects>'
+            '<Attribute uuid="9c0642aa-3bb0-48f0-81f2-362bab9205a' + suffix + '">'
+            '<Properties><Name>DueDate</Name><Synonym><item><lang>ru</lang>'
+            '<content>Срок поставки</content></item></Synonym></Properties>'
+            '</Attribute><Form>Item</Form></ChildObjects></Document></MetaDataObject>').encode("utf-8"))
+        (root / "Documents/Order/Forms/Item.xml").write_bytes((
+            '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">'
+            '<Form uuid="adc52bb8-354f-427a-9de7-0e6dc8114a0' + suffix + '">'
+            '<Properties><Name>Item</Name></Properties></Form></MetaDataObject>').encode())
+    common = source / "base/CommonModules"
+    common.mkdir()
+    (common / "WorkbenchProbe.xml").write_bytes(
+        b'<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">'
+        b'<CommonModule uuid="e907b315-5664-4ac4-b783-83cb92ddb542"><Properties><Name>WorkbenchProbe</Name>'
+        b'</Properties></CommonModule></MetaDataObject>')
+    (common / "WorkbenchProbe/Ext").mkdir(parents=True)
+    (source / "base" / UPDATE_PATH).write_bytes(UPDATE_BASE.encode("utf-8"))
+    # Explicit EDT source layer. The event type, unrelated field name and
+    # actual handler differ, so a textual or positional guess cannot pass.
+    edt = source / "edt"
+    (edt / "Configuration").mkdir(parents=True)
+    (edt / "Configuration/Configuration.mdo").write_bytes(
+        b'<md:Configuration xmlns:md="http://g5.1c.ru/v8/dt/metadata/mdclass" '
+        b'uuid="75213f41-aa1e-40ec-8612-e61423349963"><name>Sample</name></md:Configuration>')
+    obj = edt / "Catalogs/EdtProducts"
+    form = obj / "Forms/Item"
+    form.mkdir(parents=True)
+    (obj / "EdtProducts.mdo").write_bytes(
+        b'<md:Catalog xmlns:md="http://g5.1c.ru/v8/dt/metadata/mdclass" '
+        b'uuid="7990fb77-09a4-41f7-bc86-02482542b7cb"><name>EdtProducts</name>'
+        b'<forms uuid="512b3395-962c-45c1-873c-999123d430c9"><name>Item</name></forms></md:Catalog>')
+    (form / "Form.form").write_bytes(
+        b'<form:Form xmlns:form="http://g5.1c.ru/v8/dt/form"><items><name>Code</name>'
+        b'<handlers><event>AutoComplete</event><name>CodeChanged</name></handlers></items></form:Form>')
+    (form / "Module.bsl").write_bytes(
+        b"Procedure AutoComplete()\r\nEndProcedure\r\nProcedure CodeChanged()\r\nEndProcedure\r\n")
+
+
+def prepare_git(source, fixture):
+    git = Path(shutil.which("git")).resolve(strict=True)
+    digest = hashlib.sha256(git.read_bytes()).hexdigest()
+    run = subprocess.run([fixture.resolve(strict=True), git, source], check=True, timeout=60,
+                         stdin=subprocess.DEVNULL, capture_output=True)
+    commits = json.loads(run.stdout)
+    if (commits.pop("git_sha256") != digest or set(commits) != {"base_commit", "intermediate_commit", "tip_commit"}
+            or len(set(commits.values())) != 3):
+        raise RuntimeError("Unexpected synthetic Git history")
+    return dict(repository=str(source), executable=str(git), sha256=digest), commits
+
+
 def prepare(args):
     import rentgen_core
     from rentgen_core.local_identity import current_local_principal
@@ -81,25 +146,28 @@ def prepare(args):
     root = args.root.resolve(strict=True)
     source = root / "source"
     source.mkdir()
-    module = source / MODULE
-    module.parent.mkdir(parents=True)
-    module.write_bytes(ORIGINAL.encode("utf-8"))
-    descriptor = source / "CommonModules/WorkbenchProbe.xml"
-    descriptor.write_text('<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="2.20">'
-        '<CommonModule uuid="6d493a08-e8f2-4c4b-a94b-0e5ef9e61333"><Properties>'
-        '<Name>WorkbenchProbe</Name><Synonym/></Properties></CommonModule></MetaDataObject>\n', "utf-8")
+    write_sources(source)
     registry = root / "registry.sqlite3"
     cli(registry, None, "registry-init")
     project = cli(registry, None, "project-register", "--source-root", source,
                   "--state-root", root / "state", "--name", "Owned editor workbench acceptance")["project_id"]
     layers = write(root / "layers.json", [{"layer_id": "base", "ordinal": 0,
-        "kind": "base", "root_relative_path": ".", "source_format": "designer_xml"}])
+        "kind": "base", "root_relative_path": "base", "source_format": "designer_xml"},
+        {"layer_id": "addon", "ordinal": 1, "kind": "extension",
+         "root_relative_path": "addon", "source_format": "designer_xml"},
+        {"layer_id": "edt", "ordinal": 2, "kind": "extension",
+         "root_relative_path": "edt", "source_format": "edt"}])
     cli(registry, project, "layers-set", "--expected-revision", 1, "--layers-json", layers)
     cli(registry, project, "capture", "--scanner", args.scanner.resolve(strict=True))
     head = cli(registry, project, "project-head")
     rows = cli(registry, project, "source-list", "--snapshot", head["snapshot"]["snapshot_id"], "--kind", "module")
-    ref = next(row["ref"] for row in rows["entries"] if row["ref"]["relative_path"] == MODULE)
+    ref = next(row["ref"] for row in rows["entries"] if row["ref"]["relative_path"] == MODULE and row["ref"]["layer_id"] == "base")
+    other = next(row["ref"] for row in rows["entries"] if row["ref"]["relative_path"] == MODULE and row["ref"]["layer_id"] == "addon")
+    update = next(row["ref"] for row in rows["entries"] if row["ref"]["relative_path"] == UPDATE_PATH and row["ref"]["layer_id"] == "base")
+    if update["raw_sha256"] != hashlib.sha256(UPDATE_BASE.encode()).hexdigest():
+        raise RuntimeError("Fixture common module bytes differ")
+    if other["raw_sha256"] != hashlib.sha256(ORIGINAL.replace("Probe", "Other").encode()).hexdigest():
+        raise RuntimeError("Fixture extension bytes differ")
     if ref["raw_sha256"] != hashlib.sha256(ORIGINAL.encode()).hexdigest():
         raise RuntimeError("Fixture retained bytes differ")
     local = root / "local-app-data"
@@ -108,26 +176,77 @@ def prepare(args):
     workspace = root / "workspace"
     workspace.mkdir()
     (workspace / "README.txt").write_text("Owned synthetic workbench acceptance. No AI or live1C apply.\n", "utf-8")
-    profile = {"schema": 1, "core_version": importlib.metadata.version("rentgen-core"),
+    wasm = root / "workbench.wasm"
+    shutil.copyfile(args.wasm, wasm)
+    profile = {"workbench_wasm_sha256": hashlib.sha256(wasm.read_bytes()).hexdigest(), "schema": 1, "core_version": importlib.metadata.version("rentgen-core"),
                "python": sys.executable, "registry": str(registry), "project_id": project}
+    if args.durable_navigation:
+        profile["workbench_navigation"] = "durable-v1"
+    if args.semantic:
+        lib, cache = root / "_rentgen_semantic.pyd", root / "semantic-cache"
+        shutil.copyfile(args.semantic, lib)
+        cache.mkdir()
+        profile["semantic"] = dict(module=str(lib), sha256=hashlib.sha256(lib.read_bytes()).hexdigest(),
+                                   cache=str(cache), source_batch=True, metadata_search=True,
+                                   text_search=True, module_identity=True, module_source=True, compile_save=True)
+    commits = None
+    if args.git_fixture:
+        profile["semantic"]["git_base"], commits = prepare_git(source, args.git_fixture)
     write(root / "profile.json", profile)
     write(root / "principal.json", asdict(current_local_principal()))
     from rentgen_core.authorization import OWNER_PERMISSIONS
     write(root / "owner-permissions.json", sorted(OWNER_PERMISSIONS))
     write(root / "read-admin-permissions.json", ["project:admin", "project:read"])
-    scenario = {"schema": 1, "head": head, "snapshot": head["snapshot"], "ref": ref,
-                "module": MODULE, "source": str(source), "original_sha256": ref["raw_sha256"],
+    scenario = {"schema": 1, "head": head, "snapshot": head["snapshot"], "ref": ref, "addon_ref": other,
+                "module": MODULE, "source": str(source / "base"), "original_sha256": ref["raw_sha256"],
                 "scanner": str(args.scanner.resolve(strict=True)),
                 "edited": EDITED, "later": LATER, "runtime": runtime,
+                "update_ref": update, "update_base": UPDATE_BASE,
                 "local_app_data": str(local), "workspace": str(workspace)}
+    if commits:
+        scenario["git"] = commits
     write(root / "scenario.json", scenario)
     return {"prepared": True, "project_id": project, "snapshot_id": ref["snapshot"]["snapshot_id"], "runtime": runtime}
 
 
-if __name__ == "__main__":
+def control_member(executable,project,reader,mode,revision,operation):
+    """Private installed-library test actor, never an OS login or a CLI option."""
+    import re
+    from rentgen_core.access import change_membership
+    from rentgen_core.authorization import OWNER_PERMISSIONS
+    from rentgen_core.context import Principal
+    from rentgen_core.state import ProjectState
+
+    attempt=executable.parent.parent
+    target=attempt/"profile"/"state"/"state.sqlite3"
+    if (mode not in {"revoke","restore"} or not re.fullmatch("rg-editor-[a-f0-9]{12}",attempt.name)
+            or executable!=attempt/"python"/"python.exe" or not executable.is_file()
+            or executable.resolve(strict=True)!=executable or target.resolve(strict=True)!=target
+            or not target.is_file() or target.stat().st_nlink!=1):
+        raise RuntimeError("Expected an isolated editor fixture")
+    # Only the synthetic project owner can issue this temporary grant.
+    # All reads by Companion still run under the real Windows process token.
+    admin=Principal("fixture-admin:"+project,"local_os")
+    return change_membership(ProjectState(target,project),admin,target=reader,
+        permissions=OWNER_PERMISSIONS if mode=="restore" else None,
+        action="membership.set" if mode=="restore" else "membership.revoke",
+        operation_id=operation,expected_revision=revision)
+
+
+if __name__ == "__main__" and sys.argv[1:2]==["--fixture-member"]:
+    if not sys.flags.isolated or sys.platform!="win32" or len(sys.argv)!=6:
+        raise SystemExit(2)
+    from rentgen_core.local_identity import current_local_principal
+    result=control_member(Path(sys.executable),sys.argv[2],current_local_principal(),
+                          sys.argv[3],int(sys.argv[4]),sys.argv[5])
+    print(json.dumps(result))
+elif __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("root", "scanner", "java-home", "jar"):
+    for name in ("root", "scanner", "java-home", "jar", "wasm"):
         parser.add_argument("--" + name, required=True, type=Path)
+    parser.add_argument("--semantic", type=Path)
+    parser.add_argument("--git-fixture", type=Path)
+    parser.add_argument("--durable-navigation", action="store_true")
     try:
         result = prepare(parser.parse_args())
     except Exception as error:

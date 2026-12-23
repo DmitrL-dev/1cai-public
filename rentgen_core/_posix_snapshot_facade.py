@@ -98,13 +98,22 @@ class PosixSnapshotSources:
         finally:
             object.__setattr__(self, "_busy", False)
 
+    @staticmethod
+    def _resolve(session, layer_id, relative_path):
+        validate_source_path(relative_path)
+        for entry in session.entries():
+            if (entry.ref.layer_id, entry.ref.relative_path) == (layer_id, relative_path):
+                return entry.ref
+        raise CoreError("SOURCE_NOT_FOUND", "Source is absent from this snapshot")
+
     def resolve(self, layer_id, relative_path):
+        return self._run(lambda session: self._resolve(session, layer_id, relative_path))
+
+    def read_path(self, layer_id, relative_path):
+        """Resolve and read from the same verified image, released before return."""
         def operation(session):
-            validate_source_path(relative_path)
-            for entry in session.entries():
-                if (entry.ref.layer_id, entry.ref.relative_path) == (layer_id, relative_path):
-                    return entry.ref
-            raise CoreError("SOURCE_NOT_FOUND", "Source is absent from this snapshot")
+            ref = self._resolve(session, layer_id, relative_path)
+            return ref, session.read_source(ref)
         return self._run(operation)
 
     def read_source(self, ref):

@@ -9,6 +9,7 @@ from .errors import CoreError
 
 _platform = sys.platform
 CONTRACT_VERSION = 1
+_MEMBERSHIP_WRITES = ("membership-set", "membership-revoke")
 
 _GROUPS = {
     "runtime.inspect": ("capabilities",),
@@ -28,9 +29,10 @@ _GROUPS = {
     ),
     "state.administration.write": (
         "layers-set", "state-migrate", "state-upgrade-access",
-        "state-upgrade-workflows", "membership-set", "membership-revoke",
+        "state-upgrade-workflows", *_MEMBERSHIP_WRITES,
         "draft-archive", "draft-restore",
     ),
+    "project.membership.write": _MEMBERSHIP_WRITES,
     "snapshot.retained.read": (
         "source-list", "snapshot-diff", "source-read", "graph-resolve", "impact",
         "proposal-create", "proposal-diff", "draft-save", "draft-start",
@@ -38,11 +40,13 @@ _GROUPS = {
         "metadata-summary", "metadata-search", "metadata-object",
     ),
     # Additive v1 alias: existing Windows consumers retain the broad group;
-    # command admission uses this later, narrowly reviewed read-only group.
+    # command admission uses the specific groups, regardless of declaration order.
     "snapshot.source.read": (
         "source-list", "source-read", "graph-resolve", "impact",
     ),
     "snapshot.compare.read": ("snapshot-diff",),
+    "snapshot.git.base": ("snapshot-git-base",),
+    "snapshot.semantic.read": ("semantic-query", "source-batch", "module-source"),
     "snapshot.generation.verify": ("generation-verify",),
     # Read-only metadata navigation is admitted separately from other legacy reads.
     "snapshot.metadata.read": ("metadata-summary", "metadata-search", "metadata-object"),
@@ -75,14 +79,34 @@ _GROUPS = {
         "owner-report-list",
     ),
 }
-COMMAND_CAPABILITIES = {
-    command: capability
-    for capability, commands in _GROUPS.items()
-    for command in commands
-}
+
+def _command_capabilities(groups):
+    # Keep both broad v1 groups visible to installed Windows clients.
+    # Only the explicit aliases below can supply newer admission rules.
+    legacy = "snapshot.retained.read"
+    administration = "state.administration.write"
+    direct = {"edt-inventory", "metadata-plan"}
+    result = {}
+    for group, commands in groups.items():
+        for command in commands:
+            if group == legacy and command not in direct:
+                continue
+            if group == administration and command in _MEMBERSHIP_WRITES:
+                continue
+            if command in result:
+                raise ValueError(f"Ambiguous operation capability: {command}")
+            result[command] = group
+    if not set(groups[legacy]) <= result.keys():
+        raise ValueError("Missing explicit retained operation capability")
+    if not set(groups[administration]) <= result.keys():
+        raise ValueError("Missing explicit administrative operation capability")
+    return result
+
+
+COMMAND_CAPABILITIES = _command_capabilities(_GROUPS)
 _PORTABLE = frozenset({
     "identity.local", "registry.bootstrap", "project.state.read",
-    "draft.history.read", "analysis.bytes.plan",
+    "draft.history.read", "analysis.bytes.plan", "project.membership.write",
 })
 
 
@@ -99,6 +123,7 @@ def capability_status(capability):
         return {"supported": True, "reason": None}
     if _platform == "linux" and capability in {
         "snapshot.source.read", "snapshot.compare.read", "snapshot.metadata.read",
+        "snapshot.semantic.read", "snapshot.git.base",
         "snapshot.generation.verify",
         "draft.authoring", "source.capture",
     }:

@@ -1,5 +1,6 @@
 """Constructed receipt/wire guards only; no Linux execution is claimed here."""
 from copy import deepcopy
+import asyncio
 import importlib.util
 import json
 from pathlib import Path
@@ -185,6 +186,43 @@ def error_payload():
 def test_exact_fixture_core_error_remains_a_public_refusal():
     payload=error_payload()
     assert probe.diff_wire(reply(payload,is_error=True))==payload
+
+
+@pytest.mark.parametrize("defect", [None, "success", "code", "hidden", "details", "message"])
+def test_session_read_refusal_never_carries_source_or_extra_output(defect):
+    calls=[]
+    class Session:
+        async def call_tool(self, name, args, **options):
+            calls.append((name,args))
+            payload=error_payload()
+            if defect!="code":payload["error"]["code"]="PROJECT_FORBIDDEN"
+            if defect!="message":payload["error"]["message"]="Project permissions are insufficient"
+            if defect=="details":payload["error"]["details"]={"data":"source"}
+            return reply(payload,is_error=defect!="success",extra=defect=="hidden")
+    pending=probe.history_denied(Session(),{"project_id":PROJECT},BEFORE)
+    if defect is None:
+        proof=asyncio.run(pending)
+        assert proof==["rentgen_source_read","rentgen_graph_resolve","rentgen_impact"]
+        assert [name for name,_ in calls]==proof
+        assert all(args["project_id"]==PROJECT and args["snapshot_id"]==BEFORE for _,args in calls)
+    else:
+        with pytest.raises(probe.ProbeFailure):
+            asyncio.run(pending)
+
+
+@pytest.mark.parametrize("defect", [None, "missing", "same_session", "regrant", "private", "incomplete"])
+def test_session_access_receipt_must_independently_bind_all_reads(defect):
+    value=dict(scope="two-local-profiles-one-uid",same_session=True,regrant=True,
+               denied=["rentgen_source_read","rentgen_graph_resolve","rentgen_impact"])
+    if defect is None:
+        verifier.require_history_access(value)
+        return
+    if defect=="missing":value=None
+    elif defect=="incomplete":value["denied"].pop()
+    elif defect=="private":value["reader"]="profile"
+    else:value[defect]=1
+    with pytest.raises(verifier.base.VerificationError):
+        verifier.require_history_access(value)
 
 
 @pytest.mark.parametrize("defect",["root_extra","error_extra","missing_code","private_details","success_flag"])

@@ -37,3 +37,37 @@ def test_local_gui_refuses_before_reading_inputs(monkeypatch, tmp_path, platform
         ])
     assert error.value.code == 2
     assert not missing.exists()
+
+
+def test_operations_do_not_depend_on_group_order():
+    reverse = dict(reversed(list(capabilities._GROUPS.items())))
+    assert capabilities._command_capabilities(reverse) == capabilities.COMMAND_CAPABILITIES
+    with pytest.raises(ValueError, match="Ambiguous"):
+        capabilities._command_capabilities({**reverse, "another": ("draft-edit",)})
+    reverse.pop("snapshot.source.read")
+    with pytest.raises(ValueError, match="Missing explicit"):
+        capabilities._command_capabilities(reverse)
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32", "darwin", "freebsd14"])
+def test_membership_commands_are_independent_of_other_administration(monkeypatch, platform):
+    from rentgen_core.stdio_mcp import TOOL_SCHEMAS
+
+    monkeypatch.setattr(capabilities, "_platform", platform)
+    status = capabilities.capability_report()["capabilities"]
+    members = {"membership-set", "membership-revoke"}
+    for command in members:
+        assert capabilities.operation_supported(command) is (platform in {"linux", "win32"})
+        assert capabilities.COMMAND_CAPABILITIES[command] == "project.membership.write"
+    assert set(status["project.membership.write"]["operations"]) == members
+    legacy = status["state.administration.write"]
+    assert members <= set(legacy["operations"])
+    assert legacy["supported"] is (platform == "win32")
+    for command in set(legacy["operations"]) - members:
+        assert capabilities.operation_supported(command) is (platform == "win32")
+    assert members.isdisjoint(capabilities.operation_name(tool) for tool in TOOL_SCHEMAS)
+    groups = dict(reversed(list(capabilities._GROUPS.items())))
+    assert capabilities._command_capabilities(groups) == capabilities.COMMAND_CAPABILITIES
+    groups.pop("project.membership.write")
+    with pytest.raises(ValueError, match="Missing explicit"):
+        capabilities._command_capabilities(groups)

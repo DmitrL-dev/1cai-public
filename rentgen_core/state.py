@@ -122,11 +122,11 @@ CREATE TABLE project_action_receipts (
 _SCHEMA = _SCHEMA_V1 + _SCHEMA_V2_ADDITIONS + _SCHEMA_V3_ADDITIONS + SCHEMA_V4_ADDITIONS
 
 
-def _initialize_v2(connection, project_id):
+def _initialize_v2(connection, project_id, base_format="unknown"):
     connection.execute("INSERT INTO source_configuration VALUES (?, 1)", (project_id,))
     connection.execute(
-        "INSERT INTO source_layers VALUES (?, 'base', 0, 'base', '.', 'unknown')",
-        (project_id,),
+        "INSERT INTO source_layers VALUES (?, 'base', 0, 'base', '.', ?)",
+        (project_id, base_format),
     )
     connection.execute("INSERT INTO project_head VALUES (?, NULL, 0)", (project_id,))
     connection.execute("PRAGMA user_version=2")
@@ -148,7 +148,8 @@ class ProjectState:
         object.__setattr__(self, "path", Path(self.path).absolute())
 
     @classmethod
-    def create(cls, path: Path, project_id: str, owner: Principal, *, _bootstrap=None) -> "ProjectState":
+    def create(cls, path: Path, project_id: str, owner: Principal, *, _bootstrap=None,
+               _base_format="unknown") -> "ProjectState":
         """Bootstrap a new explicit file; no attach, overwrite or migration."""
         state = cls(path, project_id)
         with _sqlite.create_database(state.path, _SCHEMA, _owned=_bootstrap) as connection:
@@ -159,7 +160,7 @@ class ProjectState:
                 "INSERT INTO membership_permissions VALUES (?, ?, ?, ?)",
                 [(*identity, p) for p in sorted(OWNER_PERMISSIONS)],
             )
-            _initialize_v2(connection, project_id)
+            _initialize_v2(connection, project_id, _base_format)
             connection.execute("PRAGMA user_version=4")
         return state
 
@@ -248,14 +249,17 @@ class ProjectState:
 
         return migrate_state(self, principal, operation_id=operation_id, backup=backup)
 
-    @contextmanager
     def transaction(self, principal: Principal, *, write: bool = False):
         """Check current membership, commit on success, roll back/close on all exits.
 
         Write locks serialize permission checking and membership changes. Keep
         use cases short; never do parsing or external effects inside this scope.
         """
-        with _sqlite.transaction(self.path, write=write) as connection:
+        return self._checked_transaction(principal, write, _sqlite.transaction(self.path, write=write))
+
+    @contextmanager
+    def _checked_transaction(self, principal, write, unit):
+        with unit as connection:
             self._check_identity(connection)
             tx = StateTransaction(
                 connection, self.project_id, principal, write, self.path.parent

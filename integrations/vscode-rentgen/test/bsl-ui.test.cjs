@@ -17,9 +17,29 @@ function pendingCheck(){
  const service={running:false,dispose(){},cancel(){},start:async selected=>{assert.deepEqual(selected,receipt);starts++;started.resolve();await completed.promise;return result;},
   inspect:async id=>{assert.equal(id,result.run_id);reads++;return result;}};
  createBslUI(vscode,service,{selectedDraft:selected=>handles.get(selected)},{subscriptions:[]},true);
- return {commands,vscode,handles,token,receipt,result,started,completed,messages,errors,opened,shown,
+ return {commands,vscode,handles,token,receipt,result,started,completed,messages,errors,opened,shown,service,
   counts:()=>({starts,reads})};
 }
+test('keyboard cancellation refuses stale run ids and cannot cancel an idle or untrusted host',async()=>{
+ const f=pendingCheck(),cancel=f.commands.get('rentgen.cancelBslCheck');
+ let stops=0;
+ f.service.cancel=()=>{stops++;};
+ f.service.activeRun=()=>f.result.run_id;
+ assert.equal(cancel(),false);
+ const pending=f.commands.get('rentgen.bslCheck')(f.token);
+ await f.started.promise;
+ f.service.running=true;
+ assert.equal(cancel('other-run'),false);
+ assert.equal(cancel(f.result.run_id),true);
+ assert.equal(stops,1);
+ f.vscode.workspace.isTrusted=false;
+ assert.throws(()=>cancel(),/TRUST_REQUIRED/);
+ assert.equal(stops,1);
+ f.vscode.workspace.isTrusted=true;
+ f.service.running=false;
+ f.completed.resolve();await pending;
+ assert.equal(cancel(),false);
+});
 test('BSL UI uses minted revision, states limitations, and recovery does not start analysis',async()=>{
  const commands=new Map(),messages=[];let starts=0,reads=0;
  const vscode={workspace:{isTrusted:true,openTextDocument:async value=>value},ProgressLocation:{Notification:15},
@@ -97,6 +117,15 @@ test('workbench check presents exact-revision Problems instead of a JSON-only re
  assert.deepEqual(f.opened,[]);assert.deepEqual(f.shown,[uri]);assert.equal(calls.length,1);
  assert.ok(nativeCommands.some(args=>args[0]==='workbench.actions.view.problems'));
  assert.match(f.messages[0],/версии 3: 2/);
+ f.vscode.commands.getCommands=async()=>['setContext'];
+ nativeCommands.length=0;
+ assert.equal((await commands.get('rentgen.bslCheck')(f.token)).status,'completed');
+ assert.ok(!nativeCommands.some(args=>args[0]==='workbench.actions.view.problems'));
+ assert.deepEqual(f.shown,[uri,uri]);assert.equal(calls.length,2);
+ f.vscode.commands.getCommands=async()=>['workbench.actions.view.problems'];
+ f.vscode.commands.executeCommand=async id=>{if(id==='workbench.actions.view.problems')throw new Error('PANEL_FAILED');};
+ await assert.rejects(commands.get('rentgen.bslCheck')(f.token),/PANEL_FAILED/);
+ assert.equal(calls.at(-1),'clear');
 });
 
 test('opening another workbench context while BSL runs suppresses automatic Problems and focus changes',async()=>{

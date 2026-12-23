@@ -86,12 +86,10 @@ def _stored(ctx, draft_id, revision):
 def _save(
     ctx, source_ref, candidate, *, draft_id, title, expected_revision, operation_id
 ):
-    proposal = proposals.create_proposal(
-        ctx, source_ref, candidate, limits=drafts._LIMITS
-    )
-    return drafts.save_draft(
+    proposal = proposals._manual_candidate(ctx, source_ref, candidate, drafts._LIMITS)
+    return drafts._save_verified(
         ctx,
-        proposals._canonical(proposals._document(proposal)),
+        proposal,
         draft_id=draft_id,
         title=title,
         expected_revision=expected_revision,
@@ -104,11 +102,10 @@ def start_draft(ctx, source_ref, *, draft_id, title, operation_id):
     drafts._uuid(draft_id)
     drafts._uuid(operation_id)
     drafts._title(title)
-    original = proposals._original(ctx, source_ref, drafts._LIMITS)
     return _save(
         ctx,
         source_ref,
-        original,
+        None,
         draft_id=draft_id,
         title=title,
         expected_revision=0,

@@ -83,7 +83,8 @@ def test_diff_schema_requires_explicit_pair_and_has_no_budget_controls(changes):
 
 
 @pytest.mark.parametrize("platform", ["linux", "win32"])
-def test_sdk_diff_worker_keeps_cancel_callback_until_owner_drains(monkeypatch, platform):
+@pytest.mark.parametrize("tool", ["rentgen_snapshot_diff", "rentgen_semantic_query"])
+def test_sdk_diff_worker_keeps_cancel_callback_until_owner_drains(monkeypatch, platform, tool):
     monkeypatch.setattr(stdio_mcp, "sys", SimpleNamespace(platform=platform))
     cancellations = stdio_mcp._WorkerCancellations()
     entered, release = Event(), Event()
@@ -107,7 +108,7 @@ def test_sdk_diff_worker_keeps_cancel_callback_until_owner_drains(monkeypatch, p
         task = None
         try:
             task = asyncio.create_task(server.request_handlers[types.CallToolRequest](
-                types.CallToolRequest(params=types.CallToolRequestParams(name="rentgen_snapshot_diff", arguments=ARGS))
+                types.CallToolRequest(params=types.CallToolRequestParams(name=tool, arguments=ARGS))
             ))
             async with asyncio.timeout(5):
                 while not entered.is_set():

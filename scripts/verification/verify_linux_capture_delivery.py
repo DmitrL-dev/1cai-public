@@ -42,7 +42,9 @@ CALLEE = "CommonModules/Callee/Ext/Module.bsl"
 IMAGES = {
     CALLER: b"Procedure Caller() Export\nCallee.Target();\nEndProcedure\n",
     CALLEE: b"Procedure Target() Export\nReturn;\nEndProcedure\n",
-    "data.xml": b"<fixture>owned Linux CLI capture</fixture>\n",
+    "Documents/Order.xml": (b"<MetaDataObject><Document><Properties><Name>Order</Name></Properties>"
+                            b"<ChildObjects><Attribute><Properties><Name>DueDate</Name></Properties>"
+                            b"</Attribute></ChildObjects></Document></MetaDataObject>"),
     "binary.bin": b"\x00\xff\x80owned-fixture\x00",
 }
 CAPTURE_DIAGNOSTICS = (
@@ -348,7 +350,28 @@ def inspect_generation(state_root, project, publication, images, scanner_sha256)
                 files=len(expected), source_files=len(images), counts=counts)
 
 
-def verify(wheel, scanner, scanner_sha256, output, expected_version, source_commit):
+def verify_input_reads(timing):
+    checks = timing.get("verified_inputs")
+    require(type(checks) is dict and set(checks) == {"base", "draft", "upstream"}, "Missing full input reads")
+    for position, name in enumerate(("base", "draft", "upstream")):
+        side = "base" if name == "draft" else name
+        inventory = timing["source_sets"][side]
+        row = checks[name]
+        require(type(row) is dict and row.get("scope") == "retained-input-verification-v1"
+                and row.get("selected_snapshot") == timing[side]
+                and row.get("module_input_id") == timing["module_inputs"][name]
+                and row.get("build_inputs_id") == timing["build_inputs"][name]
+                and row.get("saved_bytes") == inventory["other_bytes"] + timing["sizes"][position]
+                and row.get("write_allowed") is row.get("live_verified") is False, "Verified revision differs")
+        module_bytes = timing["sizes"][2 if side == "upstream" else 0]
+        expected = dict(schema=1, scope="verified-retained-sources-v1", files=inventory["files"],
+                        module_bytes=module_bytes, bytes=inventory["other_bytes"] + module_bytes,
+                        source_set_id=inventory["source_set_id"], write_allowed=False, live_verified=False)
+        require(canonical(row.get("verification")) == canonical(expected), "Retained byte counts differ")
+
+
+def verify(wheel, scanner, scanner_sha256, output, expected_version, source_commit, semantic_module=None,
+           paired_sources=None):
     host()  # Before input IO or output creation; never fake a Linux runtime.
     labels(expected_version, source_commit, scanner_sha256)
     wheel = Path(wheel).absolute()
@@ -495,7 +518,7 @@ print(json.dumps({'version':importlib.metadata.version('rentgen-core'),
     first_graph = graph(first["snapshot"], first_refs)
     changed = dict(IMAGES)
     changed[CALLER] = b"// second owned capture\n" + IMAGES[CALLER]
-    for name in ("data.xml", "binary.bin"):
+    for name in ("Documents/Order.xml", "binary.bin"):
         del changed[name]; (source / name).unlink()
     (source / CALLER).write_bytes(changed[CALLER])
     require(read_snapshot(first["snapshot"], IMAGES) == first_refs
@@ -510,12 +533,171 @@ print(json.dumps({'version':importlib.metadata.version('rentgen-core'),
             and cli("publication-receipt", *selected, "--operation-id", op2) == second, "Second durable receipt/head differs")
     second_binding = inspect_generation(state_root, project, second, changed, scanner_sha256)
     require(set(second_binding["counts"].values()) == {2}, "Second publication counts differ")
-    read_snapshot(second["snapshot"], changed)
+    second_refs = read_snapshot(second["snapshot"], changed)
     require(read_snapshot(first["snapshot"], IMAGES) == first_refs
             and graph(first["snapshot"], first_refs) == first_graph, "Historical snapshot changed after new head")
     source.rename(workspace / "live-source-after-two")
     owned_scanner.rename(output / "scanner-after-two")
     require(not source.exists() and not owned_scanner.exists(), "Replay inputs were not made absent")
+    if semantic_module is not None:
+        image = read_regular(Path(semantic_module).absolute(), 32 * 1024**2)
+        library = output / "_rentgen_semantic.so"
+        copy_owned(library, image, 0o700)
+        cache = output / "semantic-cache"
+        cache.mkdir(mode=0o700)
+        arguments = [*selected, "--query", "references", "--path", "base/" + CALLEE,
+                     "--name", "Target", "--semantic-cache", cache, "--semantic-module", library]
+        cli("semantic-query", *arguments, "--semantic-sha256", "0" * 64, "--snapshot",
+            first["snapshot"]["snapshot_id"], expected=2, error_code="SEMANTIC_MODULE_UNAVAILABLE")
+        require(not list(cache.iterdir()), "Rejected native component reached the cache")
+        import base64
+        batches = []
+        native_args = [*selected, "--semantic-module", library, "--semantic-sha256", sha(image)]
+        for publication, refs, images in [(first, first_refs, IMAGES), (second, second_refs, changed)]:
+            snapshot_id = publication["snapshot"]["snapshot_id"]
+            # No module declaration was captured for this path. Even a valid
+            # source and graph must not manufacture an owner observation.
+            cli("semantic-query", *native_args, "--snapshot", snapshot_id, "--semantic-cache", cache,
+                "--query", "identity", "--path", "base/" + CALLER,
+                expected=2, error_code="SEMANTIC_INVALID_SOURCE")
+            cli("module-source", *native_args, "--snapshot", snapshot_id, "--semantic-cache", cache,
+                "--path", "base/" + CALLER, expected=2, error_code="SEMANTIC_INVALID_SOURCE")
+            requested = [refs[key] for key in sorted(refs, reverse=True)]
+            page = cli("source-batch", *native_args, "--snapshot", snapshot_id,
+                       "--refs", json.dumps(requested))["source_batch"]
+            require(page["snapshot"] == snapshot_id and page["total_bytes"] == sum(map(len, images.values())),
+                    "Batch binding differs")
+            for row, ref in zip(page["sources"], requested, strict=True):
+                raw = images[ref["relative_path"]]
+                require(row == dict(ref=ref, raw_sha256=sha(raw), encoding="base64", size_bytes=len(raw),
+                                    data=base64.b64encode(raw).decode("ascii")), "Batch source bytes differ")
+            batches.append(dict(snapshot_id=snapshot_id, files=len(requested), total_bytes=page["total_bytes"]))
+        cli("source-batch", *native_args, "--snapshot", first["snapshot"]["snapshot_id"],
+            "--refs", json.dumps([first_refs[CALLEE], second_refs[CALLER]]), expected=2, error_code="SOURCE_REF_MISMATCH")
+        require(not list(cache.iterdir()), "Source batch wrote semantic cache data")
+        if paired_sources is not None:
+            # Measure the same installed CLI, using all four historical files
+            # after both live input and scanner have been made unavailable.
+            helper = output / "paired_sources"
+            try:
+                helper_bytes = read_regular(paired_sources.absolute(), 32 * 1024**2)
+            except (OSError, VerificationError):
+                raise VerificationError("Expected a separate bounded single-link benchmark binary") from None
+            copy_owned(helper, helper_bytes, 0o700)
+            code, raw, err = run([helper, python, "installed", registry, profile, library, sha(image),
+                                  json.dumps(list(first_refs.values()))], cwd=workspace, timeout=240)
+            require(code == 0 and not err, "Installed source pair benchmark failed")
+            timing = json.loads(raw)
+            require(timing["installed"] is True and timing["identical_rows"] is True
+                    and timing["module_sha256"] == sha(image)
+                    and timing["files"] == len(IMAGES) and timing["total_bytes"] == sum(map(len, IMAGES.values()))
+                    and timing["snapshot"] == first["snapshot"]["snapshot_id"] and len(timing["samples"]) == 12,
+                    "Installed source pair evidence differs")
+            save(output / "source-pairs.json", dict(source_commit=source_commit, wheel_sha256=sha(wheel_raw),
+                 helper_sha256=sha(helper_bytes), measurement=timing))
+            request = dict(snapshot=first["snapshot"], term="DueDate", candidates=1, matches=1, cache=str(cache))
+            code, raw, err = run([helper, "--metadata", python, "installed", registry, profile, library, sha(image),
+                                  json.dumps(request)], cwd=workspace, timeout=240)
+            require(code == 0 and not err, "Installed metadata pair benchmark failed")
+            timing = json.loads(raw)
+            require(timing["installed"] is True and timing["identical_rows"] is True
+                    and timing["module_sha256"] == sha(image) and timing["candidates"] == timing["matches"] == 1
+                    and timing["snapshot"] == first["snapshot"]["snapshot_id"] and len(timing["samples"]) == 18,
+                    "Installed metadata pair evidence differs")
+            save(output / "metadata-pairs.json", dict(source_commit=source_commit, wheel_sha256=sha(wheel_raw),
+                 helper_sha256=sha(helper_bytes), measurement=timing))
+            # A separate registry, profile and two actual Designer captures.
+            # Rust owns the fixture and checks every read against its expected bytes.
+            git_program = Path("/usr/bin/git").resolve(strict=True)
+            git_hash = sha(git_program.read_bytes())
+            code, raw, err = run([helper, "--preview-installed-git", python, library, sha(image),
+                                  workspace / "preview-project", output / "scanner-after-two", scanner_sha256,
+                                  git_program, git_hash],
+                                 cwd=workspace, timeout=300)
+            if code or err:
+                stage = next((name for name in ("identity-init", "registry-init", "project-register", "layers-get",
+                              "project-head", "capture", "publication-receipt", "proposal-create", "draft-save",
+                              "draft-get", "semantic-query", "source-read", "module-source", "snapshot-git-base",
+                              "membership-list", "membership-receipt", "membership-set", "membership-revoke")
+                              if (" at " + name).encode() in err or ("CLI failed: " + name).encode() in err), "probe")
+                raise VerificationError("Installed preview comparison failed at " + stage)
+            timing = json.loads(raw)
+            require(timing["installed"] is True and timing["identical_inputs"] is True
+                    and timing["module_sha256"] == timing["prior_module_sha256"] == sha(image)
+                    and timing["scanner_sha256"] == scanner_sha256 and len(timing["samples"]) == 12,
+                    "Installed preview evidence differs")
+            verify_input_reads(timing)
+            proof = timing["git"]
+            bindings = timing["build_inputs"]
+            comparison = timing["input_comparison"]
+            require(comparison["scope"] == "retained-input-comparison-v1"
+                    and comparison["selected_inputs_id"] == bindings["draft"]
+                    and comparison["head_inputs_id"] == bindings["upstream"]
+                    and comparison["head"]["snapshot"]["snapshot_id"] == timing["upstream"]
+                    and comparison["selected_snapshot"] == timing["base"]
+                    and comparison["other_files_match"] is comparison["descriptors_match"] is True
+                    and comparison["inputs_match"] is comparison["module_matches"] is False
+                    and comparison["live_verified"] is comparison["write_allowed"] is False,
+                    "Installed retained input comparison differs")
+            require(set(bindings) == {"base","upstream","draft"} and len(set(bindings.values())) == 3
+                    and all(re.fullmatch(r"[0-9a-f]{64}", value) for value in bindings.values())
+                    and all(timing["source_sets"][key]["files"] == 2
+                            and timing["source_sets"][key]["snapshot_input_id"] == timing["module_inputs"][key]
+                            for key in ("base", "upstream")), "Retained build inputs differ")
+            require(proof["observation"]["git_sha256"] == git_hash == sha(git_program.read_bytes())
+                    and proof["correlation"]["plan_id"] == timing["plan_id"]
+                    and proof["correlation"]["evidence_id"] == proof["observation"]["evidence_id"]
+                    and proof["working_files"] == 0 and proof["index_unchanged"] is True,
+                    "Installed Git selection differs")
+            rights = timing["access"]
+            require(rights["scope"] == "linux-two-profiles-one-uid-v1"
+                    and rights["end_revision"] == rights["start_revision"] + 4
+                    and rights["module_and_draft_denials"] == ["initial", "revoked", "receipt_replay", "final"]
+                    and rights["index_unchanged"] is rights["head_unchanged"] is True
+                    and rights["final_access"] is False and len(rights["reads"]) == 2
+                    and all(row["module_input_id"] == timing["module_inputs"]["base"]
+                            and row["elapsed_us"] > 0 and row["peak_rss_bytes"] > 0 for row in rights["reads"])
+                    and rights["reads"][0]["draft_sha256"] == rights["reads"][1]["draft_sha256"],
+                    "Installed CLI read access differs")
+            save(output / "preview-pairs.json", dict(source_commit=source_commit, wheel_sha256=sha(wheel_raw),
+                 helper_sha256=sha(helper_bytes), measurement=timing))
+        for publication, matches, scanned in [(first, 1, 1), (first, 1, 0), (second, 0, 0), (first, 1, 1)]:
+            page = cli("semantic-query", *native_args, "--snapshot", publication["snapshot"]["snapshot_id"],
+                       "--semantic-cache", cache, "--query", "metadata", "--name", "DueDate")["semantic"]
+            require(page["total_matches"] == len(page["rows"]) == matches and page["scanned"] == scanned
+                    and page["reused"] == matches - scanned
+                    and page["completeness"] == ("supported_layer_inventory" if matches else "partial")
+                    and (not matches or (page["rows"][0]["matched_field"]["name"] == "DueDate"
+                         and page["rows"][0]["sha256"] == sha(IMAGES["Documents/Order.xml"]))),
+                    "Historical metadata was lost or returned after descriptor deletion")
+        pages = []
+        for publication, scans, line, images in [(first, 2, 2, IMAGES), (first, 0, 2, IMAGES),
+                                                  (second, 1, 3, changed), (second, 0, 3, changed)]:
+            snapshot_id = publication["snapshot"]["snapshot_id"]
+            answer = cli("semantic-query", *arguments, "--semantic-sha256", sha(image),
+                         "--snapshot", snapshot_id)["semantic"]
+            require(answer["snapshot"] == snapshot_id and answer["scanned"] == scans
+                    and answer["reused"] == 2 - scans and len(answer["rows"]) == 1
+                    and answer["rows"][0]["kind"] == "site" and answer["rows"][0]["line"] == line
+                    and answer["rows"][0]["path"] == "base/" + CALLER
+                    and answer["rows"][0]["sha256"] == sha(images[CALLER])
+                    and answer["rows"][0]["binding"]["sha256"] == sha(images[CALLEE]),
+                    "Installed Rust semantic lookup differs")
+            literal = cli("semantic-query", *native_args, "--snapshot", snapshot_id, "--semantic-cache", cache,
+                          "--query", "text", "--name", "Target")["semantic"]
+            require(literal["snapshot"] == snapshot_id and literal["query_sha256"] == sha(b"Target")
+                    and literal["scanned"] == scans and literal["reused"] == 2 - scans
+                    and literal["total_matches"] == len(literal["rows"]) == 2
+                    and all(row["kind"] == "text" and row["length"] == 6 for row in literal["rows"])
+                    and [(row["path"], row["sha256"], row["line"], row["column"]) for row in literal["rows"]]
+                    == [("base/" + CALLEE, sha(images[CALLEE]), 1, 11), ("base/" + CALLER, sha(images[CALLER]), line, 8)],
+                    "Installed literal search confused declarations and call sites")
+            pages.append(dict(snapshot_id=snapshot_id, scanned=scans, reused=2-scans, line=line,
+                              text_hits=literal["total_matches"], text_read_modules=literal["read_modules"]))
+        save(output / "semantic.json", dict(schema=1, source_commit=source_commit, wheel_sha256=sha(wheel_raw),
+            module_sha256=sha(image), absent_live_and_scanner=True, refused_wrong_pin=True, pages=pages,
+            batches=batches, refused_mixed_snapshots=True, refused_unverified_module_identity=True,
+            refused_unverified_module_source=True))
     require(capture(op1, original_head, head0) == first
             and cli("publication-receipt", *selected, "--operation-id", op1) == first, "Exact operation replay changed its durable receipt")
     forged = dict(first_refs[CALLER], raw_sha256="0" * 64)
@@ -573,6 +755,8 @@ def main(argv=None):
         parser.add_argument("--" + name, type=Path, required=True)
     for name in ("scanner-sha256", "expected-version", "source-commit"):
         parser.add_argument("--" + name, required=True)
+    parser.add_argument("--semantic-module", type=Path)
+    parser.add_argument("--paired-sources", type=Path)
     arguments = parser.parse_args(argv)
     try:
         verify(**vars(arguments))
