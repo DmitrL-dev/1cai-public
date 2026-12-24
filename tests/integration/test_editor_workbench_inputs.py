@@ -658,7 +658,7 @@ def test_binding_rejects_changed_head_before_package_execution(modules, tmp_path
         inputs.bind_checkout(tmp_path, "0" * 40, "1" * 40, tmp_path / "absent.vsix")
 
 
-@pytest.mark.parametrize("tamper", [None, "source", "vsix"])
+@pytest.mark.parametrize("tamper", [None, "source", "vsix", "manifest", "research", "edt"])
 def test_exact_git_and_vsix_bytes_bound_before_runtime(modules, tmp_path, tamper):
     inputs, _ = modules
     root = tmp_path / "checkout"
@@ -671,6 +671,14 @@ def test_exact_git_and_vsix_bytes_bound_before_runtime(modules, tmp_path, tamper
     product = root / "rentgen_core"
     product.mkdir()
     (product / "__init__.py").write_bytes(b"VALUE = 'bound source'\n")
+    dependencies = {
+        "manifest": "rust/platform-research/Cargo.toml",
+        "research": "rust/platform-research/src/diff.rs",
+        "edt": "packaging/fixtures/edt-inventory-v1/base/CommonTemplates/Layout/Layout.mdo",
+    }
+    for relative in dependencies.values():
+        (root / relative).parent.mkdir(parents=True, exist_ok=True)
+        (root / relative).write_bytes(b"bound input\n")
     subprocess.run(["git", "init", "-q", str(root)], check=True)
     subprocess.run(["git", "-C", str(root), "add", "."], check=True)
     subprocess.run(["git", "-C", str(root), "-c", "user.name=Guard", "-c", "user.email=guard@example.invalid",
@@ -682,6 +690,8 @@ def test_exact_git_and_vsix_bytes_bound_before_runtime(modules, tmp_path, tamper
         (product / "__init__.py").write_bytes(b"VALUE = 'changed after commit'\n")
     elif tamper == "vsix":
         vsix.write_bytes(b"other-vsix")
+    elif tamper in dependencies:
+        (root / dependencies[tamper]).write_bytes(b"changed after commit\n")
     if tamper:
         with pytest.raises(RuntimeError, match="Source bytes differ|VSIX does not reproduce"):
             inputs.bind_checkout(root, head, head, vsix)
@@ -689,7 +699,8 @@ def test_exact_git_and_vsix_bytes_bound_before_runtime(modules, tmp_path, tamper
         bound = inputs.bind_checkout(root, head, head, vsix)
         assert bound["source_commit"] == bound["trigger_head"] == head
         assert bound["companion_id"] == "rentgen.project-companion"
-        assert len(bound["files"]) == 3
+        assert len(bound["files"]) == 3 + len(dependencies)
+        assert set(dependencies.values()) <= bound["files"].keys()
 
 
 @pytest.fixture

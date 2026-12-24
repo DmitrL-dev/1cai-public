@@ -76,7 +76,10 @@ class _PosixSnapshotSession:
         self._authorize_read = authorize
         self._phase, self._owner, self._busy = "new", None, False
         self._stack, self._graph_context, self._reader = None, None, None
-        self._directories, self._stamps, self._buffers = {}, {}, {}
+        self._directories, self._buffers = {}, {}
+        self._stamps = getattr(checkpoints, "snapshot_inventory", dict)()
+        self._observe = getattr(self._stamps, "observe", None)
+        self._inventory_dirs = None
         self._manifest = self._document = None
         self._entries, self._index = (), {}
         self._used, self._resident_peak = 0, 0
@@ -129,6 +132,11 @@ class _PosixSnapshotSession:
             raise _limit()
         self._resident_peak = max(self._resident_peak, size)
 
+    def _unchanged(self, path, stamp):
+        if self._observe is not None:
+            return self._observe(path, stamp)
+        return self._stamps.setdefault(path, stamp) == stamp
+
     def _copy(self, relative, maximum, *, exact=None, digest=None):
         raw = None
         try:
@@ -138,7 +146,7 @@ class _PosixSnapshotSession:
             with directory.file(name) as stream:
                 before = os.fstat(stream.fileno())
                 stamp = retained._stamp(before)
-                if relative in self._stamps and self._stamps[relative] != stamp:
+                if not self._unchanged(relative, stamp):
                     raise _corrupt("Retained file changed before copying")
                 size = before.st_size
                 if size > maximum or (exact is not None and size != exact):
@@ -159,7 +167,6 @@ class _PosixSnapshotSession:
                 if len(raw) != size or (digest is not None and sha256(raw) != digest):
                     raise _corrupt("Retained artifact bytes do not match manifest")
                 self._used += size
-                self._stamps[relative] = stamp
             self._checkpoint()
             return raw
         except BaseException:
@@ -195,6 +202,9 @@ class _PosixSnapshotSession:
         self._entries = tuple(SourceEntry(SourceRef(self.snapshot, entry["layer_id"],
             entry["relative_path"], entry["raw_sha256"]), entry["size_bytes"], entry["encoding"]) for entry in entries)
         self._index = {(entry.ref.layer_id, entry.ref.relative_path): entry for entry in self._entries}
+        # The typed entries now own the references. Keep the complete verified
+        # bytes for the graph and manifest_bytes().
+        del document["source"]["entries"]
 
     def _inventory(self, *, entering):
         if self._operation_budget is None:
@@ -215,9 +225,8 @@ class _PosixSnapshotSession:
             directory = self._directories[relative]
             directory.verify()
             current = retained._stamp(os.fstat(directory._fd))
-            if relative in self._stamps and self._stamps[relative] != current:
+            if not self._unchanged(relative, current):
                 raise _corrupt("Generation directory changed during session")
-            self._stamps[relative] = current
             remaining = (self._limits.max_inventory_items if maximum is None else maximum) - count
             names_limit = remaining + 1 if maximum is None else remaining
             for name in directory.names(maximum=min(retained.MAX_ENTRIES, names_limit)):
@@ -250,15 +259,15 @@ class _PosixSnapshotSession:
                     pending.append(child)
                 else:
                     raise _corrupt("Generation contains an unlisted or unsafe object")
-                if child in self._stamps and self._stamps[child] != stamp:
+                if not self._unchanged(child, stamp):
                     raise _corrupt("Generation object changed during session")
-                self._stamps[child] = stamp
         if found != self._expected or not self._required_dirs <= directories:
             raise _corrupt("Generation inventory does not match manifest")
-        actual = found | directories
-        if hasattr(self, "_inventory_paths") and actual != self._inventory_paths:
+        # The exact file set is already checked against _expected on every
+        # pass. Only optional directories need a separate baseline.
+        if self._inventory_dirs is not None and directories != self._inventory_dirs:
             raise _corrupt("Generation inventory changed during session")
-        self._inventory_paths = actual
+        self._inventory_dirs = directories
 
     def _check_descriptors(self, *, extra):
         # Root's absolute ancestor chain, generations/selected, held descendants,
@@ -301,7 +310,8 @@ class _PosixSnapshotSession:
             selected = self._catalog.generation_relpath.removeprefix("generations/")
             self._directories[""] = self._stack.enter_context(generations.child(selected, private=True))
             self._descriptor_caps.append(self._directories[""])
-            self._stamps[""] = retained._stamp(os.fstat(self._directories[""]._fd))
+            if not self._unchanged("", retained._stamp(os.fstat(self._directories[""]._fd))):
+                raise _corrupt("Generation directory changed during session")
             self._manifest = self._copy("manifest.json", self._limits.max_manifest_bytes,
                                         digest=self.snapshot.manifest_hash)
             if self._operation_budget is not None:
@@ -459,6 +469,8 @@ class _PosixSnapshotSession:
         self._directories.clear()
         self._descriptor_caps.clear()
         self._stamps.clear()
+        self._observe = self._inventory_dirs = None
+        self._expected = self._required_dirs = self._allowed_dirs = None
         self._buffers.clear()
         self._retain_source = None
         self._source_bytes = 0

@@ -284,11 +284,18 @@ exports.run = async ({moduleRow,replace,problems}) => {
             d=>d.uri.scheme==='rentgen-view' && !d.isClosed).length};
         };
         const series={start:sample(),models:1,switches:0,rows:[]};
+        const extended=phase==='nav-reopen' && process.env.RENTGEN_LONG_RELOAD==='1';
+        const checkpointPeak=async completed=>{
+          await signal('sample-'+completed);
+          await waitFor('sampled-'+completed);
+          assert.ok(selected());
+        };
         const listener=vscode.window.onDidChangeActiveTextEditor(editor=>{
           if (editor?.document!==document) series.switches++;
         });
         try {
-          for (let i=0;i<6;i++) {
+          if (extended) await checkpointPeak(0);
+          for (let i=0;i<(extended?130:6);i++) {
             report.checkpoint='nav-source-reload';
             const start=process.hrtime.bigint();
             await vscode.commands.executeCommand('rentgen.reloadWorkbench');
@@ -308,6 +315,9 @@ exports.run = async ({moduleRow,replace,problems}) => {
             const selection_retained=selected();
             if (!baseline) assert.ok(selection_retained);
             series.rows.push({...sample(),us,selection_retained});
+            // Do not include waiting for the owner of the process tree in
+            // command times. Only the requested long run uses these barriers.
+            if (extended && [6,38,70,102,130].includes(i+1)) await checkpointPeak(i+1);
           }
         } finally { listener.dispose(); }
         assert.equal(series.models,baseline?7:1);

@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "scope": "Installed VSCodium. Git QuickPick return after reopening a project. Extension Host commands on a disposable fixture.",
+  "source": "fc938b1998aaf14111ddf60fd17619f2a490c082",
+  "run": 51552860301,
+  "artifact": {
+    "id": 17754578772,
+    "name": "native-editor-workbench-evidence",
+    "sha256": "c126e86226d77de3e74f4b20c31089ac5627a98cede965f4f635fe245a1a9ceb",
+    "bytes": 13635
+  },
+  "restart": {
+    "git_return_dirty": true,
+    "git_verified": true,
+    "bsl_update_read_only": true,
+    "fixture_dirty_preserved": true,
+    "git_proof": {
+      "plan_id": "f92a05920836fd9875b35a1580ed189496789d9c79dce246e5a9a8f8ff4af121",
+      "comparison_id": "e8ebb6ca60908c06df4b61f4259bd48554775d6256409709710f96e48fc8faba",
+      "evidence_id": "92c2f20df0e63b870508a6bc039d7a901d1c46ab1b97614468092f475adfadff",
+      "file_plan_id": "c452ea60bd10cb2872f2628f9ac6e8e40049df321c3b3abeaba84ab1e2303d26",
+      "file_evidence_id": "0c9f9895ca6e0bc344127837693848bd523859d610503577673152362da49241",
+      "common_review_id": "b2253921012276b574833d0c5407a5da214de6e9c4206f9e4925bbafffef1702",
+      "form_review_id": "37e70cdacc2acffd565abc2ed608491567e1d8d707fbc4ea5bf118fbf00c33c6",
+      "renamed_plan_id": "bab328dba3badfbec5720e6c2497c9a78253a1cab52ef47ddf225f9fd05cc773",
+      "renamed_evidence_id": "ca8a2ae8ab186051329229958c03488bff48c423152e87015a640338b10b3f61",
+      "move_review_id": "95c33f4072b21fa9bc7d081d9353aff61ba72d51275a1fde47ce5dc800d56021",
+      "xml_review_id": "0c60d60fca8a44847872d6384f383f6910c264743ee586df0b466e320dd9a956",
+      "edt_review_id": "bfbf0f23b2df5dcc90e5d0ff7e062a5263b5e334ecd63bcdeef1d4a07c7e554c",
+      "layer_review_id": "3f2f26c7169d3de265015a8929409b21c19cd5aa3da04eb7874b77703e7336af",
+      "selection_id": "5fb2abbd82dee865c0e70fcf69cc3baed78479d8029fc4fda15114280ed41e4e",
+      "selection_evidence_id": "b4b6333dba1852c11963aeffed4bf9a57237c7d877440e59ca6c30b155cdd0c9",
+      "merge_evidence_id": "75830fe0831281618869ecd5d1226ee42ee059b78f9f0daabfb58530c87609cf",
+      "merge_comparison_id": "a103d2b58476e6f3adab1d242d35e5a66d3d7d673343721f4eafa6a4d821a44f",
+      "resolution_id": "e9ffec7e855e191bd88b1d5397a049e8307e6c32429ea4f432f3702fa5a81878",
+      "resolution_comparison_id": "1c00a3bac2398b681d63e6591dee5cab3715f5a5216735468d841ccf57e88528",
+      "merge_resolution_evidence_id": "2536a93fe675d08457da0adf8ad2568aef666113ec95189523379c81713dddeb",
+      "merge_resolution_comparison_id": "e4c653bf9548b1cd9f91334ef2229811dc358b7e789fcedfac37d7be221bd40f"
+    }
+  },
+  "binding": {
+    "workbench_wasm_sha256": "04d03d3104c787b597a2950edb610244cdb9cbd5902a6eb8c01d47eedca41c6a",
+    "semantic_module_sha256": "eedbe7e4d7b5e5d1db76eca6b9d8882bfdbc0144db7a27596c7884dc9972481e",
+    "git_sha256": "eb67dcd0f977339831558d5cbd0e8896c3b3b78eef50f707df403830e2c6e696",
+    "git_fixture_sha256": "4b26844484fb0deee8406dc7a60c32507a9487661c0e1244e811ab5611240f0f",
+    "editor_exe_sha256": "0a00f7fad6c4106f479d8123bfcf23693eda136220b22247e0cced5c634eead0",
+    "kit_sha256": "1251c9efa6353df3f78fa1f544ce0ba787dda03beeddcb3f6af572d0625dde4b",
+    "wheel_sha256": "d72d8412d9c4e2b194e55e0f19be4ef84e0d1b340cf933eb963ffd022abb8542",
+    "scanner_sha256": "25dcf8d7304464e1cbb73fccc0d983705367226460b7cd3bf3e880b414b81ce3",
+    "vsix_sha256": "93ed073c4ed5c1e72d78cda80ffdc1280f0e3c8927fe6960ff0419abab28a398",
+    "source_inventory_sha256": "9a0d180103387dd5b9f06220253b63040d4d213eada4740ef521901297b98735"
+  },
+  "human_gui_accessibility": "NOT_RUN",
+  "full_product_ready": false,
+  "live_1c_apply": false
+}

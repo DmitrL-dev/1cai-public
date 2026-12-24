@@ -5,11 +5,17 @@ use pyo3::prelude::*;
 use rentgen_platform_research::{resolve, Error, MAX_BYTES, MAX_MANIFEST};
 use rentgen_workbench_runtime::{
     attachment_hint, path_key,
-    semantic::{hash, Capture, Entry, Failure, Result},
+    semantic::{hash, identity::common_template_uuid, Capture, Entry, Failure, Result},
 };
 use serde_json::{json, Value};
 
 type CallSite = (String, String, u32, u32);
+type CatalogLayer = (String, usize, String, String);
+type TemplatePin = ((String, String), Vec<CatalogLayer>);
+pub(super) const TEMPLATES: [&str; 2] = [
+    "CommonTemplates/Delivery.xml",
+    "CommonTemplates/Delivery/Delivery.mdo",
+];
 
 fn failure(e: Error) -> Failure {
     match e {
@@ -20,10 +26,25 @@ fn failure(e: Error) -> Failure {
 }
 
 fn exact<'a>(entries: &'a [Entry], path: &str, expected: &str, limit: usize) -> Result<&'a Entry> {
+    exact_excluding(entries, path, expected, limit, None)
+}
+
+fn exact_excluding<'a>(
+    entries: &'a [Entry],
+    path: &str,
+    expected: &str,
+    limit: usize,
+    alternative: Option<&str>,
+) -> Result<&'a Entry> {
     let key = path_key(path).map_err(|_| Failure::InvalidQuery)?;
+    let other = alternative.map(path_key).transpose()?;
     let mut found = None;
     for entry in entries {
-        if path_key(&entry.path)? == key {
+        let current = path_key(&entry.path)?;
+        if other.as_ref() == Some(&current) {
+            return Err(Failure::RefMismatch);
+        }
+        if current == key {
             if found.is_some() || entry.path != path || entry.sha != hash(expected)? {
                 return Err(Failure::RefMismatch);
             }
@@ -69,12 +90,65 @@ fn connection(batch: &mut Batch, inventory: &[Entry], base: &str, site: CallSite
     })
 }
 
+fn template(
+    batch: &mut Batch,
+    inventory: &[Entry],
+    base: &str,
+    ((sha, uuid), layers): TemplatePin,
+) -> Result<Value> {
+    // A stable catalog can still disagree with the digest-verified source
+    // document. Check their ordered layer lists before selecting a format.
+    batch.authorize()?;
+    let retained: Vec<(String, String, String, String)> = batch.core(|b, py| {
+        b.session
+            .bind(py)
+            .call_method0("retained_layers")?
+            .extract()
+    })?;
+    if retained.len() != layers.len() {
+        return Err(Failure::RefMismatch);
+    }
+    for (i, ((id, kind, format, _), row)) in retained.iter().zip(&layers).enumerate() {
+        if id != &row.0 || i != row.1 || kind != &row.2 || format != &row.3 {
+            return Err(Failure::RefMismatch);
+        }
+    }
+    let (layer, _) = base.split_once('/').ok_or(Failure::RefMismatch)?;
+    let mut formats = layers.iter().filter(|row| row.0 == layer);
+    let (_, _, _, format) = formats.next().ok_or(Failure::RefMismatch)?;
+    if formats.next().is_some() {
+        return Err(Failure::RefMismatch);
+    }
+    let index = match format.as_str() {
+        "designer_xml" => 0,
+        "edt" => 1,
+        _ => return Err(Failure::RefMismatch),
+    };
+    let path = format!("{layer}/{}", TEMPLATES[index]);
+    let other = format!("{layer}/{}", TEMPLATES[1 - index]);
+    let descriptor = exact_excluding(inventory, &path, &sha, 64 * 1024, Some(&other))?;
+    let id = common_template_uuid(batch, descriptor, format, "Delivery")?;
+    if id != uuid {
+        return Err(Failure::RefMismatch);
+    }
+    // This declaration describes the owned fixture. No template archive
+    // was unfolded, so its payload cannot be attributed to the manifest.
+    Ok(
+        json!({"source":path, "raw_sha256":sha, "uuid":id, "name":"Delivery",
+        "source_format":format, "payload_verified":false}),
+    )
+}
+
 fn inspect(
     batch: &mut Batch,
     request: (String, String, String),
     callsite: Option<CallSite>,
+    declaration: Option<TemplatePin>,
 ) -> Result<String> {
     batch.authorize()?;
+    if declaration.is_some() && callsite.is_none() {
+        return Err(Failure::InvalidQuery);
+    }
     let (path, manifest_sha, binary_sha) = request;
     hash(&batch.snapshot)?;
     hash(&manifest_sha)?;
@@ -86,6 +160,9 @@ fn inspect(
     let manifest = exact(&inventory, &path, &manifest_sha, MAX_MANIFEST)?;
     let hint = callsite
         .map(|site| connection(batch, &inventory, base, site))
+        .transpose()?;
+    let owner = declaration
+        .map(|pin| template(batch, &inventory, base, pin))
         .transpose()?;
     batch.authorize()?;
     let component =
@@ -107,11 +184,14 @@ fn inspect(
     if let Some(hint) = hint {
         reply["callsite"] = hint;
     }
+    if let Some(owner) = owner {
+        reply["template_declaration"] = owner;
+    }
     Ok(reply.to_string())
 }
 
 #[pyfunction]
-#[pyo3(signature = (pin, request, session, hooks, *, callsite=None))]
+#[pyo3(signature = (pin, request, session, hooks, *, callsite=None, declaration=None))]
 pub(super) fn owned_component(
     py: Python<'_>,
     pin: (String, String),
@@ -119,8 +199,9 @@ pub(super) fn owned_component(
     session: Py<PyAny>,
     hooks: Hooks,
     callsite: Option<CallSite>,
+    declaration: Option<TemplatePin>,
 ) -> PyResult<String> {
     let mut batch = Batch::new(pin, session, hooks);
-    py.detach(|| inspect(&mut batch, request, callsite))
+    py.detach(|| inspect(&mut batch, request, callsite, declaration))
         .map_err(|e| batch.error.unwrap_or_else(|| invalid(py, e)))
 }

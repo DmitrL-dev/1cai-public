@@ -7,6 +7,8 @@ on:
     paths:
       - .github/workflows/snapshot-cost.yml
       - tests/unit/test_native_snapshot_cost.py
+      - tests/unit/test_native_owned_component.py
+      - rust/platform-research/fixtures/**
       - tests/unit/test_retained_directory_chain.py
       - tests/unit/test_git_module_review_cost.py
       - rust/semantic-core/**
@@ -33,9 +35,8 @@ jobs:
     timeout-minutes: 25
     env:
       CONTROL: f73f274d98509ef25e152fe04df1ec26f4736d3a
-      # Only Linux changes the ACL reader. Keep the previous macOS series
-      # comparable to the same pre-streaming control.
-      PREVIOUS: ${{ matrix.os == 'ubuntu-24.04' && 'e93ede0b6f0ca1225e2c919ab310ce4b658ee3f2' || '6ab2976d451da99420ec920ade7cf36d08da2edd' }}
+      # Last version with the same callsite and no descriptor projection.
+      PREVIOUS: fc938b1998aaf14111ddf60fd17619f2a490c082
       PYTHONUTF8: '1'
       PYO3_BUILD_EXTENSION_MODULE: '1'
     steps:
@@ -79,6 +80,16 @@ jobs:
           echo "RENTGEN_CHECKPOINT_PREVIOUS_ROOT=$GITHUB_WORKSPACE/previous" >> "$GITHUB_ENV"
           echo "RENTGEN_SEMANTIC_MODULE=$RUNNER_TEMP/_rentgen_semantic.so" >> "$GITHUB_ENV"
           echo "RENTGEN_CHECKPOINT_CONTROL_ROOT=$GITHUB_WORKSPACE/control" >> "$GITHUB_ENV"
+      - name: Build the owned Delivery fixture for internal Core calls
+        if: runner.os == 'Linux'
+        working-directory: current
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc +1.92.0 --edition 2021 --crate-type cdylib -C panic=abort -C opt-level=2 -C link-arg=-nostdlib \
+            rust/platform-research/fixtures/delivery.rs -o "$RUNNER_TEMP/delivery.so"
+          echo "RENTGEN_OWNED_DELIVERY=$RUNNER_TEMP/delivery.so" >> "$GITHUB_ENV"
+          echo "DELIVERY_SHA256=$(sha256sum "$RUNNER_TEMP/delivery.so" | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
       - name: Verify retained descriptors, including both Linux ACLs, before timing
         working-directory: current
         run: python -B -m pytest -q --tb=short tests/unit/test_retained_directory_chain.py
@@ -115,7 +126,20 @@ jobs:
                 all(.[]; .library == (if .name == "previous" then $previous else $lib end) and
                   all((.calls.startup,.calls.read); .ns > 0 and .rss_bytes > 0))
               else . == [] end;
+            def template:
+              if $ENV.RUNNER_OS == "Linux" then
+                .files == 1024 and .binary == $ENV.DELIVERY_SHA256 and
+                .old_module == {"call_unchanged":true,"declaration":"SEMANTIC_MODULE_UNAVAILABLE"} and
+                all((.snapshot,.binary,.outputs.call,.outputs.declaration); test("^[0-9a-f]{64}$")) and
+                .outputs.call != .outputs.declaration and
+                ([.samples[].trial] == [range(1;7) | .,.,.]) and
+                ([.samples | group_by(.trial)[] | map(.name)] | unique | length == 6) and
+                all(.samples | group_by(.trial)[]; map(.name) | sort == ["after","declaration","previous"]) and
+                all(.samples[]; .library == (if .name == "previous" then $previous else $lib end) and
+                  .ns > 0 and .rss_bytes > 0)
+              else . == null end;
             .files == 1024 and .library == $lib and .previous_library == $previous and
+            (.template | template) and
             (.layout_samples | layouts) and
             (.samples | length) == 18 and
             ([.samples[].trial] == [range(1;7) | .,.,.]) and

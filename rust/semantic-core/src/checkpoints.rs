@@ -135,6 +135,11 @@ impl Checkpoints {
 #[pymethods]
 impl Checkpoints {
     #[staticmethod]
+    fn snapshot_inventory() -> crate::inventory::Inventory {
+        crate::inventory::Inventory::default()
+    }
+
+    #[staticmethod]
     fn batch_retention(refs: &str) -> Option<Retention> {
         let mut paths = BTreeMap::<String, BTreeSet<String>>::new();
         for (layer, path) in rentgen_workbench_runtime::semantic::batch_paths(refs).ok()? {
@@ -147,16 +152,21 @@ impl Checkpoints {
     }
 
     #[staticmethod]
-    #[pyo3(signature=(request, site=None))]
+    #[pyo3(signature=(request, site=None, *, include_template=false))]
     fn component_retention(
         request: (String, String, String),
         site: Option<(String, String, u32, u32)>,
+        include_template: bool,
     ) -> Option<Retention> {
         let (manifest, _, digest) = request;
         let (layer, file) = manifest.split_once('/')?;
         let parent = file.rsplit_once('/').map_or("", |p| p.0);
         let mut paths = BTreeMap::<String, BTreeSet<String>>::new();
         paths.entry(layer.into()).or_default().insert(file.into());
+        if include_template {
+            let selected = paths.get_mut(layer)?;
+            selected.extend(crate::component::TEMPLATES.map(String::from));
+        }
         if let Some((caller, ..)) = site {
             let (owner, path) = caller.split_once('/')?;
             paths.entry(owner.into()).or_default().insert(path.into());

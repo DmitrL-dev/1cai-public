@@ -81,11 +81,11 @@ class LocalRuntime:
                                  mcp=mcp, cli_id=cli_id, cancelled=cancelled)
 
     def owned_component(self, ctx, snapshot, config, manifest, manifest_sha256, binary_sha256,
-                        *, callsite=None, cancelled=lambda: False):
+                        *, callsite=None, template_pin=None, cancelled=lambda: False):
         """Internal batch projection for an owned fixture. No executable or local file arguments."""
         return self._native_read(ctx, snapshot, config, "source-batch",
                                  (manifest, manifest_sha256, binary_sha256),
-                                 cancelled=cancelled, component=True, callsite=callsite)
+                                 cancelled=cancelled, component=True, callsite=callsite, template_pin=template_pin)
 
     def module_source(self, ctx, snapshot, config, path, *, mcp=False, cli_id=None, cancelled=lambda: False,
                       verify_inputs=False):
@@ -178,7 +178,7 @@ class LocalRuntime:
             (repository, git_executable, git_sha256), initial, binding, opened, *selection, **options))
 
     def _native_read(self, ctx, snapshot, config, operation, args, *, mcp=False, cli_id=None, cancelled,
-                     verify_inputs=False, component=False, callsite=None):
+                     verify_inputs=False, component=False, callsite=None, template_pin=None):
         """Own the existing Core session. Rust closes it before any cache commit."""
         from contextlib import ExitStack
         import json
@@ -209,7 +209,8 @@ class LocalRuntime:
             checkpoint()
             with ctx.state.transaction(ctx.principal) as tx:
                 tx.require_all(args["permissions"] if compile_inputs else {"project:read"})
-                return tx.get_snapshot(snapshot), tx.get_snapshot_layers(snapshot) if metadata or module_identity or compile_inputs else ()
+                need_layers = metadata or module_identity or compile_inputs or template_pin is not None
+                return tx.get_snapshot(snapshot), tx.get_snapshot_layers(snapshot) if need_layers else ()
 
         def authorize():
             if binding() != (catalog, layers):
@@ -237,6 +238,8 @@ class LocalRuntime:
             raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Source batches require a compatible module")
         if component and not callable(getattr(module, "owned_component", None)):
             raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Owned component selection requires a compatible module")
+        if template_pin is not None and getattr(module, "OWNED_TEMPLATE_SCHEMA", None) != 1:
+            raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Template verification requires a compatible module")
         if metadata and not callable(getattr(module, "metadata", None)):
             raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Metadata search requires a compatible module")
         if operation == "module-source" and not callable(getattr(module, "module_source", None)):
@@ -257,14 +260,20 @@ class LocalRuntime:
                 options["checkpoints"] = owned
                 if operation == "source-batch":
                     if component and hasattr(owned, "component_retention"):
-                        options["retain_source"] = owned.component_retention(args, callsite)
+                        options["retain_source"] = owned.component_retention(
+                            args, callsite, **({"include_template": True} if template_pin is not None else {}))
                     elif not component and hasattr(owned, "batch_retention"):
                         options["retain_source"] = owned.batch_retention(args)
             session = stack.enter_context(_catalog_session(ctx, catalog, factory, checkpoint, **options))
             hooks = stack.close, authorize, cancelled
             identity = ctx.project_id, snapshot
             if operation == "source-batch" and component:
-                return json.loads(module.owned_component(identity, args, session, hooks, callsite=callsite))
+                opts = {}
+                if template_pin is not None:
+                    opts["declaration"] = (template_pin, [
+                        (layer.layer_id, layer.ordinal, layer.kind, layer.source_format) for layer in layers
+                    ])
+                return json.loads(module.owned_component(identity, args, session, hooks, callsite=callsite, **opts))
             if compile_inputs:
                 raw = module.compile_inputs(identity, args["selection"],
                     [(layer.layer_id, layer.kind, layer.source_format) for layer in layers],

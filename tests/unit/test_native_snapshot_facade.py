@@ -2,6 +2,7 @@
 import base64
 from dataclasses import replace
 import json
+import os
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -75,6 +76,12 @@ def test_retention_changes_only_the_lifetime_of_verified_source_bytes(installed,
     def trace(self):
         active = enter(self)
         assert self._used == g.copied
+        assert self._observe is not None and len(self._stamps) == len(self._expected) + len(self._directories)
+        assert "entries" not in self._document["source"]
+        assert active.manifest_bytes() == g.manifest
+        assert len(active.entries()) == len(g.contents)
+        assert active.layer_roots() == {"base": "."}
+        assert active.retained_layers() == (("base", "base", "unknown", "."),)
         sessions.append((self, {key.relative_path for key in self._buffers}, self._source_bytes))
         return active
 
@@ -94,6 +101,7 @@ def test_retention_changes_only_the_lifetime_of_verified_source_bytes(installed,
         assert {item.ref.relative_path: session.read_source(item.ref) for item in session.entries()} == g.contents
         assert sessions[-1][1:] == (set(g.contents), sum(map(len, g.contents.values())))
     assert all(not session._buffers and session._retain_source is None for session, _, _ in sessions)
+    assert all(not s._stamps and s._inventory_dirs is None and s._expected is None for s, _, _ in sessions)
     with pytest.raises(CoreError) as error:
         sources.read_path("other", MODULE)
     assert error.value.code == "SOURCE_NOT_FOUND"
@@ -104,6 +112,33 @@ def test_retention_changes_only_the_lifetime_of_verified_source_bytes(installed,
         sources.read_path("base", MODULE)
     assert error.value.code == "SNAPSHOT_CORRUPT"
     assert sources._busy is False
+
+
+@native
+@pytest.mark.parametrize("edit", ["same_size", "empty_directory"])
+def test_final_inventory_rejects_changed_peer_and_releases_native_table(installed, monkeypatch, edit):
+    linux_fixture(monkeypatch)
+    g, runtime, config = installed
+    pinned = replace(runtime, snapshot_core=config[:2], graph_reader_factory=g.options["graph_reader_factory"])
+    sources = pinned.resolve(g.principal, PROJECT, g.snapshot.snapshot_id).sources
+    with pytest.raises(CoreError) as error:
+        with sources.read_session(limits=SnapshotReadLimits(), purpose="metadata-navigation") as session:
+            assert len(session._stamps) and session._observe is not None
+            if edit == "same_size":
+                peer = g.path / "sources/base/data.xml"
+                peer.write_bytes(b"!" * len(g.contents["data.xml"]))
+                # Make the stamp change independent of filesystem time resolution.
+                old = peer.stat()
+                os.utime(peer, ns=(old.st_atime_ns, old.st_mtime_ns + 2_000_000_000))
+            else:
+                optional = g.path / "build-work"
+                if optional.exists():
+                    optional.rmdir()
+                else:
+                    optional.mkdir(mode=0o700)
+    assert error.value.code == "SNAPSHOT_CORRUPT"
+    assert not session._stamps and session._observe is None and session._inventory_dirs is None
+    assert not session._buffers and not sources._busy
 
 
 @native

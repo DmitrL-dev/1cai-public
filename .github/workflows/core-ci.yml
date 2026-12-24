@@ -472,6 +472,7 @@ jobs:
         shell: pwsh
         env:
           EDITOR_WORKDIR: ${{ steps.editor_paths.outputs.work }}
+          RENTGEN_LONG_RELOAD: ${{ contains(github.event.head_commit.message, '[editor-soak]') && '1' || '0' }}
           PYTHONUTF8: '1'
         run: ./scripts/verification/editor_workbench/compare.ps1 -Work $env:EDITOR_WORKDIR
       - name: Keep reduced navigation observations from concurrent windows

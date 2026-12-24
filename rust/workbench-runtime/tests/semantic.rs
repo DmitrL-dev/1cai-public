@@ -106,6 +106,59 @@ impl Capture for Source {
         Ok(())
     }
 }
+#[test]
+fn common_template_is_a_fresh_declaration_of_the_exact_format_and_name() {
+    const ID: &str = "10000000-0000-4000-8000-000000000009";
+    let xml = format!(
+        r#"<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses"><CommonTemplate uuid="{ID}"><Properties><Name>Layout</Name></Properties></CommonTemplate></MetaDataObject>"#
+    );
+    let mdo = include_str!(
+        "../../../packaging/fixtures/edt-inventory-v1/base/CommonTemplates/Layout/Layout.mdo"
+    );
+    for (file, format, text) in [
+        ("Layout.xml", "designer_xml", xml.as_str()),
+        ("Layout/Layout.mdo", "edt", mdo),
+    ] {
+        let path = format!("base/CommonTemplates/{file}");
+        let mut source = Source::default();
+        source.files.insert(path.clone(), text.to_owned());
+        let entry = source.inventory().unwrap().pop().unwrap();
+        let read = |source: &mut Source, kind, label| {
+            identity::common_template_uuid(source, &entry, kind, label)
+        };
+        assert_eq!(read(&mut source, format, "Layout").unwrap(), ID);
+        assert_eq!(source.read_log, [path.clone()]);
+        for (kind, name) in [("unknown", "Layout"), (format, "Other")] {
+            assert_eq!(read(&mut source, kind, name), Err(Failure::RefMismatch));
+        }
+        assert_eq!(source.reads, 1);
+        source.bad = true;
+        assert_eq!(
+            read(&mut source, format, "Layout"),
+            Err(Failure::InvalidSource)
+        );
+        source.bad = false;
+        source.refuse = source.checks + 2;
+        assert_eq!(read(&mut source, format, "Layout"), Err(Failure::Access));
+        source.cancel = true;
+        assert_eq!(read(&mut source, format, "Layout"), Err(Failure::Cancelled));
+        source.cancel = false;
+        for altered in [
+            text.replace("Layout", "Other"),
+            text.replace("CommonTemplate", "CommonModule"),
+            text.replace(ID, "bad"),
+            text.replace("http://", "urn:unknown:"),
+        ] {
+            source.files.insert(path.clone(), altered);
+            let changed = source.inventory().unwrap().pop().unwrap();
+            assert_eq!(
+                identity::common_template_uuid(&mut source, &changed, format, "Layout"),
+                Err(Failure::InvalidSource)
+            );
+        }
+    }
+}
+
 const API: &str = "base/CommonModules/Api/Ext/Module.bsl";
 const MAIN: &str = "base/a.bsl";
 const PRIVATE: &str = "private comment must not be retained";

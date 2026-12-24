@@ -25,6 +25,39 @@ const MAX_DESCRIPTORS: usize = 4096;
 const XML_LIMIT: usize = 4 * 1024 * 1024;
 const TOTAL_LIMIT: usize = 64 * 1024 * 1024;
 
+/// Read the declared UUID from one exact common template descriptor.
+/// This is local evidence only. It does not establish UUID uniqueness
+/// across the configuration or identify the contents of an archive.
+pub fn common_template_uuid(
+    source: &mut impl Capture,
+    entry: &Entry,
+    format: &str,
+    name: &str,
+) -> Result<String> {
+    check(source)?;
+    source.authorize()?;
+    let (_, relative) = entry.path.split_once('/').ok_or(Failure::RefMismatch)?;
+    let Some(("CommonTemplate", declared, mdo)) = candidate(relative)? else {
+        return Err(Failure::RefMismatch);
+    };
+    if declared != name || !matches!((format, mdo), ("designer_xml", false) | ("edt", true)) {
+        return Err(Failure::RefMismatch);
+    }
+    if entry.size > XML_LIMIT {
+        return Err(Failure::Limit);
+    }
+    let uuid = with_verified(source, entry, |raw| {
+        let doc = Document::parse(raw, "CommonTemplate", name, mdo)?;
+        if doc.ids.len() != 1 || !doc.forms.is_empty() {
+            return Err(Failure::InvalidSource);
+        }
+        doc.ids.into_iter().next().ok_or(Failure::InvalidSource)
+    })?;
+    check(source)?;
+    source.authorize()?;
+    Ok(uuid)
+}
+
 pub struct Request<'a> {
     pub project: &'a str,
     pub scope: Digest,

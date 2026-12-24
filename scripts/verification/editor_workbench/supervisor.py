@@ -43,6 +43,15 @@ def editor_command(launch, base, mode):
             "--new-window", str(base / "profile/workspace")]
 
 
+def job_peak(child):
+    import ctypes
+    from rentgen_core.native_process import _api, _Extended
+    stats = _Extended()
+    if not _api().QueryInformationJobObject(child.job.handle, 9, ctypes.byref(stats), ctypes.sizeof(stats), None):
+        raise ctypes.WinError()
+    return stats.peak_job
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--launch", required=True, type=Path)
@@ -80,6 +89,9 @@ def main():
         (private / name).mkdir(exist_ok=True)
     command = editor_command(launch, base, args.mode)
     trial = args.mode in TRIALS
+    extended = args.mode == "nav-reopen" and original.get("RENTGEN_LONG_RELOAD") == "1"
+    if extended:
+        env["RENTGEN_LONG_RELOAD"] = "1"
     if trial:
         env.update(RENTGEN_SHELL_TRIAL=args.mode, RENTGEN_START_MS=str(time.time_ns() // 1_000_000))
         if launch["shell"] == "theia":
@@ -100,7 +112,9 @@ def main():
                 with OwnedProcess(subprocess.list2cmdline(command), editor, log, log, cwd=base) as child:
                     report["editor_process_id"] = child.pid
                     if trial:
-                        end = time.monotonic() + 155
+                        end = time.monotonic() + (360 if extended else 155)
+                        points = (0, 6, 38, 70, 102, 130) if extended else ()
+                        peaks = []
                         while not (profile / ("result-" + args.mode + ".json")).exists():
                             if child.poll() is not None or time.monotonic() >= end:
                                 with Path(log.name).open("rb") as reader:
@@ -111,6 +125,11 @@ def main():
                                           "eacces", "plugin", "extension host", "uncaught", "error"]
                                 print("No probe", child.poll(), [s for s in labels if s.encode() in output])
                                 raise RuntimeError("Missing editor comparison receipt")
+                            if len(peaks) < len(points):
+                                completed = points[len(peaks)]
+                                if (profile / f"sample-{completed}").is_dir():
+                                    peaks.append({"completed": completed, "peak_job_bytes": job_peak(child)})
+                                    (profile / f"sampled-{completed}").mkdir()
                             time.sleep(0.25)
                         # A shell without workbench.action.quit is still closed
                         # by the job owner after allowing workspace state to flush.
@@ -118,12 +137,9 @@ def main():
                             report["exit_code"] = child.wait(timeout=10)
                         except subprocess.TimeoutExpired:
                             report["exit_code"] = None
-                        import ctypes
-                        from rentgen_core.native_process import _api, _Extended
-                        stats = _Extended()
-                        if not _api().QueryInformationJobObject(child.job.handle, 9, ctypes.byref(stats), ctypes.sizeof(stats), None):
-                            raise ctypes.WinError()
-                        report["peak_job_bytes"] = stats.peak_job
+                        report["peak_job_bytes"] = job_peak(child)
+                        if extended:
+                            report["reload_peaks"] = peaks
                     else:
                         report["exit_code"] = child.wait(timeout=360 if args.mode != "install" else 120)
                     report["active_before_owned_cleanup"] = child.job.active()

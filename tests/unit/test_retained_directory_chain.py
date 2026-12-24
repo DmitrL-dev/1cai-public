@@ -27,6 +27,24 @@ def factory(reader):
     return reader.bind_directory
 
 
+def test_first_stamp_is_exact_for_all_ten_fields_and_never_replaced(reader):
+    stamps = reader.snapshot_inventory()
+    initial = (-1, 2**64 - 2, 0o100600, 101, 200, 1, 123, -2**65, 2**65, 4)
+    assert stamps.observe("Модуль", initial)
+    for index in range(len(initial)):
+        different = list(initial)
+        different[index] += 1
+        assert not stamps.observe("Модуль", tuple(different))
+        assert stamps.observe("Модуль", initial)
+    assert stamps.observe("модуль", tuple(different))
+    assert stamps.observe("", initial)
+    assert len(stamps) == 3
+    stamps.clear()
+    assert not stamps
+    assert stamps.observe("Модуль", tuple(different))
+    assert not reader.snapshot_inventory()
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux descriptor ACLs")
 @pytest.mark.parametrize("attribute", ["system.posix_acl_access", "system.posix_acl_default"])
 @pytest.mark.parametrize("depth", [0, 1, 2])

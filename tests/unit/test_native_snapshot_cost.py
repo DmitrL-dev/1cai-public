@@ -1,5 +1,6 @@
 """Optional process measurements on reviewed checkouts and disposable fixtures."""
 import base64
+from contextlib import contextmanager
 from dataclasses import asdict, replace
 from hashlib import sha256
 import json
@@ -140,6 +141,25 @@ print(json.dumps({'result': len(sys.argv) > 2}))
     return cost
 
 
+@contextmanager
+def staged_module(root, module, checkout, flags):
+    # Only the disposable directory changes. Never replace a checkout,
+    # its installed library, or the original launcher.
+    root.symlink_to(checkout, target_is_directory=True)
+    try:
+        assert root.resolve(strict=True) == checkout
+        with module.open("xb") as target, Path(flags[1]).open("rb") as source:
+            shutil.copyfileobj(source, target)
+        try:
+            assert sha256(module.read_bytes()).hexdigest() == flags[3]
+            yield [flags[0], module, flags[2], flags[3]]
+            assert sha256(module.read_bytes()).hexdigest() == flags[3]
+        finally:
+            module.unlink()
+    finally:
+        root.unlink()
+
+
 def read_layout_pairs(tmp_path, apps, roots, generation, runtime, expected):
     """Linux control. Both builds occupy each CLI, source and extension path."""
     samples = []
@@ -162,27 +182,97 @@ def read_layout_pairs(tmp_path, apps, roots, generation, runtime, expected):
                 if (trial % 4 in (1, 2)) == short:
                     names.reverse()
                 for name in names:
-                    # Only the disposable directory changes. Never replace a
-                    # checkout, its installed library, or the original launcher.
                     _, flags = apps[name]
-                    root.symlink_to(roots[name], target_is_directory=True)
-                    assert root.resolve(strict=True) == roots[name]
-                    shutil.copyfile(flags[1], module)
-                    pinned = sha256(module.read_bytes()).hexdigest()
-                    assert pinned == flags[3]
-                    args = [flags[0], module, flags[2], pinned]
-                    startup = load_cost(root, args, tmp_path)
-                    cost, source = measure([sys.executable, "-I", "-B", "-X", "utf8", launcher,
-                        "source-read", "--registry", runtime.registry_path, "--project", PROJECT,
-                        "--snapshot", generation.snapshot.snapshot_id, *args, "--layer", "base",
-                        "--path", MODULE, "--base64"], tmp_path)
-                    assert source == expected and sha256(module.read_bytes()).hexdigest() == pinned
-                    samples.append(dict(trial=trial+1, layout=layout, name=name, library=pinned,
-                                        calls=dict(startup=startup, read=cost)))
-                    root.unlink()
-                    module.unlink()
+                    with staged_module(root, module, roots[name], flags) as args:
+                        startup = load_cost(root, args, tmp_path)
+                        cost, source = measure([sys.executable, "-I", "-B", "-X", "utf8", launcher,
+                            "source-read", "--registry", runtime.registry_path, "--project", PROJECT,
+                            "--snapshot", generation.snapshot.snapshot_id, *args, "--layer", "base",
+                            "--path", MODULE, "--base64"], tmp_path)
+                        assert source == expected
+                        samples.append(dict(trial=trial+1, layout=layout, name=name, library=args[3],
+                                            calls=dict(startup=startup, read=cost)))
     assert runtime.head(generation.principal, PROJECT) == original_head
     return samples
+
+
+TEMPLATE_COST = """import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from rentgen_core.context import Principal
+from rentgen_core.errors import CoreError
+from rentgen_core.local import LocalRuntime
+runtime = LocalRuntime(Path(sys.argv[2]))
+ctx = runtime.state_context(Principal("reader", "local_os"), sys.argv[3])
+config = (Path(sys.argv[4]), sys.argv[5], None)
+manifest, callsite, declaration = json.loads(sys.argv[6])
+options = {"template_pin": tuple(declaration)} if sys.argv[7] != "0" else {}
+try:
+    reply = runtime.owned_component(ctx, sys.argv[8], config, *manifest, callsite=tuple(callsite), **options)
+except CoreError as error:
+    if sys.argv[7] != "legacy" or error.code != "SEMANTIC_MODULE_UNAVAILABLE":
+        raise
+    reply = {"refused": error.code}
+print(json.dumps({"result": reply}))
+"""
+
+
+def template_pairs(tmp_path, apps, roots, monkeypatch, make_generation):
+    from test_native_owned_component import (
+        BSL, CALLER, LIBRARY, MANIFEST, SCHEMA_XML, TEMPLATE_ID, TEMPLATE_XML, XML, digest,
+    )
+    binary = Path(os.environ["RENTGEN_OWNED_DELIVERY"]).read_bytes()
+    data = extra()
+    for _ in range(4):
+        data.popitem()
+    data.update({CALLER: BSL, MANIFEST: XML, LIBRARY: binary, TEMPLATE_XML: SCHEMA_XML})
+    folder = tmp_path / "component"
+    folder.mkdir()
+    g, runtime, _ = owned_installation(folder, monkeypatch, make_generation, ("designer_xml", data))
+    assert len(g.contents) == 1024
+    head = runtime.head(g.principal, PROJECT)
+    snapshot = g.snapshot.snapshot_id
+    params = json.dumps([["base/" + MANIFEST, digest(XML), digest(binary)],
+                         ["base/" + CALLER, digest(BSL), 9, 14], [digest(SCHEMA_XML), TEMPLATE_ID]])
+    rows, outputs = [], {}
+    # Six orders. Compare the unchanged request across releases, then the
+    # extra declaration in the same new build, under identical path names.
+    order = ["previous", "after", "declaration"]
+    with TemporaryDirectory(dir=folder) as scratch:
+        root, module = Path(scratch) / "src", Path(scratch) / "_rentgen_semantic.so"
+        def invoke(flags, mode):
+            return measure([sys.executable, "-I", "-B", "-X", "utf8", "-c", TEMPLATE_COST,
+                root, runtime.registry_path, PROJECT, module, flags[3], params, mode, snapshot], folder)
+
+        for trial in range(6):
+            shift = trial // 2
+            sequence = order[shift:] + order[:shift]
+            for name in (sequence if trial % 2 == 0 else reversed(sequence)):
+                enabled = name == "declaration"
+                build = "after" if enabled else name
+                with staged_module(root, module, roots[build], apps[build][1]) as flags:
+                    cost, reply = invoke(flags, str(int(enabled)))
+                    assert reply["snapshot_id"] == snapshot and reply["project_id"] == PROJECT
+                    assert not reply["runtime_observed"] and not reply["analyzer_started"]
+                    assert reply["callsite"]["confirmed"] is None and reply["selected"]["sha256"] == digest(binary)
+                    if enabled:
+                        descriptor = reply.pop("template_declaration")
+                        assert descriptor == {"source": "base/" + TEMPLATE_XML, "name": "Delivery",
+                            "uuid": TEMPLATE_ID, "raw_sha256": digest(SCHEMA_XML),
+                            "source_format": "designer_xml", "payload_verified": False}
+                        assert descriptor == outputs.setdefault("declaration", descriptor)
+                    assert "template_declaration" not in reply and reply == outputs.setdefault("call", reply)
+                    rows.append(dict(trial=trial+1, name=name, library=flags[3], **cost))
+        # New host with the pinned old module. Keep these two compatibility
+        # checks outside the timed series and never silently drop the pin.
+        with staged_module(root, module, roots["after"], apps["previous"][1]) as flags:
+            assert invoke(flags, "0")[1] == outputs["call"]
+            legacy = invoke(flags, "legacy")[1]
+            assert legacy == {"refused": "SEMANTIC_MODULE_UNAVAILABLE"}
+    assert runtime.head(g.principal, PROJECT) == head
+    return dict(files=len(g.contents), snapshot=snapshot, binary=digest(binary), samples=rows,
+                old_module=dict(call_unchanged=True, declaration=legacy["refused"]),
+                outputs={k: stable_hash(v) for k, v in outputs.items()})
 
 
 @native
@@ -284,10 +374,13 @@ def test_same_cli_read_and_saved_bytes_on_a_full_snapshot(tmp_path, monkeypatch,
             print("batch", name, statistics.median(r["ns"] for r in rows)/1e6,
                   statistics.median(r["rss_bytes"] for r in rows)/1048576)
     layouts = []
+    template = None
     if previous_digest and sys.platform == "linux":
         layouts = read_layout_pairs(tmp_path, apps, roots, g, runtime, outputs["read"])
+        if os.getenv("RENTGEN_OWNED_DELIVERY"):
+            template = template_pairs(tmp_path, apps, roots, monkeypatch, make_generation)
     result = dict(files=len(g.contents), library=digest, previous_library=previous_digest, snapshot=g.snapshot.snapshot_id,
-                  layout_samples=layouts,
+                  layout_samples=layouts, template=template,
                   batch_samples=batches, session_samples=phases, opening_samples=details, limit_samples=large_batches,
                   limit_snapshot=large_snapshot, batch_bytes={k: outputs[k]["total_bytes"]
                                                                for k in ("batch", "limit") if k in outputs},

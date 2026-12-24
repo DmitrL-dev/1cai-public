@@ -162,6 +162,9 @@ fn attachment_trial(host: &Value, owner: &Value) -> Option<Value> {
     )
 }
 fn reload_series(series: &Value, before: bool) -> Option<Value> {
+    measured_rows(series, before, 6)
+}
+fn measured_rows(series: &Value, before: bool, count: usize) -> Option<Value> {
     let memory = |v: &Value| {
         if !positive(&v["rss"]) || !positive(&v["heap"]) || !positive(&v["open"]) {
             return None;
@@ -172,7 +175,8 @@ fn reload_series(series: &Value, before: bool) -> Option<Value> {
     let switches = series["switches"].as_u64()?;
     let rows = series["rows"].as_array()?;
     let open = series["start"]["open"].as_u64()?;
-    if rows.len() != 6 || (before && models != 7) || (!before && (models != 1 || switches != 0)) {
+    if rows.len() != count || (before && models != 7) || (!before && (models != 1 || switches != 0))
+    {
         return None;
     }
     let mut clean = Vec::new();
@@ -189,6 +193,38 @@ fn reload_series(series: &Value, before: bool) -> Option<Value> {
     let start = memory(&series["start"])?;
     Some(json!({"start":start,"models":models,"switches":switches,"rows":clean}))
 }
+
+// Only a fresh, installed third host can produce the longer series. Keep
+// the original six rows readable by consumers of the short observation.
+fn long_trial(host: &Value, owner: &Value) -> Option<Value> {
+    let mut clean = measured_rows(&host["source_reload"], false, 130)?;
+    let tail = clean["rows"].as_array_mut()?.split_off(6);
+    let mut short = host.clone();
+    short["source_reload"] = clean;
+    let mut report = project("nav-reopen", &short, owner)?;
+    let expected = [0, 6, 38, 70, 102, 130];
+    let points = owner["reload_peaks"].as_array()?;
+    if points.len() != expected.len() {
+        return None;
+    }
+    let mut prior = 0;
+    let mut peaks = Vec::new();
+    for (point, completed) in points.iter().zip(expected) {
+        let bytes = point["peak_job_bytes"].as_u64()?;
+        if point["completed"] != completed
+            || bytes == 0
+            || bytes < prior
+            || bytes > owner["peak_job_bytes"].as_u64()?
+        {
+            return None;
+        }
+        peaks.push(json!({"completed":completed,"peak_job_bytes":bytes}));
+        prior = bytes;
+    }
+    report["extended_reload"] = json!({"total":130,"additional":tail,"group_peaks":peaks});
+    Some(report)
+}
+
 fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
     let paired = pairs::before(phase);
     let reopening = phase == "nav-reopen" || paired.is_some();
@@ -350,6 +386,7 @@ fn main() {
     };
     check();
     let python = root.join("python/python.exe");
+    let extended = env::var("RENTGEN_LONG_RELOAD").as_deref() == Ok("1");
     let run = |phase: &str| {
         let status = Command::new(&python)
             .args(["-I", "-B", &supervisor, "--launch"])
@@ -360,7 +397,11 @@ fn main() {
             .unwrap();
         let owner = read(&base.join(format!("evidence/supervisor-{phase}.json")));
         let host = read(&profile.join(format!("result-{phase}.json")));
-        let result = project(phase, &host, &owner);
+        let result = if phase == "nav-reopen" && extended {
+            long_trial(&host, &owner)
+        } else {
+            project(phase, &host, &owner)
+        };
         if !status.success() || result.is_none() {
             let checkpoint = host["checkpoint"]
                 .as_str()
@@ -379,7 +420,7 @@ fn main() {
             );
         }
         let reduced = result.unwrap();
-        println!("Verified navigation {shell} {phase} {reduced}");
+        println!("Verified navigation {shell} {phase}");
         reduced
     };
     let (owner, peer) = thread::scope(|scope| {
@@ -449,6 +490,43 @@ mod tests {
             json!({"schema":1,"mode":phase,"editor_process_id":7,"runtime":"actual_windows_process_tree",
             "credential_environment":"explicit_allowlist","cleanup_complete":true,"accepted":true,"peak_job_bytes":909}),
         )
+    }
+    #[test]
+    fn all_commands_and_host_boundaries_are_required_for_a_long_trial() {
+        let (mut host, mut owner) = input("nav-reopen");
+        assert!(long_trial(&host, &owner).is_none());
+        let row = host["source_reload"]["rows"][0].clone();
+        host["source_reload"]["rows"] = json!(vec![row; 130]);
+        assert!(project("nav-reopen", &host, &owner).is_none());
+        assert!(long_trial(&host, &owner).is_none());
+        let peaks = [0, 6, 38, 70, 102, 130]
+            .map(|n| json!({"completed":n,"peak_job_bytes":500+n,"private":"unpublished"}));
+        owner["reload_peaks"] = json!(peaks);
+        let saved = long_trial(&host, &owner).unwrap();
+        assert_eq!(saved["source_reload"]["rows"].as_array().unwrap().len(), 6);
+        let extra = &saved["extended_reload"];
+        assert_eq!(extra["additional"].as_array().unwrap().len(), 124);
+        assert_eq!(extra["group_peaks"][5]["peak_job_bytes"], 630);
+        assert!(!extra.to_string().contains("unpublished"));
+        for (key, bad) in [
+            ("/reload_peaks/1/completed", json!(7)),
+            ("/reload_peaks/4/peak_job_bytes", json!(1)),
+            ("/reload_peaks/0/peak_job_bytes", json!(0)),
+            ("/reload_peaks/5/peak_job_bytes", json!(910)),
+        ] {
+            let mut wrong = owner.clone();
+            *wrong.pointer_mut(key).unwrap() = bad;
+            assert!(long_trial(&host, &wrong).is_none());
+        }
+        for key in [
+            "/source_reload/rows/129/selection_retained",
+            "/source_reload/rows/128/heap",
+            "/source_reload/rows/76/us",
+        ] {
+            let mut wrong = host.clone();
+            *wrong.pointer_mut(key).unwrap() = Value::Null;
+            assert!(long_trial(&wrong, &owner).is_none());
+        }
     }
     #[test]
     fn distinguish_probe_entry_from_waiting_for_companion() {

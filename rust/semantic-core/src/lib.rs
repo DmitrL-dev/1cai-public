@@ -6,6 +6,8 @@ mod component;
 #[cfg(unix)]
 mod directory;
 mod git_base;
+#[cfg(unix)]
+mod inventory;
 
 use pyo3::{prelude::*, types::PyBytes};
 use rentgen_workbench_runtime::{
@@ -488,6 +490,7 @@ fn _rentgen_semantic(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ABI", 1_u32)?;
     m.add("RETAINED_INPUTS_SCHEMA", 1_u32)?;
     m.add("UNLINKED_SCHEMA", 1_u32)?;
+    m.add("OWNED_TEMPLATE_SCHEMA", 1_u32)?;
     m.add("GIT_MERGE_BASE_SCHEMA", 2_u32)?;
     m.add("GIT_PLAN_SCHEMA", 3_u32)?;
     m.add("GIT_MODULE_REVIEW_SCHEMA", 1_u32)?;

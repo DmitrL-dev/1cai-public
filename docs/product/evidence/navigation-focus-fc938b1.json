@@ -1,0 +1,296 @@
+{
+  "schema": 1,
+  "scope": "Installed Companion on Windows. Six reloads of an active pinned source. Job peak covers the editor process tree. RSS and heap are sampled in the extension host. The attachment command runs in a separate profile. PIDs omitted.",
+  "series": [
+    {
+      "source": "fc938b1998aaf14111ddf60fd17619f2a490c082",
+      "run": 51552860301,
+      "accepted_artifact": {
+        "id": 17754578772,
+        "name": "native-editor-workbench-evidence",
+        "sha256": "c126e86226d77de3e74f4b20c31089ac5627a98cede965f4f635fe245a1a9ceb",
+        "bytes": 13635
+      },
+      "navigation_artifact": {
+        "id": 17755238162,
+        "name": "concurrent-navigation-evidence",
+        "sha256": "5cadbe0a1e5fce44dc67d75b417d1e61f879c3f168d1b1a59f7a7a7354fc66be",
+        "bytes": 2734
+      },
+      "reports": {
+        "codium": {
+          "attachment_trial": {
+            "attachment_us": 421637,
+            "back_us": 436621,
+            "cleanup_complete": true,
+            "host_rss_bytes": 167714816,
+            "peak_job_bytes": 1436934144,
+            "returned_to_module": true,
+            "reversed_selection_restored": true,
+            "scope": "owned-bsl-source-only",
+            "selection_verified": true,
+            "source_sha256": "dce01a94772589fd05fa57ade1768d5eb3f47e94384ee43e097d4a1c5c76c420"
+          },
+          "editor_sha256": "0a00f7fad6c4106f479d8123bfcf23693eda136220b22247e0cced5c634eead0",
+          "installed_extension_matches": true,
+          "live_1c_apply": false,
+          "observations": [
+            {
+              "activate_us": 2029040,
+              "change_us": 442684,
+              "cleanup_complete": true,
+              "draft_restore": "direct",
+              "host_rss_bytes": 160481280,
+              "peak_job_bytes": 949989376,
+              "phase": "nav-owner",
+              "probe_entry_ms": 5851,
+              "probe_ready_us": 2039027,
+              "ready_ms": 7890,
+              "selection_published": true,
+              "selection_restored": true
+            },
+            {
+              "activate_us": 2128277,
+              "autosave_off": true,
+              "cleanup_complete": true,
+              "dirty_before_reload": true,
+              "dirty_retained": true,
+              "draft_restore": "direct",
+              "explicit_save_verified": true,
+              "focus_before_edit": true,
+              "focus_retained": true,
+              "host_rss_bytes": 166010880,
+              "peak_job_bytes": 943988736,
+              "peer_activation": "direct",
+              "peer_activation_us": 38320,
+              "phase": "nav-peer",
+              "probe_entry_ms": 6074,
+              "probe_ready_us": 2139918,
+              "ready_ms": 8214,
+              "reload_us": 806077,
+              "selection_reloaded": true,
+              "selection_restored": true,
+              "stale_reset_refused": true,
+              "stale_reset_us": 320619,
+              "stale_save_refused": true,
+              "stale_save_us": 7235
+            },
+            {
+              "activate_us": 1258959,
+              "cleanup_complete": true,
+              "host_rss_bytes": 166617088,
+              "peak_job_bytes": 935215104,
+              "phase": "nav-reopen",
+              "probe_entry_ms": 3182,
+              "probe_ready_us": 1351487,
+              "ready_ms": 4534,
+              "recheck_us": 375711,
+              "selection_restored": true,
+              "source_activation": "direct",
+              "source_activation_us": 36465,
+              "source_layout_ms": 0,
+              "source_rechecked": true,
+              "source_reload": {
+                "models": 1,
+                "rows": [
+                  {
+                    "heap": 33290764,
+                    "open": 1,
+                    "rss": 165867520,
+                    "selection_retained": true,
+                    "us": 747995
+                  },
+                  {
+                    "heap": 33479464,
+                    "open": 1,
+                    "rss": 165937152,
+                    "selection_retained": true,
+                    "us": 743917
+                  },
+                  {
+                    "heap": 33649656,
+                    "open": 1,
+                    "rss": 166096896,
+                    "selection_retained": true,
+                    "us": 702226
+                  },
+                  {
+                    "heap": 33811800,
+                    "open": 1,
+                    "rss": 166330368,
+                    "selection_retained": true,
+                    "us": 715548
+                  },
+                  {
+                    "heap": 33980904,
+                    "open": 1,
+                    "rss": 166473728,
+                    "selection_retained": true,
+                    "us": 726511
+                  },
+                  {
+                    "heap": 34116752,
+                    "open": 1,
+                    "rss": 166617088,
+                    "selection_retained": true,
+                    "us": 701448
+                  }
+                ],
+                "start": {
+                  "heap": 33098120,
+                  "open": 1,
+                  "rss": 165781504
+                },
+                "switches": 0
+              },
+              "source_verified": true
+            }
+          ],
+          "schema": 1,
+          "scope": "two-windows-durable-v1",
+          "shell": "codium",
+          "source_commit": "fc938b1998aaf14111ddf60fd17619f2a490c082",
+          "vsix_sha256": "93ed073c4ed5c1e72d78cda80ffdc1280f0e3c8927fe6960ff0419abab28a398",
+          "wasm_sha256": "04d03d3104c787b597a2950edb610244cdb9cbd5902a6eb8c01d47eedca41c6a",
+          "wheel_sha256": "d72d8412d9c4e2b194e55e0f19be4ef84e0d1b340cf933eb963ffd022abb8542"
+        },
+        "theia": {
+          "attachment_trial": {
+            "attachment_us": 494667,
+            "back_us": 514104,
+            "cleanup_complete": true,
+            "host_rss_bytes": 166113280,
+            "peak_job_bytes": 1608986624,
+            "returned_to_module": true,
+            "reversed_selection_restored": true,
+            "scope": "owned-bsl-source-only",
+            "selection_verified": true,
+            "source_sha256": "dce01a94772589fd05fa57ade1768d5eb3f47e94384ee43e097d4a1c5c76c420"
+          },
+          "editor_sha256": "d18b0705491506785fd7ef9c6f5c7f71af4a85d223d724ec9656155288b3eef8",
+          "installed_extension_matches": true,
+          "live_1c_apply": false,
+          "observations": [
+            {
+              "activate_us": 4063083,
+              "change_us": 445510,
+              "cleanup_complete": true,
+              "draft_restore": "passive",
+              "host_rss_bytes": 183603200,
+              "peak_job_bytes": 1494450176,
+              "phase": "nav-owner",
+              "probe_entry_ms": 9656,
+              "probe_ready_us": 4106318,
+              "ready_ms": 13763,
+              "selection_published": true,
+              "selection_restored": true
+            },
+            {
+              "activate_us": 2433269,
+              "autosave_off": true,
+              "cleanup_complete": true,
+              "dirty_before_reload": true,
+              "dirty_retained": true,
+              "draft_restore": "deferred",
+              "explicit_save_verified": true,
+              "focus_before_edit": true,
+              "focus_retained": true,
+              "host_rss_bytes": 180232192,
+              "peak_job_bytes": 1507135488,
+              "peer_activation": "direct",
+              "peer_activation_us": 2358882,
+              "phase": "nav-peer",
+              "probe_entry_ms": 9927,
+              "probe_ready_us": 2488530,
+              "ready_ms": 12415,
+              "reload_us": 730200,
+              "selection_reloaded": true,
+              "selection_restored": true,
+              "stale_reset_refused": true,
+              "stale_reset_us": 297413,
+              "stale_save_refused": true,
+              "stale_save_us": 9845
+            },
+            {
+              "activate_us": 2716096,
+              "cleanup_complete": true,
+              "host_rss_bytes": 180289536,
+              "peak_job_bytes": 1446649856,
+              "phase": "nav-reopen",
+              "probe_entry_ms": 6312,
+              "probe_ready_us": 2755388,
+              "ready_ms": 9067,
+              "recheck_us": 386718,
+              "selection_restored": true,
+              "source_activation": "direct",
+              "source_activation_us": 1388788,
+              "source_layout_ms": 1300,
+              "source_rechecked": true,
+              "source_reload": {
+                "models": 1,
+                "rows": [
+                  {
+                    "heap": 42981956,
+                    "open": 1,
+                    "rss": 179863552,
+                    "selection_retained": true,
+                    "us": 795326
+                  },
+                  {
+                    "heap": 43262680,
+                    "open": 1,
+                    "rss": 179978240,
+                    "selection_retained": true,
+                    "us": 710724
+                  },
+                  {
+                    "heap": 43435312,
+                    "open": 1,
+                    "rss": 180097024,
+                    "selection_retained": true,
+                    "us": 698644
+                  },
+                  {
+                    "heap": 43604404,
+                    "open": 1,
+                    "rss": 180137984,
+                    "selection_retained": true,
+                    "us": 719930
+                  },
+                  {
+                    "heap": 43802924,
+                    "open": 1,
+                    "rss": 180412416,
+                    "selection_retained": true,
+                    "us": 741005
+                  },
+                  {
+                    "heap": 43963484,
+                    "open": 1,
+                    "rss": 180285440,
+                    "selection_retained": true,
+                    "us": 697854
+                  }
+                ],
+                "start": {
+                  "heap": 42757124,
+                  "open": 1,
+                  "rss": 179699712
+                },
+                "switches": 0
+              },
+              "source_verified": true
+            }
+          ],
+          "schema": 1,
+          "scope": "two-windows-durable-v1",
+          "shell": "theia",
+          "source_commit": "fc938b1998aaf14111ddf60fd17619f2a490c082",
+          "vsix_sha256": "93ed073c4ed5c1e72d78cda80ffdc1280f0e3c8927fe6960ff0419abab28a398",
+          "wasm_sha256": "04d03d3104c787b597a2950edb610244cdb9cbd5902a6eb8c01d47eedca41c6a",
+          "wheel_sha256": "d72d8412d9c4e2b194e55e0f19be4ef84e0d1b340cf933eb963ffd022abb8542"
+        }
+      }
+    }
+  ]
+}
