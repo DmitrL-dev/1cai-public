@@ -37,9 +37,16 @@ fn inspect(
     control: bool,
 ) -> Result<[usize; 4], &'static str> {
     let counts = [source, registry, SOURCE, REGISTRY].map(|p| occurrences(bytes, p));
-    match (control, counts) {
-        (true, [1.., 1.., 0, 0]) | (false, [0, 0, 1.., 1..]) => Ok(counts),
-        _ => Err("unexpected checkout or dependency path in the Linux module"),
+    let [raw_src, raw_deps, mapped_src, mapped_deps] = counts;
+    let [first, second, third, fourth] = if control {
+        counts
+    } else {
+        [mapped_src, mapped_deps, raw_src, raw_deps]
+    };
+    if first > 0 && second > 0 && third == 0 && fourth == 0 {
+        Ok(counts)
+    } else {
+        Err("unexpected checkout or dependency path in the Linux module")
     }
 }
 
