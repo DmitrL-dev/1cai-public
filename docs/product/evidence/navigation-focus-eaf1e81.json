@@ -1,0 +1,242 @@
+{
+  "schema": 1,
+  "scope": "Installed Companion on Windows. Reopening an active pinned source six times per shell. Job peak covers all processes. RSS and heap are sampled in the extension host. PIDs omitted.",
+  "series": [
+    {
+      "source": "eaf1e811ed770798d71767fd314e19dce02d0891",
+      "run": 51488444532,
+      "accepted_artifact": {
+        "id": 17729176201,
+        "name": "native-editor-workbench-evidence",
+        "sha256": "9b3ab8442ffce179298e7321a661bca50eefb9fc2e3da15d0fb43fc33beae1bf",
+        "bytes": 13593
+      },
+      "navigation_artifact": {
+        "id": 17729144207,
+        "name": "concurrent-navigation-evidence",
+        "sha256": "5a80e6d629746c20163f1acb24f7191d83325ec488692e83740f524412da292c",
+        "bytes": 2297
+      },
+      "reports": {
+        "codium": {
+          "editor_sha256": "0a00f7fad6c4106f479d8123bfcf23693eda136220b22247e0cced5c634eead0",
+          "installed_extension_matches": true,
+          "live_1c_apply": false,
+          "observations": [
+            {
+              "change_us": 371652,
+              "cleanup_complete": true,
+              "draft_restore": "direct",
+              "host_rss_bytes": 163758080,
+              "peak_job_bytes": 969011200,
+              "phase": "nav-owner",
+              "ready_ms": 6949,
+              "selection_published": true,
+              "selection_restored": true
+            },
+            {
+              "autosave_off": true,
+              "cleanup_complete": true,
+              "dirty_before_reload": true,
+              "dirty_retained": true,
+              "draft_restore": "direct",
+              "explicit_save_verified": true,
+              "focus_before_edit": true,
+              "focus_retained": true,
+              "host_rss_bytes": 166596608,
+              "peak_job_bytes": 918466560,
+              "peer_activation": "direct",
+              "peer_activation_us": 34347,
+              "phase": "nav-peer",
+              "ready_ms": 7192,
+              "reload_us": 690362,
+              "selection_reloaded": true,
+              "selection_restored": true,
+              "stale_reset_refused": true,
+              "stale_reset_us": 262911,
+              "stale_save_refused": true,
+              "stale_save_us": 8399
+            },
+            {
+              "cleanup_complete": true,
+              "host_rss_bytes": 162377728,
+              "peak_job_bytes": 921702400,
+              "phase": "nav-reopen",
+              "ready_ms": 4106,
+              "recheck_us": 325111,
+              "selection_restored": true,
+              "source_activation": "direct",
+              "source_activation_us": 35318,
+              "source_layout_ms": 0,
+              "source_rechecked": true,
+              "source_reload": {
+                "models": 7,
+                "rows": [
+                  {
+                    "heap": 30727348,
+                    "open": 2,
+                    "rss": 162164736,
+                    "us": 680994
+                  },
+                  {
+                    "heap": 30956184,
+                    "open": 3,
+                    "rss": 162177024,
+                    "us": 684590
+                  },
+                  {
+                    "heap": 31197712,
+                    "open": 4,
+                    "rss": 162217984,
+                    "us": 671612
+                  },
+                  {
+                    "heap": 31862868,
+                    "open": 5,
+                    "rss": 162324480,
+                    "us": 652602
+                  },
+                  {
+                    "heap": 31621912,
+                    "open": 6,
+                    "rss": 162357248,
+                    "us": 660794
+                  },
+                  {
+                    "heap": 31804360,
+                    "open": 7,
+                    "rss": 162377728,
+                    "us": 656488
+                  }
+                ],
+                "start": {
+                  "heap": 30313192,
+                  "open": 1,
+                  "rss": 161947648
+                },
+                "switches": 12
+              },
+              "source_verified": true
+            }
+          ],
+          "schema": 1,
+          "scope": "two-windows-durable-v1",
+          "shell": "codium",
+          "source_commit": "eaf1e811ed770798d71767fd314e19dce02d0891",
+          "vsix_sha256": "add7c2a195a37617ee4bd27a16a5c0bc4cef8f7d974850487a5fd7064d3baad4",
+          "wasm_sha256": "9b6e94bdda16de99d6f940d63d3bab4d14cee04f7d79780c4073ab852c528a6a",
+          "wheel_sha256": "6205ddb96496ba329aa57c03aadabcca621e63672deca8640ccb3c8089a0b4b4"
+        },
+        "theia": {
+          "editor_sha256": "d18b0705491506785fd7ef9c6f5c7f71af4a85d223d724ec9656155288b3eef8",
+          "installed_extension_matches": true,
+          "live_1c_apply": false,
+          "observations": [
+            {
+              "change_us": 410282,
+              "cleanup_complete": true,
+              "draft_restore": "passive",
+              "host_rss_bytes": 180568064,
+              "peak_job_bytes": 1443000320,
+              "phase": "nav-owner",
+              "ready_ms": 12232,
+              "selection_published": true,
+              "selection_restored": true
+            },
+            {
+              "autosave_off": true,
+              "cleanup_complete": true,
+              "dirty_before_reload": true,
+              "dirty_retained": true,
+              "draft_restore": "deferred",
+              "explicit_save_verified": true,
+              "focus_before_edit": true,
+              "focus_retained": true,
+              "host_rss_bytes": 180371456,
+              "peak_job_bytes": 1382440960,
+              "peer_activation": "direct",
+              "peer_activation_us": 2351217,
+              "phase": "nav-peer",
+              "ready_ms": 10604,
+              "reload_us": 642887,
+              "selection_reloaded": true,
+              "selection_restored": true,
+              "stale_reset_refused": true,
+              "stale_reset_us": 258400,
+              "stale_save_refused": true,
+              "stale_save_us": 5871
+            },
+            {
+              "cleanup_complete": true,
+              "host_rss_bytes": 180752384,
+              "peak_job_bytes": 1389367296,
+              "phase": "nav-reopen",
+              "ready_ms": 8357,
+              "recheck_us": 346297,
+              "selection_restored": true,
+              "source_activation": "direct",
+              "source_activation_us": 1385100,
+              "source_layout_ms": 1300,
+              "source_rechecked": true,
+              "source_reload": {
+                "models": 7,
+                "rows": [
+                  {
+                    "heap": 43024768,
+                    "open": 2,
+                    "rss": 179544064,
+                    "us": 708732
+                  },
+                  {
+                    "heap": 43549404,
+                    "open": 3,
+                    "rss": 180076544,
+                    "us": 700461
+                  },
+                  {
+                    "heap": 43962988,
+                    "open": 4,
+                    "rss": 180252672,
+                    "us": 714916
+                  },
+                  {
+                    "heap": 44394652,
+                    "open": 5,
+                    "rss": 180482048,
+                    "us": 699081
+                  },
+                  {
+                    "heap": 44761880,
+                    "open": 6,
+                    "rss": 180838400,
+                    "us": 696712
+                  },
+                  {
+                    "heap": 45150440,
+                    "open": 7,
+                    "rss": 180752384,
+                    "us": 735086
+                  }
+                ],
+                "start": {
+                  "heap": 42767920,
+                  "open": 1,
+                  "rss": 179412992
+                },
+                "switches": 12
+              },
+              "source_verified": true
+            }
+          ],
+          "schema": 1,
+          "scope": "two-windows-durable-v1",
+          "shell": "theia",
+          "source_commit": "eaf1e811ed770798d71767fd314e19dce02d0891",
+          "vsix_sha256": "add7c2a195a37617ee4bd27a16a5c0bc4cef8f7d974850487a5fd7064d3baad4",
+          "wasm_sha256": "9b6e94bdda16de99d6f940d63d3bab4d14cee04f7d79780c4073ab852c528a6a",
+          "wheel_sha256": "6205ddb96496ba329aa57c03aadabcca621e63672deca8640ccb3c8089a0b4b4"
+        }
+      }
+    }
+  ]
+}

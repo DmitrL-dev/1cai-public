@@ -116,6 +116,7 @@ def bind_checkout(checkout, expected, trigger_head, vsix):
     require(actual == expected, "Checkout source differs from event")
     paths = ["rust/workbench-index", "rust/workbench-runtime", "rust/semantic-core", "rentgen_core", "rentgen_graph", "rentgen_diagnostics", "integrations/vscode-rentgen",
              "integrations/open-editor", "scripts/verification/editor_workbench",
+             "rust/platform-research/fixtures/attached.bsl",
              "scripts/verification/kit_inputs.py", "scripts/verification/verify_service_scm_delivery.py", "pyproject.toml"]
     tree = subprocess.check_output(["git", "-C", str(checkout), "ls-tree", "-rz", actual, "--", *paths], timeout=15)
     inventory = {}

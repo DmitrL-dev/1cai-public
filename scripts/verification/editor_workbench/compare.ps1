@@ -37,6 +37,7 @@ foreach ($trial in @('codium','theia','theia-delayed','codium-durable','theia-du
     New-Item -ItemType Directory -Path $project,"$base/evidence","$base/config" | Out-Null
     $options = @()
     if ($durable) { $options += '--durable-navigation' }
+    else { $options += '--with-attachment' }
     & $python -I -B "$PSScriptRoot/fixture.py" --root $project --scanner $scanner --wasm $wasm --java-home $java[0].FullName --jar "$Work/downloads/bsl.jar" @options | Out-Null
     $settings = Get-Content -Raw "$Work/editor-user/User/settings.json" | ConvertFrom-Json
     $settings | ConvertTo-Json | Set-Content "$base/config/settings.json" -Encoding utf8NoBOM

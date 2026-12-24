@@ -8,6 +8,59 @@ const ORACLE: &str = include_str!("../../platform-research/fixtures/expected.jso
 const ATTACHED: &str = include_str!("../../platform-research/fixtures/attached.bsl");
 
 #[test]
+fn editor_jumps_from_utf16_caret_to_a_verified_connection_without_picking_a_class() {
+    use rentgen_workbench_runtime::navigation::attachment::target;
+    use serde_json::json;
+    let request = |text: &str, line: u32, character: u32, visible: bool| {
+        let sha: String = digest(text.as_bytes())
+            .iter()
+            .map(|v| format!("{v:02x}"))
+            .collect();
+        json!({"line":line,"character":character,"sha256":sha,"visible_bom":visible}).to_string()
+    };
+    for ending in ["\n", "\r\n", "\r"] {
+        let raw = format!("\u{feff}{}", ATTACHED.replace('\n', ending));
+        for offset in [13, 17, 24] {
+            let cursor = request(&raw, 8, offset, false);
+            let found = target(cursor.as_bytes(), raw.as_bytes()).unwrap();
+            assert_eq!(
+                found,
+                json!({"line":1,"character":4,"keyword":"ПодключитьВнешнююКомпоненту",
+                "template":"Delivery","alias":"Route","candidates":["AddIn.Route.Fast","AddIn.Route.Standard"],
+                "confirmed":false})
+            );
+            assert!(target(cursor.as_bytes(), ATTACHED.as_bytes()).is_err());
+        }
+        for offset in [4, 7, 12, 29] {
+            let cursor = request(&raw, 8, offset, false);
+            assert!(target(cursor.as_bytes(), raw.as_bytes()).unwrap().is_null());
+        }
+    }
+    let flat = ATTACHED
+        .lines()
+        .skip(1)
+        .take(8)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let text = format!("\u{feff}x = \"📦\"; {flat}");
+    for visible in [false, true] {
+        let shown = if visible { &text[..] } else { &text[3..] };
+        let offset = |word: &str| shown.split_once(word).unwrap().0.encode_utf16().count() as u32;
+        let cursor = request(&text, 0, offset("РассчитатьСрок") + 3, visible);
+        let jump = target(cursor.as_bytes(), text.as_bytes()).unwrap();
+        assert_eq!(jump["line"], 0);
+        assert_eq!(jump["character"], offset("Подключить"));
+        let split = request(&text, 0, offset("📦") + 1, visible);
+        assert!(target(split.as_bytes(), text.as_bytes()).is_err());
+    }
+    for (line, pos) in [(8, 1000), (u32::MAX, 1), (8, u32::MAX)] {
+        let request = request(ATTACHED, line, pos, false);
+        assert!(target(request.as_bytes(), ATTACHED.as_bytes()).is_err());
+    }
+    assert!(target(b"{}", ATTACHED.as_bytes()).is_err());
+    assert!(target(b"{}", &vec![0; 1 + (1 << 20)]).is_err());
+}
+#[test]
 fn only_adjacent_literal_native_attachment_can_explain_both_candidates() {
     let run = |src: &str| {
         attachment_hint(src, digest(src.as_bytes()), 9, 14, || true)

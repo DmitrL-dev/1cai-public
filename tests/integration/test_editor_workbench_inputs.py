@@ -14,6 +14,23 @@ import pytest
 HERE = Path(__file__).resolve().parents[2] / "scripts/verification/editor_workbench"
 
 
+def test_attachment_probe_keeps_the_durable_editor_fixture_byte_identical(tmp_path):
+    spec = importlib.util.spec_from_file_location("attachment_fixture", HERE / "fixture.py")
+    fixture = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fixture)
+    for name in ("normal", "attachment"):
+        fixture.write_sources(tmp_path / name, attachment=name == "attachment")
+    def files(root):
+        return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    before, after = files(tmp_path / "normal"), files(tmp_path / "attachment")
+    raw = after.pop("base/" + fixture.ATTACHMENT)
+    assert hashlib.sha256(raw).hexdigest() == fixture.ATTACHMENT_SHA256
+    assert raw.decode().splitlines()[8][13:].startswith("РассчитатьСрок(")
+    assert raw.decode().splitlines()[1][4:].startswith("ПодключитьВнешнююКомпоненту(")
+    assert b"DeliveryProbe" in after.pop("base/CommonModules/DeliveryProbe.xml")
+    assert len(before) == 14 and before == after
+
+
 @pytest.mark.skipif(not os.getenv("RENTGEN_TEST_EDITOR_GIT"), reason="Requires compiled editor_git")
 def test_rust_editor_git_fixture_exact_bytes_all_three_captures(tmp_path):
     spec = importlib.util.spec_from_file_location("synthetic_fixture", HERE / "fixture.py")

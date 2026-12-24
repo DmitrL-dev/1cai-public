@@ -122,6 +122,34 @@ fn observed_focus(host: &Value) -> String {
 fn positive(value: &Value) -> bool {
     value.as_u64().is_some_and(|v| v > 0)
 }
+fn attachment_trial(host: &Value, owner: &Value) -> Option<Value> {
+    const SOURCE: &str = "dce01a94772589fd05fa57ade1768d5eb3f47e94384ee43e097d4a1c5c76c420";
+    if host["phase"] != "start"
+        || host["navigation_storage"] != "workspaceState"
+        || host["passed"] != true
+        || host["checkpoint"] != "complete"
+        || host["attachment_source"] != SOURCE
+        || host["attachment_verified"] != true
+        || host["attachment_returned"] != true
+        || !positive(&host["attachment_us"])
+        || !positive(&host["host_rss_bytes"])
+        || owner["schema"] != 1
+        || owner["mode"] != "start"
+        || owner["runtime"] != "actual_windows_process_tree"
+        || owner["credential_environment"] != "explicit_allowlist"
+        || owner["accepted"] != true
+        || owner["cleanup_complete"] != true
+        || !positive(&owner["peak_job_bytes"])
+    {
+        return None;
+    }
+    Some(
+        json!({"source_sha256":SOURCE,"attachment_us":host["attachment_us"],
+        "host_rss_bytes":host["host_rss_bytes"],"peak_job_bytes":owner["peak_job_bytes"],
+        "selection_verified":true,"returned_to_module":true,"cleanup_complete":true,
+        "scope":"owned-bsl-source-only"}),
+    )
+}
 fn reload_series(series: &Value) -> Option<Value> {
     let memory = |v: &Value| {
         if !positive(&v["rss"]) || !positive(&v["heap"]) || !positive(&v["open"]) {
@@ -132,13 +160,14 @@ fn reload_series(series: &Value) -> Option<Value> {
     let models = series["models"].as_u64()?;
     let switches = series["switches"].as_u64()?;
     let rows = series["rows"].as_array()?;
-    if rows.len() != 6 || !(1..=7).contains(&models) {
+    let open = series["start"]["open"].as_u64()?;
+    if rows.len() != 6 || models != 1 || switches != 0 {
         return None;
     }
     let mut clean = Vec::new();
     for row in rows {
         let mut saved = memory(row)?;
-        if !positive(&row["us"]) {
+        if !positive(&row["us"]) || row["open"].as_u64()? > open {
             return None;
         }
         saved["us"] = row["us"].clone();
@@ -339,7 +368,33 @@ fn main() {
     assert_eq!(rows[2]["source_layout_ms"] == 0, shell == "codium");
     assert!(distinct(&rows));
     check();
+    // A separate capture in the original shell experiment. Do not change
+    // the durable workspace or include this command in its six reloads.
+    let other = root.join(&shell);
+    let config = read(&other.join("launch.json"));
+    assert_eq!(config, read(&other.join("profile/trial.json")));
+    assert_eq!(config["shell"], shell);
+    assert_eq!(config["durable"], false);
+    assert_eq!(config["delayed"], false);
+    assert_eq!(config["editor_exe_sha256"], trial["editor_exe_sha256"]);
+    assert_eq!(
+        digest(Path::new(config["editor"].as_str().unwrap())),
+        trial["editor_exe_sha256"]
+    );
+    assert_eq!(
+        digest(&other.join("profile/workbench.wasm")),
+        bindings["workbench_wasm_sha256"]
+    );
+    if shell == "theia" {
+        assert_eq!(inventory(&other.join("plugins/companion")), original);
+    }
+    let attachment = attachment_trial(
+        &read(&other.join("profile/result-start.json")),
+        &read(&other.join("evidence/supervisor-start.json")),
+    )
+    .expect("Unverified installed attachment jump or return");
     let evidence = json!({"schema":1,"source_commit":commit,"shell":shell,"scope":"two-windows-durable-v1",
+        "attachment_trial":attachment,
         "editor_sha256":trial["editor_exe_sha256"],"vsix_sha256":bindings["vsix_sha256"],
         "wasm_sha256":bindings["workbench_wasm_sha256"],"wheel_sha256":bindings["wheel_sha256"],
         "installed_extension_matches":true,"live_1c_apply":false,"observations":rows});
@@ -360,8 +415,8 @@ mod tests {
             "stale_reset_refused":true,"selection_reloaded":true,"dirty_retained":true,"source_verified":true,
             "dirty_before_reload":true,"explicit_save_verified":true,"source_activation":"direct","source_activation_us":42,
             "source_rechecked":true,"recheck_us":143,"source_layout_ms":0,
-            "source_reload":{"models":7,"switches":6,"start":{"rss":100,"heap":51,"open":1},
-                "rows":vec![json!({"us":23,"rss":111,"heap":62,"open":3,"unpublished":"data"});6]},
+            "source_reload":{"models":1,"switches":0,"start":{"rss":100,"heap":51,"open":1},
+                "rows":vec![json!({"us":23,"rss":111,"heap":62,"open":1,"unpublished":"data"});6]},
             "draft_restore":"direct","autosave_off":true,"focus_before_edit":true,"focus_retained":true,
             "peer_activation":"direct","peer_activation_us":10,
             "stale_save_us":12,"stale_reset_us":23,"reload_us":22,"change_us":11,"private":"unpublished"}),
@@ -416,6 +471,34 @@ mod tests {
         }
     }
     #[test]
+    fn attachment_trial_is_bound_to_the_fixture_and_a_completed_editor_process() {
+        let (mut host, owner) = input("start");
+        let raw = include_bytes!("../../platform-research/fixtures/attached.bsl");
+        host["navigation_storage"] = json!("workspaceState");
+        host["attachment_source"] = json!(format!("{:x}", Sha256::digest(raw)));
+        host["attachment_us"] = json!(17);
+        host["attachment_verified"] = json!(true);
+        host["attachment_returned"] = json!(true);
+        let trial = attachment_trial(&host, &owner).unwrap();
+        assert_eq!(trial["attachment_us"], 17);
+        assert!(trial.get("unpublished").is_none());
+        for key in [
+            "attachment_verified",
+            "attachment_returned",
+            "attachment_source",
+            "attachment_us",
+            "navigation_storage",
+            "passed",
+        ] {
+            let mut bad = host.clone();
+            bad[key] = Value::Null;
+            assert!(attachment_trial(&bad, &owner).is_none());
+        }
+        let mut failed = owner;
+        failed["cleanup_complete"] = json!(false);
+        assert!(attachment_trial(&host, &failed).is_none());
+    }
+    #[test]
     fn six_reloads_require_time_memory_and_models_without_leaking_other_fields() {
         let (host, owner) = input("nav-reopen");
         let series = &host["source_reload"];
@@ -437,6 +520,11 @@ mod tests {
         let mut missing = series.clone();
         missing["rows"].as_array_mut().unwrap().pop();
         assert!(reload_series(&missing).is_none());
+        for path in ["/models", "/switches", "/rows/2/open"] {
+            let mut bad = series.clone();
+            *bad.pointer_mut(path).unwrap() = json!(2);
+            assert!(reload_series(&bad).is_none());
+        }
     }
     #[test]
     fn source_activation_is_a_closed_set_and_requires_a_verified_editor() {

@@ -207,6 +207,11 @@ async function loadIndex(root, expected, observationHash, debug) {
       exchange(wasm.workbench_storage, {op, workspace}, payload, 40*1024),
     storageVersion: typeof wasm.workbench_version !== 'function' ? undefined : (header, payload) =>
       exchange(wasm.workbench_version, header, payload, 128).version,
+    reuseSource: typeof wasm.workbench_reuse_source !== 'function' ? undefined : state => {
+      const {reuse}=exchange(wasm.workbench_reuse_source,state,Buffer.alloc(0),128);
+      if (typeof reuse!=='boolean') throw new Error('INVALID_WORKBENCH_REPLY');
+      return reuse;
+    },
     beforeDraft: typeof wasm.workbench_before_draft !== 'function' ? undefined : state => {
       const {wait_ms}=exchange(wasm.workbench_before_draft,state,Buffer.alloc(0),128);
       if (![null,0,200,1100].includes(wait_ms)) throw new Error('INVALID_WORKBENCH_REPLY');
@@ -253,6 +258,19 @@ async function loadIndex(root, expected, observationHash, debug) {
       ? (binding,base,current,upstream)=>update(binding,base,current,upstream) : undefined,
     resolveBslUpdate: typeof wasm.resolve_bsl_update === 'function' && typeof wasm.reserve_resolution === 'function'
       ? (binding,base,current,upstream,decisions)=>update(binding,base,current,upstream,decisions ?? null) : undefined,
+    attachment: typeof wasm.workbench_attachment !== 'function' ? undefined : (ref,input,position) => {
+      const {bytes}=takeSource(input,ref);
+      if (bytes.length>1048576) throw new Error('MODULE_INDEX_LIMIT');
+      const result=exchange(wasm.workbench_attachment,{...position,sha256:ref.raw_sha256},bytes,8192);
+      if (result===null) return null;
+      if (result?.error) throw new Error(result.error);
+      if (result?.confirmed!==false || ![result.line,result.character].every(n=>Number.isSafeInteger(n)&&n>=0) ||
+          !Array.isArray(result.candidates) || ![1,2].includes(result.candidates.length) ||
+          ![result.keyword,result.template,result.alias,...result.candidates].every(
+            v=>typeof v==='string' && v.length>0 && v.length<=1024 && !/[\p{Cc}\p{Cf}]/u.test(v)))
+        throw new Error('INVALID_WORKBENCH_REPLY');
+      return result;
+    },
     edtHandlers: typeof wasm.run_edt !== 'function' ? undefined : (owner, form, module, input) => {
       const {bytes} = takeSource(input, form);
       const result = send(Buffer.from(JSON.stringify({owner, form, module})), bytes, undefined, true);

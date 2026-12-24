@@ -267,6 +267,8 @@ exports.run = async ({moduleRow,replace,problems}) => {
             const us=Number((process.hrtime.bigint()-start)/1000n);
             const doc=vscode.window.activeTextEditor?.document;
             assert.ok(doc && !doc.isClosed && !doc.isDirty);
+            assert.equal(doc,document);
+            assert.equal(api.sourceRestoreStatus()?.path,'retained');
             assert.equal(doc.uri.scheme,'rentgen-view');
             assert.deepEqual(api.revisionBinding(doc.uri),{ref:scenario.ref,receipt:null});
             assert.deepEqual(api.workbenchSnapshot().selection,restored);
@@ -275,6 +277,9 @@ exports.run = async ({moduleRow,replace,problems}) => {
             series.rows.push({...sample(),us});
           }
         } finally { listener.dispose(); }
+        assert.equal(series.models,1);
+        assert.equal(series.switches,0);
+        assert.ok(series.rows.every(row=>row.open<=series.start.open));
         report.source_reload=series;
       }
     } else if (phase === 'resume') {
@@ -303,6 +308,58 @@ exports.run = async ({moduleRow,replace,problems}) => {
       }
       assert.equal(api.workbenchIndexStats().scans,1);
       assert.ok(api.workbenchIndexStats().hits>=4);
+      if (!trial.durable) {
+        report.checkpoint='attachment-source';
+        const ref=scenario.attachment_ref;
+        assert.equal(ref.layer_id,'base');
+        assert.equal(ref.relative_path,'CommonModules/DeliveryProbe/Ext/Module.bsl');
+        assert.deepEqual(ref.snapshot,scenario.snapshot);
+        const waitForModel=async ([uri])=>{
+          const until=Date.now()+5000;
+          while (Date.now()<until) {
+            const active=vscode.window.activeTextEditor;
+            if (active?.document.uri.toString()===uri.toString()) return active;
+            await new Promise(resolve=>setTimeout(resolve,25));
+          }
+          throw new Error('ATTACHMENT_MODEL');
+        };
+        const active=await waitForModel(await api.openSourceRef(ref)), doc=active.document;
+        assert.equal(doc.uri.scheme,'rentgen-view');
+        assert.deepEqual(api.revisionBinding(doc.uri),{ref,receipt:null});
+        const verify=()=>{
+          assert.equal(vscode.window.activeTextEditor?.document,doc);
+          assert.ok(!doc.isClosed && !doc.isDirty);
+          assert.equal(createHash('sha256').update(doc.getText().replace(/\r\n/g,'\n')).digest('hex'),ref.raw_sha256);
+          assert.deepEqual(api.workbenchSnapshot().selection,{kind:'source',ref});
+        };
+        verify();
+        const waitAt=async (line,character)=>{
+          const until=Date.now()+2500;
+          while (active.selection.active.line!==line || active.selection.active.character!==character) {
+            if (Date.now()>=until) throw new Error('ATTACHMENT_POSITION');
+            await new Promise(resolve=>setTimeout(resolve,25));
+          }
+          verify();
+        };
+        assert.ok(doc.lineAt(8).text.slice(13).startsWith('РассчитатьСрок('));
+        active.selection=new vscode.Selection(8,19,8,19);
+        await waitAt(8,19);
+        const keyword='ПодключитьВнешнююКомпоненту';
+        await mark('attachment',async()=>{
+          await run('rentgen.revealAttachment');
+          await waitAt(1,4+keyword.length);
+          assert.equal(active.selection.start.line,1);
+          assert.equal(active.selection.start.character,4);
+          assert.equal(doc.getText(active.selection),keyword);
+        });
+        report.attachment_source=ref.raw_sha256;
+        report.attachment_verified=true;
+        report.checkpoint='attachment-return';
+        const prior=(await waitForModel(await api.openSourceRef(scenario.ref))).document;
+        assert.deepEqual(api.revisionBinding(prior.uri),{ref:scenario.ref,receipt:null});
+        assert.equal(createHash('sha256').update(prior.getText()).digest('hex'),scenario.original_sha256);
+        report.attachment_returned=true;
+      }
       await mark('edit',()=>run('rentgen.editSource',item.token,{title:'Shell comparison'}));
       report.checkpoint = 'replace';
       await replace(vscode.window.activeTextEditor.document,scenario.edited);

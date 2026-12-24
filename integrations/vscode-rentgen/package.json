@@ -26,6 +26,7 @@
     ],
     "commands": [
       {"command":"rentgen.semanticSearch","title":"Рентген: найти объявление, вызовы и обработчики","icon":"$(references)","enablement":"rentgen.ready && rentgen.semanticAvailable"},
+      {"command":"rentgen.revealAttachment","title":"Рентген: перейти к подключению внешней компоненты","enablement":"rentgen.ready && rentgen.attachmentAvailable && resourceScheme == rentgen-view && resourceExtname == .bsl"},
       {"command":"rentgen.inspectRevision","title":"Рентген: сверить версию, сборку и базу","icon":"$(versions)","enablement":"rentgen.ready && rentgen.revisionAvailable"},
       {"command":"rentgen.compareRetainedInputs","title":"Рентген: сравнить сохранённые исходники с текущим снимком","icon":"$(diff)","enablement":"rentgen.ready && rentgen.retainedInputsAvailable"},
       {"command":"rentgen.verifyRetainedInputs","title":"Рентген: проверить файлы сохранённого снимка и черновик","icon":"$(check-all)","enablement":"rentgen.ready && rentgen.verifyInputsAvailable"},

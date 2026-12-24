@@ -362,6 +362,20 @@ Check the active binding and text on every return. Count distinct active
 document objects using weak references, departures from the initial model
 and open virtual documents. Record command time and point samples of host
 RSS and heap. The probe does not close tabs or force garbage collection.
+Require the same reauthorized model at each step, no displacement and at
+most the initial number of open virtual documents. The observation-only
+baseline at `eaf1e81` did not enforce these three conditions.
+
+The non-durable comparison also opens a second, pinned CommonModule
+from the [Delivery probe](../../../rust/platform-research/fixtures/attached.bsl)
+through the installed Core. In each editor the caret starts inside the
+method on line 9. The public attachment command must select the connection
+keyword at line 2, column 5 in that same clean document. Reopen the original
+form module, verify its binding and text and continue to the draft edit.
+The Rust evidence projection checks both installations, the fixed fixture
+digest and cleanup. Its process peak includes the entire start trial.
+This case does not load a native add-in. The durable workspace and the six
+reloads use the original source bytes without this extra module.
 The supervisor still owns each editor tree and records peak job memory.
 Only the reduced results and artifact bindings under `navigation-*.json`
 are collected. These checks cover local disk and compatible host adapters.

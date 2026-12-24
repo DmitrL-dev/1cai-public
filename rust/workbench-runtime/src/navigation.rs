@@ -5,6 +5,8 @@ use rentgen_workbench_index::{Digest, Key, Module};
 use serde::Deserialize;
 use std::{collections::BTreeMap, sync::Arc};
 
+pub mod attachment;
+
 #[derive(Deserialize, PartialEq, Eq)]
 struct Snapshot {
     project_id: String,

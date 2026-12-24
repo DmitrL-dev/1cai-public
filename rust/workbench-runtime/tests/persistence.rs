@@ -7,6 +7,49 @@ fn snapshot() -> Value {
 }
 
 #[test]
+fn reuse_requires_the_complete_verified_reference_and_original_document_version() {
+    use rentgen_workbench_runtime::persistence::reuse_source;
+    let original = json!({"snapshot":snapshot(),"layer_id":"base",
+        "relative_path":"Модули/Доставка.bsl","raw_sha256":"d".repeat(64)});
+    let view = json!({"snapshot":snapshot(),"requested":original,"displayed":original,
+        "opened_version":1,"current_version":1});
+    let check = |v: &Value| reuse_source(v.to_string().as_bytes());
+    assert_eq!(check(&view), Ok(true));
+    for (field, other) in [
+        ("layer_id", json!("extension")),
+        ("relative_path", json!("Модули/доставка.bsl")),
+        ("raw_sha256", json!("b".repeat(64))),
+        (
+            "snapshot",
+            json!({"project_id":snapshot()["project_id"],
+            "snapshot_id":"b".repeat(64),"manifest_hash":"b".repeat(64)}),
+        ),
+    ] {
+        let mut changed = view.clone();
+        changed["displayed"][field] = other;
+        assert_eq!(check(&changed), Ok(false));
+    }
+    let mut edited = view.clone();
+    edited["current_version"] = json!(2);
+    assert_eq!(check(&edited), Ok(false));
+    for version in [0_u64, 9_007_199_254_740_992] {
+        edited["opened_version"] = json!(version);
+        edited["current_version"] = json!(version);
+        assert_eq!(check(&edited), Ok(false));
+    }
+    let mut invalid = view.clone();
+    invalid["snapshot"]["manifest_hash"] = json!("e".repeat(64));
+    assert_eq!(check(&invalid), Ok(false));
+    invalid = view.clone();
+    invalid["requested"]["relative_path"] = json!("../outside.bsl");
+    invalid["displayed"] = invalid["requested"].clone();
+    assert_eq!(check(&invalid), Ok(false));
+    invalid = view;
+    invalid["trusted"] = json!(true);
+    assert!(check(&invalid).is_err());
+    assert!(reuse_source(&[b' '; 32769]).is_err());
+}
+#[test]
 fn only_initial_theia_layout_may_defer_the_first_show_and_never_indefinitely() {
     use rentgen_workbench_runtime::persistence::before_show;
     let mut frame = json!({"initial":true,"theia":true,"round":0,"focused":true,"changed":false,"interrupted":false});

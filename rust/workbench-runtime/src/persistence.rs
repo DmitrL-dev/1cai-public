@@ -13,6 +13,32 @@ type Result<T> = std::result::Result<T, &'static str>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct DisplayedSource {
+    snapshot: Snapshot,
+    requested: Source,
+    displayed: Source,
+    opened_version: u64,
+    current_version: u64,
+}
+
+/// Only decides if a live read-only view can stand in for a new one.
+/// The host must re-read the exact source from Core and recheck the live
+/// document's identity after the asynchronous authorization boundary.
+pub fn reuse_source(bytes: &[u8]) -> Result<bool> {
+    if bytes.len() > MAX_STATE * 2 {
+        return Err(INVALID);
+    }
+    let view: DisplayedSource = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+    // An older host may support a wider set of paths. Keep the regular
+    // authorized opening path for anything outside this narrower subset.
+    Ok(view.requested.belongs_to(&view.snapshot)
+        && view.displayed == view.requested
+        && (1..=9_007_199_254_740_991).contains(&view.opened_version)
+        && view.opened_version == view.current_version)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Layout {
     initial: bool,
     theia: bool,

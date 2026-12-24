@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "archive": {
+    "id": 17727903870,
+    "sha256": "45cad5e540d6667504401ff1860e429df1c6dbd516ee1869f4d236cb99ccd22e",
+    "bytes": 53674
+  },
+  "revision": {
+    "schema": 1,
+    "main": "eaf1e811ed770798d71767fd314e19dce02d0891",
+    "source": "851ae8b093aaa056b482a2c2e29ed9f52d902e7b",
+    "tree": "9d48b432171432a0de4a723cad08efe659edd0c7",
+    "protocol": "ae22acd2df04bfedb4070e3709ee1c0cd14cb80c2abb7da3084493977dad94dc",
+    "run": "51488530387",
+    "attempt": "1",
+    "cohort": "unrun",
+    "scope": "fixed-source-only"
+  },
+  "pins_sha256": "4821e9966c9567ec15ba2559f05efe2fb71339e6abcc393dfb9815b862c178dc",
+  "counts": {
+    "passed": 174,
+    "failed": 2,
+    "skipped": 0,
+    "unrun": 0
+  },
+  "full176": false,
+  "whole_process": false,
+  "gaps": [
+    "bootstrap_authority_not_validated",
+    "cleanup_authority_not_validated",
+    "process_lifetime_coverage_not_established",
+    "tracer_cancellation_not_qualified"
+  ],
+  "elapsed": 233.714676929,
+  "cost": {
+    "elapsed_seconds": 233.87,
+    "peak_rss_kib": 205512,
+    "exit": 2
+  },
+  "pure_passed": 275,
+  "failed": [
+    "test_completion_owned_pipeline_syscall_authority_audit[False]",
+    "test_completion_owned_pipeline_syscall_authority_audit[True]"
+  ],
+  "cleanup": true,
+  "installed": {
+    "status": "passed",
+    "version": "0.1.0.dev18",
+    "wheel_sha256": "ec0f3c519b90e364ecfb4f929c8e63095a37b4206319de414112447eb5ec015f",
+    "images": {
+      "input_core": "8a374c45b52ae9f66e73d64fa1aedd4e30acac15ca2709a00927b6b297581a04",
+      "source_scanner": "8bcadcd0d91f949d66b8d67887794a50aec16de1636bbb6493a3c3adc288596d",
+      "source_kernel": "5abf7129c0b8757f91b093bfb7c122cee633b6da6436ab8564981794005e4dbb"
+    },
+    "owned_children_reaped": true,
+    "source_and_state_unchanged": true,
+    "project_head_unchanged": true,
+    "deterministic_result": true,
+    "fixed_non_echo_rejection": true,
+    "receiver_binding": "unknown",
+    "runtime_relation": "unknown",
+    "native_runtime_exercised": false,
+    "accuracy_acceptance": false
+  },
+  "job": 159118269706,
+  "errors": {
+    "Missing decoded descriptor": 2
+  }
+}

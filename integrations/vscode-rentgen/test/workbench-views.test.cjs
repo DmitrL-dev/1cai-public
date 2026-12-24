@@ -472,6 +472,136 @@ async function focusEngine(t) {
   await fs.writeFile(path.join(dir,'workbench.wasm'),wasm);
   return require('../lib/rust-index.cjs').loadIndex(dir,require('node:crypto').createHash('sha256').update(wasm).digest('hex'));
 }
+test('the attachment command moves within verified BSL and keeps both dynamic alternatives visible',
+  {skip:!process.env.RENTGEN_TEST_WORKBENCH_WASM},async t=>{
+    const engine=await focusEngine(t), f=fixture(memory(),engine), win=f.vscode.window;
+    const {sourceText}=require('../lib/core.cjs');
+    const bytes=await require('node:fs/promises').readFile(require('node:path').join(
+      __dirname,'../../../rust/platform-research/fixtures/attached.bsl'));
+    const digest=require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+    const pinned={...ref(snapshot('a')),raw_sha256:digest};
+    const envelope={ref:pinned,encoding:'base64',size_bytes:bytes.length,raw_sha256:digest,data:bytes.toString('base64')};
+    const positions=[], messages=[], lines=bytes.toString().split(/\r?\n/);
+    const open=f.vscode.workspace.openTextDocument;
+    f.vscode.workspace.openTextDocument=async uri=>({...await open(uri),version:1,
+      lineAt:i=>({text:lines[i]}),lineCount:lines.length,isClosed:false,isDirty:false});
+    f.vscode.Selection=class {
+      constructor(line,character,last,end){this.start={line,character};this.active={line:last,character:end};}
+    };
+    win.setStatusBarMessage=message=>messages.push(message);
+    let reads=0;
+    const read=async(r,transfer)=>{reads++;return sourceText(envelope,r,transfer);};
+    f.client.source=read;
+    await f.views.initialize();
+    await f.views.openSourceRef(pinned);
+    const editor=win.activeTextEditor;
+    editor.revealRange=range=>positions.push(range);
+    const jump=f.commands.get('rentgen.revealAttachment'), original=f.storage.value();
+    const point=()=>{editor.selection={active:{line:8,character:19}};};
+    point();
+    await jump();
+    assert.equal(reads,2);
+    assert.equal(positions.length,1);
+    assert.deepEqual(positions[0].start,{line:1,character:4});
+    assert.match(messages[0],/Delivery.*AddIn\.Route\.Fast, AddIn\.Route\.Standard.*не подтверждена/);
+    editor.selection={active:{line:8,character:5}};
+    await jump();
+    assert.match(messages.at(-1),/не найдено/);
+    point();
+    f.client.source=async()=>{throw new Error('PROJECT_FORBIDDEN');};
+    await assert.rejects(jump(),/PROJECT_FORBIDDEN/);
+    f.client.source=async(r,transfer)=>{const text=await read(r,transfer);editor.selection.active.character++;return text;};
+    await assert.rejects(jump(),/STALE_SEMANTIC_PAGE/);
+    point();
+    f.client.source=async(r,transfer)=>{const text=await read(r,transfer);win.activeTextEditor=null;return text;};
+    await assert.rejects(jump(),/STALE_SEMANTIC_PAGE/);
+    win.activeTextEditor=editor;
+    f.client.source=read;
+    const valid=lines[1];
+    lines[1]='changed';
+    await assert.rejects(jump(),/STALE_SEMANTIC_PAGE/);
+    lines[1]=valid;
+    envelope.data=Buffer.alloc(bytes.length).toString('base64');
+    await assert.rejects(jump(),/CONTENT_HASH_MISMATCH/);
+    assert.equal(positions.length,1);
+    assert.equal(f.shown.length,1);
+    assert.equal(f.storage.value(),original);
+    f.dispose();
+  });
+async function activeSource(engine) {
+  const f=fixture(memory(),engine), win=f.vscode.window;
+  const open=f.vscode.workspace.openTextDocument, event=new f.vscode.EventEmitter();
+  win.onDidChangeActiveTextEditor=event.event;
+  f.vscode.workspace.openTextDocument=async uri=>({...await open(uri),version:1,isDirty:false,isClosed:false});
+  await f.views.initialize();
+  await f.commands.get('rentgen.openSelection')((await f.views.sources())[0].token);
+  const doc=win.activeTextEditor.document;
+  return {f,win,doc,event,reload:f.commands.get('rentgen.reloadWorkbench')};
+}
+test('reloading a verified active source beyond the handle limit reads Core each time with a single model',
+  {skip:!process.env.RENTGEN_TEST_WORKBENCH_WASM},async t=>{
+    const engine=await focusEngine(t);
+    assert.equal(typeof engine.reuseSource,'function');
+    const {f,win,doc,event,reload}=await activeSource(engine);
+    const original=f.storage.value(), source=f.client.source;
+    let reads=0;
+    f.client.source=async r=>{reads++;assert.deepEqual(r,ref(snapshot('a')));return source(r);};
+    for (let i=0;i<130;i++) {
+      assert.deepEqual(await reload(),snapshot('a'));
+      assert.equal(win.activeTextEditor.document,doc);
+      assert.equal(f.views.sourceRestoreStatus().path,'retained');
+      assert.equal(event.listeners.size,0);
+    }
+    assert.equal(f.shown.length,1);
+    assert.equal(reads,130);
+    assert.equal(f.storage.value(),original);
+    assert.deepEqual(f.views.revisionBinding(doc.uri),{ref:ref(snapshot('a')),receipt:null});
+    f.client.source=async()=>{throw new Error('PROJECT_FORBIDDEN');};
+    await assert.rejects(reload(),/PROJECT_FORBIDDEN/);
+    assert.equal(f.views.selectedSnapshot(),null);
+    assert.equal(f.views.sourceRestoreStatus(),undefined);
+    assert.equal(event.listeners.size,0);
+    assert.equal(f.storage.value(),original);
+    f.dispose();
+  });
+test('a stale model, closed handle or different document instance must not reuse its view',
+  {skip:!process.env.RENTGEN_TEST_WORKBENCH_WASM},async t=>{
+    const engine=await focusEngine(t);
+    for(const change of ['version','closed','replacement']) {
+      const {f,win,doc,reload}=await activeSource(engine);
+      if (change==='version') doc.version++;
+      if (change==='closed') {doc.isClosed=true;f.close(doc.uri);}
+      if (change==='replacement') win.activeTextEditor={document:{...doc}};
+      await reload();
+      assert.equal(f.shown.length,2);
+      assert.notEqual(win.activeTextEditor.document.uri.authority,doc.uri.authority);
+      f.dispose();
+    }
+  });
+test('never take back focus or claim reuse if the live document changes during Core verification',
+  {skip:!process.env.RENTGEN_TEST_WORKBENCH_WASM},async t=>{
+    const engine=await focusEngine(t);
+    for (const change of ['switch','return','dirty','closed','version']) {
+      const {f,win,doc,event,reload}=await activeSource(engine);
+      const prior=win.activeTextEditor, other={document:{uri:{scheme:'file'}}};
+      const original=f.storage.value();
+      f.client.source=async()=>{
+        if (change==='switch'||change==='return') {win.activeTextEditor=other;event.fire(other);}
+        if (change==='return') {win.activeTextEditor=prior;event.fire(prior);}
+        if (change==='dirty') doc.isDirty=true;
+        if (change==='closed') {doc.isClosed=true;f.close(doc.uri);}
+        if (change==='version') doc.version++;
+        return doc.text;
+      };
+      await assert.rejects(reload(),/WORKBENCH_SHOW_UNCONFIRMED/);
+      assert.equal(f.views.sourceRestoreStatus(),undefined);
+      assert.equal(win.activeTextEditor,change==='switch'?other:prior);
+      assert.equal(f.shown.length,1);
+      assert.equal(f.storage.value(),original);
+      assert.equal(event.listeners.size,0);
+      f.dispose();
+    }
+  });
 test('Theia initial draft comparison yields to typing, blur and selection changes without replacing the pin',
   {skip:!process.env.RENTGEN_TEST_WORKBENCH_WASM},async t=>{
     const engine=await focusEngine(t);

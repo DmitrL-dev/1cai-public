@@ -39,6 +39,8 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
   const sources = new Page(), drafts = new Page(1000);
   const sourceHandles = new Handles(), draftHandles = new Handles();
   const documents = new Handles(128), histories = new Map(), draftDocuments = new Map();
+  // No strong reference to a TextDocument or its contents after the editor closes it.
+  const openedSources = new WeakMap();
   const sourceEvents = new vscode.EventEmitter(), draftEvents = new vscode.EventEmitter(), contextEvents = new vscode.EventEmitter();
   let selected = null, query = '', status = 'active', selectionGeneration = 0, contextGeneration = 0, selection = null, disposed = false;
   const check = () => {if (disposed || !trusted()) throw new Error('TRUST_REQUIRED');};
@@ -284,6 +286,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
   }));
   subscribe(vscode.workspace.onDidCloseTextDocument(doc => {
     if (doc.uri.scheme === 'rentgen-view') {
+      openedSources.delete(doc);
       documents.delete(doc.uri.authority);
       for (const [key, uri] of draftDocuments) if (uri.authority === doc.uri.authority) draftDocuments.delete(key);
     }
@@ -476,6 +479,10 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
         } else await vscode.window.showTextDocument(document, options);
         displayed = true;
         check();
+        if (rustIndex?.reuseSource && !document.isClosed && !document.isDirty &&
+            Number.isSafeInteger(document.version) && documents.records.has(uri.authority)) {
+          openedSources.set(document,{token:uri.authority,version:document.version});
+        }
         if (!restoring && current([uri]) && sameSnapshot(selected, record.ref.snapshot)) {
           selection = {kind:'source', ref:record.ref}; await persist();
         }
@@ -597,6 +604,45 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     finally {sourceHandles.delete(token);}
   });
   register('rentgen.semanticSearch', () => semantic.search());
+  register('rentgen.revealAttachment', async () => {
+    mutable();
+    const editor=vscode.window.activeTextEditor, doc=editor?.document;
+    if (!rustIndex?.attachment || !doc || doc.uri.scheme!=='rentgen-view' || doc.isDirty || doc.isClosed)
+      throw new Error('Откройте исходный модуль BSL из снимка проекта.');
+    const record=boundDocument(doc.uri);
+    const opened=openedSources.get(doc);
+    if (record.kind!=='source' || !opened || opened.token!==doc.uri.authority || opened.version!==doc.version ||
+        !record.ref.relative_path.endsWith('.bsl') ||
+        !sameSnapshot(selected,record.ref.snapshot)) throw new Error('SOURCE_REF_MISMATCH');
+    const version=doc.version, generation=contextGeneration, {line,character}=editor.selection.active;
+    const visible_bom=doc.lineAt(0).text.startsWith('\ufeff');
+    let target, displaced=false;
+    const watch=vscode.window.onDidChangeActiveTextEditor?.(next=>{if(next?.document!==doc) displaced=true;});
+    try {
+      await client.source(record.ref, transfer=>{
+        check();
+        target=rustIndex.attachment(record.ref,transfer,{line,character,visible_bom});
+      });
+    } finally { watch?.dispose(); }
+    mutable();
+    if (displaced || vscode.window.activeTextEditor!==editor || doc!==editor.document ||
+        doc.isClosed || doc.isDirty || version!==doc.version || generation!==contextGeneration ||
+        line!==editor.selection.active.line || character!==editor.selection.active.character ||
+        record!==boundDocument(doc.uri)) throw new Error('STALE_SEMANTIC_PAGE');
+    if (target===undefined) throw new Error('INVALID_SOURCE_TRANSFER');
+    if (target===null) {
+      vscode.window.setStatusBarMessage('Рентген. Для метода под курсором прямое подключение не найдено.',7000);
+      return;
+    }
+    const end=target.character+target.keyword.length;
+    if (target.line>=doc.lineCount || doc.lineAt(target.line).text.slice(target.character,end)!==target.keyword)
+      throw new Error('STALE_SEMANTIC_PAGE');
+    const range=new vscode.Selection(target.line,target.character,target.line,end);
+    editor.selection=range;
+    editor.revealRange(range);
+    vscode.window.setStatusBarMessage('Рентген. Макет '+target.template+'. Возможные типы '+
+      target.candidates.join(', ')+'. Загрузка в 1С не подтверждена.',10000);
+  });
   register('rentgen.refreshSources', refreshSources);
   register('rentgen.selectSnapshot', selectSnapshot);
   register('rentgen.refreshDrafts', () => refreshDrafts());
@@ -612,8 +658,34 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     const choice = await vscode.window.showQuickPick([{label: 'Активные', status: 'active'}, {label: 'Архив', status: 'archived'}], {title: 'Показать черновики'});
     if (choice) refreshDrafts(choice.status);
   });
+  async function recheckActive(doc, ref, current) {
+    const opened = openedSources.get(doc);
+    if (!opened || doc.isClosed || opened.token!==doc.uri.authority ||
+        !documents.records.has(opened.token) || !Number.isSafeInteger(doc.version)) return false;
+    const record=boundDocument(doc.uri);
+    if (!rustIndex.reuseSource({snapshot:selected, requested:ref, displayed:record.ref,
+      opened_version:opened.version, current_version:doc.version})) return false;
+    const started=process.hrtime.bigint(), ticket=contextGeneration;
+    let displaced=false;
+    const watch=vscode.window.onDidChangeActiveTextEditor?.(editor=>{
+      if (editor?.document!==doc) displaced=true;
+    });
+    try {
+      // source() verifies the complete reference, size and raw hash again.
+      await client.source(ref);
+      check();
+      if (!current() || ticket!==contextGeneration || displaced || doc.isClosed ||
+          doc.version!==opened.version || vscode.window.activeTextEditor?.document!==doc ||
+          openedSources.get(doc)!==opened || boundDocument(doc.uri)!==record)
+        throw new Error('WORKBENCH_SHOW_UNCONFIRMED');
+      lastSourceRestore=Object.freeze({path:'retained',layout_ms:0,
+        elapsed_us:Math.max(1,Number((process.hrtime.bigint()-started)/1000n))});
+      return true;
+    } finally { watch?.dispose(); }
+  }
   async function restore(explicit) {
     check();
+    const prior=vscode.window.activeTextEditor?.document;
     lastSourceRestore=undefined;
     lastDraftRestore=undefined;
     sourceAttempt=undefined;
@@ -635,12 +707,13 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
       sourceHandles.clear(); sources.reset(); sourceDescription(); sourceEvents.fire(); changed();
       const current = () => generation === selectionGeneration && trusted() && !disposed && !vscode.window.activeTextEditor?.document?.isDirty;
       if (selection?.kind === 'source') {
-        if (vscode.window.activeTextEditor?.document?.isDirty) {
+        const active=vscode.window.activeTextEditor?.document;
+        if (active?.isDirty || (explicit && active!==prior)) {
           // Reauthorize even when display is deferred. The selected source
           // may be outside the first page or the saved filter.
           await client.source(selection.ref);
           check();
-        } else {
+        } else if (!explicit || !await recheckActive(active,selection.ref,current)) {
           const token = row('source', {ref:selection.ref}, sourceHandles).token;
           await openSelection(token, current, true, !explicit);
         }

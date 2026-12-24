@@ -134,6 +134,29 @@ pub extern "C" fn run_operation(offset: usize) -> usize {
 }
 
 #[no_mangle]
+pub extern "C" fn workbench_attachment(offset: usize) -> usize {
+    reply(|bytes| {
+        let Some((header, raw)) = bytes.split_at_checked(offset) else {
+            return json!({"error":"WORKBENCH_BINDING_MISMATCH"});
+        };
+        crate::navigation::attachment::target(header, raw).unwrap_or_else(|e| json!({"error":e}))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn workbench_reuse_source(offset: usize) -> usize {
+    reply(|bytes| {
+        if bytes.len() != offset {
+            return json!({"error":"WORKBENCH_STATE_INVALID"});
+        }
+        match crate::persistence::reuse_source(bytes) {
+            Ok(reuse) => json!({"reuse":reuse}),
+            Err(error) => json!({"error":error}),
+        }
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn workbench_before_show(offset: usize) -> usize {
     reply(|bytes| {
         if bytes.len() != offset {

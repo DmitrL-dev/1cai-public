@@ -100,6 +100,7 @@ jobs:
           cargo +1.92.0 test --offline --locked --manifest-path rust/workbench-index/Cargo.toml
           cargo +1.92.0 build --offline --locked --release --examples --manifest-path rust/workbench-index/Cargo.toml
           cargo +1.92.0 test --locked --manifest-path rust/workbench-runtime/Cargo.toml
+          cargo +1.92.0 test --locked --manifest-path rust/workbench-runtime/Cargo.toml --example window_trial
           cargo +1.92.0 build --locked --release --examples --manifest-path rust/workbench-runtime/Cargo.toml
           # Keep the exact release verifier. A later Cargo invocation can
           # recompile it at the end of a long job.

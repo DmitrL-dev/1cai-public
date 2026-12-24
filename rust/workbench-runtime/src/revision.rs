@@ -43,7 +43,7 @@ impl Head {
             && valid.contains(&self.source_revision)
     }
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Source {
     snapshot: Snapshot,

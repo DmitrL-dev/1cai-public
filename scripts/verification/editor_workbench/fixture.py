@@ -10,6 +10,8 @@ import subprocess
 import sys
 
 MODULE = "Documents/Order/Forms/Item/Ext/Form/Module.bsl"
+ATTACHMENT = "CommonModules/DeliveryProbe/Ext/Module.bsl"
+ATTACHMENT_SHA256 = "dce01a94772589fd05fa57ade1768d5eb3f47e94384ee43e097d4a1c5c76c420"
 ORIGINAL = '// Owned form event\r\nProcedure Probe() Export\r\n    Value = 1;\r\nEndProcedure\r\n'
 ADDON = ORIGINAL.replace("Probe", "Other") + "// Procedure Withdrawn()\r\n"
 EDITED = 'Procedure Probe() Export\r\n    Message("saved revision");\r\nEndProcedure\r\n'
@@ -73,7 +75,7 @@ def install_bsl(java_home, jar, local_app_data):
             "java_version": descriptor["java"]["version"], "bsl_version": descriptor["bsl"]["version"]}
 
 
-def write_sources(source):
+def write_sources(source, *, attachment=False):
     """Same relative paths and field synonym in two layers, distinct targets."""
     for layer, handler, suffix in (("base", "Probe", "1"), ("addon", "Other", "2")):
         root = source / layer
@@ -103,6 +105,17 @@ def write_sources(source):
         b'</Properties></CommonModule></MetaDataObject>')
     (common / "WorkbenchProbe/Ext").mkdir(parents=True)
     (source / "base" / UPDATE_PATH).write_bytes(UPDATE_BASE.encode("utf-8"))
+    if attachment:
+        raw = (Path(__file__).resolve().parents[3] / "rust/platform-research/fixtures/attached.bsl").read_bytes()
+        if hashlib.sha256(raw).hexdigest() != ATTACHMENT_SHA256:
+            raise RuntimeError("Attachment fixture differs")
+        linked = source / "base" / ATTACHMENT
+        linked.parent.mkdir(parents=True)
+        linked.write_bytes(raw)
+        (common / "DeliveryProbe.xml").write_bytes(
+            b'<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">'
+            b'<CommonModule uuid="75e9a351-21c6-4554-a764-b5321a968df7"><Properties><Name>DeliveryProbe</Name>'
+            b'</Properties></CommonModule></MetaDataObject>')
     # Explicit EDT source layer. The event type, unrelated field name and
     # actual handler differ, so a textual or positional guess cannot pass.
     edt = source / "edt"
@@ -156,7 +169,9 @@ def prepare(args):
     root = args.root.resolve(strict=True)
     source = root / "source"
     source.mkdir()
-    write_sources(source)
+    if args.with_attachment and (args.git_fixture or args.durable_navigation):
+        raise RuntimeError("Separate attachment and durable trials required")
+    write_sources(source, attachment=args.with_attachment)
     registry = root / "registry.sqlite3"
     cli(registry, None, "registry-init")
     project = cli(registry, None, "project-register", "--source-root", source,
@@ -218,6 +233,12 @@ def prepare(args):
                 "edited": EDITED, "later": LATER, "runtime": runtime,
                 "update_ref": update, "update_base": UPDATE_BASE,
                 "local_app_data": str(local), "workspace": str(workspace)}
+    if args.with_attachment:
+        target, = [row["ref"] for row in rows["entries"] if row["ref"]["relative_path"] == ATTACHMENT
+                   and row["ref"]["layer_id"] == "base"]
+        if target["raw_sha256"] != ATTACHMENT_SHA256 or target["snapshot"] != head["snapshot"]:
+            raise RuntimeError("Unbound attachment source")
+        scenario["attachment_ref"] = target
     if commits:
         scenario["git"] = dict(commits, ancestor_snapshot=ancestor["snapshot_id"])
     write(root / "scenario.json", scenario)
@@ -262,6 +283,7 @@ elif __name__ == "__main__":
     parser.add_argument("--semantic", type=Path)
     parser.add_argument("--git-fixture", type=Path)
     parser.add_argument("--durable-navigation", action="store_true")
+    parser.add_argument("--with-attachment", action="store_true")
     try:
         result = prepare(parser.parse_args())
     except Exception as error:
