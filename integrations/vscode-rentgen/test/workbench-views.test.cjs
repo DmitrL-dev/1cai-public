@@ -349,6 +349,8 @@ test('second process restores exact historical snapshot and selected saved draft
   assert.deepEqual(second.state.sourceReads,[snapshot('a')]);
   assert.deepEqual(second.views.workbenchSnapshot().selection,{kind:'draft',draft_id:receipt(3).draft_id,revision:3});
   assert.equal(second.comparisons.length,1);assert.match(second.comparisons[0][3],/v3/);
+  assert.equal(second.views.draftRestoreStatus(),'direct');
+  assert.deepEqual(second.comparisons[0][4],{preview:false});
   assert.ok(second.state.draftReads.every(([,revision])=>revision===3));
 });
 test('restored source is re-read by its exact reference and keeps the saved module query',async()=>{
@@ -470,6 +472,56 @@ async function focusEngine(t) {
   await fs.writeFile(path.join(dir,'workbench.wasm'),wasm);
   return require('../lib/rust-index.cjs').loadIndex(dir,require('node:crypto').createHash('sha256').update(wasm).digest('hex'));
 }
+test('Theia initial draft comparison yields to typing, blur and selection changes without replacing the pin',
+  {skip:!process.env.RENTGEN_TEST_WORKBENCH_WASM},async t=>{
+    const engine=await focusEngine(t);
+    assert.equal(typeof engine.beforeDraft,'function');
+    t.mock.timers.enable({apis:['setTimeout']});
+    const flush=()=>new Promise(resolve=>setImmediate(resolve));
+    for(const stage of ['stable','background','dirty','blur','switch','keyboard','layout']) {
+      const store=memory(),first=fixture(store);
+      await first.views.initialize();await first.views.openDraft(receipt(3));
+      await first.workbench.drain();first.dispose();
+      const original=store.value(),f=fixture(store,engine),win=f.vscode.window;
+      f.vscode.env={appName:'Theia IDE'};
+      win.state={focused:stage!=='background'};
+      win.activeTextEditor={document:{isDirty:false,isClosed:false}};
+      const events=Array.from({length:4},()=>new f.vscode.EventEmitter());
+      const [active,focus,selection,visible]=events;
+      win.onDidChangeActiveTextEditor=active.event;
+      win.onDidChangeWindowState=focus.event;
+      win.onDidChangeTextEditorSelection=selection.event;
+      win.onDidChangeVisibleTextEditors=visible.event;
+      f.vscode.TextEditorSelectionChangeKind={Mouse:2,Keyboard:1};
+      const started=f.views.initialize();
+      await flush();
+      assert.equal(f.comparisons.length,0,stage);
+      if(stage==='dirty') win.activeTextEditor.document.isDirty=true;
+      if(stage==='blur') {focus.fire({focused:false});focus.fire({focused:true});}
+      if(stage==='switch') {win.activeTextEditor={document:{isDirty:false}};active.fire(win.activeTextEditor);}
+      if(stage==='keyboard') selection.fire({kind:1});
+      if(stage==='layout') visible.fire([]);
+      const prior=win.activeTextEditor;
+      t.mock.timers.tick(1100);await flush();
+      if(stage==='layout') assert.equal(f.comparisons.length,0);
+      t.mock.timers.tick(200);await flush();
+      await started;
+      const show=stage==='stable'||stage==='layout';
+      assert.equal(f.views.draftRestoreStatus(),show?'passive':'deferred',stage);
+      assert.equal(f.comparisons.length,show?1:0,stage);
+      if(show) assert.deepEqual(f.comparisons[0][4],{preview:false,preserveFocus:true});
+      assert.equal(win.activeTextEditor,prior);
+      assert.equal(store.value(),original);
+      assert.deepEqual(f.views.workbenchSnapshot().selection,{kind:'draft',draft_id:receipt(3).draft_id,revision:3});
+      assert.ok(events.every(e=>!e.listeners.size));
+      assert.equal(f.views.workbenchError(),undefined);
+      if(stage==='keyboard') {
+        await f.views.openDraft(receipt(3));
+        assert.deepEqual(f.comparisons[0][4],{preview:false});
+      }
+      f.dispose();
+    }
+  });
 test('startup layout can restore a file after activation but before the first source show',
   {skip:!process.env.RENTGEN_TEST_WORKBENCH_WASM},async t=>{
     const engine=await focusEngine(t);

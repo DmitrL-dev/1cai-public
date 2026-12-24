@@ -46,7 +46,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
   subscribe(sourceEvents); subscribe(draftEvents); subscribe(contextEvents);
   const conflictMessage = 'Сохранение рабочего контекста в другом окне. Проверьте его и выполните «Рентген: перечитать сохранённый рабочий контекст». Ваш выбор не записан.';
   let reloading = false;
-  let readBlocked = false, readGeneration = 0, contextError, lastSourceRestore, sourceAttempt;
+  let readBlocked = false, readGeneration = 0, contextError, lastSourceRestore, sourceAttempt, lastDraftRestore;
   function mutable() {
     check();
     if (reloading) throw new Error('WORKBENCH_RELOAD_IN_PROGRESS');
@@ -63,6 +63,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
   function changed() {contextGeneration++; contextEvents.fire();}
   function unavailable(error) {
     lastSourceRestore=undefined;
+    lastDraftRestore=undefined;
     contextError = error.message;
     modules.clear();
     selected = null; selection = null; sourceHandles.clear(); draftHandles.clear();
@@ -289,7 +290,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
   }));
   // Theia starts extension hosts while its own tabs are still being restored.
   // Observe the first editor and layout events before the only initial show.
-  async function waitForLayout(current,initial,theia) {
+  async function waitForLayout(current,initial,theia,draft=false) {
     const win=vscode.window, listeners=[];
     const kinds=vscode.TextEditorSelectionChangeKind;
     let prior=win.activeTextEditor?.document,changed=false,interrupted=false,delay=0;
@@ -314,10 +315,15 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
         }));
       for (let round=0;round<=8;round++) {
         check();
-        if (!current()) throw new Error('WORKBENCH_SHOW_UNCONFIRMED');
+        if (!current()) {
+          if (draft) return null;
+          throw new Error('WORKBENCH_SHOW_UNCONFIRMED');
+        }
         observe(win.activeTextEditor);
-        const ms=rustIndex.beforeShow({initial,theia,round,changed,interrupted,
+        const decide=draft ? rustIndex.beforeDraft : rustIndex.beforeShow;
+        const ms=decide({initial,theia,round,changed,interrupted,
           focused:win.state?.focused===true});
+        if (ms===null && draft) return null;
         if (!ms) return delay;
         delay+=ms;
         if (delay>2500) throw new Error('WORKBENCH_FOCUS_UNAVAILABLE');
@@ -496,12 +502,25 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
       await vscode.workspace.openTextDocument(candidate);
       check();
       if (!current()) return null;
+      const automatic=restoring && initial && vscode.env?.appName==='Theia IDE';
+      const options={preview:false};
+      if (automatic) {
+        if (rustIndex?.beforeDraft) {
+          const delay=await waitForLayout(current,initial,true,true);
+          check();
+          if (delay===null || !current()) return null;
+          boundDocument(original);
+          boundDocument(candidate);
+        }
+        options.preserveFocus=true;
+      }
       await vscode.commands.executeCommand('vscode.diff', original, candidate,
-        `${saved.title} · v${saved.revision} · ${saved.source_ref.snapshot.snapshot_id.slice(0, 12)}`, {preview: false});
+        `${saved.title} · v${saved.revision} · ${saved.source_ref.snapshot.snapshot_id.slice(0, 12)}`, options);
       // A submitted display cannot be revoked when the caller later changes.
       displayed = true;
       check();
       if (current([original, candidate]) && selected) {
+        if (restoring && initial) lastDraftRestore=automatic ? 'passive' : 'direct';
         if (!restoring) {
           selection = {kind:'draft', draft_id:saved.draft_id, revision:saved.revision}; await persist();
         }
@@ -596,6 +615,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
   async function restore(explicit) {
     check();
     lastSourceRestore=undefined;
+    lastDraftRestore=undefined;
     sourceAttempt=undefined;
     const generation = ++selectionGeneration;
     try {
@@ -626,7 +646,8 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
         }
       } else if (selection?.kind === 'draft') {
         const savedDraft = await client.draft(selection.draft_id, selection.revision); check();
-        if (current()) await showDraft(savedDraft.receipt, current, true);
+        if (!explicit) lastDraftRestore='deferred';
+        if (current()) await showDraft(savedDraft.receipt, current, true, !explicit);
       }
     } catch (error) {
       if (generation === selectionGeneration) unavailable(error);
@@ -640,9 +661,9 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
       throw error;
     }
   }
-  async function showDraft(receipt, isCurrent, restoring = false) {
+  async function showDraft(receipt, isCurrent, restoring = false, initial = false) {
     const token = row('version', {receipt}, draftHandles).token;
-    try { return await openSelection(token, isCurrent, restoring); }
+    try { return await openSelection(token, isCurrent, restoring, initial); }
     finally { draftHandles.delete(token); }
   }
   register('rentgen.reloadWorkbench', async () => {
@@ -675,6 +696,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
   const api = Object.freeze({initialize, refreshSources, selectSnapshot, refreshDrafts, search, sources: loadSources, drafts: loadDrafts, history: loadHistory,
     workbenchError:() => contextError,
     sourceRestoreStatus:() => lastSourceRestore,
+    draftRestoreStatus:() => lastDraftRestore,
     sourceRestoreAttempt:() => sourceAttempt,
     semanticPage:semantic.semanticPage, openSemantic:semantic.openSemantic, openUnlinked:semantic.openUnlinked,
     selectedSnapshot() {check(); return selected ? Object.freeze({...selected}) : null;},

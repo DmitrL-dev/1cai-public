@@ -77,8 +77,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python -m pytest -q -s --basetemp="$RUNNER_TEMP/pairs" \
+          # The harness imports the candidate. -B on child CLI processes alone
+          # still permits them to read bytecode written by the harness.
+          check_sources() {
+            test -z "$(find rentgen_core ../previous/rentgen_core ../control/rentgen_core -name '*.pyc' -print -quit)"
+          }
+          check_sources
+          python -B -m pytest -q -s --basetemp="$RUNNER_TEMP/pairs" \
             tests/unit/test_native_snapshot_cost.py::test_same_cli_read_and_saved_bytes_on_a_full_snapshot
+          check_sources
           # pytest also creates a "current" symlink to its test directory.
           report="$(find "$RUNNER_TEMP/pairs" -type f -name snapshot-facade-pairs.json)"
           test -f "$report"
@@ -96,7 +103,7 @@ jobs:
             --arg run "$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" --arg os "$RUNNER_OS" --arg arch "$RUNNER_ARCH" \
             --arg image "$ImageVersion" --arg python "$(python -V)" --arg rust "$(rustc +1.92.0 -V)" \
             --arg git "$(git --version)" '. + {before:$before,previous:$previous,after:$after,tree:$tree,run:$run,
-              os:$os,arch:$arch,image:$image,python:$python,rust:$rust,git:$git}' \
+              os:$os,arch:$arch,image:$image,python:$python,rust:$rust,git:$git,core_bytecode:"absent"}' \
             "$report" > ../snapshot-facade-pairs.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:

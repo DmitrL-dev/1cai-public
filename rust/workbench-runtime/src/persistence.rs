@@ -27,12 +27,34 @@ struct Layout {
 /// timer), then require a quiet interval. This only gates the first show.
 /// Any observed user input cancels it. A timeout never establishes focus.
 pub fn before_show(bytes: &[u8]) -> Result<u16> {
+    layout(bytes).and_then(next_frame)
+}
+
+fn layout(bytes: &[u8]) -> Result<Layout> {
     if bytes.len() > 256 {
         return Err(INVALID);
     }
     let frame: Layout = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+    if !frame.initial || !frame.theia || frame.round > 8 {
+        return Err(INVALID);
+    }
+    Ok(frame)
+}
+
+/// The saved revision was reauthorized independently. A background window,
+/// user interaction or an unsettled layout must not open a late comparison
+/// over a new editor. None leaves the selection available for explicit open.
+/// Some(0) permits one passive diff and never a request for focus.
+pub fn before_draft(bytes: &[u8]) -> Result<Option<u16>> {
+    let frame = layout(bytes)?;
+    if !frame.focused || frame.interrupted || (frame.round == 8 && frame.changed) {
+        return Ok(None);
+    }
+    next_frame(frame).map(Some)
+}
+
+fn next_frame(frame: Layout) -> Result<u16> {
     match frame.round {
-        _ if !frame.initial || !frame.theia || frame.round > 8 => Err(INVALID),
         _ if frame.interrupted => Err("WORKBENCH_FOCUS_ELSEWHERE"),
         0 => Ok(1100),
         _ if !frame.changed && frame.focused => Ok(0),

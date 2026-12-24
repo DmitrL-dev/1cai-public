@@ -361,6 +361,15 @@ The supervisor still owns each editor tree and records peak job memory.
 Only the reduced results and artifact bindings under `navigation-*.json`
 are collected. These checks cover local disk and compatible host adapters.
 
+Both windows record the restored draft selection and whether its comparison
+was requested directly, requested with preserved focus, or deferred. The peer
+requires the exact active model before the first edit, after one show and at
+most 2.5 seconds waiting for activation. It tracks all subsequent active
+editor events through reload. A transient switch, even if undone before the
+next assertion, invalidates the trial. The receipt includes activation time,
+activation mode and focus checks. Keyboard focus at the OS level still needs
+a separate interactive test.
+
 For the fresh source window, record `source_layout_ms` separately from the
 total `source_activation_us`, which includes that wait. A Theia startup waits
 for the initial layout and a quiet interval before the first show. VSCodium

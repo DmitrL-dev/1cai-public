@@ -41,6 +41,39 @@ fn only_initial_theia_layout_may_defer_the_first_show_and_never_indefinitely() {
 }
 
 #[test]
+fn draft_restore_never_activates_a_background_or_interrupted_editor() {
+    use rentgen_workbench_runtime::persistence::before_draft;
+    let step = |v: &Value| before_draft(v.to_string().as_bytes());
+    let mut frame = json!({"initial":true,"theia":true,"round":0,"focused":true,"changed":false,"interrupted":false});
+    assert_eq!(step(&frame), Ok(Some(1100)));
+    for round in 0..=8 {
+        frame["round"] = json!(round);
+        for (key, value) in [("focused", false), ("interrupted", true)] {
+            let mut changed = frame.clone();
+            changed[key] = json!(value);
+            assert_eq!(step(&changed), Ok(None));
+        }
+    }
+    frame["changed"] = json!(true);
+    assert_eq!(step(&frame), Ok(None));
+    frame["round"] = json!(1);
+    assert_eq!(step(&frame), Ok(Some(200)));
+    frame["changed"] = json!(false);
+    assert_eq!(step(&frame), Ok(Some(0)));
+    for (key, value) in [
+        ("theia", json!(false)),
+        ("initial", json!(false)),
+        ("round", json!(9)),
+        ("unknown", json!(null)),
+    ] {
+        let mut bad = frame.clone();
+        bad[key] = value;
+        assert_eq!(step(&bad), Err("WORKBENCH_STATE_INVALID"));
+    }
+    assert!(before_draft(&[b' '; 257]).is_err());
+}
+
+#[test]
 fn delayed_activation_never_authorizes_a_second_show_over_the_active_editor() {
     use rentgen_workbench_runtime::persistence::wait_for_focus;
     let row = json!({"acknowledged":true,"prior_unchanged":true,"activity":false,

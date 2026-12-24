@@ -207,6 +207,11 @@ async function loadIndex(root, expected, observationHash, debug) {
       exchange(wasm.workbench_storage, {op, workspace}, payload, 40*1024),
     storageVersion: typeof wasm.workbench_version !== 'function' ? undefined : (header, payload) =>
       exchange(wasm.workbench_version, header, payload, 128).version,
+    beforeDraft: typeof wasm.workbench_before_draft !== 'function' ? undefined : state => {
+      const {wait_ms}=exchange(wasm.workbench_before_draft,state,Buffer.alloc(0),128);
+      if (![null,0,200,1100].includes(wait_ms)) throw new Error('INVALID_WORKBENCH_REPLY');
+      return wait_ms;
+    },
     beforeShow: typeof wasm.workbench_before_show !== 'function' ? undefined : state => {
       const reply=exchange(wasm.workbench_before_show,state,Buffer.alloc(0),128);
       if (['WORKBENCH_FOCUS_ELSEWHERE','WORKBENCH_FOCUS_UNAVAILABLE'].includes(reply?.error))

@@ -147,6 +147,19 @@ pub extern "C" fn workbench_before_show(offset: usize) -> usize {
 }
 
 #[no_mangle]
+pub extern "C" fn workbench_before_draft(offset: usize) -> usize {
+    reply(|bytes| {
+        if bytes.len() != offset {
+            return json!({"error":"WORKBENCH_STATE_INVALID"});
+        }
+        match crate::persistence::before_draft(bytes) {
+            Ok(wait) => json!({"wait_ms":wait}),
+            Err(error) => json!({"error":error}),
+        }
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn workbench_wait_for_focus(offset: usize) -> usize {
     reply(|bytes| {
         if bytes.len() != offset {

@@ -8,6 +8,39 @@ const assert = require('node:assert/strict');
 const {createHash} = require('node:crypto');
 const {failure} = require('./phase.cjs');
 
+// Record categories only. Never copy a URI, title or text.
+function focusSnapshot(attempt) {
+  const win=vscode.window, doc=win.activeTextEditor?.document;
+  const kind=uri=>!uri?'none':['file','output','untitled','rentgen-view'].includes(uri.scheme)?uri.scheme:'other';
+  return {active:kind(doc?.uri),tab:kind(win.tabGroups?.activeTabGroup?.activeTab?.input?.uri),
+    layout_ms:attempt?.layout_ms,activity:attempt?.activity,had_editor:attempt?.had_editor,
+    same_editor:attempt?.same_editor,acknowledged:attempt?.acknowledged,
+    focused:win.state?.focused,dirty:doc?.isDirty,visible:win.visibleTextEditors?.some(
+      x=>x.document?.uri?.scheme==='rentgen-view')};
+}
+
+// Never show the editor again. Displacement after confirmation invalidates the run.
+function observePeer(doc) {
+  let timer,listener,confirmed=false,lost=false;
+  const current=()=>vscode.window.activeTextEditor?.document===doc && !doc.isClosed;
+  const ready=new Promise((resolve,reject)=>{
+    const inspect=(editor,mode)=>{
+      if (confirmed) {
+        if (editor?.document!==doc || !current()) lost=true;
+      } else if (editor?.document===doc && current()) {
+        confirmed=true;
+        clearTimeout(timer);
+        resolve(mode);
+      }
+    };
+    timer=setTimeout(()=>reject(new Error('PEER_FOCUS_TIMEOUT')),2500);
+    listener=vscode.window.onDidChangeActiveTextEditor(editor=>inspect(editor,'event'));
+    inspect(vscode.window.activeTextEditor,'direct');
+  });
+  return {ready,current:()=>confirmed && !lost && current(),
+    dispose:()=>{clearTimeout(timer);listener?.dispose();}};
+}
+
 // Verify the editor-side breakpoint lifecycle on a real local BSL document.
 // No debug adapter or simulated debug session is started.
 function breakpointProbe(uri) {
@@ -31,6 +64,7 @@ exports.run = async ({moduleRow,replace,problems}) => {
   const write = async (name,value) => fs.writeFile(path.join(root,name+'.json'),JSON.stringify(value),{flag:'wx'});
   const report = {phase,passed:false,checkpoint:'environment',pid:process.pid,api:vscode.version,
     activation_ms:Date.now()-Number(process.env.RENTGEN_START_MS)};
+  let peer;
   const mark = async (name,run) => {
     report.checkpoint = name;
     const start = process.hrtime.bigint();
@@ -60,15 +94,7 @@ exports.run = async ({moduleRow,replace,problems}) => {
     report.checkpoint = 'profile';
     if (!api?.ready) {
       if (phase==='nav-reopen') {
-        // Capture only categories at the failure boundary. Never copy a URI, title or text.
-        const win=vscode.window, doc=win.activeTextEditor?.document;
-        const kind=uri=>!uri?'none':['file','output','untitled','rentgen-view'].includes(uri.scheme)?uri.scheme:'other';
-        const attempt=api?.sourceRestoreAttempt?.();
-        report.focus={active:kind(doc?.uri),tab:kind(win.tabGroups?.activeTabGroup?.activeTab?.input?.uri),
-          layout_ms:attempt?.layout_ms,activity:attempt?.activity,had_editor:attempt?.had_editor,
-          same_editor:attempt?.same_editor,acknowledged:attempt?.acknowledged,
-          focused:win.state?.focused,dirty:doc?.isDirty,visible:win.visibleTextEditors?.some(
-            x=>x.document?.uri?.scheme==='rentgen-view')};
+        report.focus=focusSnapshot(api?.sourceRestoreAttempt?.());
       }
       report.reason = ['TRUST_REQUIRED','EDITOR_PROFILE_REQUIRED','WINDOWS_PROFILE_REQUIRED','UNKNOWN_VIEW_HANDLE',
         'WORKBENCH_OPEN_UNCONFIRMED','WORKBENCH_SHOW_UNCONFIRMED','WORKBENCH_STATE_INVALID',
@@ -105,6 +131,11 @@ exports.run = async ({moduleRow,replace,problems}) => {
       };
       report.checkpoint='nav-restored';
       assert.deepEqual(api.workbenchSnapshot().selection,phase==='nav-reopen'?restored:prior.selection);
+      if (phase!=='nav-reopen') {
+        assert.equal(prior.selection.kind,'draft');
+        report.draft_restore=api.draftRestoreStatus();
+        assert.ok((trial.shell==='theia'?['passive','deferred']:['direct']).includes(report.draft_restore));
+      }
       report.selection_restored=true;
       if (phase==='nav-owner') {
         report.checkpoint='nav-wait-peer';
@@ -121,13 +152,23 @@ exports.run = async ({moduleRow,replace,problems}) => {
         const filename=path.join(scenario.workspace,'peer-navigation.bsl');
         await fs.writeFile(filename,'// original',{flag:'wx'});
         const doc=await vscode.workspace.openTextDocument(vscode.Uri.file(filename));
-        const editor=await vscode.window.showTextDocument(doc,{preview:false});
+        const editor=await mark('peer_activation',async()=>{
+          const shown=await vscode.window.showTextDocument(doc,{preview:false});
+          assert.equal(shown.document,doc);
+          peer=observePeer(doc);
+          report.peer_activation=await peer.ready;
+          return shown;
+        });
         report.autosave_off=vscode.workspace.getConfiguration('files',doc.uri).get('autoSave')==='off';
+        assert.equal(report.autosave_off,true);
         assert.equal(editor.document.uri.toString(),doc.uri.toString());
         const local='// unsaved peer selection';
         // Exercise typing in the active editor, without going through a
         // workspace-wide edit provider that may save affected resources.
         const span=new vscode.Range(doc.positionAt(0),doc.positionAt(doc.getText().length));
+        report.checkpoint='before-edit-focus';
+        assert.ok(peer.current() && !doc.isDirty);
+        report.focus_before_edit=true;
         assert.equal(await editor.edit(edit=>edit.replace(span,local)),true);
         const unchanged=async stage=>{
           report.checkpoint=stage+'-dirty';
@@ -135,6 +176,7 @@ exports.run = async ({moduleRow,replace,problems}) => {
           report.checkpoint=stage+'-buffer';
           assert.equal(doc.getText(),local);
           report.checkpoint=stage+'-focus';
+          assert.ok(peer.current());
           assert.equal(vscode.window.activeTextEditor?.document.uri.toString(),doc.uri.toString());
           report.checkpoint=stage+'-disk';
           assert.equal(await fs.readFile(filename,'utf8'),'// original');
@@ -158,6 +200,8 @@ exports.run = async ({moduleRow,replace,problems}) => {
         assert.equal(api.workbenchSnapshot().query,'');
         report.selection_reloaded=true;
         await unchanged('after-reload');
+        assert.ok(peer.current());
+        report.focus_retained=true;
         report.dirty_retained=true;
         await signal('navigation-reloaded');
         report.checkpoint='explicit-save';
@@ -266,11 +310,13 @@ exports.run = async ({moduleRow,replace,problems}) => {
     report.checkpoint='complete';
     report.passed=true;
   } catch (error) {
+    if (phase==='nav-peer') report.focus=focusSnapshot();
     report.error=failure(error);
     if (['BSL_PROBLEMS_MISMATCH','TRUST_REQUIRED','BSL_REQUIRES_DEV8','BSL_CANCELLED','UNKNOWN_VIEW_HANDLE',
       'EDIT_BUFFER_CHANGED','SOURCE_REF_MISMATCH','UNKNOWN_EDIT_DOCUMENT','PROJECT_FORBIDDEN'].includes(error.message))
       report.reason=error.message;
   } finally {
+    peer?.dispose();
     report.host_rss_bytes = process.memoryUsage().rss;
     await write('result-'+phase,report);
   }

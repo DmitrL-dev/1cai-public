@@ -127,6 +127,9 @@ fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
         "nav-owner" => (&["selection_published"], &["change_us"]),
         "nav-peer" => (
             &[
+                "autosave_off",
+                "focus_before_edit",
+                "focus_retained",
                 "stale_save_refused",
                 "stale_reset_refused",
                 "dirty_before_reload",
@@ -134,7 +137,12 @@ fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
                 "dirty_retained",
                 "explicit_save_verified",
             ],
-            &["stale_save_us", "stale_reset_us", "reload_us"],
+            &[
+                "peer_activation_us",
+                "stale_save_us",
+                "stale_reset_us",
+                "reload_us",
+            ],
         ),
         "nav-reopen" => (
             &["source_verified", "source_rechecked"],
@@ -170,6 +178,18 @@ fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
         "selection_restored":true,"cleanup_complete":true});
     for &key in flags.iter().chain(times) {
         output[key] = host[key].clone();
+    }
+    if phase != "nav-reopen" {
+        match host["draft_restore"].as_str()? {
+            mode @ ("direct" | "passive" | "deferred") => output["draft_restore"] = json!(mode),
+            _ => return None,
+        }
+    }
+    if phase == "nav-peer" {
+        match host["peer_activation"].as_str()? {
+            mode @ ("direct" | "event") => output["peer_activation"] = json!(mode),
+            _ => return None,
+        }
     }
     if phase == "nav-reopen" {
         let wait = host["source_layout_ms"].as_u64()?;
@@ -287,6 +307,9 @@ fn main() {
         (run(MODES[0]), peer.join().unwrap())
     });
     let rows = [owner, peer, run(MODES[2])];
+    for row in &rows[..2] {
+        assert_eq!(row["draft_restore"] == "direct", shell == "codium");
+    }
     assert_eq!(rows[2]["source_layout_ms"] == 0, shell == "codium");
     assert!(distinct(&rows));
     check();
@@ -311,6 +334,8 @@ mod tests {
             "stale_reset_refused":true,"selection_reloaded":true,"dirty_retained":true,"source_verified":true,
             "dirty_before_reload":true,"explicit_save_verified":true,"source_activation":"direct","source_activation_us":42,
             "source_rechecked":true,"recheck_us":143,"source_layout_ms":0,
+            "draft_restore":"direct","autosave_off":true,"focus_before_edit":true,"focus_retained":true,
+            "peer_activation":"direct","peer_activation_us":10,
             "stale_save_us":12,"stale_reset_us":23,"reload_us":22,"change_us":11,"private":"unpublished"}),
             json!({"schema":1,"mode":phase,"editor_process_id":7,"runtime":"actual_windows_process_tree",
             "credential_environment":"explicit_allowlist","cleanup_complete":true,"accepted":true,"peak_job_bytes":909}),
@@ -399,6 +424,34 @@ mod tests {
             assert!(project("nav-reopen", &host, &owner).is_none());
         }
     }
+    #[test]
+    fn peer_requires_activation_and_continuous_focus_before_explicit_save() {
+        let (mut host, owner) = input("nav-peer");
+        for mode in ["direct", "event"] {
+            host["peer_activation"] = json!(mode);
+            for draft in ["direct", "passive", "deferred"] {
+                host["draft_restore"] = json!(draft);
+                let result = project("nav-peer", &host, &owner).unwrap();
+                assert_eq!(result["peer_activation"], mode);
+                assert_eq!(result["draft_restore"], draft);
+            }
+        }
+        for key in [
+            "draft_restore",
+            "autosave_off",
+            "focus_before_edit",
+            "focus_retained",
+            "peer_activation",
+            "peer_activation_us",
+        ] {
+            for value in [json!(false), json!(0), json!("unknown"), Value::Null] {
+                let mut bad = host.clone();
+                bad[key] = value;
+                assert!(project("nav-peer", &bad, &owner).is_none());
+            }
+        }
+    }
+
     #[test]
     fn projection_requires_editor_and_supervisor_and_excludes_untrusted_fields() {
         for mode in MODES {
