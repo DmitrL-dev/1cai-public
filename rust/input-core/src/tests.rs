@@ -12,7 +12,7 @@ fn crc32(data: &[u8]) -> u32 {
 }
 fn put16(b: &mut [u8], p: usize, n: u16) { b[p..p+2].copy_from_slice(&n.to_le_bytes()); }
 fn put32(b: &mut [u8], p: usize, n: u32) { b[p..p+4].copy_from_slice(&n.to_le_bytes()); }
-fn fixture(files: &[(&str, &[u8])], deflate: bool, descriptor: bool) -> Vec<u8> {
+pub(super) fn fixture(files: &[(&str, &[u8])], deflate: bool, descriptor: bool) -> Vec<u8> {
     let mut out = Vec::new();
     let mut central = Vec::new();
     for (name, data) in files {

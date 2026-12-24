@@ -7,6 +7,10 @@ on:
     paths:
       - .github/workflows/owned-component.yml
       - rust/platform-research/**
+      - rust/input-core/src/pair.rs
+      - rust/semantic-core/src/component.rs
+      - rust/semantic-core/src/component/**
+      - tests/unit/test_native_owned_component.py
       - rust/workbench-runtime/src/scan/constructor.rs
       - rust/workbench-runtime/tests/constructor.rs
 
@@ -67,7 +71,29 @@ jobs:
             jq -r '.identical + .changed | sort | .[]' "$RUNNER_TEMP/expected.json" | diff - "$RUNNER_TEMP/$version.exports"
           done
           if cmp -s "$RUNNER_TEMP/case/"{old,new}/delivery.so; then exit 1; fi
-          sha256sum fixtures/{MANIFEST.XML,bundle.xml,expected.json,delivery.rs,ambiguous.bsl}
+          sha256sum fixtures/{MANIFEST.XML,bundle.xml,expected.json,delivery.rs,ambiguous.bsl,attached.bsl}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12.10'
+      - name: Select the same two frozen libraries from separate retained Core snapshots
+        working-directory: current
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements-test.txt
+          export PYO3_PYTHON="$(command -v python)"
+          PYO3_BUILD_EXTENSION_MODULE=1 cargo +1.92.0 build --locked --release --manifest-path rust/semantic-core/Cargo.toml
+          export RENTGEN_SEMANTIC_MODULE="$RUNNER_TEMP/_rentgen_semantic.so"
+          install -m 700 rust/semantic-core/target/release/lib_rentgen_semantic.so "$RENTGEN_SEMANTIC_MODULE"
+          export RENTGEN_OWNED_PAIR="$RUNNER_TEMP/case"
+          export RENTGEN_OWNED_DELIVERY="$RENTGEN_OWNED_PAIR/old/delivery.so"
+          python -B -m pytest -q --tb=short tests/unit/test_native_owned_component.py::test_archive_pair_for_isolated_comparison
+          test -s "$RUNNER_TEMP/archive-proof.json"
+          for side in old new; do
+            file="$RENTGEN_OWNED_PAIR/$side/delivery.so.selected"
+            test "$(wc -c < "$file")" -le 512
+            jq -e 'keys == ["bytes","manifest_sha256","sha256"]' "$file"
+          done
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: DmitrL-dev/zword
@@ -97,6 +123,8 @@ jobs:
           rows="$RUNNER_TEMP/rows.jsonl"
           run_owned_probe() {
             local mode="$1" trial="$2" program="${3:-probe}"
+            local log="$rows.$program"
+            if [[ "$mode" == archive ]]; then log="$rows.archive"; fi
             local mounts=()
             if [[ "$mode" != bare ]]; then mounts=(-v "$RUNNER_TEMP/engine:/engine:ro"); fi
             docker run --rm --network none --read-only --security-opt no-new-privileges \
@@ -105,7 +133,7 @@ jobs:
               -v "$RUNNER_TEMP/case:/case:ro" "${mounts[@]}" "$image" \
               /usr/bin/timeout --kill-after=2s 40s "/case/$program" "$mode" \
               | jq -ce --arg mode "$mode" --argjson trial "$trial" \
-                'select(.mode == $mode) | . + {trial:$trial}' >> "$rows.$program"
+                'select(.mode == $mode) | . + {trial:$trial}' >> "$log"
           }
           run_owned_probe rejected 0
           run_owned_probe same 0
@@ -115,7 +143,15 @@ jobs:
             programs=(control probe)
             if (( trial % 2 == 0 )); then programs=(probe control); fi
             for mode in "${modes[@]}"; do
-              for program in "${programs[@]}"; do run_owned_probe "$mode" "$trial" "$program"; done
+              for program in "${programs[@]}"; do
+                if [[ "$mode" == diff && "$program" == probe ]] && (( trial % 2 == 0 )); then
+                  run_owned_probe archive "$trial"
+                fi
+                run_owned_probe "$mode" "$trial" "$program"
+                if [[ "$mode" == diff && "$program" == probe ]] && (( trial % 2 != 0 )); then
+                  run_owned_probe archive "$trial"
+                fi
+              done
             done
           done
           test "$(hash_owned_input "$RUNNER_TEMP/engine/zword")" = "$engine"
@@ -142,6 +178,34 @@ jobs:
                samples:($prior | map(del(.old,.new,.pages,.profile,.schema)))},
              samples:map(del(.old,.new,.pages,.profile,.schema))}
           ' "$rows.probe" > owned-component.json
+          jq -se --arg module "$(hash_owned_input "$RUNNER_TEMP/_rentgen_semantic.so")" \
+            --arg caller "$(hash_owned_input current/rust/platform-research/fixtures/attached.bsl)" \
+            --arg manifest "$(hash_owned_input current/rust/platform-research/fixtures/MANIFEST.XML)" \
+            --slurpfile proof "$RUNNER_TEMP/archive-proof.json" --slurpfile component owned-component.json '
+            $proof[0] as $p | $component[0] as $c |
+            select(($proof|length)==1 and ($component|length)==1 and $p.schema==1 and
+              $p.semantic_sha256==$module and $p.caller_sha256==$caller and
+              $p.candidates==2 and ($p|has("confirmed")) and $p.confirmed==null and
+              $p.runtime_observed==false and $p.analyzer_started_by_core==false and
+              $p.sides.old.snapshot!=$p.sides.new.snapshot and
+              $p.sides.old.archive_sha256!=$p.sides.new.archive_sha256 and
+              all(("old","new"); . as $side |
+                $p.sides[$side].selected.manifest_sha256==$manifest and
+                $p.sides[$side].selected.sha256==$c[$side].sha256 and
+                $p.sides[$side].selected.bytes==$c[$side].bytes) and
+              (map(.trial)==[range(1;7)]) and
+              all(.[]; .mode=="archive" and .profile==$c.zword and .pages==$c.comparison and
+                .old==$p.sides.old.selected and .new==$p.sides.new.selected and
+                .elapsed_ns>0 and .probe_rss_bytes>0 and .child_peak_rss_bytes>0)) |
+            {schema:1,source:$c.source,tree:$c.tree,run:$c.run,engine_sha256:$c.engine_sha256,
+             probe_sha256:$c.probe_sha256,zword:$c.zword,selection:$p,comparison:$c.comparison,
+             samples:map({trial,elapsed_ns,probe_rss_bytes,child_peak_rss_bytes})}
+          ' "$rows.archive" > owned-archive-binding.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: owned-archive-binding-linux-x64
+          path: owned-archive-binding.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: owned-component-linux-x64

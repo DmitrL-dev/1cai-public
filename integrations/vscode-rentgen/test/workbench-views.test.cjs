@@ -587,7 +587,9 @@ test('reloading a verified active source beyond the handle limit reads Core each
   {skip:!process.env.RENTGEN_TEST_WORKBENCH_WASM},async t=>{
     const engine=await focusEngine(t);
     assert.equal(typeof engine.reuseSource,'function');
+    assert.equal(typeof engine.repeatSource,'function');
     const {f,win,doc,event,reload}=await activeSource(engine);
+    const lists=f.state.sourceReads.length;
     const original=f.storage.value(), source=f.client.source;
     const selection=Object.freeze({anchor:{line:1,character:15},active:{line:1,character:10}});
     win.activeTextEditor.selection=selection;
@@ -598,19 +600,43 @@ test('reloading a verified active source beyond the handle limit reads Core each
       assert.equal(win.activeTextEditor.document,doc);
       assert.equal(win.activeTextEditor.selection,selection);
       assert.equal(f.views.sourceRestoreStatus().path,'retained');
+      assert.equal(f.views.sourceRestoreStatus().direct,true);
       assert.equal(event.listeners.size,0);
     }
     assert.equal(f.shown.length,1);
     assert.equal(reads,130);
+    assert.equal(f.state.sourceReads.length,lists);
     assert.equal(f.storage.value(),original);
     assert.deepEqual(f.views.revisionBinding(doc.uri),{ref:ref(snapshot('a')),receipt:null});
     f.client.source=async()=>{throw new Error('PROJECT_FORBIDDEN');};
     await assert.rejects(reload(),/PROJECT_FORBIDDEN/);
+    assert.equal(f.state.sourceReads.length,lists);
     assert.equal(f.views.selectedSnapshot(),null);
     assert.equal(f.views.sourceRestoreStatus(),undefined);
     assert.equal(event.listeners.size,0);
     assert.equal(f.storage.value(),original);
     f.dispose();
+  });
+test('a new filter and an older WASM each require catalog authorization before the exact read',
+  {skip:!process.env.RENTGEN_TEST_WORKBENCH_WASM},async t=>{
+    const engine=await focusEngine(t);
+    for (const variant of ['filter','older']) {
+      const {f,reload}=await activeSource(variant==='older'?{...engine,repeatSource:undefined}:engine);
+      const calls=[],sources=f.client.sources,source=f.client.source;
+      if (variant==='filter') await f.workbench.save({...f.views.workbenchSnapshot(),query:'Первый'});
+      f.client.sources=async (...args)=>{calls.push('list');return sources(...args);};
+      f.client.source=async (...args)=>{calls.push('read');return source(...args);};
+      await reload();
+      assert.deepEqual(calls,['list','read']);
+      assert.equal(f.views.sourceRestoreStatus().direct,false);
+      if (variant==='filter') {
+        calls.length=0;
+        await reload();
+        assert.deepEqual(calls,['read']);
+        assert.equal(f.views.sourceRestoreStatus().direct,true);
+      }
+      f.dispose();
+    }
   });
 test('a stale model, closed handle or different document instance must not reuse its view',
   {skip:!process.env.RENTGEN_TEST_WORKBENCH_WASM},async t=>{

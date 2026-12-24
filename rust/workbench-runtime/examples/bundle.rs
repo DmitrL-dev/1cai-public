@@ -139,6 +139,7 @@ fn notices(platform: &str, manifest_path: &str) -> String {
             "LICENSE-MIT",
             "LICENSE-MIT.md",
             "LICENSE",
+            "LICENSE.md",
             "LICENSE-UNICODE",
             "COPYRIGHT",
             "NOTICES.md",
@@ -151,6 +152,15 @@ fn notices(platform: &str, manifest_path: &str) -> String {
             }
         }
         assert!(found, "Missing notice for {name}");
+        // These versions have additional source notices in the reviewed
+        // input-core inventory. Keep them alongside the crate license.
+        let extra = match (name, version) {
+            ("flate2", "1.1.9") => include_str!("../../input-core/licenses/flate2-1.1.9/source-notices/src/bufreader.rs.lines-1-9.txt"),
+            ("hashbrown", "0.17.1") => include_str!("../../input-core/licenses/hashbrown-0.17.1/source-notices/src/control/group/generic.rs.lines-106-107.txt"),
+            ("simd-adler32", "0.3.9") => include_str!("../../input-core/licenses/simd-adler32-0.3.9/source-notices/src/imp/neon.rs.lines-76-77.txt"),
+            _ => "",
+        };
+        result.push_str(extra);
     }
     result
 }
@@ -312,6 +322,20 @@ fn linux_core_credits_platform_dependencies() {
         if name.starts_with("cfg_aliases ") {
             assert!(license.contains("tectonic_cfg_support"));
         }
+    }
+    for (name, notice) in [
+        ("zip 7.2.0", "Mathijs van de Nes"),
+        ("simd-adler32 0.3.9", "Marvin Countryman"),
+        ("simd-adler32 0.3.9", "Chromium zlib"),
+        ("flate2 1.1.9", "Rust Project Developers"),
+        ("hashbrown 0.17.1", "bithacks.html"),
+    ] {
+        let label = format!("--- {name} ---\n");
+        let (_, rest) = text.split_once(&label).expect("missing archive dependency");
+        assert!(
+            rest.split("\n--- ").next().unwrap().contains(notice),
+            "{name}"
+        );
     }
 }
 

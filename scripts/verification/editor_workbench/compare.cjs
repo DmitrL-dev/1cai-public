@@ -302,29 +302,27 @@ exports.run = async ({moduleRow,replace,problems}) => {
             const us=Number((process.hrtime.bigint()-start)/1000n);
             const doc=vscode.window.activeTextEditor?.document;
             assert.ok(doc && !doc.isClosed && !doc.isDirty);
-            if (!baseline) {
-              assert.equal(doc,document);
-              assert.equal(api.sourceRestoreStatus()?.path,'retained');
-            }
+            assert.equal(doc,document);
+            const status=api.sourceRestoreStatus();
+            assert.equal(status?.path,'retained');
+            const direct_read=status.direct===true;
+            assert.equal(direct_read,!baseline);
             assert.equal(doc.uri.scheme,'rentgen-view');
             assert.deepEqual(api.revisionBinding(doc.uri),{ref:scenario.ref,receipt:null});
             assert.deepEqual(api.workbenchSnapshot().selection,restored);
             assert.equal(createHash('sha256').update(doc.getText()).digest('hex'),scenario.original_sha256);
-            if (baseline) assert.ok(!models.has(doc));
             if (!models.has(doc)) { models.add(doc);series.models++; }
             const selection_retained=selected();
-            if (!baseline) assert.ok(selection_retained);
-            series.rows.push({...sample(),us,selection_retained});
+            assert.ok(selection_retained);
+            series.rows.push({...sample(),us,selection_retained,direct_read});
             // Do not include waiting for the owner of the process tree in
             // command times. Only the requested long run uses these barriers.
             if (extended && [6,38,70,102,130].includes(i+1)) await checkpointPeak(i+1);
           }
         } finally { listener.dispose(); }
-        assert.equal(series.models,baseline?7:1);
-        if (!baseline) {
-          assert.equal(series.switches,0);
-          assert.ok(series.rows.every(row=>row.open<=series.start.open));
-        }
+        assert.equal(series.models,1);
+        assert.equal(series.switches,0);
+        assert.ok(series.rows.every(row=>row.open<=series.start.open));
         report.source_reload=series;
       }
     } else if (phase === 'resume') {

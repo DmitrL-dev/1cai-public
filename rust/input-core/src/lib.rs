@@ -2,7 +2,9 @@
 //! Paths locate an initial file descriptor only; accepted bytes are retained in memory.
 
 mod literal;
+mod pair;
 pub use literal::SearchReply;
+pub use pair::read_pair;
 
 use caseless::Caseless;
 use serde::{Deserialize, Serialize};
@@ -371,6 +373,10 @@ fn strict_deflate(compressed: &[u8], expected_size: usize, deadline: Instant) ->
 }
 fn import_bytes(bytes: &[u8], deadline: Instant) -> Result<(Vec<Entry>, usize, usize)> {
     let members = preflight(bytes, deadline)?;
+    decode_members(bytes, deadline, &members)
+}
+
+fn decode_members(bytes: &[u8], deadline: Instant, members: &[Member]) -> Result<(Vec<Entry>, usize, usize)> {
     let mut archive = zip::ZipArchive::with_config(
         zip::read::Config { archive_offset: zip::read::ArchiveOffset::Known(0) },
         Cursor::new(bytes),

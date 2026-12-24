@@ -9,6 +9,7 @@ on:
       - tests/unit/test_native_snapshot_cost.py
       - tests/unit/test_native_owned_component.py
       - rust/platform-research/fixtures/**
+      - rust/input-core/**
       - tests/unit/test_retained_directory_chain.py
       - tests/unit/test_git_module_review_cost.py
       - rust/semantic-core/**
@@ -35,8 +36,8 @@ jobs:
     timeout-minutes: 25
     env:
       CONTROL: f73f274d98509ef25e152fe04df1ec26f4736d3a
-      # Last version with the same callsite and no descriptor projection.
-      PREVIOUS: fc938b1998aaf14111ddf60fd17619f2a490c082
+      # Prior declaration check, before linking the in-memory ZIP decoder.
+      PREVIOUS: 8aaa0e69cb44ff5d56d0794fcd690f24b05e5e99
       PYTHONUTF8: '1'
       PYO3_BUILD_EXTENSION_MODULE: '1'
     steps:
@@ -112,7 +113,9 @@ jobs:
           test -f "$report"
           digest="$(shasum -a 256 "$RENTGEN_SEMANTIC_MODULE" | cut -d ' ' -f 1)"
           previous_digest="$(shasum -a 256 "$RENTGEN_CHECKPOINT_PREVIOUS_MODULE" | cut -d ' ' -f 1)"
-          jq -e --arg lib "$digest" --arg previous "$previous_digest" '
+          jq -e --argjson current_size "$(wc -c < "$RENTGEN_SEMANTIC_MODULE")" \
+            --argjson prior_size "$(wc -c < "$RENTGEN_CHECKPOINT_PREVIOUS_MODULE")" \
+            --arg lib "$digest" --arg previous "$previous_digest" '
             def paired:
               ([.[] | [.trial,.name]] == [range(1;7) as $i |
                 (if $i % 2 == 1 then "previous","after" else "after","previous" end) | [$i,.]]) and
@@ -129,16 +132,18 @@ jobs:
             def template:
               if $ENV.RUNNER_OS == "Linux" then
                 .files == 1024 and .binary == $ENV.DELIVERY_SHA256 and
-                .old_module == {"call_unchanged":true,"declaration":"SEMANTIC_MODULE_UNAVAILABLE"} and
-                all((.snapshot,.binary,.outputs.call,.outputs.declaration); test("^[0-9a-f]{64}$")) and
-                .outputs.call != .outputs.declaration and
+                .old_module == {"declaration_unchanged":true,"archive":"SEMANTIC_MODULE_UNAVAILABLE"} and
+                all((.snapshot,.binary,.payload,.manifest,.outputs.unpacked,.outputs.archive); test("^[0-9a-f]{64}$")) and
+                .outputs.unpacked != .outputs.archive and .archive_bytes > 0 and .archive_bytes <= 2097152 and
                 ([.samples[].trial] == [range(1;7) | .,.,.]) and
                 ([.samples | group_by(.trial)[] | map(.name)] | unique | length == 6) and
-                all(.samples | group_by(.trial)[]; map(.name) | sort == ["after","declaration","previous"]) and
+                all(.samples | group_by(.trial)[]; map(.name) | sort == ["after","archive","previous"]) and
                 all(.samples[]; .library == (if .name == "previous" then $previous else $lib end) and
                   .ns > 0 and .rss_bytes > 0)
               else . == null end;
             .files == 1024 and .library == $lib and .previous_library == $previous and
+            .library_bytes == $current_size and .previous_library_bytes == $prior_size and
+            $current_size > 0 and $prior_size > 0 and
             (.template | template) and
             (.layout_samples | layouts) and
             (.samples | length) == 18 and

@@ -1,5 +1,7 @@
-//! Resolve one approved, unpacked Delivery fixture. No executable is opened,
-//! loaded or launched. A manifest name can only select an existing Core ref.
+//! Resolve an owned Delivery fixture from verified snapshot bytes.
+//! No executable is opened, loaded or launched.
+mod archive;
+
 use super::{invalid, Batch, Hooks};
 use pyo3::prelude::*;
 use rentgen_platform_research::{resolve, Error, MAX_BYTES, MAX_MANIFEST};
@@ -57,15 +59,14 @@ fn exact_excluding<'a>(
     found.ok_or(Failure::SourceNotFound)
 }
 
-fn connection(batch: &mut Batch, inventory: &[Entry], base: &str, site: CallSite) -> Result<Value> {
+fn connection(
+    batch: &mut Batch,
+    inventory: &[Entry],
+    layer: &str,
+    site: CallSite,
+) -> Result<Value> {
     let (path, sha, line, column) = site;
-    let (layer, folder) = base.split_once('/').ok_or(Failure::RefMismatch)?;
-    // This convention belongs to the unpacked fixture only. Do not assume
-    // that arbitrary Designer or EDT exports use it.
-    if path.split_once('/').map(|v| v.0) != Some(layer)
-        || !path.ends_with(".bsl")
-        || folder != "Templates/Delivery"
-    {
+    if path.split_once('/').map(|v| v.0) != Some(layer) || !path.ends_with(".bsl") {
         return Err(Failure::RefMismatch);
     }
     let module = exact(inventory, &path, &sha, 1 << 20)?;
@@ -93,7 +94,7 @@ fn connection(batch: &mut Batch, inventory: &[Entry], base: &str, site: CallSite
 fn template(
     batch: &mut Batch,
     inventory: &[Entry],
-    base: &str,
+    layer: &str,
     ((sha, uuid), layers): TemplatePin,
 ) -> Result<Value> {
     // A stable catalog can still disagree with the digest-verified source
@@ -113,7 +114,6 @@ fn template(
             return Err(Failure::RefMismatch);
         }
     }
-    let (layer, _) = base.split_once('/').ok_or(Failure::RefMismatch)?;
     let mut formats = layers.iter().filter(|row| row.0 == layer);
     let (_, _, _, format) = formats.next().ok_or(Failure::RefMismatch)?;
     if formats.next().is_some() {
@@ -131,8 +131,7 @@ fn template(
     if id != uuid {
         return Err(Failure::RefMismatch);
     }
-    // This declaration describes the owned fixture. No template archive
-    // was unfolded, so its payload cannot be attributed to the manifest.
+    // A declaration alone cannot establish payload identity.
     Ok(
         json!({"source":path, "raw_sha256":sha, "uuid":id, "name":"Delivery",
         "source_format":format, "payload_verified":false}),
@@ -158,11 +157,15 @@ fn inspect(
         .ok_or(Failure::InvalidQuery)?;
     let inventory = batch.inventory()?;
     let manifest = exact(&inventory, &path, &manifest_sha, MAX_MANIFEST)?;
+    let (layer, folder) = base.split_once('/').unwrap_or((base, ""));
+    if callsite.is_some() && folder != "Templates/Delivery" {
+        return Err(Failure::RefMismatch);
+    }
     let hint = callsite
-        .map(|site| connection(batch, &inventory, base, site))
+        .map(|site| connection(batch, &inventory, layer, site))
         .transpose()?;
     let owner = declaration
-        .map(|pin| template(batch, &inventory, base, pin))
+        .map(|pin| template(batch, &inventory, layer, pin))
         .transpose()?;
     batch.authorize()?;
     let component =
@@ -203,5 +206,22 @@ pub(super) fn owned_component(
 ) -> PyResult<String> {
     let mut batch = Batch::new(pin, session, hooks);
     py.detach(|| inspect(&mut batch, request, callsite, declaration))
+        .map_err(|e| batch.error.unwrap_or_else(|| invalid(py, e)))
+}
+
+#[pyfunction]
+#[pyo3(signature = (pin, request, session, hooks, *, archive_sha, callsite, declaration))]
+pub(super) fn owned_archive(
+    py: Python<'_>,
+    pin: (String, String),
+    request: (String, String, String),
+    session: Py<PyAny>,
+    hooks: Hooks,
+    archive_sha: String,
+    callsite: CallSite,
+    declaration: TemplatePin,
+) -> PyResult<String> {
+    let mut batch = Batch::new(pin, session, hooks);
+    py.detach(|| archive::inspect(&mut batch, request, archive_sha, callsite, declaration))
         .map_err(|e| batch.error.unwrap_or_else(|| invalid(py, e)))
 }

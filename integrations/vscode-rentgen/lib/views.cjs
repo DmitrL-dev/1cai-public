@@ -684,7 +684,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     const choice = await vscode.window.showQuickPick([{label: 'Активные', status: 'active'}, {label: 'Архив', status: 'archived'}], {title: 'Показать черновики'});
     if (choice) refreshDrafts(choice.status);
   });
-  async function recheckActive(doc, ref, current) {
+  async function recheckActive(doc, ref, current, direct=false) {
     const opened = openedSources.get(doc);
     if (!opened || doc.isClosed || opened.token!==doc.uri.authority ||
         !documents.records.has(opened.token) || !Number.isSafeInteger(doc.version)) return false;
@@ -704,7 +704,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
           doc.version!==opened.version || vscode.window.activeTextEditor?.document!==doc ||
           openedSources.get(doc)!==opened || boundDocument(doc.uri)!==record)
         throw new Error('WORKBENCH_SHOW_UNCONFIRMED');
-      lastSourceRestore=Object.freeze({path:'retained',layout_ms:0,
+      lastSourceRestore=Object.freeze({path:'retained',layout_ms:0,direct,
         elapsed_us:Math.max(1,Number((process.hrtime.bigint()-started)/1000n))});
       return true;
     } finally { watch?.dispose(); }
@@ -720,18 +720,26 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
       const saved = workbench ? await (explicit ? workbench.reload() : workbench.load()) : null; check();
       if (generation !== selectionGeneration) return;
       if (saved === null && !explicit) return refreshSources();
-      // This request reauthorizes and verifies the saved snapshot. Never replace
-      // a missing/forbidden historical snapshot with the current head.
+      const current = () => generation === selectionGeneration && trusted() && !disposed && !vscode.window.activeTextEditor?.document?.isDirty;
+      // Only an unchanged, live selection may replace the preliminary list
+      // with a full authorized source read. Never retry a failed read here.
+      const repeated=explicit && !readBlocked && contextError===undefined && prior &&
+        current() && prior===vscode.window.activeTextEditor?.document &&
+        selection?.kind==='source' && saved?.selection?.kind==='source' &&
+        selected && saved.snapshot && rustIndex?.reuseSource && rustIndex.repeatSource?.(
+          {snapshot:selected,query,source:selection.ref},
+          {snapshot:saved.snapshot,query:saved.query,source:saved.selection.ref}
+        ) && await recheckActive(prior,saved.selection.ref,current,true);
       let head;
-      if (saved?.snapshot) await client.sources(saved.snapshot, {query:saved.query});
-      else head = await client.head();
+      if (!saved?.snapshot) head = await client.head();
+      else if (!repeated) await client.sources(saved.snapshot, {query:saved.query});
       check(); if (generation !== selectionGeneration) return;
       const target = saved === null ? head.snapshot : saved.snapshot;
       if (!sameSnapshot(selected,target)) rustIndex?.resetHandles();
       selected = target; query = saved?.query ?? ''; selection = saved?.selection ?? null;
       resumeReads();
       sourceHandles.clear(); sources.reset(); sourceDescription(); sourceEvents.fire(); changed();
-      const current = () => generation === selectionGeneration && trusted() && !disposed && !vscode.window.activeTextEditor?.document?.isDirty;
+      if (repeated) return;
       if (selection?.kind === 'source') {
         const active=vscode.window.activeTextEditor?.document;
         if (active?.isDirty || (explicit && active!==prior)) {

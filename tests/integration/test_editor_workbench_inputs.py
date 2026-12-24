@@ -658,7 +658,7 @@ def test_binding_rejects_changed_head_before_package_execution(modules, tmp_path
         inputs.bind_checkout(tmp_path, "0" * 40, "1" * 40, tmp_path / "absent.vsix")
 
 
-@pytest.mark.parametrize("tamper", [None, "source", "vsix", "manifest", "research", "edt"])
+@pytest.mark.parametrize("tamper", [None, "source", "vsix", "manifest", "research", "archive", "edt"])
 def test_exact_git_and_vsix_bytes_bound_before_runtime(modules, tmp_path, tamper):
     inputs, _ = modules
     root = tmp_path / "checkout"
@@ -674,6 +674,7 @@ def test_exact_git_and_vsix_bytes_bound_before_runtime(modules, tmp_path, tamper
     dependencies = {
         "manifest": "rust/platform-research/Cargo.toml",
         "research": "rust/platform-research/src/diff.rs",
+        "archive": "rust/input-core/src/pair.rs",
         "edt": "packaging/fixtures/edt-inventory-v1/base/CommonTemplates/Layout/Layout.mdo",
     }
     for relative in dependencies.values():

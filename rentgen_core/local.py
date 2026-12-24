@@ -87,6 +87,16 @@ class LocalRuntime:
                                  (manifest, manifest_sha256, binary_sha256),
                                  cancelled=cancelled, component=True, callsite=callsite, template_pin=template_pin)
 
+    def owned_archive(self, ctx, snapshot, config, archive, archive_sha256, manifest_sha256, binary_sha256,
+                      *, callsite, template_pin, cancelled=lambda: False):
+        """Inspect an owned template in the same guarded snapshot as its BSL caller."""
+        if archive_sha256 is None or callsite is None or template_pin is None:
+            raise CoreError("INVALID_QUERY_OPTIONS", "Archive, template and call site are required")
+        return self._native_read(ctx, snapshot, config, "source-batch",
+                                 (archive, manifest_sha256, binary_sha256), component=True,
+                                 cancelled=cancelled, callsite=callsite, template_pin=template_pin,
+                                 archive_sha256=archive_sha256)
+
     def module_source(self, ctx, snapshot, config, path, *, mcp=False, cli_id=None, cancelled=lambda: False,
                       verify_inputs=False):
         return self._native_read(ctx, snapshot, config, "module-source", path,
@@ -178,7 +188,7 @@ class LocalRuntime:
             (repository, git_executable, git_sha256), initial, binding, opened, *selection, **options))
 
     def _native_read(self, ctx, snapshot, config, operation, args, *, mcp=False, cli_id=None, cancelled,
-                     verify_inputs=False, component=False, callsite=None, template_pin=None):
+                     verify_inputs=False, component=False, callsite=None, template_pin=None, archive_sha256=None):
         """Own the existing Core session. Rust closes it before any cache commit."""
         from contextlib import ExitStack
         import json
@@ -240,6 +250,9 @@ class LocalRuntime:
             raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Owned component selection requires a compatible module")
         if template_pin is not None and getattr(module, "OWNED_TEMPLATE_SCHEMA", None) != 1:
             raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Template verification requires a compatible module")
+        if archive_sha256 is not None and (getattr(module, "OWNED_ARCHIVE_SCHEMA", None) != 1
+                                           or not callable(getattr(module, "owned_archive", None))):
+            raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Archive verification requires a compatible module")
         if metadata and not callable(getattr(module, "metadata", None)):
             raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Metadata search requires a compatible module")
         if operation == "module-source" and not callable(getattr(module, "module_source", None)):
@@ -260,8 +273,10 @@ class LocalRuntime:
                 options["checkpoints"] = owned
                 if operation == "source-batch":
                     if component and hasattr(owned, "component_retention"):
-                        options["retain_source"] = owned.component_retention(
-                            args, callsite, **({"include_template": True} if template_pin is not None else {}))
+                        retain = {"include_template": True} if template_pin is not None else {}
+                        if archive_sha256 is not None:
+                            retain["archived"] = True
+                        options["retain_source"] = owned.component_retention(args, callsite, **retain)
                     elif not component and hasattr(owned, "batch_retention"):
                         options["retain_source"] = owned.batch_retention(args)
             session = stack.enter_context(_catalog_session(ctx, catalog, factory, checkpoint, **options))
@@ -273,6 +288,9 @@ class LocalRuntime:
                     opts["declaration"] = (template_pin, [
                         (layer.layer_id, layer.ordinal, layer.kind, layer.source_format) for layer in layers
                     ])
+                if archive_sha256 is not None:
+                    return json.loads(module.owned_archive(identity, args, session, hooks, callsite=callsite,
+                                                           archive_sha=archive_sha256, **opts))
                 return json.loads(module.owned_component(identity, args, session, hooks, callsite=callsite, **opts))
             if compile_inputs:
                 raw = module.compile_inputs(identity, args["selection"],

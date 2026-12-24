@@ -8,6 +8,22 @@ metadata interpretation, the Windows retained-read path, or the Go scanner. It
 is not an extractor, generic ZIP service, or live project scanner; helper delivery
 does not establish full Linux product readiness.
 
+## In-memory pairs
+
+The development version of semantic-core links this crate with default
+features disabled. The default `sidecar` feature still builds the Linux
+executable and keeps its pinned process dependencies. The in-memory
+[`read_pair`](src/pair.rs) operation takes an authenticated byte slice, two
+distinct exact member names, individual size limits and a monotonic deadline.
+It checks the layout, names and declared limits before decoding with the
+same ZIP reader as the sidecar. A third entry, a directory or a case change
+fails the request. Output order follows the requested names.
+
+The caller owns snapshot authorization, content digests and product-specific
+checks. The [owned template fixture](../semantic-core/src/component/archive.rs)
+uses this operation with a 2 MiB archive limit. This interface adds no CLI
+command or filesystem extraction.
+
 ## Build and test
 
 Use a verified official Rust distribution (qualification used Rust/Cargo 1.92.0)

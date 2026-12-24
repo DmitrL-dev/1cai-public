@@ -485,11 +485,11 @@ jobs:
           retention-days: 14
       # Twenty-four additional real editor processes. Never run them on the
       # laptop or replace the mandatory navigation acceptance with this sample.
-      - name: Check out the exact pre-reuse Companion
+      - name: Check out the exact Companion before direct source revalidation
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[editor-pairs]')
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: eaf1e811ed770798d71767fd314e19dce02d0891
+          ref: 8aaa0e69cb44ff5d56d0794fcd690f24b05e5e99
           path: output/reload-control
           sparse-checkout: |
             integrations/open-editor
@@ -505,7 +505,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $control = git -C output/reload-control rev-parse HEAD
-          if ($control -cne 'eaf1e811ed770798d71767fd314e19dce02d0891') { throw 'Unexpected reload control' }
+          if ($control -cne '8aaa0e69cb44ff5d56d0794fcd690f24b05e5e99') { throw 'Unexpected reload control' }
           python -I -B output/reload-control/integrations/vscode-rentgen/build.py --output (Join-Path $env:EDITOR_WORKDIR 'control.vsix')
           $supervisor = (Resolve-Path scripts/verification/editor_workbench/supervisor.py).Path
           cargo +1.92.0 run --locked --offline --manifest-path rust/workbench-runtime/Cargo.toml --example window_trial -- $env:EDITOR_WORKDIR pairs $supervisor $env:GITHUB_SHA

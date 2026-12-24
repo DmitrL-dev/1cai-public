@@ -8,12 +8,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const SOURCE: &str = "eaf1e811ed770798d71767fd314e19dce02d0891";
-const VSIX: &str = "add7c2a195a37617ee4bd27a16a5c0bc4cef8f7d974850487a5fd7064d3baad4";
+const SOURCE: &str = "8aaa0e69cb44ff5d56d0794fcd690f24b05e5e99";
+const VSIX: &str = "93ed073c4ed5c1e72d78cda80ffdc1280f0e3c8927fe6960ff0419abab28a398";
 const SAMPLES: usize = 12;
 
-// Only an explicit pair slot can ever be a baseline. The regular restart
-// acceptance and every candidate slot always require a single live model.
+// Only an explicit pair slot may lack the direct read marker. Both
+// installed versions must retain the same live model and selection.
 pub(super) fn before(mode: &str) -> Option<bool> {
     let n = mode.strip_prefix("reload-")?.parse::<usize>().ok()?;
     (n < SAMPLES && mode == format!("reload-{n}")).then_some(matches!(n % 4, 0 | 3))

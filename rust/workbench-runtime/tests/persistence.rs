@@ -7,6 +7,40 @@ fn snapshot() -> Value {
 }
 
 #[test]
+fn repeated_source_binds_the_filter_and_both_complete_snapshot_references() {
+    use rentgen_workbench_runtime::persistence::repeat_source;
+    let source = json!({"snapshot":snapshot(),"layer_id":"base",
+        "relative_path":"Модули/Доставка.bsl","raw_sha256":"d".repeat(64)});
+    let open = json!({"snapshot":snapshot(),"query":"Доставка","source":source});
+    let check = |a: &Value, b: &Value| repeat_source(json!([a, b]).to_string().as_bytes());
+    assert_eq!(check(&open, &open), Ok(true));
+    for (path, value) in [
+        ("/query", json!("доставка")),
+        ("/source/layer_id", json!("extension")),
+        ("/source/relative_path", json!("Модули/доставка.bsl")),
+        ("/source/raw_sha256", json!("e".repeat(64))),
+        ("/source/snapshot/manifest_hash", json!("f".repeat(64))),
+        ("/snapshot/snapshot_id", json!("f".repeat(64))),
+    ] {
+        let mut other = open.clone();
+        *other.pointer_mut(path).unwrap() = value;
+        assert_eq!(check(&open, &other), Ok(false));
+        assert_eq!(check(&other, &open), Ok(false));
+    }
+    for filter in ["a\nb".into(), "я".repeat(257)] {
+        let mut invalid = open.clone();
+        invalid["query"] = json!(filter);
+        assert_eq!(check(&invalid, &invalid), Ok(false));
+    }
+    let mut invalid = open.clone();
+    invalid["source"]["relative_path"] = json!("../other.bsl");
+    assert_eq!(check(&invalid, &invalid), Ok(false));
+    invalid["extra"] = json!(true);
+    assert!(check(&open, &invalid).is_err());
+    assert!(repeat_source(&[0; 32769]).is_err());
+}
+
+#[test]
 fn reuse_requires_the_complete_verified_reference_and_original_document_version() {
     use rentgen_workbench_runtime::persistence::reuse_source;
     let original = json!({"snapshot":snapshot(),"layer_id":"base",

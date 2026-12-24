@@ -11,7 +11,8 @@ use xml::reader::{EventReader, XmlEvent};
 pub const MAX_BYTES: usize = 1 << 20;
 const NS: &str = "http://v8.1c.ru/8.2/addin/bundle";
 
-#[derive(Debug, Eq, PartialEq, Serialize)]
+#[derive(Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Selected {
     pub manifest_sha256: String,
     pub sha256: String,
@@ -154,6 +155,28 @@ pub fn select(xml: &[u8], bytes: &[u8], expected: &str) -> Result<Selected, Erro
     verify(&digest(xml), bytes, expected)
 }
 
+/// Compare the narrow Core projection with independently pinned input bytes.
+/// Never take a filename, tool arguments or a runtime claim from the sender.
+/// This is a cross-check within one controlled run, not a signed attestation.
+pub fn bind_archive_selection(
+    xml: &[u8],
+    bytes: &[u8],
+    expected: &str,
+    claim: &[u8],
+) -> Result<Selected, Error> {
+    if claim.len() > 512 {
+        return Err(Error::Limit);
+    }
+    if claim.first() != Some(&b'{') {
+        return Err(Error::Schema);
+    }
+    let selected: Selected = serde_json::from_slice(claim).map_err(|_| Error::Schema)?;
+    if selected != select(xml, bytes, expected)? {
+        return Err(Error::Binding);
+    }
+    Ok(selected)
+}
+
 fn verify(manifest_sha256: &str, bytes: &[u8], expected: &str) -> Result<Selected, Error> {
     if bytes.len() > MAX_BYTES {
         return Err(Error::Limit);
@@ -252,6 +275,40 @@ mod tests {
         assert_eq!(
             manifest(XML.replace("x86_64", "i386").as_bytes()),
             Err(Error::Target)
+        );
+    }
+
+    #[test]
+    fn archive_selection_matches_the_frozen_pair_before_analysis() {
+        let mut header = [0; 64];
+        header[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+        header[16..24].copy_from_slice(&[3, 0, 62, 0, 1, 0, 0, 0]);
+        header[52] = 64;
+        let sha = digest(&header);
+        let selected = select(XML.as_bytes(), &header, &sha).unwrap();
+        let claim = serde_json::to_string(&selected).unwrap();
+        let bind = |s: &[u8]| bind_archive_selection(XML.as_bytes(), &header, &sha, s);
+        assert_eq!(bind(claim.as_bytes()), Ok(selected));
+        for other in [
+            claim.replace(&sha, &"0".repeat(64)),
+            claim.replace(&digest(XML.as_bytes()), &"1".repeat(64)),
+            claim.replace("\"bytes\":64", "\"bytes\":65"),
+        ] {
+            assert_eq!(bind(other.as_bytes()), Err(Error::Binding));
+        }
+        for other in [
+            claim.replace('{', "{\"path\":\"other.so\","),
+            claim.replace('{', "{\"bytes\":64,"),
+            "[]".into(),
+            format!("{claim}{claim}"),
+        ] {
+            assert_eq!(bind(other.as_bytes()), Err(Error::Schema));
+        }
+        assert_eq!(bind(&[b'{'; 513]), Err(Error::Limit));
+        header[63] = 1;
+        assert_eq!(
+            bind_archive_selection(XML.as_bytes(), &header, &sha, claim.as_bytes()),
+            Err(Error::Digest)
         );
     }
 

@@ -152,11 +152,12 @@ impl Checkpoints {
     }
 
     #[staticmethod]
-    #[pyo3(signature=(request, site=None, *, include_template=false))]
+    #[pyo3(signature=(request, site=None, *, include_template=false, archived=false))]
     fn component_retention(
         request: (String, String, String),
         site: Option<(String, String, u32, u32)>,
         include_template: bool,
+        archived: bool,
     ) -> Option<Retention> {
         let (manifest, _, digest) = request;
         let (layer, file) = manifest.split_once('/')?;
@@ -173,7 +174,7 @@ impl Checkpoints {
         }
         Some(Retention {
             paths,
-            sibling: Some((layer.into(), parent.into(), digest)),
+            sibling: (!archived).then(|| (layer.into(), parent.into(), digest)),
         })
     }
 

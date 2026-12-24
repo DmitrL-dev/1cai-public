@@ -11,6 +11,29 @@ const MAX_STATE: usize = 16 * 1024;
 const MAX_RECORD: usize = MAX_STATE + 512;
 type Result<T> = std::result::Result<T, &'static str>;
 
+fn valid_filter(query: &str) -> bool {
+    query.len() <= 1024 && query.chars().count() <= 256 && !query.chars().any(char::is_control)
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct SourceChoice {
+    snapshot: Snapshot,
+    query: String,
+    source: Source,
+}
+
+/// An explicit reload of the same choice can use an exact source read
+/// instead of first requesting a throwaway catalog page. This never
+/// authorizes disclosure or reuse of an unverified editor model.
+pub fn repeat_source(bytes: &[u8]) -> Result<bool> {
+    if bytes.len() > MAX_STATE * 2 {
+        return Err(INVALID);
+    }
+    let [open, saved]: [SourceChoice; 2] = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+    Ok(open == saved && valid_filter(&open.query) && open.source.belongs_to(&open.snapshot))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DisplayedSource {
@@ -283,9 +306,7 @@ impl State {
     fn valid(&self) -> bool {
         self.schema == 1
             && hash(&self.profile_hash)
-            && self.query.len() <= 1024
-            && self.query.chars().count() <= 256
-            && !self.query.chars().any(char::is_control)
+            && valid_filter(&self.query)
             && self.snapshot.as_ref().is_none_or(Snapshot::valid)
             && match (&self.snapshot, &self.selection) {
                 (_, None) => true,

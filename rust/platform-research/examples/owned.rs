@@ -15,6 +15,7 @@ fn main() {
 mod linux {
     use nix::sys::resource::{getrusage, UsageWho};
     use rentgen_platform_research::{
+        bind_archive_selection,
         diff::{compare, View, MAX_REPLY, PROFILE},
         resolve, select, Error, Selected, MAX_BYTES,
     };
@@ -32,7 +33,7 @@ mod linux {
     const NEW: &str = "/case/new/delivery.so";
     const ENGINE: &str = "/engine/zword";
 
-    fn image(path: &str) -> Selected {
+    fn image(path: &str, archived: bool) -> Selected {
         let mut bytes = Vec::new();
         fs::File::open(path)
             .unwrap()
@@ -40,13 +41,28 @@ mod linux {
             .read_to_end(&mut bytes)
             .unwrap();
         let pinned = fs::read_to_string(format!("{path}.sha256")).unwrap();
+        if archived {
+            let mut claim = Vec::new();
+            fs::File::open(format!("{path}.selected"))
+                .unwrap()
+                .take(513)
+                .read_to_end(&mut claim)
+                .unwrap();
+            return bind_archive_selection(XML.as_bytes(), &bytes, pinned.trim(), &claim).unwrap();
+        }
         let manifest_pin = fs::read_to_string("/case/bundle.sha256").unwrap();
         let target = resolve(BUNDLE, manifest_pin.trim()).unwrap();
         assert_eq!(target.file(), "delivery.so");
         target.verify(&bytes, pinned.trim()).unwrap()
     }
 
-    fn probe(old: &Selected, new: &Selected, path: &str, view: View) -> Result<Vec<u8>, Error> {
+    fn probe(
+        old: &Selected,
+        new: &Selected,
+        path: &str,
+        view: View,
+        archived: bool,
+    ) -> Result<Vec<u8>, Error> {
         let mut child = Command::new(ENGINE)
             .env_clear()
             .env("HOME", "/tmp")
@@ -89,8 +105,8 @@ mod linux {
         if read.is_err() || !status.success() {
             return Err(Error::Page);
         }
-        assert_eq!(old, &image(OLD));
-        assert_eq!(new, &image(path));
+        assert_eq!(old, &image(OLD, archived));
+        assert_eq!(new, &image(path, archived));
         Ok(data)
     }
 
@@ -98,7 +114,7 @@ mod linux {
         let mode = std::env::args().nth(1).unwrap();
         assert!(matches!(
             mode.as_str(),
-            "bare" | "idle" | "diff" | "same" | "rejected"
+            "bare" | "idle" | "diff" | "same" | "rejected" | "archive"
         ));
         assert_eq!(fs::exists(ENGINE).unwrap(), mode != "bare");
         let expected: Value = serde_json::from_str(ORACLE).unwrap();
@@ -117,20 +133,25 @@ mod linux {
             .unwrap()
             .contains(bsl["method"].as_str().unwrap()));
         let started = Instant::now();
-        let old = image(OLD);
-        let new = image(NEW);
+        let archived = mode == "archive";
+        let old = image(OLD, archived);
+        let new = image(NEW, archived);
         assert_ne!(old.sha256, new.sha256);
         let pages = match mode.as_str() {
-            "diff" => {
-                let [changed, identical] =
-                    compare(PROFILE, &old, &new, |view| probe(&old, &new, NEW, view)).unwrap();
+            "diff" | "archive" => {
+                let [changed, identical] = compare(PROFILE, &old, &new, |view| {
+                    probe(&old, &new, NEW, view, archived)
+                })
+                .unwrap();
                 assert_eq!(json!(changed.inferred), expected["changed"]);
                 assert_eq!(json!(identical.inferred), expected["identical"]);
                 vec![changed, identical]
             }
             "same" => {
-                let [control, equal] =
-                    compare(PROFILE, &old, &old, |view| probe(&old, &old, OLD, view)).unwrap();
+                let [control, equal] = compare(PROFILE, &old, &old, |view| {
+                    probe(&old, &old, OLD, view, archived)
+                })
+                .unwrap();
                 assert_eq!(json!(control.inferred), expected["same_file_changed"]);
                 assert_eq!(
                     equal.inferred,

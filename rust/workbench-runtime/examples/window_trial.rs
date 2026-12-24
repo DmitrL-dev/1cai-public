@@ -175,19 +175,20 @@ fn measured_rows(series: &Value, before: bool, count: usize) -> Option<Value> {
     let switches = series["switches"].as_u64()?;
     let rows = series["rows"].as_array()?;
     let open = series["start"]["open"].as_u64()?;
-    if rows.len() != count || (before && models != 7) || (!before && (models != 1 || switches != 0))
-    {
+    if rows.len() != count || models != 1 || switches != 0 {
         return None;
     }
     let mut clean = Vec::new();
     for row in rows {
         let mut saved = memory(row)?;
         let kept = row["selection_retained"].as_bool()?;
-        if !positive(&row["us"]) || (!before && (row["open"].as_u64()? > open || !kept)) {
+        let direct = row["direct_read"].as_bool()?;
+        if !positive(&row["us"]) || row["open"].as_u64()? > open || !kept || direct == before {
             return None;
         }
         saved["us"] = row["us"].clone();
         saved["selection_retained"] = json!(kept);
+        saved["direct_read"] = json!(direct);
         clean.push(saved);
     }
     let start = memory(&series["start"])?;
@@ -483,7 +484,7 @@ mod tests {
             "dirty_before_reload":true,"explicit_save_verified":true,"source_activation":"direct","source_activation_us":42,
             "source_rechecked":true,"recheck_us":143,"source_layout_ms":0,
             "source_reload":{"models":1,"switches":0,"start":{"rss":100,"heap":51,"open":1},
-                "rows":vec![json!({"us":23,"rss":111,"heap":62,"open":1,"selection_retained":true,"unpublished":"data"});6]},
+                "rows":vec![json!({"us":23,"rss":111,"heap":62,"open":1,"selection_retained":true,"direct_read":true,"unpublished":"data"});6]},
             "draft_restore":"direct","autosave_off":true,"focus_before_edit":true,"focus_retained":true,
             "peer_activation":"direct","peer_activation_us":10,
             "stale_save_us":12,"stale_reset_us":23,"reload_us":22,"change_us":11,"private":"unpublished"}),
@@ -520,6 +521,7 @@ mod tests {
         }
         for key in [
             "/source_reload/rows/129/selection_retained",
+            "/source_reload/rows/128/direct_read",
             "/source_reload/rows/128/heap",
             "/source_reload/rows/76/us",
         ] {
@@ -676,11 +678,14 @@ mod tests {
             let (mut host, owner) = input(&phase);
             let before = i % 4 == 0 || i % 4 == 3;
             assert_eq!(project(&phase, &host, &owner).is_none(), before);
-            host["source_reload"]["models"] = json!(7);
-            host["source_reload"]["switches"] = json!(12);
-            host["source_reload"]["rows"][0]["selection_retained"] = json!(false);
+            for row in host["source_reload"]["rows"].as_array_mut().unwrap() {
+                row["direct_read"] = json!(false);
+            }
             assert_eq!(project(&phase, &host, &owner).is_some(), before);
-            host["source_reload"]["rows"][1]["selection_retained"] = Value::Null;
+            host["source_reload"]["rows"][1]["direct_read"] = json!(true);
+            assert!(project(&phase, &host, &owner).is_none());
+            host["source_reload"]["rows"][1]["direct_read"] = json!(false);
+            host["source_reload"]["rows"][0]["selection_retained"] = json!(false);
             assert!(project(&phase, &host, &owner).is_none());
         }
     }

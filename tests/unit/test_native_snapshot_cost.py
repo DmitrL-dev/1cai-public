@@ -205,10 +205,13 @@ from rentgen_core.local import LocalRuntime
 runtime = LocalRuntime(Path(sys.argv[2]))
 ctx = runtime.state_context(Principal("reader", "local_os"), sys.argv[3])
 config = (Path(sys.argv[4]), sys.argv[5], None)
-manifest, callsite, declaration = json.loads(sys.argv[6])
-options = {"template_pin": tuple(declaration)} if sys.argv[7] != "0" else {}
+manifest, archive, callsite, declaration = json.loads(sys.argv[6])
+options = {"template_pin": tuple(declaration), "callsite": tuple(callsite)}
 try:
-    reply = runtime.owned_component(ctx, sys.argv[8], config, *manifest, callsite=tuple(callsite), **options)
+    if sys.argv[7] in {"archive", "legacy"}:
+        reply = runtime.owned_archive(ctx, sys.argv[8], config, *archive, **options)
+    else:
+        reply = runtime.owned_component(ctx, sys.argv[8], config, *manifest, **options)
 except CoreError as error:
     if sys.argv[7] != "legacy" or error.code != "SEMANTIC_MODULE_UNAVAILABLE":
         raise
@@ -219,25 +222,27 @@ print(json.dumps({"result": reply}))
 
 def template_pairs(tmp_path, apps, roots, monkeypatch, make_generation):
     from test_native_owned_component import (
-        BSL, CALLER, LIBRARY, MANIFEST, SCHEMA_XML, TEMPLATE_ID, TEMPLATE_XML, XML, digest,
+        ARCHIVE, BSL, CALLER, LIBRARY, MANIFEST, SCHEMA_XML, SINGLE, TEMPLATE_ID, TEMPLATE_XML, digest, owned_zip,
     )
     binary = Path(os.environ["RENTGEN_OWNED_DELIVERY"]).read_bytes()
     data = extra()
-    for _ in range(4):
+    payload = owned_zip(binary, compressed=True)
+    for _ in range(5):
         data.popitem()
-    data.update({CALLER: BSL, MANIFEST: XML, LIBRARY: binary, TEMPLATE_XML: SCHEMA_XML})
+    data.update({CALLER: BSL, MANIFEST: SINGLE, LIBRARY: binary, TEMPLATE_XML: SCHEMA_XML, ARCHIVE: payload})
     folder = tmp_path / "component"
     folder.mkdir()
     g, runtime, _ = owned_installation(folder, monkeypatch, make_generation, ("designer_xml", data))
     assert len(g.contents) == 1024
     head = runtime.head(g.principal, PROJECT)
     snapshot = g.snapshot.snapshot_id
-    params = json.dumps([["base/" + MANIFEST, digest(XML), digest(binary)],
+    params = json.dumps([["base/" + MANIFEST, digest(SINGLE), digest(binary)],
+                         ["base/" + ARCHIVE, digest(payload), digest(SINGLE), digest(binary)],
                          ["base/" + CALLER, digest(BSL), 9, 14], [digest(SCHEMA_XML), TEMPLATE_ID]])
     rows, outputs = [], {}
-    # Six orders. Compare the unchanged request across releases, then the
-    # extra declaration in the same new build, under identical path names.
-    order = ["previous", "after", "declaration"]
+    # Both versions verify the declaration and the identical loose files.
+    # The third arm checks the same two members in the archived template.
+    order = ["previous", "after", "archive"]
     with TemporaryDirectory(dir=folder) as scratch:
         root, module = Path(scratch) / "src", Path(scratch) / "_rentgen_semantic.so"
         def invoke(flags, mode):
@@ -248,30 +253,36 @@ def template_pairs(tmp_path, apps, roots, monkeypatch, make_generation):
             shift = trial // 2
             sequence = order[shift:] + order[:shift]
             for name in (sequence if trial % 2 == 0 else reversed(sequence)):
-                enabled = name == "declaration"
-                build = "after" if enabled else name
+                packed = name == "archive"
+                build = "after" if packed else name
                 with staged_module(root, module, roots[build], apps[build][1]) as flags:
-                    cost, reply = invoke(flags, str(int(enabled)))
+                    cost, reply = invoke(flags, name)
                     assert reply["snapshot_id"] == snapshot and reply["project_id"] == PROJECT
                     assert not reply["runtime_observed"] and not reply["analyzer_started"]
                     assert reply["callsite"]["confirmed"] is None and reply["selected"]["sha256"] == digest(binary)
-                    if enabled:
-                        descriptor = reply.pop("template_declaration")
-                        assert descriptor == {"source": "base/" + TEMPLATE_XML, "name": "Delivery",
-                            "uuid": TEMPLATE_ID, "raw_sha256": digest(SCHEMA_XML),
-                            "source_format": "designer_xml", "payload_verified": False}
-                        assert descriptor == outputs.setdefault("declaration", descriptor)
-                    assert "template_declaration" not in reply and reply == outputs.setdefault("call", reply)
+                    assert reply["template_declaration"] == {"source": "base/" + TEMPLATE_XML, "name": "Delivery",
+                        "uuid": TEMPLATE_ID, "raw_sha256": digest(SCHEMA_XML),
+                        "source_format": "designer_xml", "payload_verified": packed}
+                    if packed:
+                        assert reply["archive"] == {"source": "base/" + ARCHIVE, "raw_sha256": digest(payload),
+                            "bytes": len(payload), "manifest_member": "MANIFEST.XML", "component_member": "delivery.so"}
+                    else:
+                        assert "archive" not in reply and reply["manifest"] == "base/" + MANIFEST
+                    assert reply == outputs.setdefault("archive" if packed else "unpacked", reply)
                     rows.append(dict(trial=trial+1, name=name, library=flags[3], **cost))
         # New host with the pinned old module. Keep these two compatibility
         # checks outside the timed series and never silently drop the pin.
         with staged_module(root, module, roots["after"], apps["previous"][1]) as flags:
-            assert invoke(flags, "0")[1] == outputs["call"]
+            assert invoke(flags, "after")[1] == outputs["unpacked"]
             legacy = invoke(flags, "legacy")[1]
             assert legacy == {"refused": "SEMANTIC_MODULE_UNAVAILABLE"}
     assert runtime.head(g.principal, PROJECT) == head
+    for field in ("selected", "callsite"):
+        assert outputs["archive"][field] == outputs["unpacked"][field]
+    assert outputs["archive"]["selected"]["manifest_sha256"] == digest(SINGLE)
     return dict(files=len(g.contents), snapshot=snapshot, binary=digest(binary), samples=rows,
-                old_module=dict(call_unchanged=True, declaration=legacy["refused"]),
+                payload=digest(payload), manifest=digest(SINGLE), archive_bytes=len(payload),
+                old_module=dict(declaration_unchanged=True, archive=legacy["refused"]),
                 outputs={k: stable_hash(v) for k, v in outputs.items()})
 
 
@@ -380,6 +391,7 @@ def test_same_cli_read_and_saved_bytes_on_a_full_snapshot(tmp_path, monkeypatch,
         if os.getenv("RENTGEN_OWNED_DELIVERY"):
             template = template_pairs(tmp_path, apps, roots, monkeypatch, make_generation)
     result = dict(files=len(g.contents), library=digest, previous_library=previous_digest, snapshot=g.snapshot.snapshot_id,
+                  library_bytes=lib.stat().st_size, previous_library_bytes=module.stat().st_size if previous_digest else None,
                   layout_samples=layouts, template=template,
                   batch_samples=batches, session_samples=phases, opening_samples=details, limit_samples=large_batches,
                   limit_snapshot=large_snapshot, batch_bytes={k: outputs[k]["total_bytes"]

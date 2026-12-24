@@ -15,6 +15,7 @@ crate-type = ["cdylib"]
 benchmark-separate-git-probes = []
 
 [dependencies]
+rentgen-input-core = { path = "../input-core", default-features = false }
 rentgen-platform-research = { path = "../platform-research" }
 rentgen-workbench-runtime = { path = "../workbench-runtime" }
 pyo3 = { version = "=0.29.0", features = ["abi3-py311"] }
