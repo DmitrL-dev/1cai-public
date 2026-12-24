@@ -67,23 +67,9 @@ mod linux {
             .env_clear()
             .env("HOME", "/tmp")
             .env("RAYON_NUM_THREADS", "2")
-            .args([
-                "diff",
-                OLD,
-                path,
-                "--view",
-                view.argument(),
-                "--name-contains",
-                "rentgen_delivery_",
-                "--limit",
-                "2",
-                "--max-input-bytes",
-                "1048576",
-                "--budget-ms",
-                "10000",
-                "--store",
-                "/tmp/store",
-            ])
+            .args(["diff", OLD, path])
+            .args(view.listing_arguments())
+            .args(["--store", "/tmp/store"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .spawn()

@@ -14,6 +14,23 @@ pub enum View {
 }
 
 impl View {
+    /// The launcher and the review identity must describe the same query.
+    /// The store and mount points are private to the isolated runner.
+    pub fn listing_arguments(self) -> [&'static str; 10] {
+        [
+            "--view",
+            self.argument(),
+            "--name-contains",
+            "rentgen_delivery_",
+            "--limit",
+            "2",
+            "--max-input-bytes",
+            "1048576",
+            "--budget-ms",
+            "10000",
+        ]
+    }
+
     pub fn argument(self) -> &'static str {
         match self {
             Self::Changed => "changed",
