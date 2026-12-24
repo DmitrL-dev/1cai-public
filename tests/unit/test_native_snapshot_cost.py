@@ -25,6 +25,61 @@ def extra():
     return {f"Templates/T{i:04}.xml": b"<text>" + b"x" * 8192 + b"</text>" for i in range(1021)}
 
 
+# Diagnostic children only. Four timestamps around the real context manager,
+# no I/O until it has closed. The uninstrumented pairs remain the primary cost.
+SESSION_CLOCK = """import json, runpy, sys, time
+sys.path.insert(0, sys.argv[1])
+from rentgen_core._posix_snapshot_session import _PosixSnapshotSession as Session
+output, sys.argv = sys.argv[2], sys.argv[3:]
+marks = []
+def timed(method):
+    def call(*args, **kwargs):
+        marks.append(time.perf_counter_ns())
+        result = method(*args, **kwargs)
+        marks.append(time.perf_counter_ns())
+        return result
+    return call
+Session.__enter__ = timed(Session.__enter__)
+Session.__exit__ = timed(Session.__exit__)
+try:
+    runpy.run_path(sys.argv[0], run_name="__main__")
+finally:
+    with open(output, "x", encoding="utf-8") as target:
+        json.dump(marks, target)
+"""
+
+
+def batch_pairs(tmp_path, apps, roots, generation, runtime, paths, outputs, key, *, clock=False):
+    refs = [asdict(SourceRef(generation.snapshot, "base", path, sha256(generation.contents[path]).hexdigest()))
+            for path in paths]
+    samples = []
+    original_head = runtime.head(generation.principal, PROJECT)
+    for trial in range(6):
+        for name in (["previous", "after"] if trial % 2 == 0 else ["after", "previous"]):
+            launcher, flags = apps[name]
+            marks = tmp_path / f"session-{key}-{trial}-{name}.json"
+            probe = ["-c", SESSION_CLOCK, roots[name], marks] if clock else []
+            cost, response = measure([sys.executable, "-I", "-B", "-X", "utf8", *probe, launcher,
+                "source-batch", "--registry", runtime.registry_path, "--project", PROJECT,
+                "--snapshot", generation.snapshot.snapshot_id, *flags, "--refs", json.dumps(refs)], tmp_path)
+            page = response["source_batch"]
+            assert page == outputs.setdefault(key, page)
+            assert page["snapshot"] == generation.snapshot.snapshot_id
+            assert [s["ref"] for s in page["sources"]] == refs
+            assert page["total_bytes"] == sum(len(generation.contents[p]) for p in paths)
+            for item in page["sources"]:
+                raw = generation.contents[item["ref"]["relative_path"]]
+                assert base64.b64decode(item["data"], validate=True) == raw
+                assert item["raw_sha256"] == sha256(raw).hexdigest() and item["size_bytes"] == len(raw)
+            if clock:
+                start, entered, closing, closed = json.loads(marks.read_text(encoding="utf-8"))
+                assert start < entered < closing < closed and closed - start < cost["ns"]
+                cost.update(enter_ns=entered-start, active_ns=closing-entered, exit_ns=closed-closing)
+            samples.append(dict(trial=trial+1, name=name, **cost))
+    assert runtime.head(generation.principal, PROJECT) == original_head
+    return samples
+
+
 def load_cost(root, flags, tmp_path):
     # Same isolated interpreter and CLI imports, with no snapshot or database.
     probe = """import json, sys
@@ -117,29 +172,31 @@ def test_same_cli_read_and_saved_bytes_on_a_full_snapshot(tmp_path, monkeypatch,
     assert len(drafts) == len(samples) == 6 * len(order) and runtime.head(g.principal, PROJECT) == original_head
     # The original control has no pinned library. Only compare two builds
     # supporting the same Rust source-batch command and reference format.
-    batches = []
+    batches, phases, large_batches, large_snapshot = [], [], [], None
     if previous_digest:
-        refs = [asdict(SourceRef(g.snapshot, "base", path, sha256(g.contents[path]).hexdigest()))
-                for path in ("Templates/T1020.xml", MODULE)]
-        for trial in range(6):
-            for name in (["previous", "after"] if trial % 2 == 0 else ["after", "previous"]):
-                launcher, flags = apps[name]
-                cost, response = measure([sys.executable, "-I", "-B", "-X", "utf8", launcher,
-                    "source-batch", "--registry", runtime.registry_path, "--project", PROJECT,
-                    "--snapshot", g.snapshot.snapshot_id, *flags, "--refs", json.dumps(refs)], tmp_path)
-                page = response["source_batch"]
-                assert page == outputs.setdefault("batch", page)
-                assert [s["ref"] for s in page["sources"]] == refs
-                for item in page["sources"]:
-                    assert base64.b64decode(item["data"], validate=True) == g.contents[item["ref"]["relative_path"]]
-                batches.append(dict(trial=trial+1, name=name, **cost))
+        paths = ("Templates/T1020.xml", MODULE)
+        batches = batch_pairs(tmp_path, apps, roots, g, runtime, paths, outputs, "batch")
+        phases = batch_pairs(tmp_path, apps, roots, g, runtime, paths, outputs, "batch", clock=True)
         assert runtime.head(g.principal, PROJECT) == original_head
+        # Leave the original 1024 inputs intact. A separate snapshot exercises
+        # the exact CLI byte limit without measuring the diagnostic wrapper.
+        large_dir = tmp_path / "limit"
+        large_dir.mkdir()
+        data = extra()
+        data[paths[0]] = b"<text>" + b"x" * (1024**2 - len(original) - len(b"<text></text>")) + b"</text>"
+        large, other, _ = owned_installation(large_dir, monkeypatch, make_generation, data)
+        large_snapshot = large.snapshot.snapshot_id
+        assert len(large.contents) == len(g.contents) and large_snapshot != g.snapshot.snapshot_id
+        large_batches = batch_pairs(large_dir, apps, roots, large, other, paths, outputs, "limit")
+        assert outputs["limit"]["total_bytes"] == 1024**2
         for name in ["previous", "after"]:
             rows = [r for r in batches if r["name"] == name]
             print("batch", name, statistics.median(r["ns"] for r in rows)/1e6,
                   statistics.median(r["rss_bytes"] for r in rows)/1048576)
     result = dict(files=len(g.contents), library=digest, previous_library=previous_digest, snapshot=g.snapshot.snapshot_id,
-                  batch_samples=batches,
+                  batch_samples=batches, session_samples=phases, limit_samples=large_batches,
+                  limit_snapshot=large_snapshot, batch_bytes={k: outputs[k]["total_bytes"]
+                                                               for k in ("batch", "limit") if k in outputs},
                   outputs={key: stable_hash(value) for key, value in outputs.items()}, samples=samples)
     (tmp_path / "snapshot-facade-pairs.json").write_text(json.dumps(result), encoding="utf-8")
     for operation in ["startup", "read", "save"]:

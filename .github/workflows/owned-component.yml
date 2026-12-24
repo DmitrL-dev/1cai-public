@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 35
     env:
       ZWORD_REVISION: 9c1c018516588125ae42fa8869b19bb490ae880b
-      PREVIOUS: 9f2dc33c6986228eea8829319643a2f2940754bf
+      PREVIOUS: 6ab2976d451da99420ec920ade7cf36d08da2edd
       CARGO_BUILD_JOBS: '2'
       CARGO_INCREMENTAL: '0'
     steps:
@@ -49,6 +49,7 @@ jobs:
           test "$(git -C "$prior" rev-parse HEAD)" = "$PREVIOUS"
           cmp "$prior/fixtures/delivery.rs" fixtures/delivery.rs
           cmp "$prior/fixtures/expected.json" fixtures/expected.json
+          cmp "$prior/fixtures/bundle.xml" fixtures/bundle.xml
           cargo +1.92.0 build --locked --release --example owned --manifest-path "$prior/Cargo.toml" --target-dir "$RUNNER_TEMP/control"
           install -m 755 "$RUNNER_TEMP/control/release/examples/owned" "$RUNNER_TEMP/case/control"
           cp fixtures/expected.json "$RUNNER_TEMP/expected.json"
@@ -128,8 +129,8 @@ jobs:
             --arg runner "$ImageVersion" --arg rust "$(rustc +1.92.0 -V)" --arg upstream "$(rustc +1.98.1 -V)" '
             select(length == 20 and all(.[]; .profile == $pin) and
               ($prior | length == 18) and
-              (.[2:] | map([.mode,.trial,.old.sha256,.new.sha256,.pages,.profile])) ==
-              ($prior | map([.mode,.trial,.old.sha256,.new.sha256,.pages,.profile])) and
+              (.[2:] | map([.mode,.trial,.old,.new,.pages,.profile])) ==
+              ($prior | map([.mode,.trial,.old,.new,.pages,.profile])) and
               all(.[]; .old.manifest_sha256 == $manifest and .new.manifest_sha256 == $manifest) and
               (map([.old,.new]) | unique | length) == 1 and
               ([.[] | select(.mode == "diff") | .pages] | unique | length) == 1 and

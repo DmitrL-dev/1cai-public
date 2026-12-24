@@ -247,6 +247,18 @@ exports.run = async ({moduleRow,replace,problems}) => {
         assert.deepEqual(api.workbenchSnapshot().selection,restored);
         report.source_rechecked=true;
         report.source_verified=true;
+        // Keep the user's nonempty selection, including its direction.
+        // Record only the outcome, never the selected text or a user position.
+        report.checkpoint='nav-source-selection';
+        const selected=()=>{
+          const editor=vscode.window.activeTextEditor, range=editor?.selection;
+          return editor?.document===document && range?.anchor.line===1 && range.anchor.character===10 &&
+            range.active.line===1 && range.active.character===15 && document.getText(range)==='Probe';
+        };
+        vscode.window.activeTextEditor.selection=new vscode.Selection(1,10,1,15);
+        const until=Date.now()+2500;
+        while (!selected() && Date.now()<until) await new Promise(resolve=>setTimeout(resolve,25));
+        assert.ok(selected());
         // Observe the actual public command without retaining old models or
         // closing tabs on the editor's behalf. This comes after the cold checks.
         const models=new WeakSet([document]);
@@ -274,7 +286,9 @@ exports.run = async ({moduleRow,replace,problems}) => {
             assert.deepEqual(api.workbenchSnapshot().selection,restored);
             assert.equal(createHash('sha256').update(doc.getText()).digest('hex'),scenario.original_sha256);
             if (!models.has(doc)) { models.add(doc);series.models++; }
-            series.rows.push({...sample(),us});
+            const selection_retained=selected();
+            assert.ok(selection_retained);
+            series.rows.push({...sample(),us,selection_retained});
           }
         } finally { listener.dispose(); }
         assert.equal(series.models,1);

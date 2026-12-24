@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PROFILE: &str = "9c1c018516588125ae42fa8869b19bb490ae880b";
 pub const MAX_REPLY: usize = 65536;
+const EXPORTS: [&str; 2] = ["rentgen_delivery_days", "rentgen_delivery_fee"];
 
 #[derive(Deserialize, Serialize, Copy, Clone, Debug, Eq, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -97,6 +98,56 @@ fn cause_codes(reasons: &[String]) -> Result<Vec<String>, Error> {
     Ok(codes)
 }
 
+fn digest_id(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+/// Only the two exports of the owned Delivery fixture are in scope. Bind both
+/// views to one run before returning either one. The engine may still mark the
+/// function indexes partial even when both fixture names are accounted for.
+pub fn compare(
+    profile: &str,
+    old: &Selected,
+    new: &Selected,
+    mut fetch: impl FnMut(View) -> Result<Vec<u8>, Error>,
+) -> Result<[Comparison; 2], Error> {
+    if profile != PROFILE {
+        return Err(Error::Schema);
+    }
+    for side in [old, new] {
+        if !digest_id(&side.sha256) || !digest_id(&side.manifest_sha256) {
+            return Err(Error::Digest);
+        }
+        if !(1..=super::MAX_BYTES).contains(&side.bytes) {
+            return Err(Error::Limit);
+        }
+    }
+    if old.sha256 == new.sha256 && old.bytes != new.bytes {
+        return Err(Error::Binding);
+    }
+    let mut read = |view| listing(profile, old, new, view, &fetch(view)?);
+    let changed = read(View::Changed)?;
+    if old.sha256 == new.sha256 && !changed.inferred.is_empty() {
+        return Err(Error::Binding);
+    }
+    let identical = read(View::Identical)?;
+    if changed.diff_id != identical.diff_id
+        || changed.partial_codes != identical.partial_codes
+        || changed
+            .inferred
+            .iter()
+            .any(|n| identical.inferred.contains(n))
+    {
+        return Err(Error::Binding);
+    }
+    if changed.inferred.len() + identical.inferred.len() != EXPORTS.len() {
+        return Err(Error::Page);
+    }
+    Ok([changed, identical])
+}
+
 pub fn listing(
     profile: &str,
     old: &Selected,
@@ -114,11 +165,7 @@ pub fn listing(
     if page.old.binary_id != old.sha256 || page.new.binary_id != new.sha256 || page.view != view {
         return Err(Error::Binding);
     }
-    if page.diff_id.len() != 64
-        || !page
-            .diff_id
-            .bytes()
-            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    if !digest_id(&page.diff_id)
         || !matches!(
             (page.status.as_str(), page.partial.is_empty()),
             ("complete", true) | ("partial", false)
@@ -129,7 +176,7 @@ pub fn listing(
     if page.offset != 0
         || !page.next_offset.is_null()
         || page.total != page.rows.len()
-        || page.total > 2
+        || page.total > EXPORTS.len()
     {
         return Err(Error::Page);
     }
@@ -138,10 +185,7 @@ pub fn listing(
         if pair.class != view
             || pair.basis != "name"
             || pair.old.name != pair.new.name
-            || !matches!(
-                pair.old.name.as_str(),
-                "rentgen_delivery_days" | "rentgen_delivery_fee"
-            )
+            || !EXPORTS.contains(&pair.old.name.as_str())
             || pair.old.name_inferred
             || pair.new.name_inferred
             || pair.old.import_thunk
@@ -167,12 +211,15 @@ mod tests {
     use super::*;
     use serde_json::{json, Value};
 
-    fn parse(page: &Value) -> Result<Comparison, Error> {
-        let selected = |c: &str| Selected {
+    fn selected(c: &str) -> Selected {
+        Selected {
             sha256: c.repeat(64),
             manifest_sha256: "a".repeat(64),
             bytes: 64,
-        };
+        }
+    }
+
+    fn parse(page: &Value) -> Result<Comparison, Error> {
         listing(
             PROFILE,
             &selected("a"),
@@ -191,6 +238,73 @@ mod tests {
                      "old":{"name":"rentgen_delivery_days"},
                      "new":{"name":"rentgen_delivery_days"}}]
         })
+    }
+
+    #[test]
+    fn two_views_must_explain_each_owned_export_once_in_the_same_comparison() {
+        let mut changed = example();
+        changed["status"] = json!("partial");
+        changed["partial"] = json!(["new_function_index_partial: detail"]);
+        let mut equal = changed.clone();
+        equal["view"] = json!("identical");
+        equal["rows"][0]["class"] = json!("identical");
+        let overlap = equal.clone();
+        for side in ["old", "new"] {
+            equal["rows"][0][side]["name"] = json!(EXPORTS[1]);
+        }
+        let run = |second: &Value| {
+            compare(PROFILE, &selected("a"), &selected("b"), |view| {
+                let page = match view {
+                    View::Changed => &changed,
+                    View::Identical => second,
+                };
+                Ok(serde_json::to_vec(page).unwrap())
+            })
+        };
+        let pages = run(&equal).unwrap();
+        for (index, page) in pages.iter().enumerate() {
+            assert_eq!(page.inferred, [EXPORTS[index]]);
+            assert_eq!(page.partial_codes, ["new_function_index_partial"]);
+        }
+        assert_eq!(run(&overlap), Err(Error::Binding));
+        for (key, value) in [
+            ("diff_id", json!("e".repeat(64))),
+            ("partial", json!(["old_function_index_partial: detail"])),
+            ("old", json!({"binary_id":"b".repeat(64)})),
+        ] {
+            let mut wrong = equal.clone();
+            wrong[key] = value;
+            assert_eq!(run(&wrong), Err(Error::Binding));
+        }
+        equal["rows"] = json!([]);
+        equal["total"] = json!(0);
+        assert_eq!(run(&equal), Err(Error::Page));
+    }
+
+    #[test]
+    fn invalid_pins_and_failed_first_pages_stop_before_the_next_fetch() {
+        let old = selected("a");
+        let mut new = selected("b");
+        fn never(_: View) -> Result<Vec<u8>, Error> {
+            panic!("unvalidated input reached the engine")
+        }
+        assert_eq!(compare("unknown", &old, &new, never), Err(Error::Schema));
+        new.bytes = 0;
+        assert_eq!(compare(PROFILE, &old, &new, never), Err(Error::Limit));
+        new = selected("X");
+        assert_eq!(compare(PROFILE, &old, &new, never), Err(Error::Digest));
+        let mut changed = example();
+        changed["new"]["binary_id"] = json!(old.sha256);
+        let result = compare(PROFILE, &old, &old, |view| {
+            assert_eq!(view, View::Changed);
+            Ok(serde_json::to_vec(&changed).unwrap())
+        });
+        assert_eq!(result, Err(Error::Binding));
+        let result = compare(PROFILE, &old, &selected("b"), |view| match view {
+            View::Changed => Ok(serde_json::to_vec(&example()).unwrap()),
+            View::Identical => Err(Error::Limit),
+        });
+        assert_eq!(result, Err(Error::Limit));
     }
 
     #[test]

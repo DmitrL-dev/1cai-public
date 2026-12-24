@@ -15,7 +15,7 @@ fn main() {
 mod linux {
     use nix::sys::resource::{getrusage, UsageWho};
     use rentgen_platform_research::{
-        diff::{listing, Comparison, View, MAX_REPLY, PROFILE},
+        diff::{compare, View, MAX_REPLY, PROFILE},
         resolve, select, Error, Selected, MAX_BYTES,
     };
     use serde_json::{json, Value};
@@ -46,7 +46,7 @@ mod linux {
         target.verify(&bytes, pinned.trim()).unwrap()
     }
 
-    fn probe(old: &Selected, new: &Selected, path: &str, view: View) -> Comparison {
+    fn probe(old: &Selected, new: &Selected, path: &str, view: View) -> Result<Vec<u8>, Error> {
         let mut child = Command::new(ENGINE)
             .env_clear()
             .env("HOME", "/tmp")
@@ -82,12 +82,16 @@ mod linux {
         if read.is_err() || data.len() > MAX_REPLY {
             let _ = child.kill();
         }
-        assert!(child.wait().unwrap().success());
-        read.unwrap();
-        let result = listing(PROFILE, old, new, view, &data).unwrap();
+        let status = child.wait().unwrap();
+        if data.len() > MAX_REPLY {
+            return Err(Error::Limit);
+        }
+        if read.is_err() || !status.success() {
+            return Err(Error::Page);
+        }
         assert_eq!(old, &image(OLD));
         assert_eq!(new, &image(path));
-        result
+        Ok(data)
     }
 
     pub fn run() {
@@ -118,20 +122,16 @@ mod linux {
         assert_ne!(old.sha256, new.sha256);
         let pages = match mode.as_str() {
             "diff" => {
-                let changed = probe(&old, &new, NEW, View::Changed);
-                let identical = probe(&old, &new, NEW, View::Identical);
-                assert_eq!(changed.diff_id, identical.diff_id);
-                assert_eq!(changed.partial_codes, identical.partial_codes);
+                let [changed, identical] =
+                    compare(PROFILE, &old, &new, |view| probe(&old, &new, NEW, view)).unwrap();
                 assert_eq!(json!(changed.inferred), expected["changed"]);
                 assert_eq!(json!(identical.inferred), expected["identical"]);
                 vec![changed, identical]
             }
             "same" => {
-                let control = probe(&old, &old, OLD, View::Changed);
+                let [control, equal] =
+                    compare(PROFILE, &old, &old, |view| probe(&old, &old, OLD, view)).unwrap();
                 assert_eq!(json!(control.inferred), expected["same_file_changed"]);
-                let equal = probe(&old, &old, OLD, View::Identical);
-                assert_eq!(equal.diff_id, control.diff_id);
-                assert_eq!(equal.partial_codes, control.partial_codes);
                 assert_eq!(
                     equal.inferred,
                     ["rentgen_delivery_days", "rentgen_delivery_fee"]

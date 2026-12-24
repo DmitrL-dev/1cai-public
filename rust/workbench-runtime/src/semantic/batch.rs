@@ -1,7 +1,7 @@
 //! Bounded source frames. A plain batch never opens a lexical cache.
-use super::{check, hash, hex, scope, Capture, Failure, Result};
-use crate::{digest, path_key};
-use base64::{engine::general_purpose::STANDARD, Engine};
+use super::{check, hash, hex, scope, with_verified, Capture, Entry, Failure, Result};
+use crate::path_key;
+use base64::{display::Base64Display, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -38,17 +38,23 @@ struct Row<'a> {
     raw_sha256: &'a str,
     size_bytes: usize,
     encoding: &'static str,
-    data: String,
+    #[serde(serialize_with = "write_base64")]
+    data: &'a [u8],
+}
+
+// serde_json writes the formatter's chunks directly into the final frame.
+fn write_base64<S: serde::Serializer>(data: &[u8], out: S) -> std::result::Result<S::Ok, S::Error> {
+    out.collect_str(&Base64Display::new(data, &STANDARD))
 }
 
 impl<'a> Row<'a> {
-    fn new(reference: &'a Ref, bytes: &[u8]) -> Self {
+    fn new(reference: &'a Ref, bytes: &'a [u8]) -> Self {
         Self {
             r#ref: reference,
             raw_sha256: &reference.raw_sha256,
             size_bytes: bytes.len(),
             encoding: "base64",
-            data: STANDARD.encode(bytes),
+            data: bytes,
         }
     }
 }
@@ -96,8 +102,7 @@ impl BatchOutput<'_> {
             raw_sha256: binding.sha256.clone(),
         };
         let source = Row::new(&reference, bytes.as_bytes());
-        drop(bytes);
-        let mut frame = Vec::with_capacity(source.data.len() + 2048);
+        let mut frame = Vec::with_capacity(bytes.len().div_ceil(3) * 4 + 2048);
         if matches!(self, Self::Cli(_)) {
             frame.extend_from_slice(br#"{"result":{"module_source":"#);
         }
@@ -153,12 +158,13 @@ pub fn read_batch(
     }
     check(source)?;
     source.authorize()?;
-    let mut inventory = HashMap::new();
-    for entry in source.inventory()? {
-        if inventory.len() >= super::MAX_FILES {
-            return Err(Failure::Limit);
-        }
-        if inventory.insert(entry.path.clone(), entry).is_some() {
+    let files = source.inventory()?;
+    if files.len() > super::MAX_FILES {
+        return Err(Failure::Limit);
+    }
+    let mut inventory = HashMap::with_capacity(files.len());
+    for Entry { path, sha, size } in files {
+        if inventory.insert(path, (sha, size)).is_some() {
             return Err(Failure::InvalidSource);
         }
     }
@@ -166,15 +172,15 @@ pub fn read_batch(
     let mut total = 0usize;
     let mut entries = Vec::with_capacity(wanted.len());
     for (path, sha) in wanted {
-        let entry = inventory.remove(&path).ok_or(Failure::SourceNotFound)?;
-        if entry.sha != sha {
+        let (actual, size) = inventory.remove(&path).ok_or(Failure::SourceNotFound)?;
+        if actual != sha {
             return Err(Failure::RefMismatch);
         }
-        total = total.checked_add(entry.size).ok_or(Failure::Limit)?;
+        total = total.checked_add(size).ok_or(Failure::Limit)?;
         if total > output.limit() {
             return Err(Failure::Limit);
         }
-        entries.push(entry);
+        entries.push(Entry { path, sha, size });
     }
     drop(inventory);
     // Keep exactly one response buffer and one row in progress. Moving a
@@ -194,16 +200,13 @@ pub fn read_batch(
     )?;
     for (i, (entry, reference)) in entries.iter().zip(requested).enumerate() {
         check(source)?;
-        let bytes = source.read(entry)?;
-        if bytes.len() != entry.size || digest(&bytes) != entry.sha {
-            return Err(Failure::InvalidSource);
-        }
-        if i != 0 {
-            frame.push(b',');
-        }
-        let row = Row::new(&reference, &bytes);
-        drop(bytes);
-        serde_json::to_writer(&mut frame, &row).map_err(|_| Failure::Limit)?;
+        with_verified(source, entry, |bytes| {
+            if i != 0 {
+                frame.push(b',');
+            }
+            serde_json::to_writer(&mut frame, &Row::new(&reference, bytes))
+                .map_err(|_| Failure::Limit)
+        })?;
     }
     frame.extend_from_slice(b"]}");
     let frame = output.finish(frame)?;

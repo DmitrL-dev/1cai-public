@@ -167,10 +167,14 @@ fn reload_series(series: &Value) -> Option<Value> {
     let mut clean = Vec::new();
     for row in rows {
         let mut saved = memory(row)?;
-        if !positive(&row["us"]) || row["open"].as_u64()? > open {
+        if !positive(&row["us"])
+            || row["open"].as_u64()? > open
+            || row["selection_retained"] != true
+        {
             return None;
         }
         saved["us"] = row["us"].clone();
+        saved["selection_retained"] = json!(true);
         clean.push(saved);
     }
     let start = memory(&series["start"])?;
@@ -416,7 +420,7 @@ mod tests {
             "dirty_before_reload":true,"explicit_save_verified":true,"source_activation":"direct","source_activation_us":42,
             "source_rechecked":true,"recheck_us":143,"source_layout_ms":0,
             "source_reload":{"models":1,"switches":0,"start":{"rss":100,"heap":51,"open":1},
-                "rows":vec![json!({"us":23,"rss":111,"heap":62,"open":1,"unpublished":"data"});6]},
+                "rows":vec![json!({"us":23,"rss":111,"heap":62,"open":1,"selection_retained":true,"unpublished":"data"});6]},
             "draft_restore":"direct","autosave_off":true,"focus_before_edit":true,"focus_retained":true,
             "peer_activation":"direct","peer_activation_us":10,
             "stale_save_us":12,"stale_reset_us":23,"reload_us":22,"change_us":11,"private":"unpublished"}),
@@ -520,6 +524,11 @@ mod tests {
         let mut missing = series.clone();
         missing["rows"].as_array_mut().unwrap().pop();
         assert!(reload_series(&missing).is_none());
+        for value in [Value::Null, json!(false), json!(1)] {
+            let mut moved = series.clone();
+            moved["rows"][3]["selection_retained"] = value;
+            assert!(reload_series(&moved).is_none());
+        }
         for path in ["/models", "/switches", "/rows/2/open"] {
             let mut bad = series.clone();
             *bad.pointer_mut(path).unwrap() = json!(2);

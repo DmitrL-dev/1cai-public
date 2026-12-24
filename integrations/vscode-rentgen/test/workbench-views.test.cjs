@@ -544,11 +544,14 @@ test('reloading a verified active source beyond the handle limit reads Core each
     assert.equal(typeof engine.reuseSource,'function');
     const {f,win,doc,event,reload}=await activeSource(engine);
     const original=f.storage.value(), source=f.client.source;
+    const selection=Object.freeze({anchor:{line:1,character:15},active:{line:1,character:10}});
+    win.activeTextEditor.selection=selection;
     let reads=0;
     f.client.source=async r=>{reads++;assert.deepEqual(r,ref(snapshot('a')));return source(r);};
     for (let i=0;i<130;i++) {
       assert.deepEqual(await reload(),snapshot('a'));
       assert.equal(win.activeTextEditor.document,doc);
+      assert.equal(win.activeTextEditor.selection,selection);
       assert.equal(f.views.sourceRestoreStatus().path,'retained');
       assert.equal(event.listeners.size,0);
     }

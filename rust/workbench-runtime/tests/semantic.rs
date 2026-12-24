@@ -213,6 +213,94 @@ fn exact_sources_preserve_order_and_authorize_only_complete_results() {
     }
 }
 #[test]
+fn batch_borrows_verified_bytes_and_streams_standard_base64_at_transport_limits() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+
+    struct Borrowed {
+        bytes: Vec<u8>,
+        duplicate_peer: bool,
+        reads: usize,
+    }
+    impl Capture for Borrowed {
+        fn authorize(&mut self) -> Result<()> {
+            Ok(())
+        }
+        fn inventory(&mut self) -> Result<Vec<Entry>> {
+            let mut entries = vec![Entry {
+                path: MAIN.into(),
+                sha: digest(&self.bytes),
+                size: self.bytes.len(),
+            }];
+            if self.duplicate_peer {
+                let peer = Entry {
+                    path: API.into(),
+                    sha: digest(&[]),
+                    size: 0,
+                };
+                entries.extend([peer.clone(), peer]);
+            }
+            Ok(entries)
+        }
+        fn read(&mut self, _: &Entry) -> Result<Vec<u8>> {
+            panic!("the transport should not need to copy the source")
+        }
+        fn with_bytes<T: Send>(
+            &mut self,
+            entry: &Entry,
+            inspect: impl FnOnce(&[u8]) -> Result<T> + Send,
+        ) -> Result<T> {
+            assert_eq!(entry.path, MAIN);
+            self.reads += 1;
+            inspect(&self.bytes)
+        }
+    }
+    let snapshot = hex([2; 32]);
+    let mut reference = source_ref(&sources(), MAIN);
+    for size in [
+        0,
+        1,
+        2,
+        3,
+        767,
+        768,
+        769,
+        640 * 1024,
+        640 * 1024 + 1,
+        1024 * 1024,
+    ] {
+        let mut source = Borrowed {
+            bytes: (0..size).map(|i| i as u8).collect(),
+            duplicate_peer: true,
+            reads: 0,
+        };
+        reference["raw_sha256"] = hex(digest(&source.bytes)).into();
+        let refs = serde_json::json!([reference]).to_string();
+        let run = |s: &mut Borrowed, out| read_batch(s, "reg", "p", &snapshot, &refs, out);
+        assert_eq!(
+            run(&mut source, BatchOutput::Page),
+            Err(Failure::InvalidSource)
+        );
+        assert_eq!(source.reads, 0);
+        source.duplicate_peer = false;
+        let page = run(&mut source, BatchOutput::Page).unwrap();
+        assert_eq!(source.reads, 1);
+        let value: serde_json::Value = serde_json::from_slice(&page).unwrap();
+        let row = &value["sources"][0];
+        assert_eq!(row["ref"], reference);
+        assert_eq!(row["size_bytes"], size);
+        assert_eq!(row["data"], STANDARD.encode(&source.bytes));
+        let mcp = run(&mut source, BatchOutput::Mcp);
+        if size <= 640 * 1024 {
+            assert_eq!(mcp.unwrap(), page);
+            assert_eq!(source.reads, 2);
+        } else {
+            assert_eq!(mcp, Err(Failure::Limit));
+            assert_eq!(source.reads, 1);
+        }
+    }
+}
+
+#[test]
 fn exact_sources_preflight_the_last_ref_and_total_before_first_read() {
     use serde_json::json;
     let mut src = sources();

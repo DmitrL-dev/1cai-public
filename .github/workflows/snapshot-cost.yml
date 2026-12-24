@@ -31,7 +31,7 @@ jobs:
     timeout-minutes: 25
     env:
       CONTROL: f73f274d98509ef25e152fe04df1ec26f4736d3a
-      PREVIOUS: 9f2dc33c6986228eea8829319643a2f2940754bf
+      PREVIOUS: 6ab2976d451da99420ec920ade7cf36d08da2edd
       PYTHONUTF8: '1'
       PYO3_BUILD_EXTENSION_MODULE: '1'
     steps:
@@ -95,15 +95,21 @@ jobs:
           digest="$(shasum -a 256 "$RENTGEN_SEMANTIC_MODULE" | cut -d ' ' -f 1)"
           previous_digest="$(shasum -a 256 "$RENTGEN_CHECKPOINT_PREVIOUS_MODULE" | cut -d ' ' -f 1)"
           jq -e --arg lib "$digest" --arg previous "$previous_digest" '
+            def paired:
+              ([.[] | [.trial,.name]] == [range(1;7) as $i |
+                (if $i % 2 == 1 then "previous","after" else "after","previous" end) | [$i,.]]) and
+              all(.[]; .ns > 0 and .rss_bytes > 0);
             .files == 1024 and .library == $lib and .previous_library == $previous and
             (.samples | length) == 18 and
             ([.samples[].trial] == [range(1;7) | .,.,.]) and
             ([.samples | group_by(.trial)[] | map(.name)] | unique | length == 6) and
             all(.samples | group_by(.trial)[]; map(.name) | sort == ["after","before","previous"]) and
-            (.outputs.batch | test("^[0-9a-f]{64}$")) and
-            ([.batch_samples[] | [.trial,.name]] == [range(1;7) as $i |
-              (if $i % 2 == 1 then "previous","after" else "after","previous" end) | [$i,.]]) and
-            all(.batch_samples[]; .ns > 0 and .rss_bytes > 0) and
+            all((.snapshot,.limit_snapshot,.outputs.batch,.outputs.limit); test("^[0-9a-f]{64}$")) and
+            .snapshot != .limit_snapshot and .outputs.batch != .outputs.limit and
+            .batch_bytes.batch > 0 and .batch_bytes.batch < 10240 and .batch_bytes.limit == 1048576 and
+            all((.batch_samples,.session_samples,.limit_samples); paired) and
+            all(.session_samples[]; .enter_ns > 0 and .active_ns > 0 and .exit_ns > 0 and
+              .enter_ns + .active_ns + .exit_ns < .ns) and
             all(.samples[] | (.calls.startup,.calls.read,.calls.save); .ns > 0 and .rss_bytes > 0)
           ' "$report"
           jq --arg before "$CONTROL" --arg previous "$PREVIOUS" --arg after "$GITHUB_SHA" --arg tree "$(git rev-parse HEAD^{tree})" \

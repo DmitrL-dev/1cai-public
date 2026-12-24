@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "source": "6ab2976d451da99420ec920ade7cf36d08da2edd",
+  "run": 51529105032,
+  "scope": "Installed Linux synthetic captures on GitHub hosted runners. Two profiles under one UID. Counts in the focused suite and the diagnostic suite overlap. No live platform or release qualification.",
+  "by_version": {
+    "3.11": {
+      "artifact": {
+        "id": 17746905317,
+        "name": "experimental-linux-python-3.11",
+        "sha256": "e07e65a606723637946e2f925f502e56b959dfa9e4d1ba0d74ea243aa65af531",
+        "bytes": 7107272
+      },
+      "source": "6ab2976d451da99420ec920ade7cf36d08da2edd",
+      "installed": true,
+      "wheel": "1d848b6c695610db71c92c23b5aa5efa68d1e313af9431a7b559cd286ad88071",
+      "module": "13ac1c06073a5d2966bbff64ba06df0cae6d764f35411418026212917cb5820a",
+      "semantic_passed": 188,
+      "skipped": 6,
+      "target_passed": 5,
+      "denials": [
+        "initial",
+        "revoked",
+        "receipt_replay",
+        "final"
+      ],
+      "access": "linux-two-profiles-one-uid-v1",
+      "baseline": {
+        "failed": 0,
+        "errors": 0,
+        "skipped": 1068,
+        "passed": 5740
+      },
+      "new_failures": [],
+      "full_suite_green": true
+    },
+    "3.12": {
+      "artifact": {
+        "id": 17747010131,
+        "name": "experimental-linux-python-3.12",
+        "sha256": "4a8829e42f8c32bd6348ce968e6199451d6fcc58768dfa15f984491effb14496",
+        "bytes": 7107921
+      },
+      "source": "6ab2976d451da99420ec920ade7cf36d08da2edd",
+      "installed": true,
+      "wheel": "1d848b6c695610db71c92c23b5aa5efa68d1e313af9431a7b559cd286ad88071",
+      "module": "13ac1c06073a5d2966bbff64ba06df0cae6d764f35411418026212917cb5820a",
+      "semantic_passed": 188,
+      "skipped": 6,
+      "target_passed": 5,
+      "denials": [
+        "initial",
+        "revoked",
+        "receipt_replay",
+        "final"
+      ],
+      "access": "linux-two-profiles-one-uid-v1",
+      "baseline": {
+        "failed": 0,
+        "errors": 0,
+        "skipped": 1069,
+        "passed": 5739
+      },
+      "new_failures": [],
+      "full_suite_green": true
+    }
+  }
+}
