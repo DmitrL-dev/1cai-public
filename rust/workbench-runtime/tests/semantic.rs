@@ -126,6 +126,27 @@ fn batch(src: &mut Source, refs: &serde_json::Value) -> Result<serde_json::Value
     .map(|v| serde_json::from_slice(&v).unwrap())
 }
 #[test]
+fn retention_hint_obeys_the_same_frame_and_count_bounds_as_the_batch() {
+    let src = sources();
+    let first = source_ref(&src, MAIN);
+    let mut other = first.clone();
+    other["layer_id"] = serde_json::json!("ext");
+    assert_eq!(
+        batch_paths(&serde_json::json!([&first, other]).to_string()).unwrap(),
+        [
+            ("base".to_owned(), "a.bsl".to_owned()),
+            ("ext".to_owned(), "a.bsl".to_owned())
+        ]
+    );
+    assert_eq!(batch_paths("[]"), Err(Failure::InvalidQuery));
+    assert_eq!(batch_paths(&" ".repeat(65537)), Err(Failure::Limit));
+    for n in [32, 33] {
+        let request = serde_json::to_string(&vec![&first; n]).unwrap();
+        assert_eq!(batch_paths(&request).is_ok(), n == 32);
+    }
+}
+
+#[test]
 fn exact_sources_preserve_order_and_authorize_only_complete_results() {
     use base64::{engine::general_purpose::STANDARD, Engine};
     let mut src = sources();

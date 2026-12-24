@@ -47,7 +47,7 @@ def verify_catalog_generation(ctx, generation_relpath, *, graph_reader_factory=N
     return GenerationVerification(catalog, validation)
 
 
-def _catalog_session(ctx, catalog, graph_reader_factory, authorize, *, checkpoints=None):
+def _catalog_session(ctx, catalog, graph_reader_factory, authorize, *, checkpoints=None, retain_source=None):
     """Single verified pass bound to the complete authorized catalog entry."""
     if sys.platform == "win32":
         from .sources import SnapshotReadLimits, SnapshotReadSession, SnapshotSources
@@ -65,4 +65,4 @@ def _catalog_session(ctx, catalog, graph_reader_factory, authorize, *, checkpoin
             limits=PosixSnapshotLimits(copied_byte_budget=2560 * 1024**2,
                                        resident_byte_budget=4 * 1024**3),
             graph_limits=VerifiedGraphLimits(image_buffer_budget=2 * 1024**3),
-            authorize_read=authorize, expected_catalog=catalog, checkpoints=checkpoints)
+            authorize_read=authorize, expected_catalog=catalog, checkpoints=checkpoints, retain_source=retain_source)

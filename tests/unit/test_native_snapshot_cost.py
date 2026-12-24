@@ -115,7 +115,31 @@ def test_same_cli_read_and_saved_bytes_on_a_full_snapshot(tmp_path, monkeypatch,
             drafts.add(draft)
             samples.append(dict(trial=trial+1, name=name, calls=dict(startup=startup, read=read_cost, save=save_cost)))
     assert len(drafts) == len(samples) == 6 * len(order) and runtime.head(g.principal, PROJECT) == original_head
+    # The original control has no pinned library. Only compare two builds
+    # supporting the same Rust source-batch command and reference format.
+    batches = []
+    if previous_digest:
+        refs = [asdict(SourceRef(g.snapshot, "base", path, sha256(g.contents[path]).hexdigest()))
+                for path in ("Templates/T1020.xml", MODULE)]
+        for trial in range(6):
+            for name in (["previous", "after"] if trial % 2 == 0 else ["after", "previous"]):
+                launcher, flags = apps[name]
+                cost, response = measure([sys.executable, "-I", "-B", "-X", "utf8", launcher,
+                    "source-batch", "--registry", runtime.registry_path, "--project", PROJECT,
+                    "--snapshot", g.snapshot.snapshot_id, *flags, "--refs", json.dumps(refs)], tmp_path)
+                page = response["source_batch"]
+                assert page == outputs.setdefault("batch", page)
+                assert [s["ref"] for s in page["sources"]] == refs
+                for item in page["sources"]:
+                    assert base64.b64decode(item["data"], validate=True) == g.contents[item["ref"]["relative_path"]]
+                batches.append(dict(trial=trial+1, name=name, **cost))
+        assert runtime.head(g.principal, PROJECT) == original_head
+        for name in ["previous", "after"]:
+            rows = [r for r in batches if r["name"] == name]
+            print("batch", name, statistics.median(r["ns"] for r in rows)/1e6,
+                  statistics.median(r["rss_bytes"] for r in rows)/1048576)
     result = dict(files=len(g.contents), library=digest, previous_library=previous_digest, snapshot=g.snapshot.snapshot_id,
+                  batch_samples=batches,
                   outputs={key: stable_hash(value) for key, value in outputs.items()}, samples=samples)
     (tmp_path / "snapshot-facade-pairs.json").write_text(json.dumps(result), encoding="utf-8")
     for operation in ["startup", "read", "save"]:

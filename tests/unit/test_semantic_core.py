@@ -923,6 +923,39 @@ def test_internal_posix_fresh_process_pairs(installed, tmp_path):
 
 
 @native
+@pytest.mark.parametrize("installed", [{f"Templates/M{i}.xml": bytes([65+i])*4096 for i in range(12)}], indirect=True)
+def test_native_batch_holds_only_requested_bytes_but_checks_every_peer(installed, monkeypatch, capsys):
+    g, runtime, (lib, digest, _) = installed
+    refs = [row for row in batch_refs(g) if row["relative_path"].endswith(".bsl")]
+    assert len(refs) == 2
+    sessions = []
+    enter = posix._PosixSnapshotSession.__enter__
+
+    def record(self):
+        active = enter(self)
+        assert self._used == g.copied
+        assert {key.relative_path for key in self._buffers} == {r["relative_path"] for r in refs}
+        assert self._source_bytes == sum(len(g.contents[r["relative_path"]]) for r in refs)
+        sessions.append(self)
+        return active
+
+    monkeypatch.setattr(posix._PosixSnapshotSession, "__enter__", record)
+    monkeypatch.setattr(cli, "current_local_principal", lambda: g.principal)
+    args = ["source-batch", "--registry", str(runtime.registry_path), "--project", PROJECT,
+            "--snapshot", g.snapshot.snapshot_id, "--semantic-module", str(lib),
+            "--semantic-sha256", digest, "--refs", json.dumps(refs)]
+    assert cli.main(args) == 0
+    output = json.loads(capsys.readouterr().out)["result"]["source_batch"]
+    assert [v["ref"] for v in output["sources"]] == refs
+    assert write(installed, sdk(installed, tool=BATCH, refs=refs))["result"]["source_batch"] == output
+    assert len(sessions) == 2 and all(s._phase == "closed" and not s._buffers for s in sessions)
+    (g.path / "sources/base/Templates/M9.xml").write_bytes(b"z"*4096)
+    assert cli.main(args) != 0
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "SNAPSHOT_CORRUPT"
+    assert "error" in write(installed, sdk(installed, tool=BATCH, refs=refs))
+
+
+@native
 @pytest.mark.parametrize("installed", [{"Тест.bin": b"\x00\xfe\xff\x0a"}], indirect=True)
 def test_batch_bytes_cli_and_sdk_share_the_contract_without_a_cache(installed, monkeypatch, capsys):
     g, runtime, (lib, digest, cache) = installed

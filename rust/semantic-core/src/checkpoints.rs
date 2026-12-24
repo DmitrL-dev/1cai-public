@@ -6,6 +6,7 @@ use pyo3::{
     types::{PyInt, PyString, PyTuple},
 };
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
@@ -74,6 +75,32 @@ fn unavailable(py: Python<'_>) -> PyErr {
         .unwrap_or_else(|e| e)
 }
 
+/// Immutable per-request storage hints. No source, permission or open handle
+/// survives the session. A component filename is only known after XML parsing,
+/// so keep matching bytes in its exact parent directory until that check.
+#[pyclass(frozen, module = "_rentgen_semantic")]
+pub(super) struct Retention {
+    paths: BTreeMap<String, BTreeSet<String>>,
+    sibling: Option<(String, String, String)>,
+}
+
+#[pymethods]
+impl Retention {
+    fn __call__(&self, layer: &str, path: &str, sha: &str) -> bool {
+        self.paths
+            .get(layer)
+            .is_some_and(|paths| paths.contains(path))
+            || self
+                .sibling
+                .as_ref()
+                .is_some_and(|(owner, parent, digest)| {
+                    owner == layer
+                        && digest == sha
+                        && path.rsplit_once('/').map_or("", |p| p.0) == parent
+                })
+    }
+}
+
 #[pyclass(unsendable, module = "_rentgen_semantic")]
 pub(super) struct Checkpoints {
     owner: u32,
@@ -107,6 +134,39 @@ impl Checkpoints {
 
 #[pymethods]
 impl Checkpoints {
+    #[staticmethod]
+    fn batch_retention(refs: &str) -> Option<Retention> {
+        let mut paths = BTreeMap::<String, BTreeSet<String>>::new();
+        for (layer, path) in rentgen_workbench_runtime::semantic::batch_paths(refs).ok()? {
+            paths.entry(layer).or_default().insert(path);
+        }
+        Some(Retention {
+            paths,
+            sibling: None,
+        })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature=(request, site=None))]
+    fn component_retention(
+        request: (String, String, String),
+        site: Option<(String, String, u32, u32)>,
+    ) -> Option<Retention> {
+        let (manifest, _, digest) = request;
+        let (layer, file) = manifest.split_once('/')?;
+        let parent = file.rsplit_once('/').map_or("", |p| p.0);
+        let mut paths = BTreeMap::<String, BTreeSet<String>>::new();
+        paths.entry(layer.into()).or_default().insert(file.into());
+        if let Some((caller, ..)) = site {
+            let (owner, path) = caller.split_once('/')?;
+            paths.entry(owner.into()).or_default().insert(path.into());
+        }
+        Some(Retention {
+            paths,
+            sibling: Some((layer.into(), parent.into(), digest)),
+        })
+    }
+
     /// The host still copies, authenticates and charges every file. Only the
     /// lifetime of the resulting bytes changes. Never invoke a selector's
     /// custom equality before the normal authorization and path checks.

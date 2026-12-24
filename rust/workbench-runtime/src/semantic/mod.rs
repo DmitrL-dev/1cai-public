@@ -13,7 +13,7 @@ pub mod text;
 mod unlinked;
 
 use crate::{digest, module, path_key};
-pub use batch::{read_batch, BatchOutput};
+pub use batch::{batch_paths, read_batch, BatchOutput};
 pub use query::{Query, Reply};
 use rentgen_workbench_index::{Changes, Digest, Index, Key, Limits};
 use serde::Serialize;

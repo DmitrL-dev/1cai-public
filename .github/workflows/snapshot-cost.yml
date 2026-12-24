@@ -9,6 +9,9 @@ on:
       - tests/unit/test_native_snapshot_cost.py
       - tests/unit/test_git_module_review_cost.py
       - rust/semantic-core/**
+      - rust/workbench-runtime/src/semantic/batch.rs
+      - rentgen_core/generation_verification.py
+      - rentgen_core/local.py
       - rentgen_core/_posix_snapshot_session.py
       - rentgen_core/_posix_snapshot_facade.py
       - rentgen_core/proposals.py
@@ -97,6 +100,10 @@ jobs:
             ([.samples[].trial] == [range(1;7) | .,.,.]) and
             ([.samples | group_by(.trial)[] | map(.name)] | unique | length == 6) and
             all(.samples | group_by(.trial)[]; map(.name) | sort == ["after","before","previous"]) and
+            (.outputs.batch | test("^[0-9a-f]{64}$")) and
+            ([.batch_samples[] | [.trial,.name]] == [range(1;7) as $i |
+              (if $i % 2 == 1 then "previous","after" else "after","previous" end) | [$i,.]]) and
+            all(.batch_samples[]; .ns > 0 and .rss_bytes > 0) and
             all(.samples[] | (.calls.startup,.calls.read,.calls.save); .ns > 0 and .rss_bytes > 0)
           ' "$report"
           jq --arg before "$CONTROL" --arg previous "$PREVIOUS" --arg after "$GITHUB_SHA" --arg tree "$(git rev-parse HEAD^{tree})" \

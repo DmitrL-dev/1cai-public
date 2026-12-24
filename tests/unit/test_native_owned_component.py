@@ -45,6 +45,8 @@ def test_owned_component_uses_only_verified_siblings_and_closes_before_return(bu
     read = posix._PosixSnapshotSession.read_source
 
     def trace(self, ref):
+        assert {item.relative_path for item in self._buffers} == {MANIFEST, LIBRARY}
+        assert self._used == g.copied
         calls.append((self, ref.relative_path))
         return read(self, ref)
 
@@ -59,6 +61,12 @@ def test_owned_component_uses_only_verified_siblings_and_closes_before_return(bu
     }
     assert [path for _, path in calls] == [MANIFEST, LIBRARY]
     assert calls[0][0] is calls[1][0] and not calls[0][0]._buffers
+    # Bad pin cases can intentionally discard all library bytes before resolution.
+    def record(self, ref):
+        calls.append((self, ref.relative_path))
+        return read(self, ref)
+
+    monkeypatch.setattr(posix._PosixSnapshotSession, "read_source", record)
     for args, code in [
         ({"xml": "0"*64}, "SOURCE_REF_MISMATCH"),
         ({"binary": "0"*64}, "SOURCE_REF_MISMATCH"),

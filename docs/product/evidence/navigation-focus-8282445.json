@@ -1,0 +1,276 @@
+{
+  "schema": 1,
+  "scope": "Installed Companion on Windows. Separate GitHub jobs, one run per shell per commit. Job peak covers all processes. Host RSS is a single reading. Only the navigation cases are compared. PIDs omitted.",
+  "series": [
+    {
+      "source": "41ed8f0158aa711c982d5d237a56dd3183272eb5",
+      "run": 51478666335,
+      "accepted_artifact": {
+        "id": 17725191301,
+        "name": "native-editor-workbench-evidence",
+        "sha256": "0ea2533941cb8d4a67989c30be3e70f2e34bf60f75f7e62400ea5b532cd1d34d",
+        "bytes": 13618
+      },
+      "navigation_artifact": {
+        "id": 17725855871,
+        "name": "concurrent-navigation-evidence",
+        "sha256": "27d493ed6298322380ebb8a083a62b9fe7d4c2f906cc579abe84a790eeb808b3",
+        "bytes": 1757
+      },
+      "reports": {
+        "codium": {
+          "editor_sha256": "0a00f7fad6c4106f479d8123bfcf23693eda136220b22247e0cced5c634eead0",
+          "installed_extension_matches": true,
+          "live_1c_apply": false,
+          "observations": [
+            {
+              "change_us": 428652,
+              "cleanup_complete": true,
+              "host_rss_bytes": 163512320,
+              "peak_job_bytes": 968130560,
+              "phase": "nav-owner",
+              "ready_ms": 7809,
+              "selection_published": true,
+              "selection_restored": true
+            },
+            {
+              "cleanup_complete": true,
+              "dirty_before_reload": true,
+              "dirty_retained": true,
+              "explicit_save_verified": true,
+              "host_rss_bytes": 162574336,
+              "peak_job_bytes": 937418752,
+              "phase": "nav-peer",
+              "ready_ms": 8220,
+              "reload_us": 779584,
+              "selection_reloaded": true,
+              "selection_restored": true,
+              "stale_reset_refused": true,
+              "stale_reset_us": 297836,
+              "stale_save_refused": true,
+              "stale_save_us": 9046
+            },
+            {
+              "cleanup_complete": true,
+              "host_rss_bytes": 165023744,
+              "peak_job_bytes": 908140544,
+              "phase": "nav-reopen",
+              "ready_ms": 4599,
+              "recheck_us": 376272,
+              "selection_restored": true,
+              "source_activation": "direct",
+              "source_activation_us": 36594,
+              "source_layout_ms": 0,
+              "source_rechecked": true,
+              "source_verified": true
+            }
+          ],
+          "schema": 1,
+          "scope": "two-windows-durable-v1",
+          "shell": "codium",
+          "source_commit": "41ed8f0158aa711c982d5d237a56dd3183272eb5",
+          "vsix_sha256": "56db2cb159118da1c48dcc22eef5fe111479310f42bca8e577d0b28ebae3fd71",
+          "wasm_sha256": "2cbc16b4a5eb907b41330be2565fa4f0ffc12ce37c407dd62c0ec6c38b3f56de",
+          "wheel_sha256": "bb259b9bc3afa1769c1c51055c72f7d29eb2af4625f1992c0fba02ca2bc998cb"
+        },
+        "theia": {
+          "editor_sha256": "d18b0705491506785fd7ef9c6f5c7f71af4a85d223d724ec9656155288b3eef8",
+          "installed_extension_matches": true,
+          "live_1c_apply": false,
+          "observations": [
+            {
+              "change_us": 441500,
+              "cleanup_complete": true,
+              "host_rss_bytes": 180166656,
+              "peak_job_bytes": 1433128960,
+              "phase": "nav-owner",
+              "ready_ms": 12412,
+              "selection_published": true,
+              "selection_restored": true
+            },
+            {
+              "cleanup_complete": true,
+              "dirty_before_reload": true,
+              "dirty_retained": true,
+              "explicit_save_verified": true,
+              "host_rss_bytes": 183115776,
+              "peak_job_bytes": 1354932224,
+              "phase": "nav-peer",
+              "ready_ms": 14262,
+              "reload_us": 759278,
+              "selection_reloaded": true,
+              "selection_restored": true,
+              "stale_reset_refused": true,
+              "stale_reset_us": 372521,
+              "stale_save_refused": true,
+              "stale_save_us": 7138
+            },
+            {
+              "cleanup_complete": true,
+              "host_rss_bytes": 179339264,
+              "peak_job_bytes": 1421107200,
+              "phase": "nav-reopen",
+              "ready_ms": 9085,
+              "recheck_us": 417794,
+              "selection_restored": true,
+              "source_activation": "direct",
+              "source_activation_us": 1394190,
+              "source_layout_ms": 1300,
+              "source_rechecked": true,
+              "source_verified": true
+            }
+          ],
+          "schema": 1,
+          "scope": "two-windows-durable-v1",
+          "shell": "theia",
+          "source_commit": "41ed8f0158aa711c982d5d237a56dd3183272eb5",
+          "vsix_sha256": "56db2cb159118da1c48dcc22eef5fe111479310f42bca8e577d0b28ebae3fd71",
+          "wasm_sha256": "2cbc16b4a5eb907b41330be2565fa4f0ffc12ce37c407dd62c0ec6c38b3f56de",
+          "wheel_sha256": "bb259b9bc3afa1769c1c51055c72f7d29eb2af4625f1992c0fba02ca2bc998cb"
+        }
+      }
+    },
+    {
+      "source": "8282445ddfce79822f5664c85e3579675c9384ef",
+      "run": 51482142349,
+      "accepted_artifact": {
+        "id": 17726587270,
+        "name": "native-editor-workbench-evidence",
+        "sha256": "9e2cf9695558dd5496c159bc24a24ef7e4646f8f782b0be986983af25c47198d",
+        "bytes": 13575
+      },
+      "navigation_artifact": {
+        "id": 17726801428,
+        "name": "concurrent-navigation-evidence",
+        "sha256": "5f8c75bf668361d9274f62727f4b56d50b8115656e474bc83f7d032e8b2e1cdd",
+        "bytes": 1862
+      },
+      "reports": {
+        "codium": {
+          "editor_sha256": "0a00f7fad6c4106f479d8123bfcf23693eda136220b22247e0cced5c634eead0",
+          "installed_extension_matches": true,
+          "live_1c_apply": false,
+          "observations": [
+            {
+              "change_us": 234884,
+              "cleanup_complete": true,
+              "draft_restore": "direct",
+              "host_rss_bytes": 164376576,
+              "peak_job_bytes": 962691072,
+              "phase": "nav-owner",
+              "ready_ms": 4664,
+              "selection_published": true,
+              "selection_restored": true
+            },
+            {
+              "autosave_off": true,
+              "cleanup_complete": true,
+              "dirty_before_reload": true,
+              "dirty_retained": true,
+              "draft_restore": "direct",
+              "explicit_save_verified": true,
+              "focus_before_edit": true,
+              "focus_retained": true,
+              "host_rss_bytes": 164892672,
+              "peak_job_bytes": 914964480,
+              "peer_activation": "direct",
+              "peer_activation_us": 27417,
+              "phase": "nav-peer",
+              "ready_ms": 4809,
+              "reload_us": 427889,
+              "selection_reloaded": true,
+              "selection_restored": true,
+              "stale_reset_refused": true,
+              "stale_reset_us": 172639,
+              "stale_save_refused": true,
+              "stale_save_us": 5551
+            },
+            {
+              "cleanup_complete": true,
+              "host_rss_bytes": 161484800,
+              "peak_job_bytes": 886497280,
+              "phase": "nav-reopen",
+              "ready_ms": 2680,
+              "recheck_us": 221542,
+              "selection_restored": true,
+              "source_activation": "direct",
+              "source_activation_us": 24666,
+              "source_layout_ms": 0,
+              "source_rechecked": true,
+              "source_verified": true
+            }
+          ],
+          "schema": 1,
+          "scope": "two-windows-durable-v1",
+          "shell": "codium",
+          "source_commit": "8282445ddfce79822f5664c85e3579675c9384ef",
+          "vsix_sha256": "add7c2a195a37617ee4bd27a16a5c0bc4cef8f7d974850487a5fd7064d3baad4",
+          "wasm_sha256": "9b6e94bdda16de99d6f940d63d3bab4d14cee04f7d79780c4073ab852c528a6a",
+          "wheel_sha256": "37a467628ccdfb9e365a1802ce95f17f570bec51b8d65141dbc12236a4b3ca08"
+        },
+        "theia": {
+          "editor_sha256": "d18b0705491506785fd7ef9c6f5c7f71af4a85d223d724ec9656155288b3eef8",
+          "installed_extension_matches": true,
+          "live_1c_apply": false,
+          "observations": [
+            {
+              "change_us": 264524,
+              "cleanup_complete": true,
+              "draft_restore": "passive",
+              "host_rss_bytes": 179728384,
+              "peak_job_bytes": 1510846464,
+              "phase": "nav-owner",
+              "ready_ms": 8614,
+              "selection_published": true,
+              "selection_restored": true
+            },
+            {
+              "autosave_off": true,
+              "cleanup_complete": true,
+              "dirty_before_reload": true,
+              "dirty_retained": true,
+              "draft_restore": "deferred",
+              "explicit_save_verified": true,
+              "focus_before_edit": true,
+              "focus_retained": true,
+              "host_rss_bytes": 183742464,
+              "peak_job_bytes": 1374302208,
+              "peer_activation": "direct",
+              "peer_activation_us": 2318263,
+              "phase": "nav-peer",
+              "ready_ms": 7561,
+              "reload_us": 413815,
+              "selection_reloaded": true,
+              "selection_restored": true,
+              "stale_reset_refused": true,
+              "stale_reset_us": 164534,
+              "stale_save_refused": true,
+              "stale_save_us": 3664
+            },
+            {
+              "cleanup_complete": true,
+              "host_rss_bytes": 179187712,
+              "peak_job_bytes": 1372721152,
+              "phase": "nav-reopen",
+              "ready_ms": 5629,
+              "recheck_us": 252862,
+              "selection_restored": true,
+              "source_activation": "direct",
+              "source_activation_us": 1256102,
+              "source_layout_ms": 1100,
+              "source_rechecked": true,
+              "source_verified": true
+            }
+          ],
+          "schema": 1,
+          "scope": "two-windows-durable-v1",
+          "shell": "theia",
+          "source_commit": "8282445ddfce79822f5664c85e3579675c9384ef",
+          "vsix_sha256": "add7c2a195a37617ee4bd27a16a5c0bc4cef8f7d974850487a5fd7064d3baad4",
+          "wasm_sha256": "9b6e94bdda16de99d6f940d63d3bab4d14cee04f7d79780c4073ab852c528a6a",
+          "wheel_sha256": "37a467628ccdfb9e365a1802ce95f17f570bec51b8d65141dbc12236a4b3ca08"
+        }
+      }
+    }
+  ]
+}

@@ -2,7 +2,6 @@
 
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, field
-from functools import partial
 import os
 from threading import get_ident
 from typing import Callable
@@ -96,7 +95,7 @@ class PosixSnapshotSources:
                     # Older pinned native modules and general batch readers keep all bytes.
                     retain = getattr(reader, "retain_source", None)
                     if keep is not None and retain is not None:
-                        options["retain_source"] = partial(retain, keep)
+                        options["retain_source"] = lambda layer, path, _sha: retain(keep, layer, path)
                 session = stack.enter_context(open_posix_snapshot_session(
                     state=self._state, principal=self._principal, snapshot=self.snapshot,
                     graph_reader_factory=self._factory, limits=self._limits,

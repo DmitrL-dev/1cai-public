@@ -255,6 +255,11 @@ class LocalRuntime:
                 owned = reader(ctx.state.path)
                 stack.callback(close_checkpoints, owned)
                 options["checkpoints"] = owned
+                if operation == "source-batch":
+                    if component and hasattr(owned, "component_retention"):
+                        options["retain_source"] = owned.component_retention(args, callsite)
+                    elif not component and hasattr(owned, "batch_retention"):
+                        options["retain_source"] = owned.batch_retention(args)
             session = stack.enter_context(_catalog_session(ctx, catalog, factory, checkpoint, **options))
             hooks = stack.close, authorize, cancelled
             identity = ctx.project_id, snapshot

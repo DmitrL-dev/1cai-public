@@ -319,7 +319,8 @@ class _PosixSnapshotSession:
             self._reserve_resident(held + max(2 * graph_size, max((entry["size_bytes"] + 1 for entry in derived), default=0)))
             for entry in self._entries:
                 relative = "sources/" + entry.ref.layer_id + "/" + entry.ref.relative_path
-                keep = self._retain_source is None or self._retain_source(entry.ref.layer_id, entry.ref.relative_path)
+                keep = self._retain_source is None or self._retain_source(
+                    entry.ref.layer_id, entry.ref.relative_path, entry.ref.raw_sha256)
                 raw = self._copy(relative, entry.size_bytes, exact=entry.size_bytes, digest=entry.ref.raw_sha256)
                 try:
                     if keep:

@@ -106,6 +106,26 @@ impl BatchOutput<'_> {
     }
 }
 
+fn decode(refs: &str) -> Result<Vec<Ref>> {
+    if refs.len() > 65536 {
+        return Err(Failure::Limit);
+    }
+    let requested: Vec<Ref> = serde_json::from_str(refs).map_err(|_| Failure::InvalidQuery)?;
+    if requested.is_empty() || requested.len() > 32 {
+        return Err(Failure::InvalidQuery);
+    }
+    Ok(requested)
+}
+
+/// A storage hint only. Neither the inventory nor authorization can come
+/// from this list. The reader still validates the original request below.
+pub fn batch_paths(refs: &str) -> Result<Vec<(String, String)>> {
+    Ok(decode(refs)?
+        .into_iter()
+        .map(|r| (r.layer_id, r.relative_path))
+        .collect())
+}
+
 pub fn read_batch(
     source: &mut impl Capture,
     registry: &str,
@@ -114,13 +134,7 @@ pub fn read_batch(
     refs: &str,
     output: BatchOutput<'_>,
 ) -> Result<Vec<u8>> {
-    if refs.len() > 65536 {
-        return Err(Failure::Limit);
-    }
-    let requested: Vec<Ref> = serde_json::from_str(refs).map_err(|_| Failure::InvalidQuery)?;
-    if requested.is_empty() || requested.len() > 32 {
-        return Err(Failure::InvalidQuery);
-    }
+    let requested = decode(refs)?;
     hash(snapshot)?;
     let mut unique = HashSet::new();
     let mut wanted = Vec::with_capacity(requested.len());
