@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 #[cfg(unix)]
 mod checkpoints;
+mod component;
 #[cfg(unix)]
 mod directory;
 mod git_base;
@@ -496,6 +497,7 @@ fn _rentgen_semantic(m: &Bound<'_, PyModule>) -> PyResult<()> {
     #[cfg(unix)]
     m.add_class::<checkpoints::Checkpoints>()?;
     m.add_function(wrap_pyfunction!(metadata, m)?)?;
+    m.add_function(wrap_pyfunction!(component::owned_component, m)?)?;
     m.add_function(wrap_pyfunction!(identity, m)?)?;
     m.add_function(wrap_pyfunction!(git_base::git_base, m)?)?;
     m.add_function(wrap_pyfunction!(module_source, m)?)?;

@@ -80,6 +80,13 @@ class LocalRuntime:
         return self._native_read(ctx, snapshot, config, "source-batch", refs,
                                  mcp=mcp, cli_id=cli_id, cancelled=cancelled)
 
+    def owned_component(self, ctx, snapshot, config, manifest, manifest_sha256, binary_sha256,
+                        *, cancelled=lambda: False):
+        """Internal batch projection for an owned fixture. No executable or local file arguments."""
+        return self._native_read(ctx, snapshot, config, "source-batch",
+                                 (manifest, manifest_sha256, binary_sha256),
+                                 cancelled=cancelled, component=True)
+
     def module_source(self, ctx, snapshot, config, path, *, mcp=False, cli_id=None, cancelled=lambda: False,
                       verify_inputs=False):
         return self._native_read(ctx, snapshot, config, "module-source", path,
@@ -171,7 +178,7 @@ class LocalRuntime:
             (repository, git_executable, git_sha256), initial, binding, opened, *selection, **options))
 
     def _native_read(self, ctx, snapshot, config, operation, args, *, mcp=False, cli_id=None, cancelled,
-                     verify_inputs=False):
+                     verify_inputs=False, component=False):
         """Own the existing Core session. Rust closes it before any cache commit."""
         from contextlib import ExitStack
         import json
@@ -228,6 +235,8 @@ class LocalRuntime:
             raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Compiler input verification requires a compatible module")
         if operation == "source-batch" and not callable(getattr(module, "sources", None)):
             raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Source batches require a compatible module")
+        if component and not callable(getattr(module, "owned_component", None)):
+            raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Owned component selection requires a compatible module")
         if metadata and not callable(getattr(module, "metadata", None)):
             raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Metadata search requires a compatible module")
         if operation == "module-source" and not callable(getattr(module, "module_source", None)):
@@ -249,6 +258,8 @@ class LocalRuntime:
             session = stack.enter_context(_catalog_session(ctx, catalog, factory, checkpoint, **options))
             hooks = stack.close, authorize, cancelled
             identity = ctx.project_id, snapshot
+            if operation == "source-batch" and component:
+                return json.loads(module.owned_component(identity, args, session, hooks))
             if compile_inputs:
                 raw = module.compile_inputs(identity, args["selection"],
                     [(layer.layer_id, layer.kind, layer.source_format) for layer in layers],

@@ -207,12 +207,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "rentgen-platform-research"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "xml-rs",
+]
+
+[[package]]
 name = "rentgen-semantic-core"
 version = "0.1.0"
 dependencies = [
  "nix",
  "pyo3",
  "pyo3-build-config",
+ "rentgen-platform-research",
  "rentgen-workbench-runtime",
  "serde_json",
  "sha1",

@@ -16,7 +16,7 @@ mod linux {
     use nix::sys::resource::{getrusage, UsageWho};
     use rentgen_platform_research::{
         diff::{listing, Comparison, View, MAX_REPLY, PROFILE},
-        select, Error, Selected, MAX_BYTES,
+        resolve, select, Error, Selected, MAX_BYTES,
     };
     use serde_json::{json, Value};
     use std::fs;
@@ -25,6 +25,7 @@ mod linux {
     use std::time::Instant;
 
     const XML: &str = include_str!("../fixtures/MANIFEST.XML");
+    const BUNDLE: &[u8] = include_bytes!("../fixtures/bundle.xml");
     const ORACLE: &str = include_str!("../fixtures/expected.json");
     const BSL: &str = include_str!("../fixtures/ambiguous.bsl");
     const OLD: &str = "/case/old/delivery.so";
@@ -39,7 +40,10 @@ mod linux {
             .read_to_end(&mut bytes)
             .unwrap();
         let pinned = fs::read_to_string(format!("{path}.sha256")).unwrap();
-        select(XML.as_bytes(), &bytes, pinned.trim()).unwrap()
+        let manifest_pin = fs::read_to_string("/case/bundle.sha256").unwrap();
+        let target = resolve(BUNDLE, manifest_pin.trim()).unwrap();
+        assert_eq!(target.file(), "delivery.so");
+        target.verify(&bytes, pinned.trim()).unwrap()
     }
 
     fn probe(old: &Selected, new: &Selected, path: &str, view: View) -> Comparison {
@@ -136,6 +140,12 @@ mod linux {
             }
             "rejected" => {
                 let raw = fs::read(OLD).unwrap();
+                let target = resolve(BUNDLE, &old.manifest_sha256).unwrap();
+                assert_eq!(target.verify(&raw, &new.sha256), Err(Error::Digest));
+                assert_eq!(
+                    resolve(XML.as_bytes(), &old.manifest_sha256),
+                    Err(Error::Digest)
+                );
                 let bad = XML.replace("x86_64", "i386");
                 assert_eq!(
                     select(bad.as_bytes(), &raw, &old.sha256),

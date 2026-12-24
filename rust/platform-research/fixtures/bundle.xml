@@ -1,0 +1,5 @@
+<bundle xmlns="http://v8.1c.ru/8.2/addin/bundle" name="Delivery">
+  <component os="Windows" arch="x86_64" type="native" path="delivery.dll"/>
+  <component os="Linux" arch="x86_64" type="native" path="delivery.so"/>
+  <component os="Linux" arch="i386" type="native" path="delivery32.so"/>
+</bundle>

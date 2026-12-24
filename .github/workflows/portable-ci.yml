@@ -142,7 +142,11 @@ jobs:
           export RENTGEN_TEST_WORKBENCH_WASM="$PWD/output/rebuilt-wasm/rentgen_workbench_runtime.wasm"
           cp "$CARGO_TARGET_DIR/release/lib_rentgen_semantic.so" "$RENTGEN_SEMANTIC_MODULE"
           export RENTGEN_TEST_EDITOR_GIT="$CARGO_TARGET_DIR/release/examples/editor_git"
+          export RENTGEN_OWNED_DELIVERY="$RUNNER_TEMP/delivery.so"
+          rustc +1.92.0 --edition 2021 --crate-type cdylib -C panic=abort -C opt-level=2 -C link-arg=-nostdlib \
+            rust/platform-research/fixtures/delivery.rs -o "$RENTGEN_OWNED_DELIVERY"
           python -m pytest -q --tb=short \
+            tests/unit/test_native_owned_component.py \
             tests/unit/test_semantic_core.py tests/unit/test_native_snapshot_facade.py tests/unit/test_retained_git_base.py \
             tests/unit/test_retained_git_plan.py tests/unit/test_retained_directory_chain.py \
             tests/unit/test_git_module_review.py tests/unit/test_git_module_moves.py \

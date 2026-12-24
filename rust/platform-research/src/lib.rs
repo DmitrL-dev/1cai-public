@@ -5,6 +5,7 @@ pub mod diff;
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use xml::reader::{EventReader, XmlEvent};
 
 pub const MAX_BYTES: usize = 1 << 20;
@@ -32,8 +33,43 @@ pub fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-fn manifest(xml: &[u8]) -> Result<(), Error> {
-    if xml.len() > 8192 {
+pub const MAX_MANIFEST: usize = 8192;
+
+/// No filesystem capabilities. Only an exact sibling in the same approved
+/// snapshot and layer may supply the bytes for this selection.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Component {
+    file: String,
+    manifest_sha256: String,
+}
+
+impl Component {
+    pub fn file(&self) -> &str {
+        &self.file
+    }
+
+    pub fn verify(&self, bytes: &[u8], expected: &str) -> Result<Selected, Error> {
+        verify(&self.manifest_sha256, bytes, expected)
+    }
+}
+
+pub fn resolve(xml: &[u8], expected: &str) -> Result<Component, Error> {
+    if xml.len() > MAX_MANIFEST {
+        return Err(Error::Limit);
+    }
+    let manifest_sha256 = digest(xml);
+    if manifest_sha256 != expected {
+        return Err(Error::Digest);
+    }
+    let file = parse(xml, false)?;
+    Ok(Component {
+        file,
+        manifest_sha256,
+    })
+}
+
+fn parse(xml: &[u8], single: bool) -> Result<String, Error> {
+    if xml.len() > MAX_MANIFEST {
         return Err(Error::Limit);
     }
     let source = std::str::from_utf8(xml).map_err(|_| Error::Manifest)?;
@@ -41,44 +77,84 @@ fn manifest(xml: &[u8]) -> Result<(), Error> {
         return Err(Error::Manifest);
     }
     let mut state = 0;
+    let mut chosen = None;
+    let mut paths = BTreeSet::new();
+    let mut targets = BTreeSet::new();
     for event in EventReader::new(source.as_bytes()) {
         match event.map_err(|_| Error::Manifest)? {
             XmlEvent::StartDocument { .. } | XmlEvent::Whitespace(_) => {}
             XmlEvent::StartElement {
                 name, attributes, ..
             } if name.namespace.as_deref() == Some(NS) => {
-                let attr = |key: &str, value: &str| {
-                    attributes.iter().any(|a| {
-                        a.name.namespace.is_none() && a.name.local_name == key && a.value == value
-                    })
+                let attr = |key: &str| {
+                    attributes
+                        .iter()
+                        .find(|a| a.name.namespace.is_none() && a.name.local_name == key)
+                        .map(|a| a.value.as_str())
+                        .ok_or(Error::Manifest)
                 };
                 match (state, name.local_name.as_str()) {
-                    (0, "bundle") if attributes.len() == 1 && attr("name", "Delivery") => {}
-                    (1, "component")
-                        if attributes.len() == 4
-                            && attr("type", "native")
-                            && attr("path", "delivery.so") =>
-                    {
-                        if !attr("os", "Linux") || !attr("arch", "x86_64") {
+                    (0, "bundle") if attributes.len() == 1 && attr("name")? == "Delivery" => {}
+                    (1, "component") if attributes.len() == 4 && attr("type")? == "native" => {
+                        let (os, arch, path) = (attr("os")?, attr("arch")?, attr("path")?);
+                        if single && (!paths.is_empty() || path != "delivery.so") {
+                            return Err(Error::Manifest);
+                        }
+                        if !matches!(os, "Linux" | "Windows") || !matches!(arch, "x86_64" | "i386")
+                        {
                             return Err(Error::Target);
+                        }
+                        let ext = if os == "Linux" { ".so" } else { ".dll" };
+                        let stem = path.strip_suffix(ext).ok_or(Error::Manifest)?;
+                        if stem.is_empty()
+                            || path.len() > 128
+                            || !stem.starts_with(|c: char| c.is_ascii_lowercase())
+                            || !stem.bytes().all(|c| {
+                                c.is_ascii_lowercase()
+                                    || c.is_ascii_digit()
+                                    || matches!(c, b'_' | b'-')
+                            })
+                        {
+                            return Err(Error::Manifest);
+                        }
+                        if !paths.insert(path.to_owned())
+                            || !targets.insert((os.to_owned(), arch.to_owned()))
+                        {
+                            return Err(Error::Binding);
+                        }
+                        if (os, arch) == ("Linux", "x86_64") {
+                            chosen = Some(path.to_owned());
                         }
                     }
                     _ => return Err(Error::Manifest),
                 }
                 state += 1;
             }
-            XmlEvent::EndElement { .. } if state == 2 || state == 3 => state += 1,
-            XmlEvent::EndDocument if state == 4 => return Ok(()),
+            XmlEvent::EndElement { name } if state == 2 && name.local_name == "component" => {
+                state = 1
+            }
+            XmlEvent::EndElement { name } if state == 1 && name.local_name == "bundle" => state = 3,
+            XmlEvent::EndDocument if state == 3 && !paths.is_empty() => {
+                return chosen.ok_or(Error::Target)
+            }
             _ => return Err(Error::Manifest),
         }
     }
     Err(Error::Manifest)
 }
 
+fn manifest(xml: &[u8]) -> Result<(), Error> {
+    parse(xml, true).map(drop)
+}
+
 /// A consistency check on selected bytes. This never opens a path from XML.
 /// The caller supplies an independently recorded digest and authorized bytes.
 pub fn select(xml: &[u8], bytes: &[u8], expected: &str) -> Result<Selected, Error> {
     manifest(xml)?;
+    verify(&digest(xml), bytes, expected)
+}
+
+fn verify(manifest_sha256: &str, bytes: &[u8], expected: &str) -> Result<Selected, Error> {
     if bytes.len() > MAX_BYTES {
         return Err(Error::Limit);
     }
@@ -95,7 +171,7 @@ pub fn select(xml: &[u8], bytes: &[u8], expected: &str) -> Result<Selected, Erro
         return Err(Error::Target);
     }
     Ok(Selected {
-        manifest_sha256: digest(xml),
+        manifest_sha256: manifest_sha256.to_owned(),
         sha256: expected.to_owned(),
         bytes: bytes.len(),
     })
@@ -106,6 +182,55 @@ mod tests {
     use super::*;
 
     const XML: &str = include_str!("../fixtures/MANIFEST.XML");
+    const BUNDLE: &str = include_str!("../fixtures/bundle.xml");
+
+    #[test]
+    fn complete_catalog_and_explicit_target_are_required() {
+        let load = |s: &str| resolve(s.as_bytes(), &digest(s.as_bytes()));
+        assert_eq!(load(BUNDLE).unwrap().file(), "delivery.so");
+        assert_eq!(load(XML).unwrap().file(), "delivery.so");
+        assert_eq!(manifest(BUNDLE.as_bytes()), Err(Error::Manifest));
+        assert_eq!(
+            resolve(BUNDLE.as_bytes(), &digest(XML.as_bytes())),
+            Err(Error::Digest)
+        );
+        let target = BUNDLE.lines().nth(2).unwrap();
+        assert_eq!(load(&BUNDLE.replace(target, "")), Err(Error::Target));
+        for name in [
+            "../x.so",
+            "a/b.so",
+            "a\\b.so",
+            "x.so.",
+            "X.so",
+            "x.so:other",
+            "x.dll",
+            "x%2f.so",
+            "x\u{00a0}.so",
+        ] {
+            assert_eq!(
+                load(&BUNDLE.replace("delivery.so", name)),
+                Err(Error::Manifest)
+            );
+        }
+        for bad in [
+            BUNDLE.replace("delivery32.so", "delivery.so"),
+            BUNDLE.replace("i386", "x86_64"),
+            BUNDLE.replace(target, &format!("{target}{target}")),
+        ] {
+            assert_eq!(load(&bad), Err(Error::Binding));
+        }
+        for bad in [
+            BUNDLE.replace("delivery32.so", "../unselected.so"),
+            BUNDLE.replace("native", "other"),
+            BUNDLE.replace("</bundle>", "<bundle/></bundle>"),
+            BUNDLE.replace("Windows", "Unknown"),
+            BUNDLE.replace("name=\"Delivery\"", "name=\"Another\""),
+            format!("{BUNDLE}{XML}"),
+        ] {
+            assert!(load(&bad).is_err());
+        }
+        assert_eq!(resolve(&[0; MAX_MANIFEST + 1], ""), Err(Error::Limit));
+    }
 
     #[test]
     fn exact_component_only() {

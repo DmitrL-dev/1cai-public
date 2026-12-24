@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 35
     env:
       ZWORD_REVISION: 9c1c018516588125ae42fa8869b19bb490ae880b
+      PREVIOUS: 9f2dc33c6986228eea8829319643a2f2940754bf
       CARGO_BUILD_JOBS: '2'
       CARGO_INCREMENTAL: '0'
     steps:
@@ -26,6 +27,11 @@ jobs:
         with:
           persist-credentials: false
           path: current
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          path: previous
+          ref: ${{ env.PREVIOUS }}
       - name: Run Rust contracts and freeze two same-name inputs before analysis
         working-directory: current/rust/platform-research
         shell: bash
@@ -39,7 +45,14 @@ jobs:
           cargo +1.92.0 build --locked --release --example owned
           mkdir -p "$RUNNER_TEMP/case"/{old,new} "$RUNNER_TEMP/engine"
           install -m 755 target/release/examples/owned "$RUNNER_TEMP/case/probe"
+          prior="$GITHUB_WORKSPACE/previous/rust/platform-research"
+          test "$(git -C "$prior" rev-parse HEAD)" = "$PREVIOUS"
+          cmp "$prior/fixtures/delivery.rs" fixtures/delivery.rs
+          cmp "$prior/fixtures/expected.json" fixtures/expected.json
+          cargo +1.92.0 build --locked --release --example owned --manifest-path "$prior/Cargo.toml" --target-dir "$RUNNER_TEMP/control"
+          install -m 755 "$RUNNER_TEMP/control/release/examples/owned" "$RUNNER_TEMP/case/control"
           cp fixtures/expected.json "$RUNNER_TEMP/expected.json"
+          sha256sum fixtures/bundle.xml | cut -d ' ' -f 1 > "$RUNNER_TEMP/case/bundle.sha256"
           for version in old new; do
             flags=()
             if [[ "$version" == new ]]; then flags=(--cfg revised); fi
@@ -53,7 +66,7 @@ jobs:
             jq -r '.identical + .changed | sort | .[]' "$RUNNER_TEMP/expected.json" | diff - "$RUNNER_TEMP/$version.exports"
           done
           if cmp -s "$RUNNER_TEMP/case/"{old,new}/delivery.so; then exit 1; fi
-          sha256sum fixtures/{MANIFEST.XML,expected.json,delivery.rs,ambiguous.bsl}
+          sha256sum fixtures/{MANIFEST.XML,bundle.xml,expected.json,delivery.rs,ambiguous.bsl}
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: DmitrL-dev/zword
@@ -79,41 +92,55 @@ jobs:
           hash_owned_input() { sha256sum "$1" | cut -d ' ' -f 1; }
           engine="$(hash_owned_input "$RUNNER_TEMP/engine/zword")"
           probe="$(hash_owned_input "$RUNNER_TEMP/case/probe")"
+          control="$(hash_owned_input "$RUNNER_TEMP/case/control")"
           rows="$RUNNER_TEMP/rows.jsonl"
           run_owned_probe() {
-            local mode="$1" trial="$2"
+            local mode="$1" trial="$2" program="${3:-probe}"
             local mounts=()
             if [[ "$mode" != bare ]]; then mounts=(-v "$RUNNER_TEMP/engine:/engine:ro"); fi
             docker run --rm --network none --read-only --security-opt no-new-privileges \
               --cap-drop ALL --pids-limit 64 --memory 512m --cpus 2 --user 65534:65534 \
               --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777 \
               -v "$RUNNER_TEMP/case:/case:ro" "${mounts[@]}" "$image" \
-              /usr/bin/timeout --kill-after=2s 40s /case/probe "$mode" \
+              /usr/bin/timeout --kill-after=2s 40s "/case/$program" "$mode" \
               | jq -ce --arg mode "$mode" --argjson trial "$trial" \
-                'select(.mode == $mode) | . + {trial:$trial}' >> "$rows"
+                'select(.mode == $mode) | . + {trial:$trial}' >> "$rows.$program"
           }
           run_owned_probe rejected 0
           run_owned_probe same 0
           for trial in {1..6}; do
             modes=(bare idle diff)
             if (( trial % 2 == 0 )); then modes=(diff idle bare); fi
-            for mode in "${modes[@]}"; do run_owned_probe "$mode" "$trial"; done
+            programs=(control probe)
+            if (( trial % 2 == 0 )); then programs=(probe control); fi
+            for mode in "${modes[@]}"; do
+              for program in "${programs[@]}"; do run_owned_probe "$mode" "$trial" "$program"; done
+            done
           done
           test "$(hash_owned_input "$RUNNER_TEMP/engine/zword")" = "$engine"
           test "$(hash_owned_input "$RUNNER_TEMP/case/probe")" = "$probe"
+          test "$(hash_owned_input "$RUNNER_TEMP/case/control")" = "$control"
           jq -se --arg sha "$GITHUB_SHA" --arg tree "$(git -C current rev-parse HEAD^{tree})" \
+            --arg manifest "$(hash_owned_input current/rust/platform-research/fixtures/bundle.xml)" \
+            --arg previous "$PREVIOUS" --arg control "$control" --slurpfile prior "$rows.control" \
             --arg pin "$ZWORD_REVISION" --arg engine "$engine" --arg probe "$probe" --arg image "$image" \
             --arg run "$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" --arg oracle "$(hash_owned_input "$RUNNER_TEMP/expected.json")" \
             --arg runner "$ImageVersion" --arg rust "$(rustc +1.92.0 -V)" --arg upstream "$(rustc +1.98.1 -V)" '
             select(length == 20 and all(.[]; .profile == $pin) and
+              ($prior | length == 18) and
+              (.[2:] | map([.mode,.trial,.old.sha256,.new.sha256,.pages,.profile])) ==
+              ($prior | map([.mode,.trial,.old.sha256,.new.sha256,.pages,.profile])) and
+              all(.[]; .old.manifest_sha256 == $manifest and .new.manifest_sha256 == $manifest) and
               (map([.old,.new]) | unique | length) == 1 and
               ([.[] | select(.mode == "diff") | .pages] | unique | length) == 1 and
               ([.[2:][].mode] == [range(3) | "bare","idle","diff","diff","idle","bare"])) |
             {schema:1,source:$sha,tree:$tree,zword:$pin,engine_sha256:$engine,probe_sha256:$probe,
              container:$image,run:$run,expected_sha256:$oracle,runner:$runner,rust:$rust,upstream_rust:$upstream,
              old:.[0].old,new:.[0].new,control:.[1].pages,comparison:.[4].pages,
+             previous:{source:$previous,probe_sha256:$control,old:$prior[0].old,new:$prior[0].new,
+               samples:($prior | map(del(.old,.new,.pages,.profile,.schema)))},
              samples:map(del(.old,.new,.pages,.profile,.schema))}
-          ' "$rows" > owned-component.json
+          ' "$rows.probe" > owned-component.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: owned-component-linux-x64
