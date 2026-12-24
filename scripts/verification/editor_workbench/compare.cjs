@@ -88,12 +88,26 @@ exports.run = async ({moduleRow,replace,problems}) => {
       path.resolve(scenario.workspace).toLowerCase());
     report.checkpoint = 'extension';
     const ext = vscode.extensions.getExtension('rentgen.project-companion');
-    const trial = await read('trial');
+    const paired=/^reload-(?:[0-9]|1[01])$/.test(phase);
+    const reopening=phase==='nav-reopen' || paired;
+    const trial = await read(paired ? phase : 'trial');
     assert.equal(ext?.packageJSON?.version, trial.version);
+    const baseline=paired && trial.side==='before';
+    if (paired) {
+      assert.ok(baseline || trial.side==='after');
+      const hashes=[];
+      for (const name of ['extension.cjs','lib/views.cjs','lib/rust-index.cjs']) {
+        const bytes=await fs.readFile(path.join(ext.extensionPath,name));
+        hashes.push(createHash('sha256').update(bytes).digest('hex'));
+      }
+      assert.deepEqual(hashes,trial.entry_hashes);
+      report.entry_hashes=hashes;
+      report.source_sha256=scenario.original_sha256;
+    }
     const api = await mark('activate',()=>ext.activate());
     report.checkpoint = 'profile';
     if (!api?.ready) {
-      if (phase==='nav-reopen') {
+      if (reopening) {
         report.focus=focusSnapshot(api?.sourceRestoreAttempt?.());
       }
       report.reason = ['TRUST_REQUIRED','EDITOR_PROFILE_REQUIRED','WINDOWS_PROFILE_REQUIRED','UNKNOWN_VIEW_HANDLE',
@@ -113,7 +127,7 @@ exports.run = async ({moduleRow,replace,problems}) => {
     report.checkpoint = 'profile-snapshot';
     assert.deepEqual(api.selectedSnapshot(),scenario.snapshot);
     report.ready_ms = Date.now()-Number(process.env.RENTGEN_START_MS);
-    if (phase.startsWith('nav-')) {
+    if (phase.startsWith('nav-') || paired) {
       assert.equal(trial.durable,true);
       const prior = await read('expected');
       const restored = {kind:'source',ref:scenario.ref};
@@ -130,8 +144,8 @@ exports.run = async ({moduleRow,replace,problems}) => {
         throw Object.assign(new Error('EDITOR_BARRIER_TIMEOUT'),{code:'ETIMEDOUT'});
       };
       report.checkpoint='nav-restored';
-      assert.deepEqual(api.workbenchSnapshot().selection,phase==='nav-reopen'?restored:prior.selection);
-      if (phase!=='nav-reopen') {
+      assert.deepEqual(api.workbenchSnapshot().selection,reopening?restored:prior.selection);
+      if (!reopening) {
         assert.equal(prior.selection.kind,'draft');
         report.draft_restore=api.draftRestoreStatus();
         assert.ok((trial.shell==='theia'?['passive','deferred']:['direct']).includes(report.draft_restore));
@@ -210,7 +224,7 @@ exports.run = async ({moduleRow,replace,problems}) => {
         assert.equal(await fs.readFile(filename,'utf8'),local);
         report.explicit_save_verified=true;
       } else {
-        assert.equal(phase,'nav-reopen');
+        assert.ok(reopening);
         report.checkpoint='nav-source-active';
         const document=vscode.window.activeTextEditor?.document;
         assert.ok(document);
@@ -279,21 +293,26 @@ exports.run = async ({moduleRow,replace,problems}) => {
             const us=Number((process.hrtime.bigint()-start)/1000n);
             const doc=vscode.window.activeTextEditor?.document;
             assert.ok(doc && !doc.isClosed && !doc.isDirty);
-            assert.equal(doc,document);
-            assert.equal(api.sourceRestoreStatus()?.path,'retained');
+            if (!baseline) {
+              assert.equal(doc,document);
+              assert.equal(api.sourceRestoreStatus()?.path,'retained');
+            }
             assert.equal(doc.uri.scheme,'rentgen-view');
             assert.deepEqual(api.revisionBinding(doc.uri),{ref:scenario.ref,receipt:null});
             assert.deepEqual(api.workbenchSnapshot().selection,restored);
             assert.equal(createHash('sha256').update(doc.getText()).digest('hex'),scenario.original_sha256);
+            if (baseline) assert.ok(!models.has(doc));
             if (!models.has(doc)) { models.add(doc);series.models++; }
             const selection_retained=selected();
-            assert.ok(selection_retained);
+            if (!baseline) assert.ok(selection_retained);
             series.rows.push({...sample(),us,selection_retained});
           }
         } finally { listener.dispose(); }
-        assert.equal(series.models,1);
-        assert.equal(series.switches,0);
-        assert.ok(series.rows.every(row=>row.open<=series.start.open));
+        assert.equal(series.models,baseline?7:1);
+        if (!baseline) {
+          assert.equal(series.switches,0);
+          assert.ok(series.rows.every(row=>row.open<=series.start.open));
+        }
         report.source_reload=series;
       }
     } else if (phase === 'resume') {

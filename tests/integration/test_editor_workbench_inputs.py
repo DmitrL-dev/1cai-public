@@ -505,6 +505,23 @@ def test_two_hosts_share_workspace_and_pin_but_not_editor_user_data(modules, tmp
             assert command[1] == workspace
 
 
+@pytest.mark.parametrize("shell", ["codium", "theia"])
+def test_paired_reloads_only_share_the_durable_workspace(modules, tmp_path, shell):
+    inputs, _ = modules
+    supervisor = inputs.load(HERE / "supervisor.py", "paired_reload_controls")
+    launch = dict(editor="standalone.exe", shell=shell, extensions="pinned", harness="probe")
+    for i in range(12):
+        mode = f"reload-{i}"
+        with pytest.raises(ValueError, match="Durable"):
+            supervisor.editor_command(launch, tmp_path, mode)
+        command = supervisor.editor_command(dict(launch, durable=True), tmp_path, mode)
+        assert command.count(str(tmp_path / "profile/workspace")) == 1
+        assert "--user-data-dir=" + str(tmp_path / mode / "trial-user") in command
+    for mode in ("reload-12", "reload-01", "reload-../other"):
+        with pytest.raises(ValueError):
+            supervisor.editor_command(dict(launch, durable=True), tmp_path, mode)
+
+
 @pytest.mark.parametrize("primary_failure", [False, True])
 def test_final_receipt_io_failure_refuses_success_and_preserves_primary_error(modules, tmp_path, monkeypatch, primary_failure):
     _, runner = modules

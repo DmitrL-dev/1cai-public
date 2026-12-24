@@ -107,9 +107,14 @@ jobs:
             all((.snapshot,.limit_snapshot,.outputs.batch,.outputs.limit); test("^[0-9a-f]{64}$")) and
             .snapshot != .limit_snapshot and .outputs.batch != .outputs.limit and
             .batch_bytes.batch > 0 and .batch_bytes.batch < 10240 and .batch_bytes.limit == 1048576 and
-            all((.batch_samples,.session_samples,.limit_samples); paired) and
-            all(.session_samples[]; .enter_ns > 0 and .active_ns > 0 and .exit_ns > 0 and
+            all((.batch_samples,.session_samples,.limit_samples,.opening_samples); paired) and
+            all((.session_samples[],.opening_samples[]); .enter_ns > 0 and .active_ns > 0 and .exit_ns > 0 and
               .enter_ns + .active_ns + .exit_ns < .ns) and
+            all(.opening_samples[]; .other_ns > 0 and
+              (.parts | keys == ["checkpoint","copy","graph","inventory","manifest","prepare"]) and
+              all(.parts[]; .calls > 0 and .ns > 0) and .parts.copy.calls >= 1026 and
+              .parts.checkpoint.calls >= 2 * .parts.copy.calls and .parts.inventory.calls == 2 and
+              ([.parts[].ns] | add) + .other_ns == .enter_ns) and
             all(.samples[] | (.calls.startup,.calls.read,.calls.save); .ns > 0 and .rss_bytes > 0)
           ' "$report"
           jq --arg before "$CONTROL" --arg previous "$PREVIOUS" --arg after "$GITHUB_SHA" --arg tree "$(git rev-parse HEAD^{tree})" \

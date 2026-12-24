@@ -1,0 +1,241 @@
+//! Compare installed Companion versions, keeping this job's Core, WASM,
+//! editors, captured data and durable selection fixed. Windows CI only.
+use super::{digest, inventory, project, read, reason_label};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const SOURCE: &str = "eaf1e811ed770798d71767fd314e19dce02d0891";
+const VSIX: &str = "add7c2a195a37617ee4bd27a16a5c0bc4cef8f7d974850487a5fd7064d3baad4";
+const SAMPLES: usize = 12;
+
+// Only an explicit pair slot can ever be a baseline. The regular restart
+// acceptance and every candidate slot always require a single live model.
+pub(super) fn before(mode: &str) -> Option<bool> {
+    let n = mode.strip_prefix("reload-")?.parse::<usize>().ok()?;
+    (n < SAMPLES && mode == format!("reload-{n}")).then_some(matches!(n % 4, 0 | 3))
+}
+
+fn save(path: &Path, data: &Value) {
+    let mut file = fs::File::create_new(path).unwrap();
+    file.write_all(data.to_string().as_bytes()).unwrap();
+    file.sync_all().unwrap();
+}
+
+fn copy(source: &Path, to: &Path) {
+    let files = inventory(source);
+    fs::create_dir(to).unwrap();
+    for name in files.keys() {
+        let target = to.join(name);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::copy(source.join(name), target).unwrap();
+    }
+    assert_eq!(inventory(to), files);
+}
+
+fn entries(files: &BTreeMap<String, String>) -> Value {
+    json!(["extension.cjs", "lib/views.cjs", "lib/rust-index.cjs"].map(|key| &files[key]))
+}
+
+struct Runner<'a> {
+    root: &'a Path,
+    supervisor: &'a Path,
+}
+
+impl Runner<'_> {
+    fn supervise(&self, base: &Path, mode: &str, launch: &Value) -> Value {
+        let file = base.join(format!("launch-{mode}.json"));
+        save(&file, launch);
+        let status = Command::new(self.root.join("python/python.exe"))
+            .args(["-I", "-B"])
+            .arg(self.supervisor)
+            .arg("--launch")
+            .arg(&file)
+            .args(["--mode", mode])
+            .stdin(Stdio::null())
+            .status()
+            .unwrap();
+        let owner = read(&base.join(format!("evidence/supervisor-{mode}.json")));
+        assert!(
+            status.success()
+                && owner["accepted"] == true
+                && owner["cleanup_complete"] == true
+                && owner["mode"] == mode
+                && owner["credential_environment"] == "explicit_allowlist"
+                && owner["runtime"] == "actual_windows_process_tree"
+        );
+        owner
+    }
+
+    fn install(&self, main: &Value) -> PathBuf {
+        let base = self.root.join("codium-durable");
+        let vsix = self.root.join("control.vsix");
+        assert_eq!(digest(&vsix), VSIX);
+        assert!(!base.join("extensions").try_exists().unwrap());
+        let mut launch = read(&base.join("launch.json"));
+        assert_eq!(launch["editor_exe_sha256"], main["editor_exe_sha256"]);
+        launch["vsix"] = json!(vsix);
+        assert_eq!(self.supervise(&base, "install", &launch)["exit_code"], 0);
+        let dirs: Vec<_> = fs::read_dir(base.join("extensions"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.join("package.json").is_file())
+            .collect();
+        assert_eq!(dirs.len(), 1);
+        let installed = &dirs[0];
+        // Reuse the normal installer verifier, including its narrowly scoped
+        // package.json metadata normalization. Never load a source checkout.
+        let status = Command::new(self.root.join("python/python.exe"))
+            .args([
+                "-I",
+                "-B",
+                "-c",
+                concat!(
+                    "import sys, pathlib\n",
+                    "sys.path.insert(0,sys.argv[1])\n",
+                    "from run import companion_files\n",
+                    "companion_files(*map(pathlib.Path,sys.argv[2:]))"
+                ),
+            ])
+            .arg(self.supervisor.parent().unwrap())
+            .arg(installed)
+            .arg(&vsix)
+            .stdin(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert_eq!(digest(&vsix), VSIX);
+        installed.clone()
+    }
+
+    fn sample(&self, base: &Path, mode: &str, extension: &Path, launch: &mut Value) -> Value {
+        let historical = before(mode).unwrap();
+        let files = inventory(extension);
+        let settings = self.root.join("editor-user/User/settings.json");
+        let private = base.join(mode);
+        fs::create_dir(&private).unwrap();
+        let theia = launch["shell"] == "theia";
+        let config = if theia {
+            let plugins = private.join("plugins");
+            fs::create_dir(&plugins).unwrap();
+            copy(extension, &plugins.join("companion"));
+            copy(&base.join("plugins/probe"), &plugins.join("probe"));
+            private.join("config")
+        } else {
+            private.join("trial-user/User")
+        };
+        fs::create_dir_all(&config).unwrap();
+        fs::copy(settings, config.join("settings.json")).unwrap();
+        let profile = base.join("profile");
+        let side = if historical { "before" } else { "after" };
+        launch["side"] = json!(side);
+        launch["entry_hashes"] = entries(&files);
+        launch["extensions"] = json!(extension.parent().unwrap());
+        save(&profile.join(format!("{mode}.json")), launch);
+        let owner = self.supervise(base, mode, launch);
+        let host = read(&profile.join(format!("result-{mode}.json")));
+        let mut reduced = project(mode, &host, &owner).unwrap_or_else(|| {
+            let stage = host["checkpoint"]
+                .as_str()
+                .filter(|s| s.len() < 64 && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'));
+            panic!(
+                "Paired editor check failed in {mode} at {stage:?}: {}",
+                reason_label(&host)
+            )
+        });
+        assert_eq!(
+            host["source_sha256"],
+            read(&profile.join("scenario.json"))["original_sha256"]
+        );
+        assert_eq!(host["entry_hashes"], entries(&files));
+        assert_eq!(reduced["source_layout_ms"] == 0, !theia);
+        assert_eq!(reduced["source_reload"]["start"]["open"], 1);
+        assert_eq!(inventory(extension), files);
+        if theia {
+            assert_eq!(inventory(&private.join("plugins/companion")), files);
+        }
+        let output = reduced.as_object_mut().unwrap();
+        output.remove("host_pid");
+        output.remove("editor_pid");
+        reduced["side"] = json!(side);
+        reduced
+    }
+}
+
+pub(super) fn run(root: &Path, supervisor: &Path, commit: &str) {
+    assert!(root.is_absolute() && supervisor.is_absolute());
+    let runner = Runner { root, supervisor };
+    let receipt = read(&root.join("evidence/acceptance.json"));
+    assert!(
+        receipt["source_commit"] == commit
+            && receipt["accepted"] == true
+            && receipt["exact_source_and_installed_bytes_verified"] == true
+            && receipt["all_editor_process_trees_closed"] == true
+    );
+    let bindings = &receipt["artifact_bindings"];
+    let main = read(&root.join("launch.json"));
+    let current = Path::new(main["extension_path"].as_str().unwrap());
+    let prior = runner.install(&main);
+    let old = inventory(&prior);
+    let new = inventory(current);
+    assert_ne!(old["lib/views.cjs"], new["lib/views.cjs"]);
+    for shell in ["codium", "theia"] {
+        let base = root.join(format!("{shell}-durable"));
+        let profile = base.join("profile");
+        let trial = read(&base.join("launch.json"));
+        let nav = read(&root.join(format!("evidence/navigation-{shell}.json")));
+        assert!(
+            nav["source_commit"] == commit
+                && nav["installed_extension_matches"] == true
+                && nav["shell"] == shell
+                && nav["vsix_sha256"] == bindings["vsix_sha256"]
+                && nav["wasm_sha256"] == bindings["workbench_wasm_sha256"]
+                && nav["editor_sha256"] == trial["editor_exe_sha256"]
+                && trial["durable"] == true
+                && trial["shell"] == shell
+        );
+        let scenario = read(&profile.join("scenario.json"));
+        let reference = &scenario["ref"];
+        let check = || {
+            assert_eq!(read(&profile.join("scenario.json"))["ref"], *reference);
+            assert_eq!(
+                digest(Path::new(trial["editor"].as_str().unwrap())),
+                nav["editor_sha256"]
+            );
+            assert_eq!(digest(&profile.join("workbench.wasm")), nav["wasm_sha256"]);
+            assert_eq!(
+                digest(Path::new(main["vsix"].as_str().unwrap())),
+                nav["vsix_sha256"]
+            );
+            assert_eq!(inventory(&prior), old);
+            assert_eq!(inventory(current), new);
+        };
+        let mut samples = Vec::new();
+        check();
+        for i in 0..SAMPLES {
+            let mode = format!("reload-{i}");
+            let ext = if before(&mode).unwrap() {
+                prior.as_path()
+            } else {
+                current
+            };
+            let mut sample = runner.sample(&base, &mode, ext, &mut trial.clone());
+            sample["pair"] = json!(1 + i / 2);
+            samples.push(sample);
+            check();
+        }
+        let report = json!({"schema":1,"scope":"installed-companion-same-core-and-wasm-v1",
+            "source_commit":commit,"control_source":SOURCE,"control_vsix_sha256":VSIX,
+            "shell":shell,"editor_sha256":nav["editor_sha256"],"wheel_sha256":nav["wheel_sha256"],
+            "vsix_sha256":nav["vsix_sha256"],"wasm_sha256":nav["wasm_sha256"],
+            "source_sha256":scenario["original_sha256"],"control_entries":entries(&old),
+            "candidate_entries":entries(&new),"observations":samples});
+        save(
+            &root.join(format!("evidence/reload-pairs-{shell}.json")),
+            &report,
+        );
+    }
+}

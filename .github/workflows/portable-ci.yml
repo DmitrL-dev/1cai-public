@@ -127,7 +127,7 @@ jobs:
         run: |
           export PYO3_PYTHON="$(command -v python)"
           cargo +1.92.0 build --release --locked --manifest-path rust/semantic-core/Cargo.toml
-          cargo +1.92.0 test --locked --offline --manifest-path rust/workbench-runtime/Cargo.toml --example bundle --example paired_sources
+          cargo +1.92.0 test --locked --offline --manifest-path rust/workbench-runtime/Cargo.toml --example bundle --example paired_sources --example profile_pair
           cargo +1.92.0 build --release --locked --manifest-path rust/workbench-runtime/Cargo.toml --example paired_sources --example block_preview
           export RENTGEN_TEST_BLOCK_PREVIEW="$CARGO_TARGET_DIR/release/examples/block_preview"
           # Cargo may share an inode between the hashed and public example.
@@ -443,6 +443,34 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+      - name: Exercise two Linux UIDs with the installed CLI in separate offline containers
+        if: matrix.python == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        timeout-minutes: 5
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/workbench-index
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+          docker pull "$image"
+          cargo +1.92.0 build --locked --offline --manifest-path rust/workbench-runtime/Cargo.toml --example profile_pair
+          libs="$RUNNER_TEMP/profile-libs"
+          mkdir -m 0755 "$libs"
+          # Only the installed venv, setup-python runtime and its required
+          # shared libraries are mounted read-only. No source or runner home.
+          for name in libsqlite3.so.0 libffi.so.8 libcrypto.so.3 libssl.so.3 libbz2.so.1.0 liblzma.so.5 libz.so.1 libuuid.so.1 libexpat.so.1; do
+            install -m 0644 "/usr/lib/x86_64-linux-gnu/$name" "$libs/$name"
+          done
+          volume="$(docker volume create)"
+          [[ "$volume" =~ ^[a-f0-9]{64}$ ]]
+          trap 'docker volume rm "$volume" >/dev/null' EXIT
+          "$CARGO_TARGET_DIR/debug/examples/profile_pair" "$GITHUB_SHA" "$(realpath "$pythonLocation")" "$libs" "$volume" > output/installed-linux-capture/profile-pair.json
+          jq -e --arg sha "$GITHUB_SHA" --arg image "$image" --slurpfile proof output/installed-linux-capture/acceptance.json '
+            .source_commit == $sha and .image == $image and .wheel_sha256 == $proof[0].wheel.sha256 and
+            .accounts == 2 and .distinct_namespaces and .fresh_container_per_call and
+            .missing_refused == 2 and .foreign_read_refused == 2 and .foreign_init_refused == 2 and
+            .existing_init_refused == 2 and .reopened_unchanged == 2 and .project_access_tested == false
+          ' output/installed-linux-capture/profile-pair.json
       - name: Bind the measured Linux Rust binaries to installed capture evidence
         run: |
           set -euo pipefail
@@ -482,6 +510,7 @@ jobs:
             output/linux-baseline-comparison.json
             output/installed-portable/acceptance.json
             output/installed-linux-capture/acceptance.json
+            output/installed-linux-capture/profile-pair.json
             output/wheel-reproducibility.sha256
             output/experimental-linux/
             dist/*.whl

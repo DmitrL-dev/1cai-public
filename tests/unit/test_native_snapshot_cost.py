@@ -30,8 +30,9 @@ def extra():
 SESSION_CLOCK = """import json, runpy, sys, time
 sys.path.insert(0, sys.argv[1])
 from rentgen_core._posix_snapshot_session import _PosixSnapshotSession as Session
-output, sys.argv = sys.argv[2], sys.argv[3:]
+output, detail, sys.argv = sys.argv[2], sys.argv[3], sys.argv[4:]
 marks = []
+parts = {}
 def timed(method):
     def call(*args, **kwargs):
         marks.append(time.perf_counter_ns())
@@ -41,15 +42,43 @@ def timed(method):
     return call
 Session.__enter__ = timed(Session.__enter__)
 Session.__exit__ = timed(Session.__exit__)
+if detail == "parts":
+    from rentgen_core import _posix_snapshot_session as posix
+    from rentgen_core._verified_graph import _VerifiedGraph
+    # The retained session is synchronous and single-owner. Subtract work
+    # counted by child callbacks, e.g. a checkpoint inside a source copy.
+    accounted = 0
+    def observe(owner, attribute, label):
+        method = getattr(owner, attribute)
+        row = parts[label] = {"calls": 0, "ns": 0}
+        def measured(*args, **kwargs):
+            global accounted
+            if len(marks) != 1:
+                return method(*args, **kwargs)
+            nested = accounted
+            start = time.perf_counter_ns()
+            result = method(*args, **kwargs)
+            elapsed = time.perf_counter_ns() - start - (accounted - nested)
+            accounted += elapsed
+            row["ns"] += elapsed
+            row["calls"] += 1
+            return result
+        setattr(owner, attribute, measured)
+    observe(Session, "_checkpoint", "checkpoint")
+    observe(Session, "_copy", "copy")
+    observe(Session, "_inventory", "inventory")
+    observe(Session, "_prepare", "prepare")
+    observe(posix, "parse_manifest", "manifest")
+    observe(_VerifiedGraph, "__enter__", "graph")
 try:
     runpy.run_path(sys.argv[0], run_name="__main__")
 finally:
     with open(output, "x", encoding="utf-8") as target:
-        json.dump(marks, target)
+        json.dump({"marks": marks, "parts": parts}, target)
 """
 
 
-def batch_pairs(tmp_path, apps, roots, generation, runtime, paths, outputs, key, *, clock=False):
+def batch_pairs(tmp_path, apps, roots, generation, runtime, paths, outputs, key, *, clock=None):
     refs = [asdict(SourceRef(generation.snapshot, "base", path, sha256(generation.contents[path]).hexdigest()))
             for path in paths]
     samples = []
@@ -57,8 +86,8 @@ def batch_pairs(tmp_path, apps, roots, generation, runtime, paths, outputs, key,
     for trial in range(6):
         for name in (["previous", "after"] if trial % 2 == 0 else ["after", "previous"]):
             launcher, flags = apps[name]
-            marks = tmp_path / f"session-{key}-{trial}-{name}.json"
-            probe = ["-c", SESSION_CLOCK, roots[name], marks] if clock else []
+            marks = tmp_path / f"session-{clock}-{key}-{trial}-{name}.json"
+            probe = ["-c", SESSION_CLOCK, roots[name], marks, clock] if clock else []
             cost, response = measure([sys.executable, "-I", "-B", "-X", "utf8", *probe, launcher,
                 "source-batch", "--registry", runtime.registry_path, "--project", PROJECT,
                 "--snapshot", generation.snapshot.snapshot_id, *flags, "--refs", json.dumps(refs)], tmp_path)
@@ -72,9 +101,22 @@ def batch_pairs(tmp_path, apps, roots, generation, runtime, paths, outputs, key,
                 assert base64.b64decode(item["data"], validate=True) == raw
                 assert item["raw_sha256"] == sha256(raw).hexdigest() and item["size_bytes"] == len(raw)
             if clock:
-                start, entered, closing, closed = json.loads(marks.read_text(encoding="utf-8"))
+                diagnostic = json.loads(marks.read_text(encoding="utf-8"))
+                start, entered, closing, closed = diagnostic["marks"]
                 assert start < entered < closing < closed and closed - start < cost["ns"]
                 cost.update(enter_ns=entered-start, active_ns=closing-entered, exit_ns=closed-closing)
+                parts = diagnostic["parts"]
+                if clock == "parts":
+                    assert all(row["ns"] > 0 and row["calls"] > 0 for row in parts.values())
+                    assert parts["inventory"]["calls"] == 2
+                    assert parts["copy"]["calls"] >= len(generation.contents) + 2
+                    assert parts["checkpoint"]["calls"] >= 2 * parts["copy"]["calls"]
+                    assert all(parts[k]["calls"] == 1 for k in ("prepare", "graph", "manifest"))
+                    rest = cost["enter_ns"] - sum(row["ns"] for row in parts.values())
+                    assert rest > 0
+                    cost.update(parts=parts, other_ns=rest)
+                else:
+                    assert parts == {}
             samples.append(dict(trial=trial+1, name=name, **cost))
     assert runtime.head(generation.principal, PROJECT) == original_head
     return samples
@@ -172,11 +214,12 @@ def test_same_cli_read_and_saved_bytes_on_a_full_snapshot(tmp_path, monkeypatch,
     assert len(drafts) == len(samples) == 6 * len(order) and runtime.head(g.principal, PROJECT) == original_head
     # The original control has no pinned library. Only compare two builds
     # supporting the same Rust source-batch command and reference format.
-    batches, phases, large_batches, large_snapshot = [], [], [], None
+    batches, phases, details, large_batches, large_snapshot = [], [], [], [], None
     if previous_digest:
         paths = ("Templates/T1020.xml", MODULE)
         batches = batch_pairs(tmp_path, apps, roots, g, runtime, paths, outputs, "batch")
-        phases = batch_pairs(tmp_path, apps, roots, g, runtime, paths, outputs, "batch", clock=True)
+        phases = batch_pairs(tmp_path, apps, roots, g, runtime, paths, outputs, "batch", clock="session")
+        details = batch_pairs(tmp_path, apps, roots, g, runtime, paths, outputs, "batch", clock="parts")
         assert runtime.head(g.principal, PROJECT) == original_head
         # Leave the original 1024 inputs intact. A separate snapshot exercises
         # the exact CLI byte limit without measuring the diagnostic wrapper.
@@ -194,7 +237,7 @@ def test_same_cli_read_and_saved_bytes_on_a_full_snapshot(tmp_path, monkeypatch,
             print("batch", name, statistics.median(r["ns"] for r in rows)/1e6,
                   statistics.median(r["rss_bytes"] for r in rows)/1048576)
     result = dict(files=len(g.contents), library=digest, previous_library=previous_digest, snapshot=g.snapshot.snapshot_id,
-                  batch_samples=batches, session_samples=phases, limit_samples=large_batches,
+                  batch_samples=batches, session_samples=phases, opening_samples=details, limit_samples=large_batches,
                   limit_snapshot=large_snapshot, batch_bytes={k: outputs[k]["total_bytes"]
                                                                for k in ("batch", "limit") if k in outputs},
                   outputs={key: stable_hash(value) for key, value in outputs.items()}, samples=samples)

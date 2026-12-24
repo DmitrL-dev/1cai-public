@@ -10,15 +10,17 @@ import time
 
 
 NAVIGATION = ("nav-owner", "nav-peer", "nav-reopen")
-TRIALS = ("start", "resume", *NAVIGATION)
+RELOADS = tuple(f"reload-{i}" for i in range(12))
+TRIALS = ("start", "resume", *NAVIGATION, *RELOADS)
 
 
 def editor_command(launch, base, mode):
     if mode in TRIALS:
-        if mode in NAVIGATION and launch.get("durable") is not True:
+        if (mode in NAVIGATION or mode in RELOADS) and launch.get("durable") is not True:
             raise ValueError("Durable profile required")
         workspace = str(base / "profile/workspace")
-        user = str(base / ("trial-peer" if mode == "nav-peer" else "trial-user"))
+        private = base / mode if mode in RELOADS else base
+        user = str(private / ("trial-peer" if mode == "nav-peer" else "trial-user"))
         if launch["shell"] == "theia":
             # Theia parses its first positional argument with yargs. An
             # unknown Chromium switch can consume the workspace as its value.
@@ -58,6 +60,10 @@ def main():
     if not editor.resolve(strict=True).is_relative_to(base) or editor_sha != launch["editor_exe_sha256"]:
         raise RuntimeError("Editor executable binding differs")
     profile = base / "profile"
+    # Pair members share the exact captured workspace and durable selection.
+    # Every process has a fresh editor profile. The installed BSL runtime
+    # under local-app-data stays fixed, as in the primary navigation trial.
+    private = base / args.mode if args.mode in RELOADS else base
     original = {key.upper(): value for key, value in os.environ.items()}
     system = Path(original["SYSTEMROOT"])
     # Editor, extension and Java receive no GitHub/Azure/SSH/model credentials.
@@ -66,19 +72,19 @@ def main():
         "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "SESSIONNAME",
     }}
     env.update(PATH=os.pathsep.join((str(Path(sys.executable).parent), str(system / "System32"), str(system))),
-               TEMP=str(base / "temp"), TMP=str(base / "temp"),
-               USERPROFILE=str(base / "user-profile"), APPDATA=str(base / "app-data"),
+               TEMP=str(private / "temp"), TMP=str(private / "temp"),
+               USERPROFILE=str(private / "user-profile"), APPDATA=str(private / "app-data"),
                LOCALAPPDATA=str(profile / "local-app-data"), PYTHONUTF8="1",
                RENTGEN_EDITOR_PROFILE=str(profile))
     for name in ("temp", "user-profile", "app-data"):
-        (base / name).mkdir(exist_ok=True)
+        (private / name).mkdir(exist_ok=True)
     command = editor_command(launch, base, args.mode)
     trial = args.mode in TRIALS
     if trial:
         env.update(RENTGEN_SHELL_TRIAL=args.mode, RENTGEN_START_MS=str(time.time_ns() // 1_000_000))
         if launch["shell"] == "theia":
-            env.update(THEIA_CONFIG_DIR=str(base / ("peer-config" if args.mode == "nav-peer" else "config")),
-                       THEIA_PLUGINS=(base / "plugins").as_uri().replace("file:", "local-dir:", 1))
+            env.update(THEIA_CONFIG_DIR=str(private / ("peer-config" if args.mode == "nav-peer" else "config")),
+                       THEIA_PLUGINS=(private / "plugins").as_uri().replace("file:", "local-dir:", 1))
     elif args.mode == "install":
         env["ELECTRON_RUN_AS_NODE"] = "1"
     else:

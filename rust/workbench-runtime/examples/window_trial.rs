@@ -1,5 +1,8 @@
 //! Run two installed, independent hosts against one navigation file, then a
 //! fresh host. Raw editor logs and workspace contents stay in the private kit.
+#[path = "window_trial/pairs.rs"]
+mod pairs;
+
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -150,7 +153,7 @@ fn attachment_trial(host: &Value, owner: &Value) -> Option<Value> {
         "scope":"owned-bsl-source-only"}),
     )
 }
-fn reload_series(series: &Value) -> Option<Value> {
+fn reload_series(series: &Value, before: bool) -> Option<Value> {
     let memory = |v: &Value| {
         if !positive(&v["rss"]) || !positive(&v["heap"]) || !positive(&v["open"]) {
             return None;
@@ -161,26 +164,26 @@ fn reload_series(series: &Value) -> Option<Value> {
     let switches = series["switches"].as_u64()?;
     let rows = series["rows"].as_array()?;
     let open = series["start"]["open"].as_u64()?;
-    if rows.len() != 6 || models != 1 || switches != 0 {
+    if rows.len() != 6 || (before && models != 7) || (!before && (models != 1 || switches != 0)) {
         return None;
     }
     let mut clean = Vec::new();
     for row in rows {
         let mut saved = memory(row)?;
-        if !positive(&row["us"])
-            || row["open"].as_u64()? > open
-            || row["selection_retained"] != true
-        {
+        let kept = row["selection_retained"].as_bool()?;
+        if !positive(&row["us"]) || (!before && (row["open"].as_u64()? > open || !kept)) {
             return None;
         }
         saved["us"] = row["us"].clone();
-        saved["selection_retained"] = json!(true);
+        saved["selection_retained"] = json!(kept);
         clean.push(saved);
     }
     let start = memory(&series["start"])?;
     Some(json!({"start":start,"models":models,"switches":switches,"rows":clean}))
 }
 fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
+    let paired = pairs::before(phase);
+    let reopening = phase == "nav-reopen" || paired.is_some();
     let (flags, times): (&[&str], &[&str]) = match phase {
         "nav-owner" => (&["selection_published"], &["change_us"]),
         "nav-peer" => (
@@ -202,7 +205,7 @@ fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
                 "reload_us",
             ],
         ),
-        "nav-reopen" => (
+        _ if reopening => (
             &["source_verified", "source_rechecked"],
             &["source_activation_us", "recheck_us"],
         ),
@@ -237,7 +240,7 @@ fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
     for &key in flags.iter().chain(times) {
         output[key] = host[key].clone();
     }
-    if phase != "nav-reopen" {
+    if !reopening {
         match host["draft_restore"].as_str()? {
             mode @ ("direct" | "passive" | "deferred") => output["draft_restore"] = json!(mode),
             _ => return None,
@@ -249,8 +252,8 @@ fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
             _ => return None,
         }
     }
-    if phase == "nav-reopen" {
-        output["source_reload"] = reload_series(&host["source_reload"])?;
+    if reopening {
+        output["source_reload"] = reload_series(&host["source_reload"], paired == Some(true))?;
         let wait = host["source_layout_ms"].as_u64()?;
         if wait != 0 && (!(1100..=2500).contains(&wait) || (wait - 1100) % 200 != 0) {
             return None;
@@ -278,9 +281,13 @@ fn distinct(rows: &[Value]) -> bool {
 fn main() {
     let [work, shell, supervisor, commit]: [String; 4] =
         env::args().skip(1).collect::<Vec<_>>().try_into().unwrap();
-    assert!(cfg!(windows) && matches!(shell.as_str(), "codium" | "theia"));
+    assert!(cfg!(windows));
     assert!(commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit()));
     let root = Path::new(&work);
+    if shell == "pairs" {
+        return pairs::run(root, Path::new(&supervisor), &commit);
+    }
+    assert!(matches!(shell.as_str(), "codium" | "theia"));
     let base = root.join(format!("{shell}-durable"));
     let profile = base.join("profile");
     let launch = base.join("launch.json");
@@ -519,20 +526,39 @@ mod tests {
         ] {
             let mut bad = series.clone();
             *bad.pointer_mut(path).unwrap() = json!(0);
-            assert!(reload_series(&bad).is_none());
+            assert!(reload_series(&bad, false).is_none());
         }
         let mut missing = series.clone();
         missing["rows"].as_array_mut().unwrap().pop();
-        assert!(reload_series(&missing).is_none());
+        assert!(reload_series(&missing, false).is_none());
         for value in [Value::Null, json!(false), json!(1)] {
             let mut moved = series.clone();
             moved["rows"][3]["selection_retained"] = value;
-            assert!(reload_series(&moved).is_none());
+            assert!(reload_series(&moved, false).is_none());
         }
         for path in ["/models", "/switches", "/rows/2/open"] {
             let mut bad = series.clone();
             *bad.pointer_mut(path).unwrap() = json!(2);
-            assert!(reload_series(&bad).is_none());
+            assert!(reload_series(&bad, false).is_none());
+        }
+    }
+    #[test]
+    fn historical_reloads_can_never_qualify_the_candidate() {
+        for phase in ["reload-12", "reload-01", "reload-+1", "reload-", "other"] {
+            let (host, owner) = input(phase);
+            assert!(project(phase, &host, &owner).is_none());
+        }
+        for i in 0..12 {
+            let phase = format!("reload-{i}");
+            let (mut host, owner) = input(&phase);
+            let before = i % 4 == 0 || i % 4 == 3;
+            assert_eq!(project(&phase, &host, &owner).is_none(), before);
+            host["source_reload"]["models"] = json!(7);
+            host["source_reload"]["switches"] = json!(12);
+            host["source_reload"]["rows"][0]["selection_retained"] = json!(false);
+            assert_eq!(project(&phase, &host, &owner).is_some(), before);
+            host["source_reload"]["rows"][1]["selection_retained"] = Value::Null;
+            assert!(project(&phase, &host, &owner).is_none());
         }
     }
     #[test]
