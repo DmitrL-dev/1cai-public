@@ -1,0 +1,191 @@
+{
+  "artifact": {
+    "id": 17769665365,
+    "name": "owned-review-linux-x64",
+    "sha256": "08b67c6bd10347b4d60d7f4382925508625006874fdbea7674867fe0f657542d",
+    "bytes": 1887
+  },
+  "report": {
+    "schema": 1,
+    "source": "4731a2bb154bec13e4ea3aabce4bb49ba5434a0c",
+    "tree": "55907c4cb113f8f5ecd95ff346015302b5a921aa",
+    "run": "51586651462/1",
+    "engine_sha256": "799105837db59484b719b23f84d67b49f62e57403a1f10e3216bd8796df7380a",
+    "probe_sha256": "0ef92b28f27bac2e847ce5241d2c2ea80f0c6d9b4fc44a31d8e23d985ce1b9c3",
+    "zword": "9c1c018516588125ae42fa8869b19bb490ae880b",
+    "semantic_sha256": "c3fc1d890d386a4710b9336d61c81fc9c8f5211faadf105431fed9cc85b90d45",
+    "sides": {
+      "old": {
+        "snapshot": "bac65a7b87d75d8e55fe74eeac67f23274b76f84838c128687774fcc56d848d8",
+        "archive_sha256": "f6ee9a79d4b589356cb961da664126a11faaaf7fc4f162ded5330a4c4c57721e",
+        "selected": {
+          "bytes": 2480,
+          "manifest_sha256": "0f87f8a0dbf400f41000fbcbd858c1cd897b08e15db10d9221a0d132f4df2ac7",
+          "sha256": "2c9366352eea347ffd6a1a2d76ed77b110ff22a7bf6046277856cd8af27dee28"
+        }
+      },
+      "new": {
+        "snapshot": "5791e99bc48df3b172dfaefab3672d7885e7428f5db87763d0c62b06d342a634",
+        "archive_sha256": "8fe6e045a6b98f3ee9b5ce47a09a2dde4ba610b5c5eca4d8a950eb89f730cacd",
+        "selected": {
+          "bytes": 2480,
+          "manifest_sha256": "0f87f8a0dbf400f41000fbcbd858c1cd897b08e15db10d9221a0d132f4df2ac7",
+          "sha256": "ef2f6858bf06050e7c83570ebd307c3843546e36bcfda63952e10c21095e38b4"
+        }
+      }
+    },
+    "comparison": [
+      {
+        "diff_id": "3149b2faf0df52bcca46da3ca1103ec7b3ac92b15aa942b0653a945fcd2b4c75",
+        "inferred": [
+          "rentgen_delivery_days"
+        ],
+        "partial_causes": 2,
+        "partial_codes": [
+          "old_function_index_partial",
+          "new_function_index_partial"
+        ],
+        "view": "changed"
+      },
+      {
+        "diff_id": "3149b2faf0df52bcca46da3ca1103ec7b3ac92b15aa942b0653a945fcd2b4c75",
+        "inferred": [
+          "rentgen_delivery_fee"
+        ],
+        "partial_causes": 2,
+        "partial_codes": [
+          "old_function_index_partial",
+          "new_function_index_partial"
+        ],
+        "view": "identical"
+      }
+    ],
+    "cancelled": "OPERATION_INTERRUPTED",
+    "revoked": "PROJECT_FORBIDDEN",
+    "runtime_observed": false,
+    "analyzer_started": false,
+    "call_to_export_confirmed": false,
+    "explanation": {
+      "schema": 1,
+      "partial": true,
+      "location": "BSL, строка 9. Подключение общего макета Delivery на строке 2. Вариантов типа по исходнику — 2.",
+      "changed": "Изменения по данным Zword — rentgen_delivery_days.",
+      "identical": "Совпадения по данным Zword — rentgen_delivery_fee.",
+      "limitations": [
+        "Индекс функций старой библиотеки неполный.",
+        "Индекс функций новой библиотеки неполный."
+      ],
+      "unconfirmed": "Функции сопоставлены по имени. Какой тип создан и какой экспорт вызван, неизвестно. Для проверки нужен сеанс 1С с подтверждённой версией библиотеки."
+    },
+    "samples": [
+      {
+        "trial": 1,
+        "mode": "separate",
+        "ns": 592641683,
+        "rss_bytes": 38522880
+      },
+      {
+        "trial": 1,
+        "mode": "review",
+        "ns": 583221430,
+        "rss_bytes": 38318080
+      },
+      {
+        "trial": 1,
+        "mode": "explain",
+        "ns": 583618351,
+        "rss_bytes": 38449152
+      },
+      {
+        "trial": 2,
+        "mode": "separate",
+        "ns": 571284976,
+        "rss_bytes": 38404096
+      },
+      {
+        "trial": 2,
+        "mode": "explain",
+        "ns": 576723669,
+        "rss_bytes": 38522880
+      },
+      {
+        "trial": 2,
+        "mode": "review",
+        "ns": 588209467,
+        "rss_bytes": 38240256
+      },
+      {
+        "trial": 3,
+        "mode": "review",
+        "ns": 582316568,
+        "rss_bytes": 38428672
+      },
+      {
+        "trial": 3,
+        "mode": "separate",
+        "ns": 569109364,
+        "rss_bytes": 38502400
+      },
+      {
+        "trial": 3,
+        "mode": "explain",
+        "ns": 574480573,
+        "rss_bytes": 38526976
+      },
+      {
+        "trial": 4,
+        "mode": "review",
+        "ns": 581120098,
+        "rss_bytes": 38383616
+      },
+      {
+        "trial": 4,
+        "mode": "explain",
+        "ns": 571469087,
+        "rss_bytes": 38526976
+      },
+      {
+        "trial": 4,
+        "mode": "separate",
+        "ns": 570053986,
+        "rss_bytes": 38522880
+      },
+      {
+        "trial": 5,
+        "mode": "explain",
+        "ns": 572228182,
+        "rss_bytes": 38342656
+      },
+      {
+        "trial": 5,
+        "mode": "separate",
+        "ns": 573032942,
+        "rss_bytes": 38326272
+      },
+      {
+        "trial": 5,
+        "mode": "review",
+        "ns": 578095896,
+        "rss_bytes": 38359040
+      },
+      {
+        "trial": 6,
+        "mode": "explain",
+        "ns": 575653231,
+        "rss_bytes": 38494208
+      },
+      {
+        "trial": 6,
+        "mode": "review",
+        "ns": 577076574,
+        "rss_bytes": 38490112
+      },
+      {
+        "trial": 6,
+        "mode": "separate",
+        "ns": 570972077,
+        "rss_bytes": 38526976
+      }
+    ]
+  }
+}

@@ -124,6 +124,7 @@ function breakpointDetail(result) {
 
 function createRevisionUI(vscode, context, {config, views, edit, client, rustIndex}) {
   async function inspect(mode) {
+    const component=mode==='component';
     const compare=mode==='compare', debug=mode==='breakpoints', verify=mode==='verify'||debug;
     if (!vscode.workspace.isTrusted) throw new Error('TRUST_REQUIRED');
     if (!rustIndex?.compareRevision) throw new Error('WORKBENCH_RUNTIME_REQUIRED');
@@ -134,6 +135,7 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
     if (verify && !config.semantic?.module_identity) throw new Error('RETAINED_INPUTS_UNAVAILABLE');
     const doc = vscode.window.activeTextEditor?.document;
     if (!doc || !['file','rentgen-view'].includes(doc.uri.scheme)) throw new Error('UNKNOWN_EDIT_DOCUMENT');
+    if (component && doc.uri.scheme!=='file') throw new Error('UNKNOWN_EDIT_DOCUMENT');
     const {version, isDirty} = doc, generation = views.contextVersion();
     function check() {
       if (!vscode.workspace.isTrusted) throw new Error('TRUST_REQUIRED');
@@ -144,7 +146,10 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
     const bound = doc.uri.scheme === 'file' ? await edit.revision(doc.uri.fsPath) : views.revisionBinding(doc.uri);
     check();
     const ref = sourceRef(bound.ref,config.project_id);
-    const source = await readModule(config,client,ref,check,undefined,verify?{verifyInputs:true}:undefined);
+    // A navigation request authorizes the source, without requiring build
+    // metadata or sending any editor buffer bytes to the Core process.
+    const source = component ? {ref,text:await client.source(ref)} :
+      await readModule(config,client,ref,check,undefined,verify?{verifyInputs:true}:undefined);
     check();
     if (verify && (!source.source_set || !source.verification)) throw new Error('RETAINED_INPUTS_UNAVAILABLE');
     let saved = source.text;
@@ -185,6 +190,11 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
       selection.working = {...bound.working,dirty:isDirty};
     } else if (isDirty || !sameDisplay(saved,doc)) throw new Error('EDIT_BUFFER_CHANGED');
     check();
+    if (component) {
+      if (!selection.working) throw new Error('UNKNOWN_EDIT_DOCUMENT');
+      return {source_ref:ref,working:selection.working,draft:selection.draft,
+        proposal_content_id:selection.proposal_content_id};
+    }
     if (debug) return rustIndex.compareBreakpoints(selection,source.verification,source.text,saved);
     if (verify) return rustIndex.verifyRetainedInputs(selection,source.verification,source.text,saved);
     return compare ? rustIndex.compareRetainedInputs(selection,target) : rustIndex.compareRevision(selection);
@@ -224,6 +234,7 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
   register('rentgen.compareRetainedInputs',compareRetainedInputs,'Сравнение с текущим снимком',inputsDetail);
   register('rentgen.verifyRetainedInputs',verifyRetainedInputs,'Проверка сохранённых исходников',verificationDetail);
   register('rentgen.compareBreakpoints',compareBreakpoints,'Точки останова в записанном сеансе',breakpointDetail);
-  return {revisionStatus,compareRetainedInputs,verifyRetainedInputs,compareBreakpoints};
+  return {revisionStatus,compareRetainedInputs,verifyRetainedInputs,compareBreakpoints,
+    editRevision:()=>inspect('component')};
 }
 module.exports = {createRevisionUI,sameDisplay,readModule};

@@ -373,6 +373,20 @@ def test_same_cli_read_and_saved_bytes_on_a_full_snapshot(tmp_path, monkeypatch,
     ctx = runtime.state_context(g.principal, PROJECT)
     original_head = runtime.head(g.principal, PROJECT)
     assert len(g.contents) == 1024
+    # Outside the timings, call each Python host with the opposite pinned
+    # ABI 1 reader. The old reader has only the original stamp API.
+    cross_read = {}
+    if previous_digest:
+        for host, plugin in (("after", "previous"), ("previous", "after")):
+            launcher = apps[host][0]
+            _, result = measure([sys.executable, "-I", "-B", "-X", "utf8", launcher,
+                                 "source-read", "--registry", runtime.registry_path,
+                                 "--project", PROJECT, "--snapshot", g.snapshot.snapshot_id,
+                                 *apps[plugin][1], "--layer", "base", "--path", MODULE, "--base64"], tmp_path)
+            assert result["ref"] == asdict(ref)
+            assert base64.b64decode(result["data"], validate=True) == original
+            cross_read[host] = stable_hash(result)
+        assert runtime.head(g.principal, PROJECT) == original_head
     samples, outputs, drafts = [], {}, set()
     order = ["before", "previous", "after"] if previous_digest else ["before", "after"]
     for trial in range(6):
@@ -434,7 +448,7 @@ def test_same_cli_read_and_saved_bytes_on_a_full_snapshot(tmp_path, monkeypatch,
             template = template_pairs(tmp_path, apps, roots, monkeypatch, make_generation)
     result = dict(files=len(g.contents), library=digest, previous_library=previous_digest, snapshot=g.snapshot.snapshot_id,
                   library_bytes=lib.stat().st_size, previous_library_bytes=module.stat().st_size if previous_digest else None,
-                  layout_samples=layouts, template=template,
+                  layout_samples=layouts, template=template, cross_read=cross_read,
                   batch_samples=batches, session_samples=phases, opening_samples=details, limit_samples=large_batches,
                   limit_snapshot=large_snapshot, batch_bytes={k: outputs[k]["total_bytes"]
                                                                for k in ("batch", "limit") if k in outputs},

@@ -45,6 +45,56 @@ def test_first_stamp_is_exact_for_all_ten_fields_and_never_replaced(reader):
     assert not reader.snapshot_inventory()
 
 
+def test_manifest_and_stamp_share_the_exact_path_across_unordered_walks(reader):
+    table = reader.snapshot_inventory()
+    first = (-1, 2**64 - 2, 0o100600, 101, 200, 1, 123, -2**65, 2**65, 4)
+    paths = ["manifest.json", "sources/Модуль", "sources/модуль", "sources/é", "sources/e\u0301"]
+    assert table.observe("manifest.json", first) and table.observe("sources", first)
+    assert all(table.expect_file(p) for p in paths)
+    assert table.expect_file(paths[0]) and table.file_count() == len(paths)
+    assert len(table) == 2
+    for n in range(5):
+        assert table.begin_files()
+        assert not table.expect_file("extra")
+        assert table.visit_file("sources", first) is None
+        assert table.visit_file("unknown", first) is None
+        for name in paths[n:] + paths[:n]:
+            assert table.visit_file(name, first) is True
+            assert table.observe(name, first)
+        assert table.finish_files()
+        assert len(table) == len(paths) + 1
+    table.clear()
+    assert not table and not table.file_count()
+    assert not table.begin_files()
+
+
+@pytest.mark.parametrize("change", ["missing", "duplicate", "early", "last"])
+def test_manifest_walk_requires_all_files_once_with_first_metadata(reader, change):
+    table = reader.snapshot_inventory()
+    first = (1, 2, 0o100600, 10, 20, 1, 123, -2**65, 2**65, 4)
+    other = (*first[:-1], 5)
+    assert table.observe("manifest.json", first)
+    assert table.expect_file("manifest.json") and table.expect_file("module")
+    assert table.begin_files()
+    if change == "early":
+        assert table.visit_file("manifest.json", other) is False
+    else:
+        assert table.visit_file("manifest.json", first)
+        if change == "duplicate":
+            # The raw number of visits would match, but one file is missing.
+            assert table.visit_file("manifest.json", first) is False
+        elif change == "last":
+            assert table.visit_file("module", first) and table.finish_files()
+            assert table.begin_files() and table.visit_file("manifest.json", first)
+            assert table.visit_file("module", other) is False
+        else:
+            # A successful ordinary copy is not an inventory observation.
+            assert table.observe("module", first)
+    assert not table.finish_files()
+    assert not table.begin_files()
+    assert table.observe("manifest.json", first)
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux descriptor ACLs")
 @pytest.mark.parametrize("attribute", ["system.posix_acl_access", "system.posix_acl_default"])
 @pytest.mark.parametrize("depth", [0, 1, 2])

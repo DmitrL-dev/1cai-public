@@ -5,6 +5,7 @@ use super::{hash, Result};
 use crate::{attachment_hint, scan::ident_part};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 const INVALID: &str = "WORKBENCH_BINDING_MISMATCH";
 
@@ -37,6 +38,22 @@ struct Return {
     sha256: String,
     visible_bom: bool,
     original: Selection,
+    current: Selection,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Working {
+    revision: crate::revision::Selection,
+    version: u64,
+    original: Selection,
+    back: Option<Back>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Back {
+    mark: String,
     current: Selection,
 }
 
@@ -117,6 +134,63 @@ pub fn return_to_call(header: &[u8], bytes: &[u8]) -> Result<Value> {
     }
     let back: Return = serde_json::from_slice(header).map_err(|_| INVALID)?;
     let raw = std::str::from_utf8(bytes).map_err(|_| "DOCUMENT_NOT_UTF8")?;
+    restore(back, raw)
+}
+
+/// The host authorizes the saved base on each command. Resolve the method
+/// against the current buffer, keeping only a digest for the return trip.
+/// The digest detects a change. It cannot authorize a read or start a save.
+pub fn working(header: &[u8], bytes: &[u8]) -> Result<Value> {
+    if bytes.len() > 1024 * 1024 || header.len() > 32768 {
+        return Err("MODULE_INDEX_LIMIT");
+    }
+    let request: Working = serde_json::from_slice(header).map_err(|_| INVALID)?;
+    if !(1..=9_007_199_254_740_991).contains(&request.version) {
+        return Err(INVALID);
+    }
+    let raw = std::str::from_utf8(bytes).map_err(|_| "DOCUMENT_NOT_UTF8")?;
+    let visible_bom = raw.starts_with('\u{feff}');
+    let binding = request.revision.working_binding()?;
+    let sha256 = format!("{:x}", Sha256::digest(bytes));
+    let key = serde_json::to_vec(&(
+        "rentgen-editor-attachment-v1",
+        binding,
+        request.version,
+        &request.original,
+        &sha256,
+    ))
+    .map_err(|_| INVALID)?;
+    let mark = format!("{:x}", Sha256::digest(key));
+    if let Some(back) = request.back {
+        if back.mark != mark {
+            return Err(INVALID);
+        }
+        return restore(
+            Return {
+                sha256,
+                visible_bom,
+                original: request.original,
+                current: back.current,
+            },
+            raw,
+        );
+    }
+    let anchor = &request.original.anchor;
+    column(row(raw, anchor.line).ok_or(INVALID)?, anchor.character).ok_or(INVALID)?;
+    let cursor = Cursor {
+        sha256,
+        visible_bom,
+        line: request.original.active.line,
+        character: request.original.active.character,
+    };
+    let mut jump = project(&cursor, raw)?;
+    if !jump.is_null() {
+        jump["edit_mark"] = json!(mark);
+    }
+    Ok(jump)
+}
+
+fn restore(back: Return, raw: &str) -> Result<Value> {
     let cursor = Cursor {
         sha256: back.sha256,
         visible_bom: back.visible_bom,

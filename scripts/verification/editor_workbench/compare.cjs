@@ -13,7 +13,8 @@ function focusSnapshot(attempt) {
   const win=vscode.window, doc=win.activeTextEditor?.document;
   const kind=uri=>!uri?'none':['file','output','untitled','rentgen-view'].includes(uri.scheme)?uri.scheme:'other';
   return {active:kind(doc?.uri),tab:kind(win.tabGroups?.activeTabGroup?.activeTab?.input?.uri),
-    layout_ms:attempt?.layout_ms,activity:attempt?.activity,had_editor:attempt?.had_editor,
+    layout_ms:attempt?.layout_ms,overlap_ms:attempt?.overlap_ms,
+    activity:attempt?.activity,had_editor:attempt?.had_editor,
     same_editor:attempt?.same_editor,acknowledged:attempt?.acknowledged,
     focused:win.state?.focused,dirty:doc?.isDirty,visible:win.visibleTextEditors?.some(
       x=>x.document?.uri?.scheme==='rentgen-view')};
@@ -308,7 +309,12 @@ exports.run = async ({moduleRow,replace,problems}) => {
           if (editor?.document!==document) series.switches++;
         });
         try {
-          if (extended) await checkpointPeak(0);
+          if (extended) {
+            // Private handshake only. The observation DLL resolves both
+            // roles against the supervisor's already-owned Job.
+            await write('sample-host',process.pid);
+            await checkpointPeak(0);
+          }
           for (let i=0;i<(extended?130:6);i++) {
             report.checkpoint='nav-source-reload';
             const start=process.hrtime.bigint();
@@ -365,6 +371,7 @@ exports.run = async ({moduleRow,replace,problems}) => {
       }
       assert.equal(api.workbenchIndexStats().scans,1);
       assert.ok(api.workbenchIndexStats().hits>=4);
+      let attachmentText;
       if (!trial.durable) {
         report.checkpoint='attachment-source';
         const ref=scenario.attachment_ref;
@@ -405,6 +412,8 @@ exports.run = async ({moduleRow,replace,problems}) => {
         assert.equal(active.selection.anchor.character,27);
         assert.equal(active.selection.isReversed,true);
         const keyword='ПодключитьВнешнююКомпоненту';
+        attachmentText=doc.getText().replace(/\r\n/g,'\n');
+        report.source_rss_before=process.memoryUsage().rss;
         await mark('attachment',async()=>{
           await run('rentgen.revealAttachment');
           await waitAt(1,4+keyword.length);
@@ -423,6 +432,7 @@ exports.run = async ({moduleRow,replace,problems}) => {
           assert.deepEqual(api.revisionBinding(doc.uri),{ref,receipt:null});
         });
         report.attachment_back_verified=true;
+        report.source_rss_after=process.memoryUsage().rss;
         report.checkpoint='attachment-return';
         const prior=(await waitForModel(await api.openSourceRef(scenario.ref))).document;
         assert.deepEqual(api.revisionBinding(prior.uri),{ref:scenario.ref,receipt:null});
@@ -430,6 +440,56 @@ exports.run = async ({moduleRow,replace,problems}) => {
         report.attachment_returned=true;
       }
       await mark('edit',()=>run('rentgen.editSource',item.token,{title:'Shell comparison'}));
+      if (!trial.durable) {
+        // Probe a different in-memory version in the existing disposable
+        // editor session. The regular edit and save below still run in full.
+        report.checkpoint='attachment-edit';
+        const active=vscode.window.activeTextEditor,doc=active.document;
+        assert.equal(doc.uri.scheme,'file');
+        assert.equal(vscode.workspace.getConfiguration('files',doc.uri).get('autoSave'),'off');
+        const disk=await fs.readFile(doc.uri.fsPath);
+        assert.equal(createHash('sha256').update(disk).digest('hex'),scenario.original_sha256);
+        const replacement='// working copy\n'+attachmentText;
+        const change=new vscode.WorkspaceEdit();
+        change.replace(doc.uri,new vscode.Range(doc.positionAt(0),doc.positionAt(doc.getText().length)),replacement);
+        assert.ok(await vscode.workspace.applyEdit(change));
+        const version=doc.version, saved=api.workbenchSnapshot();
+        const at=async(line,start,end)=>{
+          const until=Date.now()+2500;
+          while (active.selection.anchor.line!==line || active.selection.anchor.character!==start ||
+              active.selection.active.line!==line || active.selection.active.character!==end) {
+            if (Date.now()>=until) throw new Error('ATTACHMENT_EDIT_POSITION');
+            await new Promise(resolve=>setTimeout(resolve,25));
+          }
+          assert.equal(vscode.window.activeTextEditor,active);
+          assert.equal(active.document,doc);
+          assert.ok(doc.isDirty && !doc.isClosed);
+          assert.equal(doc.version,version);
+          assert.equal(doc.getText().replace(/\r\n/g,'\n'),replacement);
+          assert.deepEqual(api.workbenchSnapshot(),saved);
+        };
+        active.selection=new vscode.Selection(9,27,9,19);
+        await at(9,27,19);
+        assert.ok(doc.lineAt(9).text.slice(13).startsWith('РассчитатьСрок('));
+        const keyword='ПодключитьВнешнююКомпоненту';
+        report.edit_rss_before=process.memoryUsage().rss;
+        await mark('attachment_edit',async()=>{
+          await run('rentgen.revealAttachment');
+          await at(2,4,4+keyword.length);
+          assert.equal(doc.getText(active.selection),keyword);
+        });
+        await mark('attachment_edit_back',async()=>{
+          await run('rentgen.returnToComponentCall');
+          await at(9,27,19);
+          assert.equal(active.selection.isReversed,true);
+        });
+        report.edit_rss_after=process.memoryUsage().rss;
+        assert.deepEqual(await fs.readFile(doc.uri.fsPath),disk);
+        report.working_source=createHash('sha256').update(replacement).digest('hex');
+        report.working_dirty_retained=true;
+        report.working_disk_unchanged=true;
+        report.working_selection_restored=true;
+      }
       report.checkpoint = 'replace';
       await replace(vscode.window.activeTextEditor.document,scenario.edited);
       try {

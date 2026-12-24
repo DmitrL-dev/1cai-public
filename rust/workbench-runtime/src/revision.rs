@@ -70,7 +70,7 @@ struct Working {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Selection {
+pub(crate) struct Selection {
     source_ref: Source,
     identity: Option<crate::module_identity::Binding>,
     snapshot_input_id: Option<String>,
@@ -418,6 +418,30 @@ impl Draft {
 }
 
 impl Selection {
+    /// Identity of a checked editor session only. The active buffer may be
+    /// dirty and must never be advertised as a source in the snapshot.
+    pub(crate) fn working_binding(&self) -> Result<impl Serialize + '_> {
+        self.saved()?;
+        let working = self.working.as_ref().ok_or(MISMATCH)?;
+        if working.save_unresolved
+            || self.draft.is_some() != self.proposal_content_id.is_some()
+            || !self.source_ref.relative_path.ends_with(".bsl")
+            || self.source_set.is_some()
+            || self.identity.is_some()
+            || self.snapshot_input_id.is_some()
+            || self.expected_database_id.is_some()
+        {
+            return Err(MISMATCH);
+        }
+        Ok((
+            &self.source_ref,
+            &self.draft,
+            &self.proposal_content_id,
+            &working.disk_sha256,
+            working.dirty,
+        ))
+    }
+
     fn saved(&self) -> Result<&str> {
         let s = &self.source_ref;
         if !s.belongs_to(&s.snapshot)

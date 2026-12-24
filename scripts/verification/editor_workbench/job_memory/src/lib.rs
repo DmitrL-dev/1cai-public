@@ -80,7 +80,39 @@ fn member(job: HANDLE, id: u32) -> Option<OwnedHandle> {
     Some(handle)
 }
 
-fn current(job: HANDLE) -> Option<(u64, u64, u64)> {
+// Classify only counters already obtained from this Job. The supplied
+// roles never determine which processes to open. No ID leaves this DLL.
+fn summarize(rows: &[(u32, u64)], roles: Option<(u32, u32)>) -> Option<[u64; 8]> {
+    let mut total = 0u64;
+    let (mut largest, mut editor, mut host, mut other_max) = (0, 0, 0, 0);
+    for &(id, bytes) in rows {
+        if id == 0 || bytes == 0 {
+            return None;
+        }
+        total = total.checked_add(bytes)?;
+        largest = largest.max(bytes);
+        match roles {
+            Some((root, _)) if id == root => editor = bytes,
+            Some((_, extension)) if id == extension => host = bytes,
+            _ => other_max = other_max.max(bytes),
+        }
+    }
+    if rows.is_empty() || (roles.is_some() && (editor == 0 || host == 0)) {
+        return None;
+    }
+    Some([
+        total,
+        largest,
+        rows.len() as u64,
+        0,
+        0,
+        editor,
+        host,
+        other_max,
+    ])
+}
+
+fn current(job: HANDLE, roles: Option<(u32, u32)>) -> Option<[u64; 8]> {
     let start = members(job)?;
     // Keep the handles until the second enumeration. A process that exits
     // must not be replaced by a different process with the same identifier.
@@ -88,9 +120,8 @@ fn current(job: HANDLE) -> Option<(u64, u64, u64)> {
         .iter()
         .map(|&id| member(job, id))
         .collect::<Option<_>>()?;
-    let mut total = 0u64;
-    let mut largest = 0;
-    for handle in &handles {
+    let mut rows = Vec::with_capacity(start.len());
+    for (&id, handle) in start.iter().zip(&handles) {
         let mut memory = PROCESS_MEMORY_COUNTERS_EX {
             cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
             ..Default::default()
@@ -103,11 +134,27 @@ fn current(job: HANDLE) -> Option<(u64, u64, u64)> {
         if ok == 0 || memory.PrivateUsage == 0 {
             return None;
         }
-        let bytes = memory.PrivateUsage as u64;
-        total = total.checked_add(bytes)?;
-        largest = largest.max(bytes);
+        rows.push((id, memory.PrivateUsage as u64));
     }
-    (members(job)? == start).then_some((total, largest, handles.len() as u64))
+    if members(job)? != start {
+        return None;
+    }
+    summarize(&rows, roles)
+}
+
+fn measure(job: HANDLE, roles: Option<(u32, u32)>) -> Option<[u64; 8]> {
+    let began = Instant::now();
+    for attempt in 1..=TRIES {
+        if let Some(mut row) = current(job, roles) {
+            row[3] = (began.elapsed().as_micros() as u64).max(1);
+            row[4] = attempt;
+            return Some(row);
+        }
+        if attempt < TRIES {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+    None
 }
 
 /// # Safety
@@ -118,19 +165,33 @@ pub unsafe extern "system" fn rentgen_job_memory(job: HANDLE, out: *mut [u64; 5]
     if job.is_null() || out.is_null() {
         return 0;
     }
-    let began = Instant::now();
-    for attempt in 1..=TRIES {
-        if let Some((total, largest, count)) = current(job) {
-            let us = (began.elapsed().as_micros() as u64).max(1);
-            // SAFETY: output capacity and lifetime are supplied by the caller.
-            unsafe { out.write([total, largest, count, us, attempt]) };
-            return 1;
-        }
-        if attempt < TRIES {
-            std::thread::sleep(Duration::from_millis(25));
-        }
+    let Some([total, largest, count, us, attempt, ..]) = measure(job, None) else {
+        return 0;
+    };
+    // SAFETY: output capacity and lifetime are supplied by the caller.
+    unsafe { out.write([total, largest, count, us, attempt]) };
+    1
+}
+
+/// # Safety
+/// As for rentgen_job_memory, but supply eight writable u64 slots. The last
+/// three contain editor, extension host and largest remaining private usage.
+#[no_mangle]
+pub unsafe extern "system" fn rentgen_job_memory_by_role(
+    job: HANDLE,
+    editor: u32,
+    host: u32,
+    out: *mut [u64; 8],
+) -> i32 {
+    if job.is_null() || out.is_null() || editor == 0 || host == 0 || editor == host {
+        return 0;
     }
-    0
+    let Some(row) = measure(job, Some((editor, host))) else {
+        return 0;
+    };
+    // SAFETY: out points to the complete array as required by the caller.
+    unsafe { out.write(row) };
+    1
 }
 
 #[cfg(test)]
@@ -164,6 +225,35 @@ mod tests {
         m.assigned = 257;
         m.count = 257;
         assert!(m.sorted().is_none());
+    }
+
+    #[test]
+    fn roles_are_looked_up_by_identity_in_one_observation() {
+        let rows = [(4, 300), (2, 101), (3, 201), (1, 190)];
+        assert_eq!(
+            summarize(&rows, Some((3, 1))),
+            Some([792, 300, 4, 0, 0, 201, 190, 300])
+        );
+        assert_eq!(
+            summarize(&rows[..2], Some((2, 4))),
+            Some([401, 300, 2, 0, 0, 101, 300, 0])
+        );
+        assert_eq!(summarize(&rows, None).unwrap()[..3], [792, 300, 4]);
+        for roles in [(0, 1), (1, 1), (8, 1), (1, 8)] {
+            assert!(summarize(&rows, Some(roles)).is_none());
+        }
+        assert!(summarize(&[(1, 0)], None).is_none());
+        assert!(summarize(&[(1, u64::MAX), (2, 1)], None).is_none());
+    }
+
+    #[test]
+    fn role_sample_never_writes_a_partial_row() {
+        let mut data = [77; 8];
+        assert_eq!(
+            unsafe { rentgen_job_memory_by_role(std::ptr::null_mut(), 1, 2, &mut data) },
+            0
+        );
+        assert_eq!(data, [77; 8]);
     }
 
     #[test]

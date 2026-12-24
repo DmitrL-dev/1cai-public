@@ -154,6 +154,16 @@ pub extern "C" fn workbench_attachment(offset: usize) -> usize {
 }
 
 #[no_mangle]
+pub extern "C" fn workbench_attachment_edit(offset: usize) -> usize {
+    reply(|bytes| {
+        let Some((header, raw)) = bytes.split_at_checked(offset) else {
+            return json!({"error":"WORKBENCH_BINDING_MISMATCH"});
+        };
+        crate::navigation::attachment::working(header, raw).unwrap_or_else(|e| json!({"error":e}))
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn workbench_attachment_return(offset: usize) -> usize {
     reply(|bytes| {
         let Some((header, raw)) = bytes.split_at_checked(offset) else {
@@ -201,6 +211,11 @@ pub extern "C" fn workbench_reuse_source(offset: usize) -> usize {
             Err(error) => json!({"error":error}),
         }
     })
+}
+
+#[no_mangle]
+pub extern "C" fn workbench_layout_schema() -> u32 {
+    2
 }
 
 #[no_mangle]

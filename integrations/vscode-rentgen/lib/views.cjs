@@ -34,7 +34,7 @@ async function confirmRestore(subscribe, lookup, current, code, timeoutCode=code
   }
 }
 
-function createViews(vscode, client, context, {workbench = null, rustIndex = null, trusted = () => true, projectId = null} = {}) {
+function createViews(vscode, client, context, {workbench = null, rustIndex = null, trusted = () => true, projectId = null, editRevision = null} = {}) {
   const modules = rustIndex || new ModuleIndex();
   const sources = new Page(), drafts = new Page(1000);
   const sourceHandles = new Handles(), draftHandles = new Handles();
@@ -310,6 +310,10 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
         !win.onDidChangeActiveTextEditor || !win.onDidChangeVisibleTextEditors || !win.onDidChangeWindowState)
       return;
     const first=win.activeTextEditor, focused_before=win.state?.focused===true;
+    const visible=()=>!!first && first===win.activeTextEditor && first.document?.uri?.scheme==='file' &&
+      first.document.isClosed===false && first.document.isDirty===false &&
+      win.visibleTextEditors?.includes(first)===true;
+    const visibleBefore=visible();
     let prior=first?.document, changed=false;
     listeners.push(win.onDidChangeActiveTextEditor(editor=>{
       changed=true;
@@ -320,6 +324,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     listeners.push(win.onDidChangeVisibleTextEditors(()=>{changed=true;}));
     return (read_us,interrupted)=>rustIndex.layoutOverlap({
       initial:true,theia:true,read_us,focused_before,focused_after:win.state?.focused===true,
+      visible_editor:visibleBefore && visible(),
       changed:changed || first!==win.activeTextEditor,interrupted
     });
   }
@@ -346,8 +351,9 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
         }
         observe(win.activeTextEditor);
         const decide=draft ? rustIndex.beforeDraft : rustIndex.beforeShow;
-        const ms=decide({initial,theia,round,changed,interrupted,
-          focused:win.state?.focused===true});
+        const frame={initial,theia,round,changed,interrupted,focused:win.state?.focused===true};
+        if (!draft && rustIndex.layoutOverlap) frame.empty=!win.activeTextEditor;
+        const ms=decide(frame);
         if (ms===null && draft) return null;
         if (!ms) return delay;
         delay+=ms;
@@ -415,7 +421,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
           if (!rustIndex?.restoreFocus) throw new Error(invalid);
           const focus=observe();
           // Categories only. Never retain document references, paths or contents.
-          sourceAttempt=Object.freeze({layout_ms,activity,had_editor:!!prior,
+          sourceAttempt=Object.freeze({layout_ms,overlap_ms:overlap,activity,had_editor:!!prior,
             same_editor:!!prior && prior===win.activeTextEditor,acknowledged:shown?.document===document});
           const decision=rustIndex.restoreFocus(focus);
           if (decision==='WORKBENCH_FOCUS_ELSEWHERE' && rustIndex.waitForFocus?.({
@@ -648,36 +654,53 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
   async function navigateComponent(back) {
     mutable();
     const editor=vscode.window.activeTextEditor, doc=editor?.document;
-    if (!rustIndex?.attachment || !doc || doc.uri.scheme!=='rentgen-view' || doc.isDirty || doc.isClosed)
-      throw new Error('Откройте исходный модуль BSL из снимка проекта.');
+    const editing=doc?.uri.scheme==='file' && !!editRevision && !!rustIndex?.attachmentEdit;
+    if (!doc || doc.isClosed || (!editing && (!rustIndex?.attachment || doc.uri.scheme!=='rentgen-view' || doc.isDirty)))
+      throw new Error('Откройте исходный модуль BSL из снимка проекта или рабочую копию Рентгена.');
+    if (editing && (readBlocked || doc.uri.query || doc.uri.fragment || !selected))
+      throw new Error('UNKNOWN_EDIT_DOCUMENT');
     if (editor.selections?.length>1)
       throw new Error('Для перехода к компоненте и обратно оставьте один курсор.');
-    const record=boundDocument(doc.uri);
-    const opened=openedSources.get(doc);
-    if (record.kind!=='source' || !opened || opened.token!==doc.uri.authority || opened.version!==doc.version ||
+    const record=editing ? undefined : boundDocument(doc.uri);
+    const opened=editing ? doc : openedSources.get(doc);
+    if (!editing && (record.kind!=='source' || !opened || opened.token!==doc.uri.authority || opened.version!==doc.version ||
         !record.ref.relative_path.endsWith('.bsl') ||
-        !sameSnapshot(selected,record.ref.snapshot)) throw new Error('SOURCE_REF_MISMATCH');
-    const version=doc.version, generation=contextGeneration;
+        !sameSnapshot(selected,record.ref.snapshot))) throw new Error('SOURCE_REF_MISMATCH');
+    const version=doc.version, dirty=doc.isDirty, generation=contextGeneration;
     const point=({line,character})=>({line,character});
     const selection=()=>({anchor:point(editor.selection.anchor??editor.selection.active),active:point(editor.selection.active)});
     const current=selection(), origin=componentOrigins.get(editor);
-    if (back && (!rustIndex.attachmentReturn || !origin || origin.generation!==generation || origin.opened!==opened))
+    if (back && ((!editing && !rustIndex.attachmentReturn) || !origin || origin.generation!==generation ||
+        origin.opened!==opened || (editing && !origin.mark)))
       throw new Error('Сначала перейдите к подключению из вызова метода в этом редакторе.');
-    const visible_bom=doc.lineAt(0).text.startsWith('\ufeff');
     let target, displaced=false;
     const watch=vscode.window.onDidChangeActiveTextEditor?.(next=>{if(next!==editor) displaced=true;});
+    const focus=vscode.window.onDidChangeWindowState?.(next=>{if(!next.focused) displaced=true;});
     try {
-      await client.source(record.ref, transfer=>{
-        check();
-        target=back ? rustIndex.attachmentReturn(record.ref,transfer,{original:origin.original,current,visible_bom})
-          : rustIndex.attachment(record.ref,transfer,{...current.active,visible_bom});
-      });
-    } finally { watch?.dispose(); }
+      if (editing) {
+        const revision=await editRevision();
+        mutable();
+        if (!revision || readBlocked || !sameSnapshot(selected,revision.source_ref.snapshot))
+          throw new Error('SOURCE_REF_MISMATCH');
+        if (displaced || doc.isClosed || doc.version!==version || dirty!==doc.isDirty ||
+            generation!==contextGeneration || vscode.window.activeTextEditor!==editor)
+          throw new Error('EDIT_BUFFER_CHANGED');
+        target=rustIndex.attachmentEdit({revision,version,original:back ? origin.original : current,
+          back:back ? {mark:origin.mark,current} : undefined},doc.getText());
+      } else {
+        const visible_bom=doc.lineAt(0).text.startsWith('\ufeff');
+        await client.source(record.ref, transfer=>{
+          check();
+          target=back ? rustIndex.attachmentReturn(record.ref,transfer,{original:origin.original,current,visible_bom})
+            : rustIndex.attachment(record.ref,transfer,{...current.active,visible_bom});
+        });
+      }
+    } finally { watch?.dispose();focus?.dispose(); }
     mutable();
     if (displaced || vscode.window.activeTextEditor!==editor || doc!==editor.document ||
-        doc.isClosed || doc.isDirty || version!==doc.version || generation!==contextGeneration ||
+        doc.isClosed || doc.isDirty!==dirty || version!==doc.version || generation!==contextGeneration ||
         editor.selections?.length>1 || !isDeepStrictEqual(current,selection()) || componentOrigins.get(editor)!==origin ||
-        openedSources.get(doc)!==opened || record!==boundDocument(doc.uri)) throw new Error('STALE_SEMANTIC_PAGE');
+        (!editing && (openedSources.get(doc)!==opened || record!==boundDocument(doc.uri)))) throw new Error('STALE_SEMANTIC_PAGE');
     if (target===undefined) throw new Error('INVALID_SOURCE_TRANSFER');
     if (back) {
       const {anchor,active}=target;
@@ -701,8 +724,9 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     const range=new vscode.Selection(target.line,target.character,target.line,end);
     editor.selection=range;
     editor.revealRange(range);
-    if (rustIndex.attachmentReturn) componentOrigins.set(editor,{opened,generation,original:current});
-    vscode.window.setStatusBarMessage('Рентген. Макет '+target.template+'. Возможные типы '+
+    if (editing || rustIndex.attachmentReturn)
+      componentOrigins.set(editor,{opened,generation,original:current,mark:target.edit_mark});
+    vscode.window.setStatusBarMessage((editing?'Рентген. По тексту рабочей копии. ':'Рентген. ')+'Макет '+target.template+'. Возможные типы '+
       target.candidates.join(', ')+'. Загрузка в 1С не подтверждена.',10000);
   }
   register('rentgen.revealAttachment',()=>navigateComponent(false));

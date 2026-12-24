@@ -88,6 +88,10 @@ struct InitialRead {
     read_us: u64,
     focused_before: bool,
     focused_after: bool,
+    // A quiet interval before the first editor exists is not evidence
+    // that the shell has restored its tabs. Older hosts get no credit.
+    #[serde(default)]
+    visible_editor: bool,
     changed: bool,
     interrupted: bool,
 }
@@ -103,7 +107,12 @@ pub fn layout_overlap(bytes: &[u8]) -> Result<u16> {
     if !read.initial || !read.theia || !(1..=9_007_199_254_740_991).contains(&read.read_us) {
         return Err(INVALID);
     }
-    if !read.focused_before || !read.focused_after || read.changed || read.interrupted {
+    if !read.visible_editor
+        || !read.focused_before
+        || !read.focused_after
+        || read.changed
+        || read.interrupted
+    {
         return Ok(0);
     }
     let cap = u64::from(FIRST_LAYOUT_MS - QUIET_MS);
@@ -119,6 +128,8 @@ struct Layout {
     changed: bool,
     focused: bool,
     interrupted: bool,
+    #[serde(default)]
+    empty: bool,
 }
 
 /// In Theia 1.78.1 the plugin host may run before layout restoration.
@@ -126,7 +137,14 @@ struct Layout {
 /// timer), then require a quiet interval. This only gates the first show.
 /// Any observed user input cancels it. A timeout never establishes focus.
 pub fn before_show(bytes: &[u8]) -> Result<u16> {
-    layout(bytes).and_then(next_frame)
+    let mut frame = layout(bytes)?;
+    // Theia can publish its first editor just after the startup delay.
+    // Observe one more interval when nothing has surfaced yet. Any real
+    // layout change during that interval still resets the quiet period.
+    if frame.round == 1 && frame.empty {
+        frame.changed = true;
+    }
+    next_frame(frame)
 }
 
 fn layout(bytes: &[u8]) -> Result<Layout> {

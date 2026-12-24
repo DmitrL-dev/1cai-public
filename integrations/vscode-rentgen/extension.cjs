@@ -41,6 +41,7 @@ exports.activate = async context => {
   await vscode.commands.executeCommand('setContext', 'rentgen.semanticAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.attachmentAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.attachmentReturnAvailable', false);
+  await vscode.commands.executeCommand('setContext', 'rentgen.attachmentEditAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.sourceBatchAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.revisionAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.retainedInputsAvailable', false);
@@ -100,7 +101,9 @@ exports.activate = async context => {
     const storage = config.workbench_navigation ?
       navigationStorage(vscode, root, rustIndex, context.workspaceState) : context.workspaceState;
     const workbench = createWorkbenchState(storage, config);
-    const views = createViews(vscode, client, context, {workbench, rustIndex, trusted:()=>vscode.workspace.isTrusted, projectId:config.project_id});
+    let revisionUI;
+    const views = createViews(vscode, client, context, {workbench, rustIndex, trusted:()=>vscode.workspace.isTrusted,
+      projectId:config.project_id,editRevision:()=>revisionUI?.editRevision()});
     const [metadataProbe,testProbe]=await Promise.allSettled([
       client.navigationCapability(),client.testQualifyCapability()
     ]);
@@ -122,7 +125,8 @@ exports.activate = async context => {
     const repair = createRepairUI(vscode, createRepairService({root,extensionRoot:context.extensionPath,config,client,trusted:()=>vscode.workspace.isTrusted}),views,context,repairAvailable);
     const editService=createEditService({root,config,client,trusted:()=>vscode.workspace.isTrusted});
     const edit=createEditUI(vscode,editService,views,context,repairAvailable);
-    const {revisionStatus,compareRetainedInputs,verifyRetainedInputs,compareBreakpoints}=createRevisionUI(vscode,context,{config,views,edit:editService,client,rustIndex});
+    revisionUI=createRevisionUI(vscode,context,{config,views,edit:editService,client,rustIndex});
+    const {revisionStatus,compareRetainedInputs,verifyRetainedInputs,compareBreakpoints}=revisionUI;
     const gitBase=createGitBase(vscode,context,{config,views,client,rustIndex});
     const bslUpdateAvailable=createBslUpdate(vscode,context,{config,views,client,rustIndex,gitBase});
     let bslRunner;
@@ -153,6 +157,7 @@ exports.activate = async context => {
     await vscode.commands.executeCommand('setContext','rentgen.semanticAvailable',client.semanticAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.attachmentAvailable',!!rustIndex?.attachment);
     await vscode.commands.executeCommand('setContext','rentgen.attachmentReturnAvailable',!!rustIndex?.attachment && !!rustIndex?.attachmentReturn);
+    await vscode.commands.executeCommand('setContext','rentgen.attachmentEditAvailable',repairAvailable && !!rustIndex?.attachmentEdit);
     await vscode.commands.executeCommand('setContext','rentgen.sourceBatchAvailable',client.sourceBatchAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.revisionAvailable',!!rustIndex?.compareRevision);
     await vscode.commands.executeCommand('setContext','rentgen.retainedInputsAvailable',

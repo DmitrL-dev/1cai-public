@@ -90,6 +90,16 @@ async function loadIndex(root, expected, observationHash, debug) {
           sha(candidate)===plan.candidate_sha256)) throw new Error('INVALID_WORKBENCH_REPLY');
     return result;
   }
+  function attachmentTarget(result) {
+    if (result===null) return null;
+    if (result?.error) throw new Error(result.error);
+    if (result?.confirmed!==false || ![result.line,result.character].every(n=>Number.isSafeInteger(n)&&n>=0) ||
+        !Array.isArray(result.candidates) || ![1,2].includes(result.candidates.length) ||
+        ![result.keyword,result.template,result.alias,...result.candidates].every(
+          v=>typeof v==='string' && v.length>0 && v.length<=1024 && !/[\p{Cc}\p{Cf}]/u.test(v)))
+      throw new Error('INVALID_WORKBENCH_REPLY');
+    return result;
+  }
   function compareRevision(selection) {
     const bound = typeof wasm.revision_receipt_schema === 'function' && wasm.revision_receipt_schema() === 2;
     const inventory = typeof wasm.retained_source_set_schema === 'function' && wasm.retained_source_set_schema()===1;
@@ -227,7 +237,8 @@ async function loadIndex(root, expected, observationHash, debug) {
       if (![null,0,200,1100].includes(wait_ms)) throw new Error('INVALID_WORKBENCH_REPLY');
       return wait_ms;
     },
-    layoutOverlap: typeof wasm.workbench_layout_overlap !== 'function' ? undefined : state => {
+    layoutOverlap: typeof wasm.workbench_layout_overlap !== 'function' || wasm.workbench_layout_schema?.()!==2 ?
+      undefined : state => {
       const {overlap_ms}=exchange(wasm.workbench_layout_overlap,state,Buffer.alloc(0),256);
       if (!Number.isSafeInteger(overlap_ms) || overlap_ms<0 || overlap_ms>900 ||
           overlap_ms*1000>state.read_us) throw new Error('INVALID_WORKBENCH_REPLY');
@@ -294,15 +305,23 @@ async function loadIndex(root, expected, observationHash, debug) {
     attachment: typeof wasm.workbench_attachment !== 'function' ? undefined : (ref,input,position) => {
       const {bytes}=takeSource(input,ref);
       if (bytes.length>1048576) throw new Error('MODULE_INDEX_LIMIT');
-      const result=exchange(wasm.workbench_attachment,{...position,sha256:ref.raw_sha256},bytes,8192);
-      if (result===null) return null;
-      if (result?.error) throw new Error(result.error);
-      if (result?.confirmed!==false || ![result.line,result.character].every(n=>Number.isSafeInteger(n)&&n>=0) ||
-          !Array.isArray(result.candidates) || ![1,2].includes(result.candidates.length) ||
-          ![result.keyword,result.template,result.alias,...result.candidates].every(
-            v=>typeof v==='string' && v.length>0 && v.length<=1024 && !/[\p{Cc}\p{Cf}]/u.test(v)))
-        throw new Error('INVALID_WORKBENCH_REPLY');
-      return result;
+      return attachmentTarget(exchange(wasm.workbench_attachment,{...position,sha256:ref.raw_sha256},bytes,8192));
+    },
+    attachmentEdit: typeof wasm.workbench_attachment_edit !== 'function' ? undefined : (request,text) => {
+      if (typeof text!=='string' || text.length>1048576 || Buffer.byteLength(text)>1048576)
+        throw new Error('MODULE_INDEX_LIMIT');
+      if (/[\ud800-\udfff]/u.test(text)) throw new Error('DOCUMENT_NOT_UTF8');
+      const bytes=Buffer.from(text);
+      try {
+        const result=exchange(wasm.workbench_attachment_edit,request,bytes,8192);
+        if (result?.error) throw new Error(result.error);
+        if (request.back) {
+          if (!isDeepStrictEqual(result,request.original)) throw new Error('INVALID_WORKBENCH_REPLY');
+          return result;
+        }
+        if (result!==null && !/^[a-f0-9]{64}$/.test(result?.edit_mark)) throw new Error('INVALID_WORKBENCH_REPLY');
+        return attachmentTarget(result);
+      } finally { bytes.fill(0); }
     },
     edtHandlers: typeof wasm.run_edt !== 'function' ? undefined : (owner, form, module, input) => {
       const {bytes} = takeSource(input, form);

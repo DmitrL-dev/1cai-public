@@ -116,10 +116,13 @@ fn reuse_requires_the_complete_verified_reference_and_original_document_version(
 #[test]
 fn overlap_requires_a_stable_initial_read_and_preserves_one_quiet_window() {
     use rentgen_workbench_runtime::persistence::layout_overlap;
-    let base = json!({"initial":true,"theia":true,"read_us":341_999,
+    let base = json!({"initial":true,"theia":true,"read_us":341_999,"visible_editor":true,
         "focused_before":true,"focused_after":true,"changed":false,"interrupted":false});
     let step = |v: &Value| layout_overlap(v.to_string().as_bytes());
     assert_eq!(step(&base), Ok(341));
+    let mut legacy = base.clone();
+    legacy.as_object_mut().unwrap().remove("visible_editor");
+    assert_eq!(step(&legacy), Ok(0));
     for (us, expected) in [
         (1, 0),
         (999, 0),
@@ -131,7 +134,13 @@ fn overlap_requires_a_stable_initial_read_and_preserves_one_quiet_window() {
         v["read_us"] = json!(us);
         assert_eq!(step(&v), Ok(expected));
     }
-    for key in ["changed", "interrupted", "focused_before", "focused_after"] {
+    for key in [
+        "changed",
+        "interrupted",
+        "focused_before",
+        "focused_after",
+        "visible_editor",
+    ] {
         let mut v = base.clone();
         v[key] = json!(!base[key].as_bool().unwrap());
         assert_eq!(step(&v), Ok(0));
@@ -150,6 +159,28 @@ fn overlap_requires_a_stable_initial_read_and_preserves_one_quiet_window() {
         assert!(step(&v).is_err());
     }
     assert!(layout_overlap(&[b' '; 257]).is_err());
+}
+
+#[test]
+fn first_empty_layout_gets_one_bounded_observation_and_never_overrides_input() {
+    use rentgen_workbench_runtime::persistence::before_show;
+    let mut frame = json!({"initial":true,"theia":true,"round":0,"empty":true,"changed":false,
+        "focused":true,"interrupted":false});
+    let step = |v: &Value| before_show(v.to_string().as_bytes());
+    assert_eq!(step(&frame), Ok(1100));
+    frame["round"] = json!(1);
+    assert_eq!(step(&frame), Ok(200));
+    frame["interrupted"] = json!(true);
+    assert_eq!(step(&frame), Err("WORKBENCH_FOCUS_ELSEWHERE"));
+    frame["interrupted"] = json!(false);
+    frame["round"] = json!(2);
+    assert_eq!(step(&frame), Ok(0));
+    frame["empty"] = json!(false);
+    frame["changed"] = json!(true);
+    assert_eq!(step(&frame), Ok(200));
+    frame["round"] = json!(3);
+    frame["changed"] = json!(false);
+    assert_eq!(step(&frame), Ok(0));
 }
 
 #[test]

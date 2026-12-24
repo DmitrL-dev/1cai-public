@@ -1,0 +1,1235 @@
+{
+  "schema": 1,
+  "scope": "VSCodium only. Theia failed in nav-reopen and no paired trial started.",
+  "series": [
+    {
+      "source": "4731a2bb154bec13e4ea3aabce4bb49ba5434a0c",
+      "run": 51586651314,
+      "navigation_artifact": {
+        "id": 17770140625,
+        "name": "concurrent-navigation-evidence",
+        "sha256": "c5f41c67cc5108d773cb5a5bb7b091d4cfe38812f8f33185709e255009528267",
+        "bytes": 3811
+      },
+      "reports": {
+        "codium": {
+          "attachment_trial": {
+            "attachment_us": 255492,
+            "back_us": 249429,
+            "cleanup_complete": true,
+            "host_rss_bytes": 167239680,
+            "peak_job_bytes": 1487265792,
+            "returned_to_module": true,
+            "reversed_selection_restored": true,
+            "scope": "owned-bsl-source-only",
+            "selection_verified": true,
+            "source_sha256": "dce01a94772589fd05fa57ade1768d5eb3f47e94384ee43e097d4a1c5c76c420"
+          },
+          "editor_sha256": "0a00f7fad6c4106f479d8123bfcf23693eda136220b22247e0cced5c634eead0",
+          "installed_extension_matches": true,
+          "live_1c_apply": false,
+          "observations": [
+            {
+              "activate_us": 1787918,
+              "change_us": 281486,
+              "cleanup_complete": true,
+              "draft_restore": "direct",
+              "host_rss_bytes": 164880384,
+              "peak_job_bytes": 993193984,
+              "phase": "nav-owner",
+              "probe_entry_ms": 3384,
+              "probe_ready_us": 1796908,
+              "ready_ms": 5181,
+              "selection_published": true,
+              "selection_restored": true
+            },
+            {
+              "activate_us": 1806176,
+              "autosave_off": true,
+              "cleanup_complete": true,
+              "dirty_before_reload": true,
+              "dirty_retained": true,
+              "draft_restore": "direct",
+              "explicit_save_verified": true,
+              "focus_before_edit": true,
+              "focus_retained": true,
+              "host_rss_bytes": 170176512,
+              "peak_job_bytes": 947933184,
+              "peer_activation": "direct",
+              "peer_activation_us": 39425,
+              "phase": "nav-peer",
+              "probe_entry_ms": 3624,
+              "probe_ready_us": 1820833,
+              "ready_ms": 5445,
+              "reload_us": 549456,
+              "selection_reloaded": true,
+              "selection_restored": true,
+              "stale_reset_refused": true,
+              "stale_reset_us": 231938,
+              "stale_save_refused": true,
+              "stale_save_us": 5727
+            },
+            {
+              "activate_us": 541268,
+              "cleanup_complete": true,
+              "companion": {
+                "contexts_us": 31218,
+                "entry_ms": 2083,
+                "imports_us": 16113,
+                "initial_read_us": 235803,
+                "module_to_ready_us": 668037,
+                "profile_us": 1375,
+                "publish_us": 17373,
+                "restore_us": 278048,
+                "services_us": 221315,
+                "until_activate_us": 97460,
+                "wasm_us": 5135
+              },
+              "extended_reload": {
+                "additional": [
+                  {
+                    "direct_read": true,
+                    "heap": 33961656,
+                    "open": 1,
+                    "rss": 166764544,
+                    "selection_retained": true,
+                    "us": 237889
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 34112036,
+                    "open": 1,
+                    "rss": 167006208,
+                    "selection_retained": true,
+                    "us": 230795
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 34229676,
+                    "open": 1,
+                    "rss": 167153664,
+                    "selection_retained": true,
+                    "us": 233156
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 34337964,
+                    "open": 1,
+                    "rss": 167698432,
+                    "selection_retained": true,
+                    "us": 267943
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 34439696,
+                    "open": 1,
+                    "rss": 167878656,
+                    "selection_retained": true,
+                    "us": 232798
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 34539208,
+                    "open": 1,
+                    "rss": 167989248,
+                    "selection_retained": true,
+                    "us": 228903
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 34645304,
+                    "open": 1,
+                    "rss": 168140800,
+                    "selection_retained": true,
+                    "us": 225131
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 34744648,
+                    "open": 1,
+                    "rss": 168218624,
+                    "selection_retained": true,
+                    "us": 229650
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 34843356,
+                    "open": 1,
+                    "rss": 168366080,
+                    "selection_retained": true,
+                    "us": 232979
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 34946852,
+                    "open": 1,
+                    "rss": 168468480,
+                    "selection_retained": true,
+                    "us": 232919
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 35076168,
+                    "open": 1,
+                    "rss": 168943616,
+                    "selection_retained": true,
+                    "us": 229444
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 35174432,
+                    "open": 1,
+                    "rss": 169086976,
+                    "selection_retained": true,
+                    "us": 227208
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 35274760,
+                    "open": 1,
+                    "rss": 169164800,
+                    "selection_retained": true,
+                    "us": 223536
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 35379756,
+                    "open": 1,
+                    "rss": 169316352,
+                    "selection_retained": true,
+                    "us": 224302
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 35478036,
+                    "open": 1,
+                    "rss": 169390080,
+                    "selection_retained": true,
+                    "us": 229843
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 35576624,
+                    "open": 1,
+                    "rss": 169549824,
+                    "selection_retained": true,
+                    "us": 229656
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 35695712,
+                    "open": 1,
+                    "rss": 169689088,
+                    "selection_retained": true,
+                    "us": 227720
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 35795312,
+                    "open": 1,
+                    "rss": 169832448,
+                    "selection_retained": true,
+                    "us": 226784
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 35895340,
+                    "open": 1,
+                    "rss": 169897984,
+                    "selection_retained": true,
+                    "us": 228703
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 35992880,
+                    "open": 1,
+                    "rss": 170045440,
+                    "selection_retained": true,
+                    "us": 234835
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 36091932,
+                    "open": 1,
+                    "rss": 170123264,
+                    "selection_retained": true,
+                    "us": 226320
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 36191256,
+                    "open": 1,
+                    "rss": 170266624,
+                    "selection_retained": true,
+                    "us": 226109
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 36289676,
+                    "open": 1,
+                    "rss": 170348544,
+                    "selection_retained": true,
+                    "us": 234556
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 36394356,
+                    "open": 1,
+                    "rss": 170422272,
+                    "selection_retained": true,
+                    "us": 230200
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 36495488,
+                    "open": 1,
+                    "rss": 170565632,
+                    "selection_retained": true,
+                    "us": 224834
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 36595836,
+                    "open": 1,
+                    "rss": 170655744,
+                    "selection_retained": true,
+                    "us": 223837
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 36701724,
+                    "open": 1,
+                    "rss": 170790912,
+                    "selection_retained": true,
+                    "us": 221566
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 36800664,
+                    "open": 1,
+                    "rss": 170930176,
+                    "selection_retained": true,
+                    "us": 226863
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 36898908,
+                    "open": 1,
+                    "rss": 171012096,
+                    "selection_retained": true,
+                    "us": 230164
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 37000744,
+                    "open": 1,
+                    "rss": 171094016,
+                    "selection_retained": true,
+                    "us": 233436
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 37099244,
+                    "open": 1,
+                    "rss": 171229184,
+                    "selection_retained": true,
+                    "us": 223907
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 37205404,
+                    "open": 1,
+                    "rss": 171499520,
+                    "selection_retained": true,
+                    "us": 225339
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 37317052,
+                    "open": 1,
+                    "rss": 171577344,
+                    "selection_retained": true,
+                    "us": 226960
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 37436552,
+                    "open": 1,
+                    "rss": 171720704,
+                    "selection_retained": true,
+                    "us": 221814
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 37535492,
+                    "open": 1,
+                    "rss": 171802624,
+                    "selection_retained": true,
+                    "us": 231349
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 37634284,
+                    "open": 1,
+                    "rss": 171941888,
+                    "selection_retained": true,
+                    "us": 223356
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 37733716,
+                    "open": 1,
+                    "rss": 172019712,
+                    "selection_retained": true,
+                    "us": 223901
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 37832164,
+                    "open": 1,
+                    "rss": 172167168,
+                    "selection_retained": true,
+                    "us": 223271
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 37931292,
+                    "open": 1,
+                    "rss": 172253184,
+                    "selection_retained": true,
+                    "us": 229971
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 38030284,
+                    "open": 1,
+                    "rss": 172404736,
+                    "selection_retained": true,
+                    "us": 227656
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 38129568,
+                    "open": 1,
+                    "rss": 172482560,
+                    "selection_retained": true,
+                    "us": 221943
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 38229628,
+                    "open": 1,
+                    "rss": 172634112,
+                    "selection_retained": true,
+                    "us": 225249
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 38340844,
+                    "open": 1,
+                    "rss": 172711936,
+                    "selection_retained": true,
+                    "us": 224706
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 38438824,
+                    "open": 1,
+                    "rss": 172847104,
+                    "selection_retained": true,
+                    "us": 260619
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 38542776,
+                    "open": 1,
+                    "rss": 172924928,
+                    "selection_retained": true,
+                    "us": 234394
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 38641088,
+                    "open": 1,
+                    "rss": 173076480,
+                    "selection_retained": true,
+                    "us": 224062
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 38740676,
+                    "open": 1,
+                    "rss": 173154304,
+                    "selection_retained": true,
+                    "us": 224250
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 38839088,
+                    "open": 1,
+                    "rss": 173305856,
+                    "selection_retained": true,
+                    "us": 223487
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 26155884,
+                    "open": 1,
+                    "rss": 167727104,
+                    "selection_retained": true,
+                    "us": 238010
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 26273848,
+                    "open": 1,
+                    "rss": 167780352,
+                    "selection_retained": true,
+                    "us": 221869
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 26378580,
+                    "open": 1,
+                    "rss": 167821312,
+                    "selection_retained": true,
+                    "us": 222971
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 26478444,
+                    "open": 1,
+                    "rss": 167821312,
+                    "selection_retained": true,
+                    "us": 222889
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 26583764,
+                    "open": 1,
+                    "rss": 167821312,
+                    "selection_retained": true,
+                    "us": 229614
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 26685224,
+                    "open": 1,
+                    "rss": 167821312,
+                    "selection_retained": true,
+                    "us": 221099
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 26783760,
+                    "open": 1,
+                    "rss": 167858176,
+                    "selection_retained": true,
+                    "us": 225970
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 26882984,
+                    "open": 1,
+                    "rss": 167858176,
+                    "selection_retained": true,
+                    "us": 221752
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 26981372,
+                    "open": 1,
+                    "rss": 167866368,
+                    "selection_retained": true,
+                    "us": 223708
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 27079808,
+                    "open": 1,
+                    "rss": 167866368,
+                    "selection_retained": true,
+                    "us": 257963
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 27178336,
+                    "open": 1,
+                    "rss": 167866368,
+                    "selection_retained": true,
+                    "us": 230815
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 27276752,
+                    "open": 1,
+                    "rss": 167866368,
+                    "selection_retained": true,
+                    "us": 224658
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 27374548,
+                    "open": 1,
+                    "rss": 167870464,
+                    "selection_retained": true,
+                    "us": 228649
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 27473544,
+                    "open": 1,
+                    "rss": 167870464,
+                    "selection_retained": true,
+                    "us": 225638
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 27579420,
+                    "open": 1,
+                    "rss": 167870464,
+                    "selection_retained": true,
+                    "us": 224423
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 27681300,
+                    "open": 1,
+                    "rss": 167874560,
+                    "selection_retained": true,
+                    "us": 220466
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 27804696,
+                    "open": 1,
+                    "rss": 167878656,
+                    "selection_retained": true,
+                    "us": 217876
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 27912312,
+                    "open": 1,
+                    "rss": 167878656,
+                    "selection_retained": true,
+                    "us": 221535
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 28013648,
+                    "open": 1,
+                    "rss": 167878656,
+                    "selection_retained": true,
+                    "us": 222956
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 28113020,
+                    "open": 1,
+                    "rss": 167878656,
+                    "selection_retained": true,
+                    "us": 222239
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 28210896,
+                    "open": 1,
+                    "rss": 167882752,
+                    "selection_retained": true,
+                    "us": 221376
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 28314412,
+                    "open": 1,
+                    "rss": 167915520,
+                    "selection_retained": true,
+                    "us": 216791
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 28417756,
+                    "open": 1,
+                    "rss": 166830080,
+                    "selection_retained": true,
+                    "us": 220359
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 28516152,
+                    "open": 1,
+                    "rss": 167026688,
+                    "selection_retained": true,
+                    "us": 220075
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 28615640,
+                    "open": 1,
+                    "rss": 167038976,
+                    "selection_retained": true,
+                    "us": 217553
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 28715700,
+                    "open": 1,
+                    "rss": 167043072,
+                    "selection_retained": true,
+                    "us": 219948
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 28813876,
+                    "open": 1,
+                    "rss": 167108608,
+                    "selection_retained": true,
+                    "us": 204665
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 28912136,
+                    "open": 1,
+                    "rss": 167108608,
+                    "selection_retained": true,
+                    "us": 212375
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 29010160,
+                    "open": 1,
+                    "rss": 167112704,
+                    "selection_retained": true,
+                    "us": 213596
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 29117648,
+                    "open": 1,
+                    "rss": 167370752,
+                    "selection_retained": true,
+                    "us": 215858
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 29223996,
+                    "open": 1,
+                    "rss": 167387136,
+                    "selection_retained": true,
+                    "us": 220896
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 29323616,
+                    "open": 1,
+                    "rss": 167387136,
+                    "selection_retained": true,
+                    "us": 209526
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 29421956,
+                    "open": 1,
+                    "rss": 167391232,
+                    "selection_retained": true,
+                    "us": 215326
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 29519772,
+                    "open": 1,
+                    "rss": 167391232,
+                    "selection_retained": true,
+                    "us": 211335
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 29619684,
+                    "open": 1,
+                    "rss": 167391232,
+                    "selection_retained": true,
+                    "us": 217374
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 29718488,
+                    "open": 1,
+                    "rss": 167391232,
+                    "selection_retained": true,
+                    "us": 220346
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 29816180,
+                    "open": 1,
+                    "rss": 167399424,
+                    "selection_retained": true,
+                    "us": 210093
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 29914096,
+                    "open": 1,
+                    "rss": 167399424,
+                    "selection_retained": true,
+                    "us": 214311
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 30013456,
+                    "open": 1,
+                    "rss": 167587840,
+                    "selection_retained": true,
+                    "us": 215750
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 30111092,
+                    "open": 1,
+                    "rss": 167587840,
+                    "selection_retained": true,
+                    "us": 209849
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 30208844,
+                    "open": 1,
+                    "rss": 167591936,
+                    "selection_retained": true,
+                    "us": 213788
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 30307204,
+                    "open": 1,
+                    "rss": 167591936,
+                    "selection_retained": true,
+                    "us": 218529
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 30483260,
+                    "open": 1,
+                    "rss": 167809024,
+                    "selection_retained": true,
+                    "us": 227645
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 30583016,
+                    "open": 1,
+                    "rss": 167813120,
+                    "selection_retained": true,
+                    "us": 257794
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 30686284,
+                    "open": 1,
+                    "rss": 167829504,
+                    "selection_retained": true,
+                    "us": 217796
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 30783936,
+                    "open": 1,
+                    "rss": 167849984,
+                    "selection_retained": true,
+                    "us": 212304
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 30888996,
+                    "open": 1,
+                    "rss": 167849984,
+                    "selection_retained": true,
+                    "us": 209667
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 30996496,
+                    "open": 1,
+                    "rss": 167866368,
+                    "selection_retained": true,
+                    "us": 211191
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 31107616,
+                    "open": 1,
+                    "rss": 167936000,
+                    "selection_retained": true,
+                    "us": 214270
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 31205452,
+                    "open": 1,
+                    "rss": 167936000,
+                    "selection_retained": true,
+                    "us": 213453
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 31303800,
+                    "open": 1,
+                    "rss": 167940096,
+                    "selection_retained": true,
+                    "us": 209829
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 31407120,
+                    "open": 1,
+                    "rss": 167944192,
+                    "selection_retained": true,
+                    "us": 216824
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 31505320,
+                    "open": 1,
+                    "rss": 167948288,
+                    "selection_retained": true,
+                    "us": 213136
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 31603668,
+                    "open": 1,
+                    "rss": 167952384,
+                    "selection_retained": true,
+                    "us": 217510
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 31701604,
+                    "open": 1,
+                    "rss": 167972864,
+                    "selection_retained": true,
+                    "us": 215674
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 31799436,
+                    "open": 1,
+                    "rss": 167972864,
+                    "selection_retained": true,
+                    "us": 213361
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 31897072,
+                    "open": 1,
+                    "rss": 167976960,
+                    "selection_retained": true,
+                    "us": 209892
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 31994848,
+                    "open": 1,
+                    "rss": 167985152,
+                    "selection_retained": true,
+                    "us": 211860
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 32093196,
+                    "open": 1,
+                    "rss": 167989248,
+                    "selection_retained": true,
+                    "us": 211621
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 32191504,
+                    "open": 1,
+                    "rss": 167989248,
+                    "selection_retained": true,
+                    "us": 214790
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 32289936,
+                    "open": 1,
+                    "rss": 167997440,
+                    "selection_retained": true,
+                    "us": 215358
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 32391184,
+                    "open": 1,
+                    "rss": 168030208,
+                    "selection_retained": true,
+                    "us": 212052
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 32489016,
+                    "open": 1,
+                    "rss": 168030208,
+                    "selection_retained": true,
+                    "us": 211811
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 32586792,
+                    "open": 1,
+                    "rss": 168034304,
+                    "selection_retained": true,
+                    "us": 213434
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 32685148,
+                    "open": 1,
+                    "rss": 168050688,
+                    "selection_retained": true,
+                    "us": 270007
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 32784276,
+                    "open": 1,
+                    "rss": 168058880,
+                    "selection_retained": true,
+                    "us": 218086
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 32882108,
+                    "open": 1,
+                    "rss": 168058880,
+                    "selection_retained": true,
+                    "us": 220905
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 32984612,
+                    "open": 1,
+                    "rss": 168075264,
+                    "selection_retained": true,
+                    "us": 252379
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 26555848,
+                    "open": 1,
+                    "rss": 147472384,
+                    "selection_retained": true,
+                    "us": 230115
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 26469688,
+                    "open": 1,
+                    "rss": 147476480,
+                    "selection_retained": true,
+                    "us": 203812
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 26572240,
+                    "open": 1,
+                    "rss": 147476480,
+                    "selection_retained": true,
+                    "us": 205339
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 26295300,
+                    "open": 1,
+                    "rss": 147054592,
+                    "selection_retained": true,
+                    "us": 219220
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 26418300,
+                    "open": 1,
+                    "rss": 147193856,
+                    "selection_retained": true,
+                    "us": 213927
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 26520052,
+                    "open": 1,
+                    "rss": 147259392,
+                    "selection_retained": true,
+                    "us": 224074
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 26618288,
+                    "open": 1,
+                    "rss": 147390464,
+                    "selection_retained": true,
+                    "us": 215676
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 26716420,
+                    "open": 1,
+                    "rss": 147456000,
+                    "selection_retained": true,
+                    "us": 255258
+                  }
+                ],
+                "group_peaks": [
+                  {
+                    "completed": 0,
+                    "largest_private_bytes": 324972544,
+                    "peak_job_bytes": 891359232,
+                    "private_bytes": 865431552,
+                    "processes": 7,
+                    "sample_attempts": 1,
+                    "sample_us": 72
+                  },
+                  {
+                    "completed": 6,
+                    "largest_private_bytes": 353075200,
+                    "peak_job_bytes": 948060160,
+                    "private_bytes": 926851072,
+                    "processes": 7,
+                    "sample_attempts": 1,
+                    "sample_us": 102
+                  },
+                  {
+                    "completed": 38,
+                    "largest_private_bytes": 411820032,
+                    "peak_job_bytes": 1005776896,
+                    "private_bytes": 980164608,
+                    "processes": 7,
+                    "sample_attempts": 1,
+                    "sample_us": 74
+                  },
+                  {
+                    "completed": 70,
+                    "largest_private_bytes": 311459840,
+                    "peak_job_bytes": 1028526080,
+                    "private_bytes": 876519424,
+                    "processes": 7,
+                    "sample_attempts": 1,
+                    "sample_us": 53
+                  },
+                  {
+                    "completed": 102,
+                    "largest_private_bytes": 367697920,
+                    "peak_job_bytes": 1028526080,
+                    "private_bytes": 932700160,
+                    "processes": 7,
+                    "sample_attempts": 1,
+                    "sample_us": 55
+                  },
+                  {
+                    "completed": 130,
+                    "largest_private_bytes": 205611008,
+                    "peak_job_bytes": 1028526080,
+                    "private_bytes": 668450816,
+                    "processes": 7,
+                    "sample_attempts": 1,
+                    "sample_us": 57
+                  }
+                ],
+                "job_memory_sha256": "b0c46140a34b5f6712bcce99bc25791f3d660d6634ce2facc54749b10364c817",
+                "total": 130
+              },
+              "host_rss_bytes": 147456000,
+              "peak_job_bytes": 1028526080,
+              "phase": "nav-reopen",
+              "probe_entry_ms": 2201,
+              "probe_ready_us": 550903,
+              "ready_ms": 2752,
+              "recheck_us": 232839,
+              "selection_restored": true,
+              "source_activation": "direct",
+              "source_activation_us": 28914,
+              "source_layout_ms": 0,
+              "source_overlap_ms": 0,
+              "source_rechecked": true,
+              "source_reload": {
+                "models": 1,
+                "rows": [
+                  {
+                    "direct_read": true,
+                    "heap": 31346208,
+                    "open": 1,
+                    "rss": 164622336,
+                    "selection_retained": true,
+                    "us": 230820
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 33130948,
+                    "open": 1,
+                    "rss": 165494784,
+                    "selection_retained": true,
+                    "us": 284740
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 33259108,
+                    "open": 1,
+                    "rss": 165605376,
+                    "selection_retained": true,
+                    "us": 247101
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 33377944,
+                    "open": 1,
+                    "rss": 165621760,
+                    "selection_retained": true,
+                    "us": 230109
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 33686500,
+                    "open": 1,
+                    "rss": 166080512,
+                    "selection_retained": true,
+                    "us": 239074
+                  },
+                  {
+                    "direct_read": true,
+                    "heap": 33809420,
+                    "open": 1,
+                    "rss": 166223872,
+                    "selection_retained": true,
+                    "us": 244098
+                  }
+                ],
+                "start": {
+                  "heap": 31164580,
+                  "open": 1,
+                  "rss": 164536320
+                },
+                "switches": 0
+              },
+              "source_remaining_ms": 0,
+              "source_verified": true
+            }
+          ],
+          "schema": 1,
+          "scope": "two-windows-durable-v1",
+          "shell": "codium",
+          "source_commit": "4731a2bb154bec13e4ea3aabce4bb49ba5434a0c",
+          "vsix_sha256": "2acaef9ecfccf18d42d519ddf3eaad1bcd9cf96c76d4a1cad67713a185237c3f",
+          "wasm_sha256": "aeaff36859e74b9e4f4a1458adc33baaff2becaa3cce69d3c857b74e6a1a6c79",
+          "wheel_sha256": "5b06bced77f1550277ba2b89da3ed74194b6ee4a5b7f0241743263da06f8faba"
+        }
+      },
+      "accepted_artifact": {
+        "id": 17769441016,
+        "name": "native-editor-workbench-evidence",
+        "sha256": "1b9ed72b59b2411f0a858062dcb0132932c3143639fc1501c54fae667d01bbe4",
+        "bytes": 13590
+      }
+    }
+  ]
+}

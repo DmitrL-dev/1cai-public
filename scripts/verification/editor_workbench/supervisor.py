@@ -52,6 +52,18 @@ def job_peak(child):
     return stats.peak_job
 
 
+def observed_host(profile):
+    """Read the private extension host marker once, before the first sample."""
+    marker = profile / "sample-host.json"
+    if marker.is_symlink() or not marker.is_file() or not 1 <= marker.stat().st_size <= 10:
+        raise ValueError("Invalid extension host marker")
+    with marker.open("rb") as stream:
+        raw = stream.read(11)
+    if len(raw) > 10 or not raw.isdigit() or raw.startswith(b"0") or int(raw) > 0xFFFFFFFF:
+        raise ValueError("Invalid extension host identity")
+    return int(raw)
+
+
 def job_sampler(path, expected):
     """Bind the CI-only Rust observer before opening the editor."""
     import ctypes
@@ -62,17 +74,18 @@ def job_sampler(path, expected):
         raise ValueError("Invalid job observer")
     # Only the explicitly pinned DLL and Windows system dependencies.
     dll = ctypes.WinDLL(str(module), winmode=0x800)
-    output = ctypes.c_uint64 * 5
-    query = dll.rentgen_job_memory
-    query.argtypes = (ctypes.c_void_p, ctypes.POINTER(output))
+    output = ctypes.c_uint64 * 8
+    query = dll.rentgen_job_memory_by_role
+    query.argtypes = (ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(output))
     query.restype = ctypes.c_int
 
-    def sample(child):
+    def sample(child, host):
         row = output()
-        if query(child.job.handle, ctypes.byref(row)) != 1:
+        if query(child.job.handle, child.pid, host, ctypes.byref(row)) != 1:
             raise RuntimeError("No stable editor job observation")
         return dict(zip(("private_bytes", "largest_private_bytes", "processes",
-                         "sample_us", "sample_attempts"), row, strict=True))
+                         "sample_us", "sample_attempts", "editor_private_bytes",
+                         "host_private_bytes", "other_max_private_bytes"), row, strict=True))
 
     return sample
 
@@ -155,7 +168,9 @@ def main():
                             if len(peaks) < len(points):
                                 completed = points[len(peaks)]
                                 if (profile / f"sample-{completed}").is_dir():
-                                    memory = sample(child)
+                                    if completed == 0:
+                                        report["job_host_pid"] = observed_host(profile)
+                                    memory = sample(child, report["job_host_pid"])
                                     peaks.append({"completed": completed, "peak_job_bytes": job_peak(child), **memory})
                                     (profile / f"sampled-{completed}").mkdir()
                             time.sleep(0.25)

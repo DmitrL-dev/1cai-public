@@ -76,7 +76,10 @@ def test_retention_changes_only_the_lifetime_of_verified_source_bytes(installed,
     def trace(self):
         active = enter(self)
         assert self._used == g.copied
-        assert self._observe is not None and len(self._stamps) == len(self._expected) + len(self._directories)
+        assert self._observe is not None and self._expected is None
+        expected = 2 + len(g.contents) + len(self._document["derived_inputs"])
+        assert self._stamps.file_count() == self._file_count == expected
+        assert len(self._stamps) == expected + len(self._directories)
         assert "entries" not in self._document["source"]
         assert active.manifest_bytes() == g.manifest
         assert len(active.entries()) == len(g.contents)
@@ -115,7 +118,7 @@ def test_retention_changes_only_the_lifetime_of_verified_source_bytes(installed,
 
 
 @native
-@pytest.mark.parametrize("edit", ["same_size", "empty_directory"])
+@pytest.mark.parametrize("edit", ["same_size", "empty_directory", "missing_file", "unexpected_file"])
 def test_final_inventory_rejects_changed_peer_and_releases_native_table(installed, monkeypatch, edit):
     linux_fixture(monkeypatch)
     g, runtime, config = installed
@@ -130,6 +133,10 @@ def test_final_inventory_rejects_changed_peer_and_releases_native_table(installe
                 # Make the stamp change independent of filesystem time resolution.
                 old = peer.stat()
                 os.utime(peer, ns=(old.st_atime_ns, old.st_mtime_ns + 2_000_000_000))
+            elif edit == "missing_file":
+                (g.path / "sources/base/data.xml").unlink()
+            elif edit == "unexpected_file":
+                (g.path / "sources/base/not-listed.xml").write_bytes(b"<text/>")
             else:
                 optional = g.path / "build-work"
                 if optional.exists():

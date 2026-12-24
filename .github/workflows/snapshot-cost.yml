@@ -149,8 +149,8 @@ jobs:
     timeout-minutes: 25
     env:
       CONTROL: f73f274d98509ef25e152fe04df1ec26f4736d3a
-      # Pinned ZIP reader before the comparison can return to Core.
-      PREVIOUS: 8b8015288ad246685d3255c616c3f07899d0c1ea
+      # Last measured reader with separate manifest, seen and metadata tables.
+      PREVIOUS: 4731a2bb154bec13e4ea3aabce4bb49ba5434a0c
       PYTHONUTF8: '1'
       PYO3_BUILD_EXTENSION_MODULE: '1'
     steps:
@@ -198,11 +198,14 @@ jobs:
           echo "RUST_HOST=$host" >> "$GITHUB_ENV"
           python -m pip install -r requirements-test.txt
           export PYO3_PYTHON="$(command -v python)"
-          cargo +1.92.0 build --release --locked --manifest-path ../previous/rust/semantic-core/Cargo.toml --target-dir "$RUNNER_TEMP/previous-target"
           if [[ "$RUNNER_OS" == Linux ]]; then
+            cmp ../previous/rust/semantic-core/ci/linux_build.rs rust/semantic-core/ci/linux_build.rs
             rustc +1.92.0 --edition=2021 -Dwarnings -O rust/semantic-core/ci/linux_build.rs -o "$RUNNER_TEMP/linux_build"
+            (cd ../previous && "$RUNNER_TEMP/linux_build" "$RUNNER_TEMP/previous-target")
+            echo "c3fc1d890d386a4710b9336d61c81fc9c8f5211faadf105431fed9cc85b90d45  $RUNNER_TEMP/previous-target/release/lib_rentgen_semantic.so" | sha256sum --check -
             "$RUNNER_TEMP/linux_build" "$RUNNER_TEMP/target"
           else
+            cargo +1.92.0 build --release --locked --manifest-path ../previous/rust/semantic-core/Cargo.toml --target-dir "$RUNNER_TEMP/previous-target"
             cargo +1.92.0 build --release --locked --manifest-path rust/semantic-core/Cargo.toml --target-dir "$RUNNER_TEMP/target"
           fi
           extension=so
@@ -275,6 +278,8 @@ jobs:
                   .ns > 0 and .rss_bytes > 0)
               else . == null end;
             .files == 1024 and .library == $lib and .previous_library == $previous and
+            (.outputs.read | test("^[0-9a-f]{64}$")) and
+            .cross_read == {after:.outputs.read, previous:.outputs.read} and
             .library_bytes == $current_size and .previous_library_bytes == $prior_size and
             $current_size > 0 and $prior_size > 0 and
             (.template | template) and

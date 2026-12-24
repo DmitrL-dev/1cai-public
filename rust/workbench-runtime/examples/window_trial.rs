@@ -114,13 +114,14 @@ fn observed_focus(host: &Value) -> String {
             .unwrap_or("unknown")
     };
     format!(
-        "active={}, tab={}, foreground={:?}, dirty={:?}, visible_view={:?}, layout_ms={:?}, activity={:?}, had_editor={:?}, same_editor={:?}, acknowledged={:?}",
+        "active={}, tab={}, foreground={:?}, dirty={:?}, visible_view={:?}, layout_ms={:?}, overlap_ms={:?}, activity={:?}, had_editor={:?}, same_editor={:?}, acknowledged={:?}",
         kind("active"),
         kind("tab"),
         v["focused"].as_bool(),
         v["dirty"].as_bool(),
         v["visible"].as_bool(),
         v["layout_ms"].as_u64().filter(|m| *m <= 2500),
+        v["overlap_ms"].as_u64().filter(|m| *m <= 900),
         v["activity"].as_bool(),
         v["had_editor"].as_bool(),
         v["same_editor"].as_bool(),
@@ -132,6 +133,7 @@ fn positive(value: &Value) -> bool {
 }
 fn attachment_trial(host: &Value, owner: &Value) -> Option<Value> {
     const SOURCE: &str = "dce01a94772589fd05fa57ade1768d5eb3f47e94384ee43e097d4a1c5c76c420";
+    const EDIT: &str = "c451758c2a5e103fe2c4ee38829f634357afdcda107ee99164c603ba0a445eb7";
     if host["phase"] != "start"
         || host["navigation_storage"] != "workspaceState"
         || host["passed"] != true
@@ -142,6 +144,16 @@ fn attachment_trial(host: &Value, owner: &Value) -> Option<Value> {
         || !positive(&host["attachment_back_us"])
         || host["attachment_returned"] != true
         || !positive(&host["attachment_us"])
+        || host["working_source"] != EDIT
+        || host["working_disk_unchanged"] != true
+        || host["working_selection_restored"] != true
+        || host["working_dirty_retained"] != true
+        || !positive(&host["attachment_edit_us"])
+        || !positive(&host["attachment_edit_back_us"])
+        || !positive(&host["edit_rss_before"])
+        || !positive(&host["edit_rss_after"])
+        || !positive(&host["source_rss_before"])
+        || !positive(&host["source_rss_after"])
         || !positive(&host["host_rss_bytes"])
         || owner["schema"] != 1
         || owner["mode"] != "start"
@@ -158,7 +170,12 @@ fn attachment_trial(host: &Value, owner: &Value) -> Option<Value> {
         "back_us":host["attachment_back_us"],"reversed_selection_restored":true,
         "host_rss_bytes":host["host_rss_bytes"],"peak_job_bytes":owner["peak_job_bytes"],
         "selection_verified":true,"returned_to_module":true,"cleanup_complete":true,
-        "scope":"owned-bsl-source-only"}),
+        "scope":"owned-bsl-source-only",
+        "source_rss_before":host["source_rss_before"],"source_rss_after":host["source_rss_after"],
+        "working":{"scope":"owned-unsaved-bsl-buffer","source_sha256":EDIT,
+            "attachment_us":host["attachment_edit_us"],"back_us":host["attachment_edit_back_us"],
+            "rss_before":host["edit_rss_before"],"rss_after":host["edit_rss_after"],
+            "disk_unchanged":true,"dirty_retained":true,"reversed_selection_restored":true}}),
     )
 }
 fn reload_series(series: &Value) -> Option<Value> {
@@ -204,6 +221,13 @@ fn long_trial(host: &Value, owner: &Value) -> Option<Value> {
     short["source_reload"] = clean;
     let mut report = project("nav-reopen", &short, owner)?;
     let expected = [0, 6, 38, 70, 102, 130];
+    // The private marker was produced before the first stop. Match it to
+    // the host that completed all commands before publishing any counters.
+    let editor_pid = u32::try_from(owner["editor_process_id"].as_u64()?).ok()?;
+    let host_pid = u32::try_from(owner["job_host_pid"].as_u64()?).ok()?;
+    if host_pid == editor_pid || host["pid"] != host_pid {
+        return None;
+    }
     let observer = owner["job_memory_sha256"].as_str()?;
     if observer.len() != 64 || !observer.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
@@ -219,6 +243,11 @@ fn long_trial(host: &Value, owner: &Value) -> Option<Value> {
         let private = point["private_bytes"].as_u64()?;
         let largest = point["largest_private_bytes"].as_u64()?;
         let processes = point["processes"].as_u64()?;
+        let editor = point["editor_private_bytes"].as_u64()?;
+        let host = point["host_private_bytes"].as_u64()?;
+        let other_max = point["other_max_private_bytes"].as_u64()?;
+        let others = private.checked_sub(editor)?.checked_sub(host)?;
+        let remaining = processes.checked_sub(2)?;
         let elapsed = point["sample_us"].as_u64()?;
         let attempts = point["sample_attempts"].as_u64()?;
         if point["completed"] != completed
@@ -226,6 +255,12 @@ fn long_trial(host: &Value, owner: &Value) -> Option<Value> {
             || bytes < prior
             || bytes > owner["peak_job_bytes"].as_u64()?
             || !(2..=256).contains(&processes)
+            || editor == 0
+            || host == 0
+            || largest != editor.max(host).max(other_max)
+            || (remaining == 0) != (other_max == 0)
+            || others < other_max.checked_add(remaining.saturating_sub(1))?
+            || others > other_max.checked_mul(remaining)?
             || largest == 0
             || private <= largest
             || private > largest.checked_mul(processes)?
@@ -236,6 +271,8 @@ fn long_trial(host: &Value, owner: &Value) -> Option<Value> {
         }
         peaks.push(json!({"completed":completed,"peak_job_bytes":bytes,
             "private_bytes":private,"largest_private_bytes":largest,"processes":processes,
+            "editor_private_bytes":editor,"host_private_bytes":host,
+            "other_private_bytes":others,"other_max_private_bytes":other_max,
             "sample_us":elapsed,"sample_attempts":attempts}));
         prior = bytes;
     }
@@ -568,9 +605,12 @@ mod tests {
         let peaks = [0, 6, 38, 70, 102, 130].map(|n| {
             json!({"completed":n,"peak_job_bytes":500+n,"private":"unpublished",
                 "processes":4,"private_bytes":450-n,"largest_private_bytes":200,
+                "editor_private_bytes":200,"host_private_bytes":80,
+                "other_max_private_bytes":(171-n)/2,
                 "sample_us":1200,"sample_attempts":1})
         });
         owner["reload_peaks"] = json!(peaks);
+        owner["job_host_pid"] = host["pid"].clone();
         assert!(long_trial(&host, &owner).is_none());
         owner["job_memory_sha256"] = json!("b".repeat(64));
         let saved = long_trial(&host, &owner).unwrap();
@@ -579,10 +619,24 @@ mod tests {
         assert_eq!(extra["additional"].as_array().unwrap().len(), 124);
         assert_eq!(extra["group_peaks"][5]["peak_job_bytes"], 630);
         assert_eq!(extra["group_peaks"][5]["private_bytes"], 320);
+        assert_eq!(extra["group_peaks"][5]["other_private_bytes"], 40);
+        assert_eq!(extra["group_peaks"][5]["other_max_private_bytes"], 20);
+        assert_eq!(extra["group_peaks"][0]["other_private_bytes"], 170);
+        assert!(!extra.to_string().contains("pid"));
         assert_eq!(extra["group_peaks"][0]["private_bytes"], 450);
         assert_eq!(extra["job_memory_sha256"], owner["job_memory_sha256"]);
         assert!(!extra.to_string().contains("unpublished"));
         for (key, bad) in [
+            ("/job_host_pid", json!(3)),
+            ("/job_host_pid", Value::Null),
+            ("/editor_process_id", host["pid"].clone()),
+            ("/editor_process_id", json!(u64::MAX)),
+            ("/reload_peaks/0/host_private_bytes", json!(0)),
+            ("/reload_peaks/0/editor_private_bytes", json!(u64::MAX)),
+            ("/reload_peaks/0/other_max_private_bytes", json!(84)),
+            ("/reload_peaks/0/other_max_private_bytes", json!(170)),
+            ("/reload_peaks/0/largest_private_bytes", json!(199)),
+            ("/reload_peaks/0/processes", json!(2)),
             ("/reload_peaks/1/completed", json!(7)),
             ("/reload_peaks/4/peak_job_bytes", json!(1)),
             ("/reload_peaks/0/peak_job_bytes", json!(0)),
@@ -600,6 +654,17 @@ mod tests {
             let mut wrong = owner.clone();
             *wrong.pointer_mut(key).unwrap() = bad;
             assert!(long_trial(&host, &wrong).is_none());
+        }
+        for (members, largest, total) in [(2, 0, 280), (3, 300, 580), (4, 90, 450)] {
+            let mut copy = owner.clone();
+            let point = &mut copy["reload_peaks"][0];
+            point["processes"] = json!(members);
+            point["private_bytes"] = json!(total);
+            point["largest_private_bytes"] = json!(largest.max(200));
+            point["other_max_private_bytes"] = json!(largest);
+            let saved = long_trial(&host, &copy).unwrap();
+            let row = &saved["extended_reload"]["group_peaks"][0];
+            assert_eq!(row["other_private_bytes"], total - 280);
         }
         for key in [
             "/source_reload/rows/129/selection_retained",
@@ -639,16 +704,16 @@ mod tests {
     #[test]
     fn failure_diagnostics_contain_only_known_categories_and_flags() {
         let input = json!({"focus":{"active":"file","tab":"rentgen-view","visible":true,"focused":false,"dirty":false,
-            "layout_ms":1300,"activity":false,"had_editor":true,"same_editor":true,"acknowledged":false}});
-        assert_eq!(observed_focus(&input),"active=file, tab=rentgen-view, foreground=Some(false), dirty=Some(false), visible_view=Some(true), layout_ms=Some(1300), activity=Some(false), had_editor=Some(true), same_editor=Some(true), acknowledged=Some(false)");
+            "layout_ms":1300,"overlap_ms":900,"activity":false,"had_editor":true,"same_editor":true,"acknowledged":false}});
+        assert_eq!(observed_focus(&input),"active=file, tab=rentgen-view, foreground=Some(false), dirty=Some(false), visible_view=Some(true), layout_ms=Some(1300), overlap_ms=Some(900), activity=Some(false), had_editor=Some(true), same_editor=Some(true), acknowledged=Some(false)");
         for input in [
             Value::Null,
             json!({"focus":{"active":"file:///private","tab":"rentgen-view:private","focused":"private","dirty":1,"visible":["private"],
-                "layout_ms":5000,"had_editor":"sensitive","acknowledged":"file","activity":1,"same_editor":[]}}),
+                "layout_ms":5000,"overlap_ms":901,"had_editor":"sensitive","acknowledged":"file","activity":1,"same_editor":[]}}),
         ] {
             assert_eq!(
                 observed_focus(&input),
-                "active=unknown, tab=unknown, foreground=None, dirty=None, visible_view=None, layout_ms=None, activity=None, had_editor=None, same_editor=None, acknowledged=None"
+                "active=unknown, tab=unknown, foreground=None, dirty=None, visible_view=None, layout_ms=None, overlap_ms=None, activity=None, had_editor=None, same_editor=None, acknowledged=None"
             );
         }
     }
@@ -693,12 +758,42 @@ mod tests {
         host["attachment_back_verified"] = json!(true);
         host["attachment_back_us"] = json!(22);
         host["attachment_returned"] = json!(true);
+        assert!(attachment_trial(&host, &owner).is_none());
+        let mut editing = b"// working copy\n".to_vec();
+        editing.extend_from_slice(raw);
+        host["working_source"] = json!(format!("{:x}", Sha256::digest(editing)));
+        host["working_dirty_retained"] = json!(true);
+        host["working_selection_restored"] = json!(true);
+        host["working_disk_unchanged"] = json!(true);
+        host["attachment_edit_us"] = json!(23);
+        host["attachment_edit_back_us"] = json!(25);
+        host["source_rss_before"] = json!(500);
+        host["source_rss_after"] = json!(540);
+        host["edit_rss_before"] = json!(541);
+        host["edit_rss_after"] = json!(530);
         let trial = attachment_trial(&host, &owner).unwrap();
+        assert_eq!(trial["working"]["attachment_us"], 23);
+        assert_eq!(trial["working"]["back_us"], 25);
+        assert_eq!(trial["working"]["rss_after"], 530);
+        assert_eq!(trial["working"]["disk_unchanged"], true);
+        let mut stale = host.clone();
+        stale["working_source"] = host["attachment_source"].clone();
+        assert!(attachment_trial(&stale, &owner).is_none());
         assert_eq!(trial["attachment_us"], 17);
         assert_eq!(trial["back_us"], 22);
         assert_eq!(trial["reversed_selection_restored"], true);
         assert!(trial.get("unpublished").is_none());
         for key in [
+            "working_source",
+            "working_dirty_retained",
+            "working_disk_unchanged",
+            "working_selection_restored",
+            "source_rss_before",
+            "source_rss_after",
+            "edit_rss_before",
+            "edit_rss_after",
+            "attachment_edit_us",
+            "attachment_edit_back_us",
             "attachment_verified",
             "attachment_back_verified",
             "attachment_back_us",

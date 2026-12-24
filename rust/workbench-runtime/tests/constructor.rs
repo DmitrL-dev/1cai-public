@@ -8,6 +8,89 @@ const ORACLE: &str = include_str!("../../platform-research/fixtures/expected.jso
 const ATTACHED: &str = include_str!("../../platform-research/fixtures/attached.bsl");
 
 #[test]
+fn working_call_uses_unsaved_lines_and_returns_only_to_the_same_revision() {
+    use rentgen_workbench_runtime::navigation::attachment::working;
+    use serde_json::json;
+    let mut request = json!({
+        "revision":{
+            "source_ref":{"snapshot":{"project_id":"12345678-1234-4444-aaaa-aaaaaaaaaaaa",
+                "snapshot_id":"a".repeat(64),"manifest_hash":"a".repeat(64)},
+                "layer_id":"base","relative_path":"CommonModules/DeliveryProbe/Ext/Module.bsl",
+                "raw_sha256":"b".repeat(64)},
+            "working":{"dirty":true,"save_unresolved":false,"disk_sha256":"c".repeat(64)}
+        },
+        "version":9,
+        "original":{"anchor":{"line":9,"character":27},"active":{"line":9,"character":19}}
+    });
+    let end = 4 + "ПодключитьВнешнююКомпоненту".encode_utf16().count();
+    let read = |header: &Value, text: &str| working(header.to_string().as_bytes(), text.as_bytes());
+    for draft in [false, true] {
+        if draft {
+            request["revision"]["draft"] = json!({"draft_id":"12345678-1234-4444-aaaa-aaaaaaaaaaaa",
+                "operation_id":"12345678-1234-4444-bbbb-bbbbbbbbbbbb","revision":3,"sha256":"e".repeat(64)});
+            request["revision"]["proposal_content_id"] = json!("f".repeat(64));
+        }
+        for eol in ["\n", "\r\n", "\r"] {
+            let text = format!("\u{feff}// local only {eol}{}", ATTACHED.replace('\n', eol));
+            let jump = read(&request, &text).unwrap();
+            assert_eq!(jump["line"], 2);
+            assert_eq!(jump["confirmed"], false);
+            assert_eq!(jump["candidates"].as_array().unwrap().len(), 2);
+            assert_eq!(jump["edit_mark"].as_str().unwrap().len(), 64);
+            assert!(!jump.to_string().contains("local only"));
+            let mut back = request.clone();
+            back["back"] = json!({"mark":jump["edit_mark"],"current":{
+                "anchor":{"line":2,"character":4},"active":{"line":2,"character":end}
+            }});
+            assert_eq!(read(&back, &text).unwrap(), request["original"]);
+            assert!(read(&back, &text.replace("local only", "other")).is_err());
+            for (key, value) in [
+                ("/version", json!(10)),
+                ("/original/anchor/character", json!(25)),
+                ("/back/current/active/character", json!(end - 1)),
+                ("/back/mark", json!("a".repeat(64))),
+                ("/revision/working/save_unresolved", json!(true)),
+                ("/revision/working/dirty", json!(false)),
+                ("/revision/working/disk_sha256", json!("0".repeat(64))),
+                ("/revision/source_ref/layer_id", json!("other")),
+                (
+                    "/revision/source_ref/relative_path",
+                    json!("CommonModules/Other/Ext/Module.bsl"),
+                ),
+            ] {
+                let mut bad = back.clone();
+                *bad.pointer_mut(key).unwrap() = value;
+                assert!(read(&bad, &text).is_err(), "{key}");
+            }
+            if draft {
+                back["revision"]["draft"]["revision"] = json!(4);
+                assert!(read(&back, &text).is_err());
+            }
+        }
+    }
+    let text = format!("// local only\n{ATTACHED}");
+    for (key, value) in [
+        ("/revision/working", Value::Null),
+        ("/version", json!(0)),
+        ("/revision/working/save_unresolved", json!(true)),
+        ("/revision/source_ref/relative_path", json!("private.txt")),
+        ("/revision/proposal_content_id", Value::Null),
+        ("/revision/draft/operation_id", json!("invalid")),
+    ] {
+        let mut bad = request.clone();
+        *bad.pointer_mut(key).unwrap() = value;
+        assert!(read(&bad, &text).is_err(), "{key}");
+    }
+    request["original"]["active"]["line"] = json!(0);
+    request["original"]["active"]["character"] = json!(3);
+    assert!(read(&request, &text).unwrap().is_null());
+    let b = request.to_string();
+    assert!(working(b.as_bytes(), &[255]).is_err());
+    assert!(working(&[0; 32769], text.as_bytes()).is_err());
+    assert!(working(b.as_bytes(), &vec![0; 1048577]).is_err());
+}
+
+#[test]
 fn editor_jumps_from_utf16_caret_to_a_verified_connection_without_picking_a_class() {
     use rentgen_workbench_runtime::navigation::attachment::{return_to_call, target};
     use serde_json::json;

@@ -187,15 +187,30 @@ class _PosixSnapshotSession:
             raise _limit()
         if self._operation_budget is not None:
             self._operation_budget.charge_entries(len(entries))
-        self._expected = {"manifest.json", "graph.sqlite3"}
-        self._expected.update(entry["relative_path"] for entry in document["derived_inputs"])
-        self._expected.update("sources/" + entry["layer_id"] + "/" + entry["relative_path"] for entry in entries)
+        # The optional Rust table can own the exact names and the first
+        # stamps together. Older modules use the original two Python sets.
+        register = getattr(self._stamps, "expect_file", None)
+        self._expected = set() if register is None else None
+
+        def paths():
+            yield "manifest.json"
+            yield "graph.sqlite3"
+            for entry in document["derived_inputs"]:
+                yield entry["relative_path"]
+            for entry in entries:
+                yield "sources/" + entry["layer_id"] + "/" + entry["relative_path"]
+
         self._required_dirs = set()
-        for path in self._expected:
+        for path in paths():
             parts = PurePosixPath(path).parts
             if len(parts) > self._limits.max_relative_components:
                 raise _limit()
+            if register is None:
+                self._expected.add(path)
+            elif not register(path):
+                raise _corrupt("Generation inventory registration failed")
             self._required_dirs.update("/".join(parts[:index]) for index in range(1, len(parts)))
+        self._file_count = len(self._expected) if register is None else self._stamps.file_count()
         # Published manifests list files, not these potentially empty directories.
         self._allowed_dirs = self._required_dirs | {"sources", "inputs", "build-work"}
         self._allowed_dirs.update("sources/" + layer["layer_id"] for layer in document["source"]["layers"])
@@ -211,13 +226,17 @@ class _PosixSnapshotSession:
             return self._inventory_impl(entering=entering)
         # names() eagerly collects/sorts. Reserve its complete conservative pass
         # before the first scandir, including one unlisted-item refusal sentinel.
-        slots = min(self._limits.max_inventory_items, len(self._expected) + len(self._allowed_dirs) + 1)
+        slots = min(self._limits.max_inventory_items, self._file_count + len(self._allowed_dirs) + 1)
         self._operation_budget.charge_inventory(slots + 1)
         with self._operation_budget.reserve_images((slots + 1) * 1280):
             return self._inventory_impl(entering=entering, maximum=slots)
 
     def _inventory_impl(self, *, entering, maximum=None):
-        found, directories, count = set(), {""}, 0
+        visit = self._stamps.visit_file if self._expected is None else None
+        if visit is not None and not self._stamps.begin_files():
+            raise _corrupt("Generation inventory already active or incomplete")
+        found = set() if visit is None else None
+        directories, count = {""}, 0
         pending = [""]
         while pending:
             self._checkpoint()
@@ -239,10 +258,16 @@ class _PosixSnapshotSession:
                     raise _limit()
                 info = directory.stat(name)
                 stamp = retained._stamp(info)
-                if child in self._expected:
+                # A native True covers only this visit and stamp. The host
+                # still checks file type, link count and all directory rules.
+                observed = visit(child, stamp) if visit is not None else None
+                if observed is False:
+                    raise _corrupt("Generation object changed during session")
+                if observed is True or (visit is None and child in self._expected):
                     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                         raise _corrupt("Generation leaf must be a single-link regular file")
-                    found.add(child)
+                    if found is not None:
+                        found.add(child)
                 elif child in self._allowed_dirs and stat.S_ISDIR(info.st_mode):
                     directories.add(child)
                     if child not in self._directories:
@@ -259,11 +284,12 @@ class _PosixSnapshotSession:
                     pending.append(child)
                 else:
                     raise _corrupt("Generation contains an unlisted or unsafe object")
-                if not self._unchanged(child, stamp):
+                if observed is None and not self._unchanged(child, stamp):
                     raise _corrupt("Generation object changed during session")
-        if found != self._expected or not self._required_dirs <= directories:
+        complete = self._stamps.finish_files() if visit is not None else found == self._expected
+        if not complete or not self._required_dirs <= directories:
             raise _corrupt("Generation inventory does not match manifest")
-        # The exact file set is already checked against _expected on every
+        # The exact file set is already checked against the manifest on every
         # pass. Only optional directories need a separate baseline.
         if self._inventory_dirs is not None and directories != self._inventory_dirs:
             raise _corrupt("Generation inventory changed during session")
@@ -471,6 +497,7 @@ class _PosixSnapshotSession:
         self._stamps.clear()
         self._observe = self._inventory_dirs = None
         self._expected = self._required_dirs = self._allowed_dirs = None
+        self._file_count = 0
         self._buffers.clear()
         self._retain_source = None
         self._source_bytes = 0

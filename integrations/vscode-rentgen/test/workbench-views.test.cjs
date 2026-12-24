@@ -11,7 +11,7 @@ const ref = selected => ({snapshot:selected,layer_id:'base',relative_path:'Commo
 const receipt = revision => ({project_id:project,draft_id:'00000000-0000-4000-8000-000000000002',revision,
   source_ref:ref(snapshot('a')),title:'Manual',proposal_content_id:'d'.repeat(64)});
 function memory() {let value;return {get:()=>value,update:async(_,next)=>{value=next;},value:()=>value};}
-function fixture(storage=memory(),rustIndex=null) {
+function fixture(storage=memory(),rustIndex=null,editRevision=null) {
   const commands=new Map(),shown=[],comparisons=[],panels=new Map(),context={subscriptions:[]};
   const state={head:snapshot('a'),headReads:0,sourceReads:[],draftReads:[],denied:null};
   let provider,closed;
@@ -39,7 +39,7 @@ function fixture(storage=memory(),rustIndex=null) {
       },showErrorMessage(){},showInputBox:async()=>undefined,showQuickPick:async()=>undefined}};
   let trusted=true;
   const workbench=createWorkbenchState(storage,config);
-  const views=createViews(vscode,client,context,{workbench,projectId:project,trusted:()=>trusted,rustIndex});
+  const views=createViews(vscode,client,context,{workbench,projectId:project,trusted:()=>trusted,rustIndex,editRevision});
   return {views,client,state,vscode,commands,shown,comparisons,storage,context,panels,workbench,
     read:uri=>provider.provideTextDocumentContent(uri),close:uri=>closed({uri}),
     reject:(name,code='PROJECT_FORBIDDEN')=>failures.fire([name,code]),
@@ -670,6 +670,83 @@ test('the attachment command moves within verified BSL and keeps both dynamic al
     assert.equal(f.storage.value(),original);
     f.dispose();
   });
+test('an unsaved working draft navigates its own text, reauthorizes and never saves or switches tabs',
+  {skip:!process.env.RENTGEN_TEST_WORKBENCH_WASM},async t=>{
+    const fs=require('node:fs/promises'), path=require('node:path');
+    const root=await fs.mkdtemp(path.join(require('node:os').tmpdir(),'rentgen-local-call-'));
+    t.after(()=>fs.rm(root,{recursive:true,force:true}));
+    const engine=await focusEngine(t);
+    let ui;
+    const f=fixture(memory(),engine,()=>ui.editRevision()), win=f.vscode.window;
+    const api=f.views, raw=await fs.readFile(path.join(__dirname,'../../../rust/platform-research/fixtures/attached.bsl'),'utf8');
+    const hash=v=>require('node:crypto').createHash('sha256').update(v).digest('hex');
+    const pin={...ref(snapshot('a')),raw_sha256:hash(raw)}, bytes=Buffer.from('// saved\n'+raw);
+    const saved={...receipt(3),source_ref:pin,operation_id:'33333333-3333-4333-8333-333333333333'};
+    const proposal={source_ref:pin,content_id:saved.proposal_content_id,original:{raw_sha256:pin.raw_sha256},
+      replacement:{size_bytes:bytes.length,base64:bytes.toString('base64'),raw_sha256:hash(bytes)}};
+    let reads=0,proposals=0;
+    f.client.source=async(...args)=>{reads++;assert.deepEqual(args,[pin]);return raw;};
+    const exact=async(...args)=>{proposals++;assert.deepEqual(args,[saved.draft_id,3]);return {receipt:saved,proposal};};
+    f.client.proposal=exact;
+    const edit=require('../lib/edit.cjs').createEditService({root,config,client:f.client});
+    t.after(()=>{edit.dispose();f.dispose();});
+    ui=require('../lib/revision-ui.cjs').createRevisionUI(f.vscode,f.context,{views:api,client:f.client,config,edit,rustIndex:engine});
+    await api.initialize();
+    const before=f.storage.value(), copy=await edit.open(saved);
+    const text='// unsaved\n'+bytes.toString(), lines=text.split(/\r?\n/), moves=[], notes=[];
+    const doc={uri:{scheme:'file',fsPath:copy.file},isDirty:true,isClosed:false,version:7,lineCount:lines.length,
+      lineAt:i=>({text:lines[i]}),getText:()=>text,save:()=>assert.fail('Unexpected save')};
+    const atCall={anchor:{line:10,character:27},active:{line:10,character:19}};
+    const editor=win.activeTextEditor={document:doc,selection:atCall,revealRange:r=>moves.push(r)};
+    f.vscode.Selection=class {
+      constructor(line,character,last,end) {
+        this.anchor={line,character};this.active={line:last,character:end};
+      }
+    };
+    const focus=new f.vscode.EventEmitter();
+    win.onDidChangeWindowState=focus.event;
+    win.setStatusBarMessage=m=>notes.push(m);
+    const jump=f.commands.get('rentgen.revealAttachment'), back=f.commands.get('rentgen.returnToComponentCall');
+    await jump();
+    assert.equal(reads,1);assert.equal(proposals,2);
+    assert.match(notes[0],/рабочей копии.*Delivery.*Fast.*Standard/);
+    const target=editor.selection;
+    assert.deepEqual(target.anchor,{line:3,character:4});
+    f.client.proposal=async()=>({receipt:{...saved,revision:4},proposal});
+    await assert.rejects(back(),/DRAFT_REVISION_MISMATCH/);
+    f.client.proposal=async()=>{throw new Error('PROJECT_FORBIDDEN');};
+    await assert.rejects(back(),/PROJECT_FORBIDDEN/);
+    f.client.proposal=async(...args)=>{focus.fire({focused:false});return exact(...args);};
+    await assert.rejects(back(),/EDIT_BUFFER_CHANGED/);
+    assert.equal(editor.selection,target);
+    f.client.proposal=exact;
+    await back();
+    assert.deepEqual(editor.selection.anchor,atCall.anchor);
+    assert.deepEqual(editor.selection.active,atCall.active);
+    await assert.rejects(back(),/Сначала перейдите/);
+    await jump();
+    doc.version++;
+    await assert.rejects(back(),/WORKBENCH_BINDING_MISMATCH/);
+    editor.selection=atCall;
+    await jump();
+    f.client.proposal=async(...args)=>{doc.version++;return exact(...args);};
+    await assert.rejects(back(),/EDIT_BUFFER_CHANGED/);
+    f.client.proposal=exact;
+    const other=path.join(root,'module.bsl');
+    await fs.writeFile(other,bytes,{flag:'wx'});
+    doc.uri={scheme:'file',fsPath:other};
+    const count=reads;
+    await assert.rejects(jump(),/UNKNOWN_EDIT_DOCUMENT/);
+    assert.equal(reads,count);
+    assert.equal(moves.length,4);
+    assert.deepEqual(await fs.readFile(copy.file),bytes);
+    assert.equal(doc.isDirty,true);
+    assert.equal(focus.listeners.size,0);
+    assert.equal(f.shown.length,0);
+    assert.equal(f.storage.value(),before);
+    assert.throws(()=>engine.attachmentEdit({},'\ud800'),/DOCUMENT_NOT_UTF8/);
+    assert.throws(()=>engine.attachmentEdit({},'я'.repeat(524289)),/MODULE_INDEX_LIMIT/);
+  });
 async function activeSource(engine) {
   const f=fixture(memory(),engine), win=f.vscode.window;
   const open=f.vscode.workspace.openTextDocument, event=new f.vscode.EventEmitter();
@@ -831,7 +908,7 @@ test('Theia counts only an uninterrupted Core read and preserves a full quiet in
     const flush=()=>new Promise(resolve=>setImmediate(resolve));
     let clock=10000000000n;
     t.mock.method(process.hrtime,'bigint',()=>clock);
-    for (const stage of ['stable','slow','visibility','background','old','unsupported','late','switched','returned','silent',
+    for (const stage of ['stable','slow','visibility','hidden','background','old','unsupported','late','switched','returned','silent',
                          'typing','blur','late-key']) {
       const f=await sourceRestore(stage==='old'?{...engine,layoutOverlap:undefined}:engine);
       const {window:win,workspace,EventEmitter}=f.vscode;
@@ -839,6 +916,7 @@ test('Theia counts only an uninterrupted Core read and preserves a full quiet in
       const [visible,selection,edits,focus]=signals;
       const previous={document:{uri:{scheme:'file'},isClosed:false,isDirty:false}};
       win.activeTextEditor=previous;
+      win.visibleTextEditors=stage==='hidden'?[]:[previous];
       win.state={focused:stage!=='background'};
       win.onDidChangeTextEditorSelection=selection.event;
       if (stage!=='unsupported') win.onDidChangeVisibleTextEditors=visible.event;
@@ -887,6 +965,53 @@ test('Theia counts only an uninterrupted Core read and preserves a full quiet in
       assert.deepEqual(f.calls,[ref(snapshot('a'))]);
       assert.equal(f.storage.value(),initial);
       for(const event of [f.active,...signals]) assert.equal(event.listeners.size,0,stage);
+      f.dispose();
+    }
+  });
+test('empty Theia cannot spend a read as settled layout before a late file appears',
+  {skip:!process.env.RENTGEN_TEST_WORKBENCH_WASM},async t=>{
+    const engine=await focusEngine(t);
+    t.mock.timers.enable({apis:['setTimeout']});
+    let now=1000000000n;
+    t.mock.method(process.hrtime,'bigint',()=>now);
+    const flush=()=>new Promise(resolve=>setImmediate(resolve));
+    for (const stage of ['empty','late','typing']) {
+      const f=await sourceRestore(engine),win=f.vscode.window;
+      const [visible,focus,selection]=Array.from({length:3},()=>new f.vscode.EventEmitter());
+      f.vscode.env={appName:'Theia IDE'};
+      win.state={focused:true};
+      win.visibleTextEditors=[];
+      win.onDidChangeVisibleTextEditors=visible.event;
+      win.onDidChangeWindowState=focus.event;
+      win.onDidChangeTextEditorSelection=selection.event;
+      f.vscode.TextEditorSelectionChangeKind={Keyboard:1,Mouse:2};
+      const source=f.client.source;
+      f.client.source=async pin=>{now+=430000000n;return source(pin);};
+      const done=f.views.initialize().then(()=>null,e=>e.message);
+      await flush();
+      t.mock.timers.tick(670);await flush();
+      assert.equal(f.shown.length,0);
+      t.mock.timers.tick(430);await flush();
+      assert.equal(f.shown.length,0);
+      if (stage!=='empty') {
+        const file={document:{uri:{scheme:'file'},isDirty:false,isClosed:false}};
+        win.activeTextEditor=file;win.visibleTextEditors=[file];
+        f.active.fire(file);visible.fire([file]);
+        if (stage==='typing') selection.fire({kind:1});
+      }
+      t.mock.timers.tick(200);await flush();
+      if (stage==='late') {
+        assert.equal(f.shown.length,0);
+        t.mock.timers.tick(200);await flush();
+      }
+      assert.equal(await done,stage==='typing'?'WORKBENCH_FOCUS_ELSEWHERE':null,stage);
+      assert.equal(f.shown.length,stage==='typing'?0:1);
+      if (stage!=='typing') {
+        assert.equal(f.views.sourceRestoreStatus().layout_overlap_ms,0);
+        assert.equal(f.views.sourceRestoreStatus().layout_ms,stage==='empty'?1300:1500);
+      }
+      assert.deepEqual(f.calls,[ref(snapshot('a'))]);
+      for (const event of [visible,focus,selection,f.active]) assert.equal(event.listeners.size,0);
       f.dispose();
     }
   });

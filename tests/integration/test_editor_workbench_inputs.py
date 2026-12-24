@@ -468,6 +468,21 @@ def test_editor_install_still_uses_exact_vsix_and_unknown_launch_mode_refuses(mo
         supervisor.editor_command(launch, tmp_path, "unknown")
 
 
+def test_job_sample_requires_one_exact_nonzero_extension_host_identity(modules, tmp_path):
+    inputs, _ = modules
+    supervisor = inputs.load(HERE / "supervisor.py", "editor_observer_marker")
+    marker = tmp_path / "sample-host.json"
+    with pytest.raises(ValueError):
+        supervisor.observed_host(tmp_path)
+    for value in (b"", b"0", b"-1", b"001", b"1\n", b"1.0", b"4294967296", b"9" * 11, b"true"):
+        marker.write_bytes(value)
+        with pytest.raises(ValueError):
+            supervisor.observed_host(tmp_path)
+    for value in (1, 321, 0xFFFFFFFF):
+        marker.write_bytes(str(value).encode("ascii"))
+        assert supervisor.observed_host(tmp_path) == value
+
+
 def test_job_sampler_refuses_unpinned_or_unexpected_libraries_before_loading(modules, tmp_path, monkeypatch):
     import ctypes
     inputs, _ = modules
