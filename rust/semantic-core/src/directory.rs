@@ -1,6 +1,6 @@
 //! Check the same descriptor chain at every existing POSIX read boundary.
 //! The enclosing host owns the descriptors, closes them in reverse order,
-//! and verifies ACLs and private modes separately. No duplicate descriptors,
+//! and requests separate private mode and ACL checks. No duplicate descriptors,
 //! directory reopens, or successful decisions survive between calls.
 use nix::fcntl::AtFlags;
 use nix::sys::stat::{fstat, fstatat, FileStat, SFlag};
@@ -71,6 +71,65 @@ impl DirectoryChain {
             previous = Some(fd);
         }
         Ok(Self { members })
+    }
+}
+
+/// Only pinned Linux snapshot sessions opt in. Other callers, platforms and
+/// older modules still use DirectoryChain and the host ACL implementation.
+#[cfg(target_os = "linux")]
+#[pyclass(frozen, module = "_rentgen_semantic")]
+pub(crate) struct SnapshotChain(pub(super) DirectoryChain);
+
+#[cfg(target_os = "linux")]
+#[pymethods]
+impl SnapshotChain {
+    fn __call__(&self) -> PyResult<bool> {
+        self.0.__call__()
+    }
+
+    fn private_directories(&self, descriptors: Vec<RawFd>) -> PyResult<bool> {
+        use nix::{errno::Errno, unistd::geteuid};
+        use std::os::fd::AsRawFd;
+        use xattr::FileExt;
+
+        // Each borrow lives only between the fresh fstat and the end of this
+        // iteration, with the GIL held. Never convert a path or take ownership.
+        struct Held<'a>(&'a Member);
+        impl AsRawFd for Held<'_> {
+            fn as_raw_fd(&self) -> RawFd {
+                self.0.fd
+            }
+        }
+        impl FileExt for Held<'_> {}
+
+        // Retained generations start at a private root. Every descendant
+        // opened by a snapshot session must be private as well.
+        if descriptors.is_empty() || descriptors.len() > self.0.members.len() {
+            return Ok(false);
+        }
+        let first = self.0.members.len() - descriptors.len();
+        for (member, fd) in self.0.members[first..].iter().zip(descriptors) {
+            if member.fd != fd {
+                return Ok(false);
+            }
+            let info = fstat(fd).map_err(|e| PyOSError::new_err((e as i32, e.desc())))?;
+            if !matches(&info, &member.identity)
+                || info.st_uid != geteuid().as_raw()
+                || info.st_mode & 0o7777 != 0o700
+            {
+                return Ok(false);
+            }
+            let held = Held(member);
+            for name in ["system.posix_acl_access", "system.posix_acl_default"] {
+                match held.get_xattr(name) {
+                    Ok(None) => (),
+                    Err(e) if e.raw_os_error() == Some(Errno::EOPNOTSUPP as i32) => (),
+                    Ok(Some(_)) => return Ok(false),
+                    Err(e) => return Err(e.into()),
+                }
+            }
+        }
+        Ok(true)
     }
 }
 

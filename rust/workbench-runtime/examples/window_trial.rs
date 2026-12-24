@@ -25,7 +25,7 @@ fn digest(file: &Path) -> String {
     std::io::copy(&mut fs::File::open(file).unwrap(), &mut h).unwrap();
     format!("{:x}", h.finalize())
 }
-fn inventory(root: &Path) -> BTreeMap<String, String> {
+fn file_hashes(root: &Path) -> BTreeMap<String, String> {
     fn add(root: &Path, folder: &Path, files: &mut BTreeMap<String, String>) {
         assert!(fs::symlink_metadata(folder).unwrap().is_dir());
         for entry in fs::read_dir(folder).unwrap() {
@@ -46,6 +46,11 @@ fn inventory(root: &Path) -> BTreeMap<String, String> {
     }
     let mut files = BTreeMap::new();
     add(root, root, &mut files);
+    files
+}
+
+fn inventory(root: &Path) -> BTreeMap<String, String> {
+    let files = file_hashes(root);
     assert!(
         files.contains_key("extension.cjs") && files.contains_key("lib/navigation-storage.cjs")
     );

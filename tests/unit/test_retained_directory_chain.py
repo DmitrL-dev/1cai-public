@@ -15,12 +15,73 @@ pytestmark = pytest.mark.skipif(sys.platform not in ("linux", "darwin") or
 
 
 @pytest.fixture
-def factory(tmp_path):
+def reader(tmp_path):
     from rentgen_core.local import _semantic_module
     file = Path(os.environ["RENTGEN_SEMANTIC_MODULE"]).resolve(strict=True)
     module = _semantic_module(file, hashlib.sha256(file.read_bytes()).hexdigest())
-    owner = module.Checkpoints(tmp_path / "state.sqlite3")
-    return owner.bind_directory
+    return module.Checkpoints(tmp_path / "state.sqlite3")
+
+
+@pytest.fixture
+def factory(reader):
+    return reader.bind_directory
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux descriptor ACLs")
+@pytest.mark.parametrize("attribute", ["system.posix_acl_access", "system.posix_acl_default"])
+@pytest.mark.parametrize("depth", [0, 1, 2])
+def test_snapshot_chain_rechecks_actual_acl_at_every_depth(tmp_path, reader, attribute, depth):
+    import stat
+    import struct
+    from rentgen_core._posix_source_tree import open_directory
+    # As in test_posix_retained_io, keep access bits 0700 even with an extra
+    # entry. An unchanged uid and mode cannot substitute for either ACL read.
+    undefined = 0xFFFFFFFF
+    entries = [(0x01, 7, undefined), (0x02, 4, os.geteuid()), (0x04, 0, undefined),
+               (0x10, 0, undefined), (0x20, 0, undefined)]
+    acl = struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *entry) for entry in entries)
+    root = tmp_path / "private"
+    root.mkdir(mode=0o700)
+    (root / "first").mkdir(mode=0o700)
+    (root / "first" / "last").mkdir(mode=0o700)
+    for bind in (None, reader.bind_directory, reader.bind_snapshot_directory):
+        with ExitStack() as stack:
+            parent = stack.enter_context(open_directory(root, private=True, bind_directory=bind))
+            first = stack.enter_context(parent.child("first", private=True))
+            last = stack.enter_context(first.child("last", private=True))
+            authority = [parent, first, last][depth]._fd
+            last.verify()
+            if last._verify_private is not None:
+                assert last._verify_private(last._private_ancestors) is True
+                assert last._verify_private(tuple(reversed(last._private_ancestors))) is False
+                assert last._verify_private(()) is False
+            os.setxattr(authority, attribute, acl)
+            try:
+                assert os.getxattr(authority, attribute) == acl
+                assert stat.S_IMODE(os.fstat(authority).st_mode) == 0o700
+                for _ in range(2):
+                    with pytest.raises(CoreError, match="ACL") as refused:
+                        last.verify()
+                    assert refused.value.code == "SNAPSHOT_CORRUPT"
+            finally:
+                os.removexattr(authority, attribute)
+            last.verify()
+    assert last._verify_private is not None
+    with pytest.raises(OSError) as failure:
+        last._verify_private(last._private_ancestors)
+    assert failure.value.errno == errno.EBADF
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux descriptor ACLs")
+@pytest.mark.parametrize("mode", [0o750, 0o1700, 0o755])
+def test_snapshot_chain_refuses_initial_non_private_mode(tmp_path, reader, mode):
+    from rentgen_core._posix_source_tree import open_directory
+    tmp_path.chmod(mode)
+    for bind in (None, reader.bind_directory, reader.bind_snapshot_directory):
+        with pytest.raises(CoreError) as error:
+            with open_directory(tmp_path, private=True, bind_directory=bind):
+                pytest.fail("Expected a private directory refusal")
+        assert error.value.code == "SNAPSHOT_CORRUPT"
 
 
 @pytest.mark.parametrize("change", ["replace-parent", "chmod-parent", "unlink", "symlink", "close"])

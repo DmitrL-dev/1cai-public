@@ -1,0 +1,84 @@
+{
+  "schema": 1,
+  "source": "e93ede0b6f0ca1225e2c919ab310ce4b658ee3f2",
+  "run": 51539878686,
+  "scope": "Installed Linux synthetic captures on GitHub hosted runners. Project membership checks use two profiles under one UID. On Python 3.11 the separate offline identity trial verifies two Linux UIDs. It does not cover cross-account project access. Counts in the focused suite and the diagnostic suite overlap. No live platform or release qualification.",
+  "by_version": {
+    "3.11": {
+      "artifact": {
+        "id": 17749594331,
+        "name": "experimental-linux-python-3.11",
+        "sha256": "13bc379b67e537137efca033de8f8617a0dd9a6ee1f1ceb2011ff06ab352101f",
+        "bytes": 7108503
+      },
+      "two_uids": {
+        "accounts": 2,
+        "distinct_namespaces": true,
+        "existing_init_refused": 2,
+        "foreign_init_refused": 2,
+        "foreign_read_refused": 2,
+        "fresh_container_per_call": true,
+        "image": "ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09",
+        "missing_refused": 2,
+        "project_access_tested": false,
+        "reopened_unchanged": 2,
+        "schema": 1,
+        "scope": "linux-installed-cli-private-profiles-v1",
+        "source_commit": "e93ede0b6f0ca1225e2c919ab310ce4b658ee3f2",
+        "wheel_sha256": "1d848b6c695610db71c92c23b5aa5efa68d1e313af9431a7b559cd286ad88071"
+      },
+      "source": "e93ede0b6f0ca1225e2c919ab310ce4b658ee3f2",
+      "installed": true,
+      "wheel": "1d848b6c695610db71c92c23b5aa5efa68d1e313af9431a7b559cd286ad88071",
+      "module": "95e29f98f18dfe8c96e9fe9b95274bb0c943fe3c50fa6970f63a16b7daae79c8",
+      "semantic_passed": 188,
+      "skipped": 6,
+      "target_passed": 5,
+      "denials": [
+        "initial",
+        "revoked",
+        "receipt_replay",
+        "final"
+      ],
+      "access": "linux-two-profiles-one-uid-v1",
+      "baseline": {
+        "failed": 0,
+        "errors": 0,
+        "skipped": 1068,
+        "passed": 5740
+      },
+      "new_failures": [],
+      "full_suite_green": true
+    },
+    "3.12": {
+      "artifact": {
+        "id": 17751940477,
+        "name": "experimental-linux-python-3.12",
+        "sha256": "f3d0dcd5fc1e4a4b0ba56552bf3481fe138a56ff763cebbaf1b4ea6ddd3d49a2",
+        "bytes": 7110645
+      },
+      "source": "e93ede0b6f0ca1225e2c919ab310ce4b658ee3f2",
+      "installed": true,
+      "wheel": "1d848b6c695610db71c92c23b5aa5efa68d1e313af9431a7b559cd286ad88071",
+      "module": "95e29f98f18dfe8c96e9fe9b95274bb0c943fe3c50fa6970f63a16b7daae79c8",
+      "semantic_passed": 188,
+      "skipped": 6,
+      "target_passed": 5,
+      "denials": [
+        "initial",
+        "revoked",
+        "receipt_replay",
+        "final"
+      ],
+      "access": "linux-two-profiles-one-uid-v1",
+      "baseline": {
+        "failed": 0,
+        "errors": 0,
+        "skipped": 1069,
+        "passed": 5739
+      },
+      "new_failures": [],
+      "full_suite_green": true
+    }
+  }
+}

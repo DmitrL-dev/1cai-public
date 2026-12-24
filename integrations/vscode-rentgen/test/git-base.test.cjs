@@ -209,9 +209,79 @@ function fileUi(options={}) {
       }
       return {cursor,plan:{items:[{path:selectedChoice.path}]}};
     }};
+  const ui={calls,prompts,pages,errors,details};
+  if (options.returnable) {
+    const mark={index:0,stamp:'b'.repeat(64)};
+    const doc={isDirty:true,version:9,isClosed:false};
+    root.window.activeTextEditor={document:doc};
+    root.window.createQuickPick=()=>({
+      onDidAccept(fn){this.accept=fn;},onDidHide(fn){this.hide=fn;},onDidChangeActive(fn){this.change=fn;},
+      show(){
+        ui.showing=this;
+        assert.equal(this.activeItems[0],this.items[0]);
+        assert.equal(this.title,'Checked page');
+        if(options.edit) doc.version++;
+        if(options.switchEditor) root.window.activeTextEditor=undefined;
+        if(options.accept) this.accept();
+        else if(!options.hold) this.hide();
+      },
+      dispose(){ui.disposed=true;},
+    });
+    rustIndex.navigateGitFiles=(query,observed,back)=>{
+      const correlation=rustIndex.correlateGitFiles(query,observed);
+      if(query.module) {assert.equal(back,undefined);return {correlation,token:mark};}
+      assert.deepEqual(back,mark);
+      if(options.refused) throw Error('GIT_PLAN_SELECTION_MISMATCH');
+      return {correlation,index:mark.index};
+    };
+    ui.switch=()=>{generation++;};
+    ui.dispose=()=>context.subscriptions.forEach(s=>s.dispose());
+  }
   createGitBase(root,context,{views,config:profile,rustIndex,client});
-  return {run:commands['rentgen.reviewGitPlan'],calls,prompts,pages,errors,details};
+  return Object.assign(ui,{run:commands['rentgen.reviewGitPlan'],back:commands['rentgen.returnToGitPlan']});
 }
+
+test('return restores a checked second page without repeating input, including after Escape',async()=>{
+  assert.equal(fileUi({}).back,undefined);
+  const ui=fileUi({returnable:true,inspect:true});
+  await assert.rejects(ui.back(),/GIT_PLAN_RETURN_EMPTY/);
+  await ui.run();
+  for(let attempt=0;attempt<2;attempt++)
+    assert.deepEqual(await ui.back({cursor:'forged'}),{cancelled:true,index:0,plan_id:choice.plan_id});
+  assert.equal(ui.prompts.length,4);
+  assert.deepEqual(ui.calls,[undefined,token,token,token,token]);
+  assert.equal(ui.disposed,true);
+  ui.switch();
+  await assert.rejects(ui.back(),/HEAD_CONFLICT/);
+  assert.equal(ui.calls.length,5);
+});
+
+test('return rechecks the module on Enter and rejects a stale page, edit or focus',async()=>{
+  const ui=fileUi({returnable:true,accept:true,inspect:true});
+  await ui.run();
+  await ui.back();
+  assert.equal(ui.details.length,2);
+  assert.deepEqual(ui.calls,[undefined,token,token,token,token]);
+  for (const key of ['refused','edit','switchEditor']) {
+    const changed=fileUi({returnable:true,inspect:true,[key]:true});
+    await changed.run();
+    await assert.rejects(changed.back(),key==='refused'?/GIT_PLAN_SELECTION_MISMATCH/:/HEAD_CONFLICT/);
+    assert.equal(Boolean(changed.showing),key!=='refused');
+    assert.equal(changed.details.length,1);
+  }
+});
+
+test('return disposes its picker on shutdown and refuses a concurrent command',async()=>{
+  const ui=fileUi({returnable:true,inspect:true,hold:true});
+  await ui.run();
+  const pending=ui.back();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(ui.showing);
+  await assert.rejects(ui.back(),/GIT_BASE_BUSY/);
+  ui.dispose();
+  await assert.rejects(pending,/TRUST_REQUIRED/);
+  assert.equal(ui.disposed,true);
+});
 
 test('a pick rechecks the same page, raw module and plan before displaying retained object IDs', async()=>{
   const ui=fileUi({inspect:true});

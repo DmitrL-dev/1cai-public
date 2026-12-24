@@ -25,7 +25,7 @@ PHASE_FLAGS = {
     "restart": {"bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "retained_inputs_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "unlinked_reopened", "unlinked_delta", "rust_delta", "edt_navigation", "edt_identity", "descriptor_reopened", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
                 "historical_draft_restored", "reconciled_unobserved_commit", "inspect_did_not_repeat_save",
                 "historical_bsl_bound", "bsl_unknown_reopened", "source_unchanged",
-                "fixture_read_revoked", "fixture_read_reopened", "fixture_dirty_preserved"},
+                "fixture_read_revoked", "fixture_read_reopened", "fixture_dirty_preserved", "git_return_dirty"},
 }
 PHASE_CHECKPOINTS = {"environment", "activation", "initial-inventories", "final-inventories", "complete",
     "peer.open", "peer.conflict", "first.snapshot", "first.metadata", "first.forged-handle", "first.navigation", "first.cancel", "first.manual-draft", "first.bsl",
@@ -33,7 +33,7 @@ PHASE_CHECKPOINTS = {"environment", "activation", "initial-inventories", "final-
     "first.persist-selection", "first.handoff", "restart.handoff", "restart.process", "restart.snapshot",
     "restart.selection", "restart.current-head", "restart.historical-draft", "restart.intent-recovery", "restart.compare",
     "restart.receipt-replay", "restart.historical-bsl", "restart.source", "restart.edt", "first.update-drafts", "restart.bsl-updates",
-    "restart.git-base", "restart.git-preview", "restart.git-resolution", "first.semantic", "restart.semantic",
+    "restart.git-base", "restart.git-return", "restart.git-preview", "restart.git-resolution", "first.semantic", "restart.semantic",
     "restart.read-grant", "restart.read-refusal", "restart.read-recovery"}
 PHASE_ERROR_CODES = {"ERR_ASSERTION", "ETIMEDOUT", "PROJECT_FORBIDDEN", "DRAFT_CONFLICT",
     "WORKBENCH_STATE_INVALID", "WORKBENCH_PROFILE_MISMATCH", "UNKNOWN_VIEW_HANDLE",
@@ -162,7 +162,7 @@ def reduce_phase(value):
                "descriptor_identity", "descriptor_reopened", "edt_identity", "module_input_bound", "retained_inputs_checked", "module_input_reopened", "retained_inputs_reopened",
                "bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only",
                "revision_states", "revision_reopened", "bsl_cancel_requested", "bsl_unknown_reopened",
-               "fixture_read_revoked", "fixture_read_reopened", "fixture_dirty_preserved"}
+               "fixture_read_revoked", "fixture_read_reopened", "fixture_dirty_preserved", "git_return_dirty"}
     require(value.get("accepted") is True and value.get("runtime") == "actual_windows_electron_extension_host", "No positive real editor receipt")
     required = PHASE_FLAGS
     require(value.get("phase") in required and all(value.get(key) is True for key in required[value["phase"]]), "Incomplete real editor phase receipt")

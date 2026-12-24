@@ -249,6 +249,16 @@ async function loadIndex(root, expected, observationHash, debug) {
       ? verifyRetainedInputs : undefined,
     correlateGitFiles: typeof wasm.correlate_git_files === 'function' ? (request,observation) =>
       exchange(wasm.correlate_git_files,request,Buffer.from(JSON.stringify(observation)),1024*1024) : undefined,
+    navigateGitFiles: typeof wasm.navigate_git_files === 'function' ? (query,observation,return_to) => {
+      const result=exchange(wasm.navigate_git_files,{query,return_to},Buffer.from(JSON.stringify(observation)),1024*1024);
+      if (result?.error==='GIT_PLAN_SELECTION_MISMATCH') throw new Error(result.error);
+      const row=query.module ? result?.token?.index : result?.index;
+      if (!Number.isInteger(row) || row<0 || row>=128 || !Array.isArray(result?.correlation?.items) ||
+          row>=result.correlation.items.length || result.correlation.write_allowed!==false ||
+          (query.module && !/^[0-9a-f]{64}$/.test(result.token.stamp)))
+        throw new Error('INVALID_WORKBENCH_REPLY');
+      return result;
+    } : undefined,
     correlateGitBase: typeof wasm.correlate_git_base === 'function' ? (request,observation,plan) => {
       const bytes=Buffer.from(JSON.stringify(observation));
       const payload=plan ? Buffer.concat([bytes,Buffer.from(JSON.stringify(plan))]) : bytes;

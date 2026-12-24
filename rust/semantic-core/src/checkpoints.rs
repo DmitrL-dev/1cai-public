@@ -254,6 +254,14 @@ impl Checkpoints {
         crate::directory::DirectoryChain::bind(chain)
     }
 
+    #[cfg(target_os = "linux")]
+    #[staticmethod]
+    fn bind_snapshot_directory(
+        chain: Vec<crate::directory::Input>,
+    ) -> PyResult<crate::directory::SnapshotChain> {
+        Self::bind_directory(chain).map(crate::directory::SnapshotChain)
+    }
+
     #[new]
     fn new(path: PathBuf) -> Self {
         Self {

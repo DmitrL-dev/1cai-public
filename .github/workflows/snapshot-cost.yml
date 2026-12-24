@@ -7,12 +7,14 @@ on:
     paths:
       - .github/workflows/snapshot-cost.yml
       - tests/unit/test_native_snapshot_cost.py
+      - tests/unit/test_retained_directory_chain.py
       - tests/unit/test_git_module_review_cost.py
       - rust/semantic-core/**
       - rust/workbench-runtime/src/semantic/batch.rs
       - rentgen_core/generation_verification.py
       - rentgen_core/local.py
       - rentgen_core/_posix_snapshot_session.py
+      - rentgen_core/_posix_source_tree.py
       - rentgen_core/_posix_snapshot_facade.py
       - rentgen_core/proposals.py
       - rentgen_core/sources.py
@@ -31,7 +33,9 @@ jobs:
     timeout-minutes: 25
     env:
       CONTROL: f73f274d98509ef25e152fe04df1ec26f4736d3a
-      PREVIOUS: 6ab2976d451da99420ec920ade7cf36d08da2edd
+      # Only Linux changes the ACL reader. Keep the previous macOS series
+      # comparable to the same pre-streaming control.
+      PREVIOUS: ${{ matrix.os == 'ubuntu-24.04' && 'e93ede0b6f0ca1225e2c919ab310ce4b658ee3f2' || '6ab2976d451da99420ec920ade7cf36d08da2edd' }}
       PYTHONUTF8: '1'
       PYO3_BUILD_EXTENSION_MODULE: '1'
     steps:
@@ -75,6 +79,9 @@ jobs:
           echo "RENTGEN_CHECKPOINT_PREVIOUS_ROOT=$GITHUB_WORKSPACE/previous" >> "$GITHUB_ENV"
           echo "RENTGEN_SEMANTIC_MODULE=$RUNNER_TEMP/_rentgen_semantic.so" >> "$GITHUB_ENV"
           echo "RENTGEN_CHECKPOINT_CONTROL_ROOT=$GITHUB_WORKSPACE/control" >> "$GITHUB_ENV"
+      - name: Verify retained descriptors, including both Linux ACLs, before timing
+        working-directory: current
+        run: python -B -m pytest -q --tb=short tests/unit/test_retained_directory_chain.py
       - name: Compare all six orders of three builds on the same 1024 files
         working-directory: current
         shell: bash

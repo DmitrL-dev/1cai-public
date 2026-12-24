@@ -14,6 +14,9 @@
     "virtualWorkspaces": {"supported": false}
   },
   "contributes": {
+    "keybindings": [
+      {"command":"rentgen.returnToGitPlan","key":"ctrl+k ctrl+alt+g","when":"rentgen.ready && rentgen.gitReturnAvailable && editorTextFocus && !inQuickOpen"}
+    ],
     "views": {"explorer": [
       {"id": "rentgen.metadata", "name": "Рентген: метаданные"},
       {"id": "rentgen.sources", "name": "Рентген: модули"},
@@ -34,6 +37,7 @@
       {"command":"rentgen.previewBslUpdate","title":"Рентген: сравнить черновик BSL с исходным и текущим снимками","icon":"$(diff)","enablement":"rentgen.ready && rentgen.bslUpdateAvailable && resourceScheme == rentgen-view"},
       {"command":"rentgen.verifyGitBase","title":"Рентген: сверить выбранный и текущий снимки с Git","icon":"$(git-commit)","enablement":"rentgen.ready && rentgen.gitBaseAvailable"},
       {"command":"rentgen.reviewGitPlan","title":"Рентген: сравнить файлы трёх снимков Git","icon":"$(git-compare)","enablement":"rentgen.ready && rentgen.gitPlanAvailable"},
+      {"command":"rentgen.returnToGitPlan","title":"Рентген: вернуться к файлу в списке сравнения Git","icon":"$(history)","enablement":"rentgen.ready && rentgen.gitReturnAvailable"},
       {"command":"rentgen.previewBslWithGit","title":"Рентген: сравнить черновик BSL с проверкой истории Git","icon":"$(git-compare)","enablement":"rentgen.ready && rentgen.bslUpdateAvailable && rentgen.gitBaseAvailable && resourceScheme == rentgen-view"},
       {"command":"rentgen.resolveBslWithGit","title":"Рентген: разобрать конфликты BSL с проверкой истории Git","icon":"$(git-merge)","enablement":"rentgen.ready && rentgen.bslResolutionAvailable && rentgen.gitBaseAvailable && resourceScheme == rentgen-view"},
       {"command":"rentgen.resolveBslUpdate","title":"Рентген: разобрать конфликты BSL","icon":"$(git-merge)","enablement":"rentgen.ready && rentgen.bslResolutionAvailable && resourceScheme == rentgen-view"},
@@ -74,6 +78,7 @@
       {"command":"rentgen.previewBslUpdate","when":"rentgen.bslUpdateAvailable && resourceScheme == rentgen-view"},
       {"command":"rentgen.verifyGitBase","when":"rentgen.gitBaseAvailable"},
       {"command":"rentgen.reviewGitPlan","when":"rentgen.gitPlanAvailable"},
+      {"command":"rentgen.returnToGitPlan","when":"rentgen.gitReturnAvailable"},
       {"command":"rentgen.previewBslWithGit","when":"rentgen.bslUpdateAvailable && rentgen.gitBaseAvailable && resourceScheme == rentgen-view"},
       {"command":"rentgen.resolveBslWithGit","when":"rentgen.bslResolutionAvailable && rentgen.gitBaseAvailable && resourceScheme == rentgen-view"},
       {"command":"rentgen.resolveBslUpdate","when":"rentgen.bslResolutionAvailable && resourceScheme == rentgen-view"},

@@ -303,6 +303,44 @@ function gitProof(result,base,upstream,base_commit,tip_commit,plan_id) {
   return correlation;
 }
 
+async function checkGitReturn(scenario,plan,row,report) {
+  checkpoint(report,'restart.git-return');
+  const file=path.join(scenario.workspace,'owned-git-return.txt');
+  await fs.writeFile(file,'original\n',{flag:'wx'});
+  const doc=await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+  const editor=await vscode.window.showTextDocument(doc,{preview:false});
+  assert.equal(await editor.edit(edit=>edit.insert(doc.positionAt(0),'local ')),true);
+  const version=doc.version;
+  editor.selection=new vscode.Selection(0,6,0,0);
+  const intact=async()=>{
+    assert.equal(vscode.window.activeTextEditor,editor);
+    assert.equal(editor.document,doc);
+    assert.equal(doc.isDirty,true);
+    assert.equal(doc.version,version);
+    assert.equal(doc.getText(),'local original\n');
+    assert.equal(editor.selection.isReversed,true);
+    assert.equal(doc.getText(editor.selection),'local ');
+    assert.equal(await fs.readFile(file,'utf8'),'original\n');
+  };
+  await intact();
+  const index=plan.items.findIndex(item=>item.path===row);
+  assert.ok(index>=0);
+  // Exercise the actual picker and the editor action bound to Escape.
+  // This does not simulate or certify a physical keyboard.
+  const command=vscode.commands.executeCommand('rentgen.returnToGitPlan');
+  let closed=false;
+  for(let i=0;i<80 && !closed;i++) {
+    closed=await Promise.race([command.then(()=>true),new Promise(resolve=>setTimeout(()=>resolve(false),250))]);
+    if(!closed) await vscode.commands.executeCommand('workbench.action.closeQuickOpen');
+  }
+  assert.equal(closed,true);
+  assert.deepEqual(await command,{cancelled:true,index,plan_id:plan.plan_id});
+  await intact();
+  report.git_return_dirty=true;
+  assert.equal(await doc.save(),true);
+  assert.equal(await fs.readFile(file,'utf8'),'local original\n');
+}
+
 async function checkUpdates(api,cli,scenario,expected,report) {
   // A third owned capture keeps the first pair's single-file delta intact.
   const file=path.join(scenario.source,scenario.update_ref.relative_path);
@@ -446,6 +484,8 @@ async function checkUpdates(api,cli,scenario,expected,report) {
   assert.notEqual(changedLayer.current.identity.sha256,changedLayer.upstream.identity.sha256);
   assert.equal(prior.git_base.plan.items.find(row=>row.path===commonNow).action,'conflict');
   const layer_review_id=changedLayer.review_id;
+  await checkGitReturn(scenario,prior.git_base.plan,commonThen,report);
+  checkpoint(report,'restart.git-base');
   await assert.rejects(vscode.commands.executeCommand('rentgen.reviewGitPlan',previousPins,
     {path:commonThen,plan_id:renamed_plan_id,...transfer,current_layer:'edt'}),/GIT_LAYER_TARGET_UNAVAILABLE/);
   await assert.rejects(vscode.commands.executeCommand('rentgen.reviewGitPlan',previousPins,

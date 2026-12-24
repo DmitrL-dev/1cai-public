@@ -340,6 +340,59 @@ pub fn correlate(request: &[u8], observation: &[u8]) -> Result<Value, &'static s
         return Err(INVALID);
     }
     let request: FileRequest = serde_json::from_slice(request).map_err(|_| INVALID)?;
+    verify(&request, observation).map(|(view, _)| view)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Navigation {
+    query: FileRequest,
+    #[serde(default, deserialize_with = "super::present")]
+    return_to: Option<Bookmark>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Bookmark {
+    index: usize,
+    stamp: String,
+}
+
+/// Remember one checked row without keeping its path, labels or module bytes.
+/// The token has no authority. A return always verifies a fresh full page
+/// against the selected snapshots and HEAD before resolving the row.
+pub fn navigate(request: &[u8], observation: &[u8]) -> Result<Value, &'static str> {
+    if request.len() > 8192 || observation.len() > 2 * 1024 * 1024 {
+        return Err(INVALID);
+    }
+    let Navigation { query, return_to } = serde_json::from_slice(request).map_err(|_| INVALID)?;
+    if query.module.is_some() == return_to.is_some() {
+        return Err(INVALID);
+    }
+    let (view, report) = verify(&query, observation)?;
+    let page = &report.plan;
+    // The verified evidence already covers the plan, page offset, raw paths,
+    // order, actions and file contents. Never look up a translated label.
+    let stamp = |row: usize| digest(&json!(["git-return-v1", report.evidence_id, row]));
+    let mut result = if let Some(module) = query.module {
+        let row = page
+            .items
+            .iter()
+            .position(|item| item.path == module.path)
+            .ok_or(INVALID)?;
+        json!({"token":{"index":row,"stamp":stamp(row)}})
+    } else {
+        let bookmark = return_to.ok_or(INVALID)?;
+        if bookmark.index >= page.items.len() || stamp(bookmark.index) != bookmark.stamp {
+            return Err("GIT_PLAN_SELECTION_MISMATCH");
+        }
+        json!({"index":bookmark.index})
+    };
+    result["correlation"] = view;
+    Ok(result)
+}
+
+fn verify(request: &FileRequest, observation: &[u8]) -> Result<(Value, Report), &'static str> {
     let (report, review): (Report, Option<Value>) = if request.module.is_some() {
         let inspected: Inspected = serde_json::from_slice(observation).map_err(|_| INVALID)?;
         (inspected.git_base, Some(inspected.module_review))
@@ -349,7 +402,7 @@ pub fn correlate(request: &[u8], observation: &[u8]) -> Result<Value, &'static s
             None,
         )
     };
-    if !report.matches(&request) {
+    if !report.matches(request) {
         return Err(INVALID);
     }
     let mut context = serde_json::to_value(&report).map_err(|_| INVALID)?;
@@ -389,5 +442,5 @@ pub fn correlate(request: &[u8], observation: &[u8]) -> Result<Value, &'static s
         view["module_review"] = checked;
         view["module_display"] = display;
     }
-    Ok(view)
+    Ok((view, report))
 }

@@ -175,6 +175,7 @@ class Directory:
         self._private_ancestors = tuple(private_ancestors) + ((fd,) if private else ())
         self._bind_directory = bind_directory
         self._verify_chain = bind_directory(chain) if bind_directory is not None else None
+        self._verify_private = getattr(self._verify_chain, "private_directories", None)
         self._closed = False
 
     def verify(self):
@@ -190,8 +191,12 @@ class Directory:
                     raise _unsafe()
                 if parent is not None and _identity(os.stat(name, dir_fd=parent, follow_symlinks=False)) != identity:
                     raise _unsafe()
-        for fd in self._private_ancestors:
-            _private(fd, os.fstat(fd), directory=True)
+        if self._verify_private is not None:
+            if self._verify_private(self._private_ancestors) is not True:
+                raise _unsafe("Private retained directory ownership, permissions or ACL differ")
+        else:
+            for fd in self._private_ancestors:
+                _private(fd, os.fstat(fd), directory=True)
 
     @contextmanager
     def child(self, name, *, create=False, private=False):

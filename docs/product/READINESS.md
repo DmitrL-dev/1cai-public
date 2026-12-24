@@ -8,6 +8,21 @@
 
 ## Статус разработки 24 декабря 2026, UTC
 
+В [`e93ede0`](https://github.com/DmitrL-dev/1cai-public/commit/e93ede0b6f0ca1225e2c919ab310ce4b658ee3f2)
+прошли шесть из семи проверок. В [основном наборе Windows](https://github.com/DmitrL-dev/1cai-public/actions/runs/51539878815/job/159285964023)
+прошли 5 411 тестов, пропущено 1 396. В [установленных сборках Linux](evidence/installed-linux-e93ede0.json)
+совпали пакеты и модуль Rust. В диагностических наборах Python 3.11 и 3.12
+прошли 5 740 и 5 739 тестов, пропущены 1 068 и 1 069 соответственно.
+Подтверждены [изоляция двух профилей с разными UID](PORTABLE-CORE.md#два-пользователя-linux)
+и [разбор времени открытия](INDEX-MEASUREMENTS.md#из-чего-складывается-время-открытия)
+на Linux и macOS. В [повторном сравнении Zword](evidence/zword-owned-pair-e93ede0.json)
+подтверждены оба результата и обе причины неполноты.
+На Windows [выделение и фокус](evidence/navigation-focus-e93ede0.json)
+сохранились. В [отдельном сравнении VSIX](INDEX-MEASUREMENTS.md#парные-запуски-редакторов)
+обнаружена ошибка подготовки служебного расширения Theia.
+Открыты повтор сравнения, новый сценарий возврата к строке Git и
+проверка чтения обеих ACL на Linux.
+
 На [Windows, `863a3fe`](https://github.com/DmitrL-dev/1cai-public/actions/runs/51533803116)
 в двух редакторах сверены [выделение и фокус](evidence/navigation-focus-863a3fe.json).
 Пик группы при перезапуске Theia достиг 1 357,92 МиБ. Требуется
@@ -15,13 +30,13 @@
 На [Linux](INDEX-MEASUREMENTS.md#где-проходит-время-пакетного-чтения)
 пиковый RSS двух размеров пакета уменьшился на 1,90% и 2,23%.
 Пик одиночного чтения и время передачи пакета на границе 1 МиБ выросли.
-GitHub дважды отменил [измерения macOS](https://github.com/DmitrL-dev/1cai-public/actions/runs/51533803432)
-до старта задания. Исполнитель arm64 не выделен.
+После двух отмен до старта GitHub выделил исполнителя arm64, и
+[измерения macOS](evidence/snapshot-frames-macos-863a3fe.json) завершились.
 В [18 парах с Zword](evidence/zword-owned-pair-863a3fe.json) совпали
 результаты обеих версий адаптера. Неполнота индексов сохранилась.
 
 Для [`863a3fe`](https://github.com/DmitrL-dev/1cai-public/commit/863a3fedf675e08c5a93640d4f4e9499f9be79b4)
-прошли шесть из семи автоматических проверок. В [основном наборе Windows](https://github.com/DmitrL-dev/1cai-public/actions/runs/51533803116)
+прошли все семь автоматических проверок. В [основном наборе Windows](https://github.com/DmitrL-dev/1cai-public/actions/runs/51533803116)
 прошли 5 411 тестов, пропущено 1 396. В [диагностическом наборе Linux](https://github.com/DmitrL-dev/1cai-public/actions/runs/51533803055)
 с Python 3.11 прошли 5 740, пропущено 1 068, с Python 3.12 прошли 5 739,
 пропущено 1 069. В [отдельных проверках Core](evidence/installed-linux-863a3fe.json)

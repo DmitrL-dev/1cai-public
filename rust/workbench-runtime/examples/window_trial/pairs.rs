@@ -1,6 +1,6 @@
 //! Compare installed Companion versions, keeping this job's Core, WASM,
 //! editors, captured data and durable selection fixed. Windows CI only.
-use super::{digest, inventory, project, read, reason_label};
+use super::{digest, file_hashes, inventory, project, read, reason_label};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs;
@@ -25,15 +25,33 @@ fn save(path: &Path, data: &Value) {
     file.sync_all().unwrap();
 }
 
-fn copy(source: &Path, to: &Path) {
-    let files = inventory(source);
+// The independent test extension starts in host.cjs. Pin its exact staged
+// files to the checkout, separately from the installed Companion VSIX.
+fn probe_files(harness: &Path) -> BTreeMap<String, String> {
+    let package = read(&harness.join("package.json"));
+    assert_eq!(package["main"], "host.cjs");
+    assert_eq!(package["name"], "editor-workbench-acceptance");
+    [
+        "activation.cjs",
+        "compare.cjs",
+        "host.cjs",
+        "package.json",
+        "phase.cjs",
+    ]
+    .into_iter()
+    .map(|name| (name.to_owned(), digest(&harness.join(name))))
+    .collect()
+}
+
+fn copy(source: &Path, to: &Path, files: &BTreeMap<String, String>) {
+    assert_eq!(file_hashes(source), *files);
     fs::create_dir(to).unwrap();
     for name in files.keys() {
         let target = to.join(name);
         fs::create_dir_all(target.parent().unwrap()).unwrap();
         fs::copy(source.join(name), target).unwrap();
     }
-    assert_eq!(inventory(to), files);
+    assert_eq!(file_hashes(to), *files);
 }
 
 fn entries(files: &BTreeMap<String, String>) -> Value {
@@ -121,8 +139,9 @@ impl Runner<'_> {
         let config = if theia {
             let plugins = private.join("plugins");
             fs::create_dir(&plugins).unwrap();
-            copy(extension, &plugins.join("companion"));
-            copy(&base.join("plugins/probe"), &plugins.join("probe"));
+            copy(extension, &plugins.join("companion"), &files);
+            let probe = probe_files(self.supervisor.parent().unwrap());
+            copy(&base.join("plugins/probe"), &plugins.join("probe"), &probe);
             private.join("config")
         } else {
             private.join("trial-user/User")
@@ -156,6 +175,10 @@ impl Runner<'_> {
         assert_eq!(inventory(extension), files);
         if theia {
             assert_eq!(inventory(&private.join("plugins/companion")), files);
+            assert_eq!(
+                file_hashes(&private.join("plugins/probe")),
+                probe_files(self.supervisor.parent().unwrap())
+            );
         }
         let output = reduced.as_object_mut().unwrap();
         output.remove("host_pid");
@@ -163,6 +186,36 @@ impl Runner<'_> {
         reduced["side"] = json!(side);
         reduced
     }
+}
+
+#[test]
+fn copy_theia_probe_uses_its_own_checked_files() {
+    let harness =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/verification/editor_workbench");
+    let expected = probe_files(&harness);
+    assert_eq!(expected.len(), 5);
+    assert!(!expected.contains_key("extension.cjs"));
+    let root = std::env::temp_dir().join(format!("rg-probe-copy-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let staged = root.join("staged");
+    fs::create_dir(&staged).unwrap();
+    for name in expected.keys() {
+        fs::copy(harness.join(name), staged.join(name)).unwrap();
+    }
+    let copied = root.join("copied");
+    copy(&staged, &copied, &expected);
+    assert_eq!(file_hashes(&copied), expected);
+    fs::write(staged.join("host.cjs"), b"different").unwrap();
+    let refused = root.join("refused");
+    assert!(std::panic::catch_unwind(|| copy(&staged, &refused, &expected)).is_err());
+    assert!(!refused.exists());
+    for dir in [staged, copied] {
+        for name in expected.keys() {
+            fs::remove_file(dir.join(name)).unwrap();
+        }
+        fs::remove_dir(dir).unwrap();
+    }
+    fs::remove_dir(root).unwrap();
 }
 
 pub(super) fn run(root: &Path, supervisor: &Path, commit: &str) {

@@ -8,6 +8,7 @@ const gitMessages = {
   GIT_MERGE_BASE_MISMATCH:'У выбранных коммитов нет единственного лучшего общего предка с указанным хешем.',
   GIT_PLAN_CURSOR_INVALID:'План изменился. Откройте сравнение заново.',
   GIT_PLAN_SELECTION_MISMATCH:'Выбранного файла нет на этой странице плана. Откройте сравнение заново.',
+  GIT_PLAN_RETURN_EMPTY:'Сначала откройте модуль или описание в сравнении трёх снимков Git.',
   GIT_MODULE_IDENTITY_UNAVAILABLE:'Не удалось однозначно связать модуль с описаниями объектов 1С в снимках.',
   GIT_LAYER_TARGET_UNAVAILABLE:'Не удалось подтвердить перенос в выбранный слой. Сверьте объект и владельца в плане Git.',
   GIT_DESCRIPTOR_LIMIT:'Превышен лимит проверки описания. Допускается до 32 разных путей модулей на три снимка. Проверьте отдельную форму или модуль.',
@@ -27,7 +28,7 @@ const gitMessages = {
 function createGitBase(vscode, context, {config,client,views,rustIndex}) {
   const git=config.semantic?.git_base;
   if (!git || !rustIndex?.correlateGitBase) return null;
-  let disposed=false, active=false;
+  let disposed=false, active=false, bookmark, returning;
   const trust=()=>{
     if (disposed || !vscode.workspace.isTrusted) throw new Error('TRUST_REQUIRED');
   };
@@ -122,22 +123,58 @@ function createGitBase(vscode, context, {config,client,views,rustIndex}) {
     return targets;
   }
 
-  async function review(supplied, requested) {
+  // showQuickPick cannot position the keyboard on an arbitrary checked row.
+  async function pickAt(items,options,index) {
+    const picker=vscode.window.createQuickPick();
+    returning=picker;
+    try {
+      Object.assign(picker,options);
+      picker.items=items;
+      picker.activeItems=[items[index]];
+      const result=new Promise(resolve=>{
+        let active=picker.activeItems[0];
+        picker.onDidChangeActive(rows=>{ if (rows.length) active=rows[0]; });
+        picker.onDidAccept(()=>{
+          const picked=picker.activeItems[0];
+          if (picked) resolve({picked});
+        });
+        picker.onDidHide(()=>resolve({cancelled:true,index:items.indexOf(active)}));
+      });
+      picker.show();
+      return await result;
+    } finally {
+      returning=undefined;
+      picker.dispose();
+    }
+  }
+
+  async function review(supplied, requested, resume=false) {
     if (active) throw new Error('GIT_BASE_BUSY');
     active=true;
     try {
       trust();
       const generation=views.contextVersion(), local=views.selectedSnapshot();
       if (!local) throw new Error('GIT_BASE_SAME');
+      let returningTo;
+      if (resume) {
+        if (!bookmark) throw new Error('GIT_PLAN_RETURN_EMPTY');
+        if (bookmark.generation!==generation) throw new Error('HEAD_CONFLICT');
+        supplied=bookmark.pins;
+        returningTo=bookmark.token;
+      }
+      const editor=resume && vscode.window.activeTextEditor;
+      const version=editor?.document?.version;
       const check=()=>{
         trust();
         if (views.contextVersion()!==generation) throw new Error('HEAD_CONFLICT');
+        if (editor && (vscode.window.activeTextEditor!==editor || editor.document.isClosed ||
+            editor.document.version!==version)) throw new Error('HEAD_CONFLICT');
       };
       const head=await client.head();
       check();
       if (!head.snapshot) throw new Error('HEAD_CONFLICT');
-      const interactive=supplied===undefined;
-      let module, cursor;
+      const interactive=resume || supplied===undefined;
+      let module, cursor=resume ? bookmark.cursor : undefined;
       if (requested!==undefined) {
         if (interactive || !requested || typeof requested!=='object' || Array.isArray(requested))
           throw new Error('GIT_PLAN_SELECTION_MISMATCH');
@@ -145,7 +182,7 @@ function createGitBase(vscode, context, {config,client,views,rustIndex}) {
         module=gitModuleSelection(choice);
         cursor=page;
       }
-      if (interactive) {
+      if (interactive && !resume) {
         supplied={};
         for (const [key,prompt] of [
           ['base_snapshot','Идентификатор сохранённого снимка общего предка'],
@@ -168,13 +205,17 @@ function createGitBase(vscode, context, {config,client,views,rustIndex}) {
       for (;;) {
         const observed=await client.gitFiles(local,head.snapshot,pins,cursor,module);
         check();
-        const correlation=rustIndex.correlateGitFiles({selection,current_commit,current_snapshot:local.snapshot_id,
-          cursor,module},observed);
+        const query={selection,current_commit,current_snapshot:local.snapshot_id,cursor,module};
+        const navigation=(module || returningTo) && rustIndex.navigateGitFiles?.(query,observed,returningTo);
+        if (returningTo && !navigation) throw new Error('GIT_PLAN_SELECTION_MISMATCH');
+        const correlation=navigation ? navigation.correlation : rustIndex.correlateGitFiles(query,observed);
         const latest=await client.head();
         check();
         if (!isDeepStrictEqual(head,latest)) throw new Error('HEAD_CONFLICT');
         if (module) {
           if (!correlation.module_review || !correlation.module_display) throw new Error('GIT_BASE_MISMATCH');
+          // No editor, source buffer, report, path or Git output survives the command.
+          if (navigation) bookmark={generation,pins,cursor,token:navigation.token};
           if (!interactive) return Object.freeze({git_base:observed.git_base,correlation});
           const {message,detail}=correlation.module_display;
           const review=correlation.module_review;
@@ -212,10 +253,15 @@ function createGitBase(vscode, context, {config,client,views,rustIndex}) {
         }
         const next={label:'$(arrow-right) Следующая страница'};
         const items=correlation.next_cursor?[...correlation.items,next]:correlation.items;
-        const picked=await vscode.window.showQuickPick(items,{title:correlation.title,matchOnDescription:true,
-          placeHolder:'Выберите модуль BSL или описание объекта XML/MDO. Только просмотр.'});
+        const options={title:correlation.title,matchOnDescription:true,
+          placeHolder:'Выберите модуль BSL или описание объекта XML/MDO. Только просмотр.'};
+        const pick=returningTo ? await pickAt(items,options,navigation.index)
+          : {picked:await vscode.window.showQuickPick(items,options)};
         check();
+        if (pick.cancelled) return {...pick,plan_id:correlation.plan_id};
+        const {picked}=pick;
         if (!picked) return;
+        returningTo=undefined;
         if (picked===next && correlation.next_cursor) {
           cursor=correlation.next_cursor;
           continue;
@@ -234,8 +280,10 @@ function createGitBase(vscode, context, {config,client,views,rustIndex}) {
     } finally { active=false; }
   }
   if (rustIndex.correlateGitFiles) context.subscriptions.push(
-    vscode.commands.registerCommand('rentgen.reviewGitPlan',review));
-  context.subscriptions.push({dispose(){disposed=true;}},
+    vscode.commands.registerCommand('rentgen.reviewGitPlan',(pins,row)=>review(pins,row)));
+  if (rustIndex.correlateGitFiles && rustIndex.navigateGitFiles) context.subscriptions.push(
+    vscode.commands.registerCommand('rentgen.returnToGitPlan',()=>review(undefined,undefined,true)));
+  context.subscriptions.push({dispose(){disposed=true;bookmark=undefined;returning?.hide();}},
     vscode.commands.registerCommand('rentgen.verifyGitBase',verify));
   return Object.freeze({select,probe,summary});
 }

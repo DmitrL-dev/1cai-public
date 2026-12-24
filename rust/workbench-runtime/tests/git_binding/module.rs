@@ -4,9 +4,24 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 fn selected(change: &str) -> (Value, Value) {
+    selected_at(change, false)
+}
+
+fn selected_at(change: &str, second: bool) -> (Value, Value) {
     let (mut request, mut body) = file_plan(40);
     let path = "Source/Мой слой/CommonModules/Orders/Ext/Module.bsl";
     body["plan"]["items"][0]["path"] = json!(path);
+    if second {
+        let mut other = body["plan"]["items"][0].clone();
+        other["path"] = json!("A/Ext/Module.bsl");
+        body["plan"]["items"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, other);
+        body["plan"]["changed_paths"] = json!(2);
+        body["plan"]["counts"]["conflict"] = json!(2);
+        body["plan"]["counts"]["unchanged"] = json!(15);
+    }
     refresh_files(&mut body);
     request["module"] = json!({"path":path,"plan_id":body["plan"]["plan_id"]});
     let choice: Choice = serde_json::from_value(request["module"].clone()).unwrap();
@@ -17,7 +32,7 @@ fn selected(change: &str) -> (Value, Value) {
         let uuid=if selected && change=="object" {"dacf19ed-bef8-4b7d-8966-15441a7b285a"}
             else {"e907b315-5664-4ac4-b783-83cb92ddb542"};
         let binding=json!({"project_id":body["project_id"],"snapshot":body[role]["snapshot"]["snapshot_id"],
-            "sha256":body["plan"]["items"][0][role]["sha256"],
+            "sha256":body["plan"]["items"][usize::from(second)][role]["sha256"],
             "source_format":fmt,"encoding":"xml","owner":null,
             "path":format!("{layer}/CommonModules/Orders/Ext/Module.bsl"),
             "object":{"kind":"CommonModule","path":format!("{layer}/CommonModules/Orders.xml"),
@@ -29,6 +44,65 @@ fn selected(change: &str) -> (Value, Value) {
     });
     let proof = observe(&body, &choice, sides).unwrap();
     (request, json!({"git_base":body,"module_review":proof}))
+}
+
+#[test]
+fn returning_to_a_row_requires_its_fresh_page_and_original_selection() {
+    use rentgen_workbench_runtime::git_binding::files::navigate;
+    let run = |r: &Value, o: &Value| navigate(r.to_string().as_bytes(), o.to_string().as_bytes());
+    let (mut query, inspected) = selected_at("", true);
+    let request = json!({"query":query});
+    let result = run(&request, &inspected).unwrap();
+    assert_eq!(
+        result["correlation"],
+        correlate_files(&query, &inspected).unwrap()
+    );
+    let token = &result["token"];
+    assert_eq!(token.as_object().unwrap().len(), 2);
+    assert_eq!(token["index"], 1);
+    assert_eq!(token["stamp"].as_str().unwrap().len(), 64);
+    assert!(!token.to_string().contains("Orders"));
+    let mut mixed = request.clone();
+    mixed["return_to"] = token.clone();
+    assert!(run(&mixed, &inspected).is_err());
+    let page = &inspected["git_base"];
+    query.as_object_mut().unwrap().remove("module");
+    let back = json!({"query":query,"return_to":token});
+    let restored = run(&back, page).unwrap();
+    assert_eq!(restored["index"], 1);
+    assert_eq!(
+        restored["correlation"],
+        correlate_files(&query, page).unwrap()
+    );
+    assert!(correlate_files(&back, page).is_err());
+    assert!(run(&json!({"query":query}), page).is_err());
+    assert!(run(&back, &inspected).is_err());
+    let mut other = page.clone();
+    other["plan"]["inventory_id"] = json!("a".repeat(64));
+    refresh_files(&mut other);
+    assert!(correlate_files(&query, &other).is_ok());
+    assert_eq!(
+        run(&back, &other).unwrap_err(),
+        "GIT_PLAN_SELECTION_MISMATCH"
+    );
+    for (key, value) in [
+        ("/return_to/index", json!(0)),
+        ("/return_to/index", json!(2)),
+        ("/return_to/index", json!(-1)),
+        ("/return_to/stamp", json!("0".repeat(64))),
+        ("/return_to", Value::Null),
+        ("/query/current_commit", json!("9".repeat(40))),
+    ] {
+        let mut changed = back.clone();
+        *changed.pointer_mut(key).unwrap() = value;
+        assert!(run(&changed, page).is_err());
+    }
+    let mut stale = back.clone();
+    stale["query"]["cursor"] = json!(format!("{}:128", page["plan"]["plan_id"].as_str().unwrap()));
+    assert!(run(&stale, page).is_err());
+    let mut invalid = inspected.clone();
+    invalid["module_review"]["write_allowed"] = json!(true);
+    assert!(run(&request, &invalid).is_err());
 }
 
 #[test]

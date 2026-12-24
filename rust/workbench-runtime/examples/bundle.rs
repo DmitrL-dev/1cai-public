@@ -26,6 +26,7 @@ fn editor_queries_checked(receipt: &Value) -> bool {
         && receipt["phases"]["restart"]["bsl_update_conflict"] == true
         && receipt["phases"]["restart"]["bsl_update_resolution"] == true
         && receipt["phases"]["restart"]["git_verified"] == true
+        && receipt["phases"]["restart"]["git_return_dirty"] == true
         && measurements::git_proof_valid(&receipt["phases"]["restart"]["git_proof"])
         && ["git_sha256", "git_fixture_sha256"].iter().all(|key| {
             receipt["artifact_bindings"][key].as_str().is_some_and(|v| {
@@ -231,6 +232,7 @@ fn reject_substitution_or_incomplete_acceptance() {
     receipt["phases"]["restart"]["unlinked_reopened"] = json!(true);
     receipt["phases"]["restart"]["unlinked_delta"] = json!(true);
     receipt["phases"]["restart"]["git_verified"] = json!(true);
+    receipt["phases"]["restart"]["git_return_dirty"] = json!(true);
     receipt["phases"]["restart"]["git_proof"] = git_proof();
     assert!(accepted(&receipt, &commit, bytes));
     assert!(!accepted(&receipt, &commit, b"different"));
@@ -249,6 +251,7 @@ fn reject_substitution_or_incomplete_acceptance() {
         ("restart", "bsl_update_conflict"),
         ("restart", "bsl_update_resolution"),
         ("restart", "git_verified"),
+        ("restart", "git_return_dirty"),
         ("restart", "git_proof"),
         ("restart", "bsl_update_read_only"),
         ("first", "bsl_cancel_requested"),
@@ -341,6 +344,7 @@ fn native_bundle_needs_both_receipts_and_same_wheel() {
     editor["phases"]["restart"]["unlinked_reopened"] = json!(true);
     editor["phases"]["restart"]["unlinked_delta"] = json!(true);
     editor["phases"]["restart"]["git_verified"] = json!(true);
+    editor["phases"]["restart"]["git_return_dirty"] = json!(true);
     editor["phases"]["restart"]["git_proof"] = git_proof();
     let mut probe = measurements::fixture();
     let attestations = json!({"schema":3,"source_commit":commit,"semantic_module_sha256":sha,"wheel_sha256":wheel,

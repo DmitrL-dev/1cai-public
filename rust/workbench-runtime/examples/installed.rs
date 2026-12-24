@@ -532,6 +532,7 @@ fn main() {
             && receipt["phases"]["restart"]["bsl_update_conflict"] == true
             && receipt["phases"]["restart"]["bsl_update_resolution"] == true
             && receipt["phases"]["restart"]["git_verified"] == true
+            && receipt["phases"]["restart"]["git_return_dirty"] == true
             && measurements::git_proof_valid(&receipt["phases"]["restart"]["git_proof"])
             && receipt["phases"]["restart"]["bsl_update_read_only"] == true
             && receipt["phases"]["restart"]["semantic_reopen"] == true

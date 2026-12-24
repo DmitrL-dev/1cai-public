@@ -83,6 +83,7 @@ function ui(rustIndex, upstream=incoming, beforeReturn=()=>{}, joint=false, git=
         else if(name==='rentgen.resolveBslWithGit') host.resolveGit=fn;
         else if(name==='rentgen.verifyGitBase') host.verify=fn;
         else if(name==='rentgen.reviewGitPlan') host.review=fn;
+        else if(name==='rentgen.returnToGitPlan') host.back=fn;
         else {assert.equal(name,'rentgen.resolveBslUpdate');host.resolve=fn;}
         return {dispose(){}};
       },
@@ -135,8 +136,10 @@ test('the same Git proof describes a selection or accompanies a concrete read-on
   const control=await plain.compare();
   assert.equal(plain.verify,undefined);
   assert.equal(plain.prove,undefined);
+  assert.equal(plain.back,undefined);
   for (const width of [40,64]) {
     const f=ui(engine,incoming,undefined,true,true), ids=pins(width);
+    assert.equal(typeof f.back,'function');
     const prompts=Object.values(ids);
     f.vscode.window.showInputBox=async()=>prompts.shift();
     const selection=await f.verify();

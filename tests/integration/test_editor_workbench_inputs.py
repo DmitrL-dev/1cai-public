@@ -246,7 +246,7 @@ def phase(which="first"):
         "restart": ["bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "retained_inputs_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "unlinked_reopened", "unlinked_delta", "rust_delta", "edt_navigation", "edt_identity", "descriptor_reopened", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
                     "historical_draft_restored", "reconciled_unobserved_commit", "inspect_did_not_repeat_save",
                     "historical_bsl_bound", "bsl_unknown_reopened", "source_unchanged",
-                    "fixture_read_revoked","fixture_read_reopened","fixture_dirty_preserved"],
+                    "fixture_read_revoked","fixture_read_reopened","fixture_dirty_preserved","git_return_dirty"],
     }
     return {"schema": 1, "accepted": True, "runtime": "actual_windows_electron_extension_host", "phase": which,
             "process_id": 123, "model_calls": 0, "live_1c_apply": False,
@@ -278,7 +278,7 @@ def test_editor_verification_requires_a_set_in_both_hosts(modules,name):
         runner.reduce_phase(value)
 
 
-@pytest.mark.parametrize("flag",["fixture_read_revoked","fixture_read_reopened","fixture_dirty_preserved"])
+@pytest.mark.parametrize("flag",["fixture_read_revoked","fixture_read_reopened","fixture_dirty_preserved","git_return_dirty"])
 def test_editor_access_requires_restart_evidence(modules,flag):
     _,runner=modules
     positive=phase("restart")
