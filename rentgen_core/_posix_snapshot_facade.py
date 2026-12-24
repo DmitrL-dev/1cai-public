@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, field
+from functools import partial
 import os
 from threading import get_ident
 from typing import Callable
@@ -12,7 +13,7 @@ from .context import Principal, SnapshotRef
 from .errors import CoreError
 from .manifests import parse_manifest
 from .source_paths import validate_source_path
-from .sources import SnapshotCapabilities, SnapshotReadLimits, _source_page
+from .sources import SnapshotCapabilities, SnapshotReadLimits, SourceRef, _source_page
 from .state import ProjectState
 
 
@@ -49,10 +50,10 @@ class PosixSnapshotSources:
         if not callable(getattr(self._factory, "open_verified", None)):
             raise CoreError("GRAPH_ADAPTER_UNAVAILABLE", "A verified-byte graph reader is required")
 
-    def _run(self, operation):
+    def _run(self, operation, *, keep=()):
         result = None
         try:
-            with self._owned_session() as session:
+            with self._owned_session(keep=keep) as session:
                 result = operation(session)
             return result  # Disclosure follows successful exit and reauthorization.
         except BaseException:
@@ -62,7 +63,7 @@ class PosixSnapshotSources:
     def _verify(self):
         self._run(lambda session: None)
 
-    def read_session(self, *, limits, purpose=None):
+    def read_session(self, *, limits, purpose=None, source_ref=None):
         """A fresh verified POSIX session for reviewed read-only consumers only.
 
         Metadata navigation and proposal source reads use entries/read_source/
@@ -74,10 +75,12 @@ class PosixSnapshotSources:
                 "CAPABILITY_UNAVAILABLE",
                 "The legacy Windows retained session is unavailable for POSIX snapshots",
             )
+        if purpose == "proposal-source" and type(source_ref) is SourceRef:
+            return self._owned_session(keep=(source_ref.layer_id, source_ref.relative_path))
         return self._owned_session()
 
     @contextmanager
-    def _owned_session(self):
+    def _owned_session(self, *, keep=None):
         if self._owner != _owner() or self._busy:
             raise CoreError("SNAPSHOT_READ_SESSION_INVALID", "POSIX facade is not active on its owner")
         object.__setattr__(self, "_busy", True)
@@ -90,6 +93,10 @@ class PosixSnapshotSources:
                     reader = self._checkpoint_reader(self._state.path)
                     stack.callback(close_checkpoints, reader)
                     options["checkpoints"] = reader
+                    # Older pinned native modules and general batch readers keep all bytes.
+                    retain = getattr(reader, "retain_source", None)
+                    if keep is not None and retain is not None:
+                        options["retain_source"] = partial(retain, keep)
                 session = stack.enter_context(open_posix_snapshot_session(
                     state=self._state, principal=self._principal, snapshot=self.snapshot,
                     graph_reader_factory=self._factory, limits=self._limits,
@@ -116,10 +123,11 @@ class PosixSnapshotSources:
         def operation(session):
             ref = self._resolve(session, layer_id, relative_path)
             return ref, session.read_source(ref)
-        return self._run(operation)
+        return self._run(operation, keep=(layer_id, relative_path))
 
     def read_source(self, ref):
-        return self._run(lambda session: session.read_source(ref))
+        keep = (ref.layer_id, ref.relative_path) if type(ref) is SourceRef else None
+        return self._run(lambda session: session.read_source(ref), keep=keep)
 
     def list_entries(self, *, limit=100, cursor=None, query="", kind="all", layer=None):
         return self._run(lambda session: _source_page(

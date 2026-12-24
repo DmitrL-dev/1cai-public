@@ -3,7 +3,7 @@ name: Owned component comparison
 on:
   workflow_dispatch:
   push:
-    branches: [main, codex/stage1-workbench]
+    branches: [main]
     paths:
       - .github/workflows/owned-component.yml
       - rust/platform-research/**

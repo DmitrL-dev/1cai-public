@@ -3,7 +3,7 @@ on:
   pull_request:
     paths: ['tools/anatomy-atlas/**', 'tests/anatomy-browser/**', '.github/workflows/anatomy-browser-ci.yml']
   push:
-    branches: ['codex/anatomy-**']
+    branches: [main]
     paths: ['tools/anatomy-atlas/**', 'tests/anatomy-browser/**', '.github/workflows/anatomy-browser-ci.yml']
 permissions:
   contents: read

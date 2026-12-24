@@ -2,7 +2,7 @@ name: Experimental diagnostic kernel contracts
 
 on:
   push:
-    branches: [main, 'codex/**']
+    branches: [main]
   pull_request:
 
 permissions:

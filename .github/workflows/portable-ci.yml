@@ -2,7 +2,7 @@ name: Experimental portable contracts
 
 on:
   push:
-    branches: [main, 'codex/**']
+    branches: [main]
   pull_request:
 
 permissions:
@@ -143,7 +143,7 @@ jobs:
           cp "$CARGO_TARGET_DIR/release/lib_rentgen_semantic.so" "$RENTGEN_SEMANTIC_MODULE"
           export RENTGEN_TEST_EDITOR_GIT="$CARGO_TARGET_DIR/release/examples/editor_git"
           python -m pytest -q --tb=short \
-            tests/unit/test_semantic_core.py tests/unit/test_retained_git_base.py \
+            tests/unit/test_semantic_core.py tests/unit/test_native_snapshot_facade.py tests/unit/test_retained_git_base.py \
             tests/unit/test_retained_git_plan.py tests/unit/test_retained_directory_chain.py \
             tests/unit/test_git_module_review.py tests/unit/test_git_module_moves.py \
             tests/unit/test_git_description_review.py tests/unit/test_git_editor_layers.py \

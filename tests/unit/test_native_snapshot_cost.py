@@ -1,4 +1,4 @@
-"""Optional process measurements. Use two reviewed checkouts and disposable fixtures."""
+"""Optional process measurements on reviewed checkouts and disposable fixtures."""
 import base64
 from dataclasses import asdict, replace
 from hashlib import sha256
@@ -23,6 +23,22 @@ from test_semantic_core import native, owned_installation, private_launcher
 
 def extra():
     return {f"Templates/T{i:04}.xml": b"<text>" + b"x" * 8192 + b"</text>" for i in range(1021)}
+
+
+def load_cost(root, flags, tmp_path):
+    # Same isolated interpreter and CLI imports, with no snapshot or database.
+    probe = """import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from rentgen_core import cli, local
+if len(sys.argv) > 2:
+    mod = local._semantic_module(Path(sys.argv[3]), sys.argv[5])
+    assert mod.ABI == 1 and hasattr(mod, 'Checkpoints')
+print(json.dumps({'result': len(sys.argv) > 2}))
+"""
+    cost, loaded = measure([sys.executable, "-I", "-B", "-X", "utf8", "-c", probe, root, *flags], tmp_path)
+    assert loaded is bool(flags)
+    return cost
 
 
 @native
@@ -51,6 +67,18 @@ def test_same_cli_read_and_saved_bytes_on_a_full_snapshot(tmp_path, monkeypatch,
     old.mkdir()
     apps = {"before": (private_launcher(old, root=control), []),
             "after": (private_launcher(tmp_path), ["--semantic-module", lib, "--semantic-sha256", digest])}
+    roots = {"before": control, "after": Path(__file__).resolve().parents[2]}
+    previous_digest = None
+    if os.getenv("RENTGEN_CHECKPOINT_PREVIOUS_ROOT"):
+        previous = Path(os.environ["RENTGEN_CHECKPOINT_PREVIOUS_ROOT"]).resolve(strict=True)
+        module = Path(os.environ["RENTGEN_CHECKPOINT_PREVIOUS_MODULE"]).resolve(strict=True)
+        previous_digest = sha256(module.read_bytes()).hexdigest()
+        assert previous_digest != digest
+        directory = tmp_path / "previous"
+        directory.mkdir()
+        roots["previous"] = previous
+        apps["previous"] = (private_launcher(directory, root=previous),
+                            ["--semantic-module", module, "--semantic-sha256", previous_digest])
     original = g.contents[MODULE]
     ref = SourceRef(g.snapshot, "base", MODULE, sha256(original).hexdigest())
     saved_ref = tmp_path / "ref.json"
@@ -59,9 +87,14 @@ def test_same_cli_read_and_saved_bytes_on_a_full_snapshot(tmp_path, monkeypatch,
     original_head = runtime.head(g.principal, PROJECT)
     assert len(g.contents) == 1024
     samples, outputs, drafts = [], {}, set()
+    order = ["before", "previous", "after"] if previous_digest else ["before", "after"]
     for trial in range(6):
-        for name in (["before", "after"] if trial % 2 == 0 else ["after", "before"]):
+        # Each of the three builds occupies each position twice, in both directions.
+        offset = (trial // 2) % len(order) if previous_digest else 0
+        sequence = order[offset:] + order[:offset]
+        for name in (sequence if trial % 2 == 0 else reversed(sequence)):
             launcher, flags = apps[name]
+            startup = load_cost(roots[name], flags, tmp_path)
             def call(command, *options):
                 return measure([sys.executable, "-I", "-B", "-X", "utf8", launcher, command,
                                 "--registry", runtime.registry_path, "--project", PROJECT,
@@ -80,12 +113,12 @@ def test_same_cli_read_and_saved_bytes_on_a_full_snapshot(tmp_path, monkeypatch,
             assert stored["receipt"] == saved and proposal.source_ref == ref
             assert proposal.content_id == saved["proposal_content_id"] and proposal.replacement_bytes == original
             drafts.add(draft)
-            samples.append(dict(trial=trial+1, name=name, calls=dict(read=read_cost, save=save_cost)))
-    assert len(drafts) == len(samples) == 12 and runtime.head(g.principal, PROJECT) == original_head
-    result = dict(files=len(g.contents), library=digest, snapshot=g.snapshot.snapshot_id,
+            samples.append(dict(trial=trial+1, name=name, calls=dict(startup=startup, read=read_cost, save=save_cost)))
+    assert len(drafts) == len(samples) == 6 * len(order) and runtime.head(g.principal, PROJECT) == original_head
+    result = dict(files=len(g.contents), library=digest, previous_library=previous_digest, snapshot=g.snapshot.snapshot_id,
                   outputs={key: stable_hash(value) for key, value in outputs.items()}, samples=samples)
     (tmp_path / "snapshot-facade-pairs.json").write_text(json.dumps(result), encoding="utf-8")
-    for operation in ["read", "save"]:
+    for operation in ["startup", "read", "save"]:
         for name in apps:
             trials = [s["calls"][operation] for s in samples if s["name"] == name]
             print(operation, name, statistics.median(row["ns"] for row in trials)/1e6,

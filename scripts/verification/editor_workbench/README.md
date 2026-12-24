@@ -324,7 +324,7 @@ these IDs and both editor phases. This fixture does not perform a 1C build.
 
 ## Comparing editor shells without a 1C runtime
 
-On pushes to `main` or `codex/stage1-workbench` the same product workflow
+On pushes to `main` the same product workflow
 also measures the pinned semantic corpus. After installed acceptance,
 `compare.ps1` verifies the [Eclipse Windows updater manifest pin](https://download.eclipse.org/theia/ide/1.78.100/windows/latest.yml)
 and extracts Theia IDE 1.78.100 without running its installer. VSCodium and

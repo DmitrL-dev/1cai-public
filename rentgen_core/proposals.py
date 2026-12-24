@@ -196,7 +196,7 @@ def _original(ctx, ref, limits, *, authorize=None):
         authorize()
     # Full snapshot validation is bounded independently from the one-file buffer.
     with ctx.sources.read_session(
-        limits=SnapshotReadLimits(), purpose="proposal-source"
+        limits=SnapshotReadLimits(), purpose="proposal-source", source_ref=ref
     ) as session:
         entry = next(
             (

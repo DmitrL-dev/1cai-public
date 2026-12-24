@@ -14,6 +14,7 @@ import pytest
 from project_access_test_support import revoke_membership
 from rentgen_core import _posix_snapshot_session as posix, _sqlite, cli, local, resolver, stdio_mcp as mcp
 from rentgen_core.errors import CoreError
+from rentgen_core.sources import SnapshotReadLimits
 from test_posix_snapshot_session import make_generation, PROJECT, MODULE
 from test_semantic_core import installed, native, private_launcher
 
@@ -63,6 +64,49 @@ def test_pinned_cli_preserves_source_listing_bytes_and_access(installed, tmp_pat
 
 
 @native
+@pytest.mark.parametrize("installed", [{f"T/{i}.xml": bytes([65 + i]) * 8192 for i in range(16)}], indirect=True)
+def test_retention_changes_only_the_lifetime_of_verified_source_bytes(installed, monkeypatch):
+    linux_fixture(monkeypatch)
+    g, runtime, config = installed
+    pinned = replace(runtime, snapshot_core=config[:2], graph_reader_factory=g.options["graph_reader_factory"])
+    enter = posix._PosixSnapshotSession.__enter__
+    sessions = []
+
+    def trace(self):
+        active = enter(self)
+        assert self._used == g.copied
+        sessions.append((self, {key.relative_path for key in self._buffers}, self._source_bytes))
+        return active
+
+    monkeypatch.setattr(posix._PosixSnapshotSession, "__enter__", trace)
+    sources = pinned.resolve(g.principal, PROJECT, g.snapshot.snapshot_id).sources
+    assert sessions[-1][1:] == (set(), 0)
+    ref = sources.resolve("base", MODULE)
+    assert sessions[-1][1:] == (set(), 0)
+    assert sources.read_source(ref) == g.contents[MODULE]
+    assert sessions[-1][1:] == ({MODULE}, len(g.contents[MODULE]))
+    assert sources.read_path("base", MODULE) == (ref, g.contents[MODULE])
+    assert sessions[-1][1:] == ({MODULE}, len(g.contents[MODULE]))
+    with sources.read_session(limits=SnapshotReadLimits(), purpose="proposal-source", source_ref=ref) as session:
+        assert session.read_source(ref) == g.contents[MODULE]
+        assert sessions[-1][1:] == ({MODULE}, len(g.contents[MODULE]))
+    with sources.read_session(limits=SnapshotReadLimits(), purpose="metadata-navigation") as session:
+        assert {item.ref.relative_path: session.read_source(item.ref) for item in session.entries()} == g.contents
+        assert sessions[-1][1:] == (set(g.contents), sum(map(len, g.contents.values())))
+    assert all(not session._buffers and session._retain_source is None for session, _, _ in sessions)
+    with pytest.raises(CoreError) as error:
+        sources.read_path("other", MODULE)
+    assert error.value.code == "SOURCE_NOT_FOUND"
+    assert sessions[-1][1:] == (set(), 0)
+    # A peer outside the request must still be checked, even after the requested file.
+    (g.path / "sources/base/T/9.xml").write_bytes(b"!" * 8192)
+    with pytest.raises(CoreError) as error:
+        sources.read_path("base", MODULE)
+    assert error.value.code == "SNAPSHOT_CORRUPT"
+    assert sources._busy is False
+
+
+@native
 def test_sdk_uses_one_read_connection_per_verified_session_and_closes_it(installed, monkeypatch):
     g, runtime, config = installed
     linux_fixture(monkeypatch)
@@ -79,8 +123,11 @@ def test_sdk_uses_one_read_connection_per_verified_session_and_closes_it(install
         return db
 
     def note(self):
+        active = enter(self)
+        expected = (1 if sessions else 0) if self._checkpoints is not None else len(g.contents)
+        assert len(self._buffers) == expected
         sessions.append(self._checkpoints)
-        return enter(self)
+        return active
 
     monkeypatch.setattr(sqlite3, "connect", trace)
     monkeypatch.setattr(posix._PosixSnapshotSession, "__enter__", note)

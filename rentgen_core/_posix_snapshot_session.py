@@ -50,16 +50,16 @@ def _limit():
 
 def open_posix_snapshot_session(*, state, principal, snapshot, graph_reader_factory,
                                 limits, graph_limits, authorize_read, operation_budget=None,
-                                expected_catalog=None, checkpoints=None):
+                                expected_catalog=None, checkpoints=None, retain_source=None):
     """Trusted internal factory; derive the retained root from the state locator."""
     return _PosixSnapshotSession(state, principal, snapshot, graph_reader_factory,
                                  limits, graph_limits, authorize_read, operation_budget,
-                                 expected_catalog, checkpoints)
+                                 expected_catalog, checkpoints, retain_source)
 
 
 class _PosixSnapshotSession:
     def __init__(self, state, principal, snapshot, factory, limits, graph_limits, authorize,
-                 operation_budget=None, expected_catalog=None, checkpoints=None):
+                 operation_budget=None, expected_catalog=None, checkpoints=None, retain_source=None):
         if (type(state) is not ProjectState or type(principal) is not Principal
                 or type(snapshot) is not SnapshotRef or state.project_id != snapshot.project_id
                 or type(limits) is not PosixSnapshotLimits
@@ -68,6 +68,7 @@ class _PosixSnapshotSession:
             raise CoreError("INVALID_QUERY_OPTIONS", "Typed trusted POSIX session inputs required")
         self._state, self._principal, self.snapshot = state, principal, snapshot
         self._checkpoints = checkpoints
+        self._retain_source = retain_source
         self._same_catalog = None
         if expected_catalog is not None:
             self._catalog = expected_catalog
@@ -318,8 +319,14 @@ class _PosixSnapshotSession:
             self._reserve_resident(held + max(2 * graph_size, max((entry["size_bytes"] + 1 for entry in derived), default=0)))
             for entry in self._entries:
                 relative = "sources/" + entry.ref.layer_id + "/" + entry.ref.relative_path
-                self._buffers[entry.ref] = self._copy(relative, entry.size_bytes, exact=entry.size_bytes, digest=entry.ref.raw_sha256)
-                self._source_bytes += entry.size_bytes
+                keep = self._retain_source is None or self._retain_source(entry.ref.layer_id, entry.ref.relative_path)
+                raw = self._copy(relative, entry.size_bytes, exact=entry.size_bytes, digest=entry.ref.raw_sha256)
+                try:
+                    if keep:
+                        self._buffers[entry.ref] = raw
+                        self._source_bytes += entry.size_bytes
+                finally:
+                    del raw
             for entry in derived:
                 self._copy(entry["relative_path"], entry["size_bytes"], exact=entry["size_bytes"], digest=entry["raw_sha256"])
             graph = self._copy("graph.sqlite3", self._graph_limits.max_graph_bytes, digest=self._catalog.graph_hash)
@@ -389,7 +396,12 @@ class _PosixSnapshotSession:
         return entry
 
     def read_source(self, ref):
-        return self._call(lambda: self._buffers[self._entry(ref).ref])
+        def read():
+            key = self._entry(ref).ref
+            if key not in self._buffers:
+                raise _invalid()
+            return self._buffers[key]
+        return self._call(read)
 
     def resolve_module(self, ref):
         def query():
@@ -444,6 +456,7 @@ class _PosixSnapshotSession:
         self._descriptor_caps.clear()
         self._stamps.clear()
         self._buffers.clear()
+        self._retain_source = None
         self._source_bytes = 0
         self._manifest = self._document = self._authorize_read = None
         self._factory = self._state = self._principal = self._checkpoints = self._same_catalog = None

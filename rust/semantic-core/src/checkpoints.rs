@@ -107,6 +107,35 @@ impl Checkpoints {
 
 #[pymethods]
 impl Checkpoints {
+    /// The host still copies, authenticates and charges every file. Only the
+    /// lifetime of the resulting bytes changes. Never invoke a selector's
+    /// custom equality before the normal authorization and path checks.
+    #[staticmethod]
+    fn retain_source(
+        selection: &Bound<'_, PyAny>,
+        layer: &Bound<'_, PyString>,
+        path: &Bound<'_, PyString>,
+    ) -> PyResult<bool> {
+        if !selection.is_exact_instance_of::<PyTuple>() {
+            return Ok(true);
+        }
+        let keys = selection.cast::<PyTuple>()?;
+        match keys.len() {
+            0 => Ok(false),
+            2 => {
+                let wanted_layer = keys.get_item(0)?;
+                let wanted_path = keys.get_item(1)?;
+                if !wanted_layer.is_exact_instance_of::<PyString>()
+                    || !wanted_path.is_exact_instance_of::<PyString>()
+                {
+                    return Ok(true);
+                }
+                Ok(wanted_layer.eq(layer)? && wanted_path.eq(path)?)
+            }
+            _ => Ok(true),
+        }
+    }
+
     /// Compare every column from the *current* read transaction with the
     /// session's previously decoded row. Never retain that row here. On any
     /// difference the host runs its usual decoder on these exact values.

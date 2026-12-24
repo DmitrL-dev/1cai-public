@@ -12,14 +12,19 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_main_push_collects_the_same_editor_and_semantic_evidence_as_workbench():
+def test_main_is_the_only_push_target_and_collects_editor_and_semantic_evidence():
     workflow = yaml.safe_load((ROOT / ".github/workflows/core-ci.yml").read_text("utf-8"))
     # PyYAML's default schema treats the GitHub trigger key "on" as True.
     triggers = workflow.get("on", workflow.get(True))
-    assert "main" in triggers["push"]["branches"]
+    assert triggers["push"]["branches"] == ["main"]
+    assert "pull_request" in triggers
+    for path in (ROOT / ".github/workflows").glob("*.yml"):
+        config = yaml.safe_load(path.read_text("utf-8"))
+        events = config.get("on", config.get(True))
+        if "push" in events and "branches" in events["push"]:
+            assert events["push"]["branches"] == ["main"], path
     assert workflow["permissions"] == {"contents": "read"}
-    pushes = ("github.event_name == 'push' && "
-              "(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/stage1-workbench')")
+    pushes = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
     jobs = workflow["jobs"]
     assert jobs["semantic-corpus"]["if"] == pushes
     steps = jobs["native-editor-workbench"]["steps"]

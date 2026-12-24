@@ -2,7 +2,7 @@ name: Linux GUI browser acceptance
 
 on:
   push:
-    branches: [main, 'codex/**']
+    branches: [main]
   pull_request:
 
 permissions:

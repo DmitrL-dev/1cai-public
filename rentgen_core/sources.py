@@ -430,11 +430,12 @@ class SnapshotSources:
     _principal: object
     _path: Path
 
-    def read_session(self, *, limits, purpose=None):
+    def read_session(self, *, limits, purpose=None, source_ref=None):
         """Create a one-operation owner; entry authorizes and pins all artifacts.
 
         ``purpose`` names the consumer for adapters that admit consumers
-        individually; the Windows retained session serves every reviewed one.
+        individually. Windows serves every reviewed one and ignores the optional
+        POSIX source retention hint.
         """
         return SnapshotReadSession(self, limits)
 
