@@ -1,8 +1,77 @@
-use rentgen_workbench_runtime::{constructor_hint, digest, ConstructorHint, Error};
+use rentgen_workbench_runtime::{
+    attachment_hint, constructor_hint, digest, ConstructorHint, Error,
+};
 use serde_json::Value;
 
 const SOURCE: &str = include_str!("../../platform-research/fixtures/ambiguous.bsl");
 const ORACLE: &str = include_str!("../../platform-research/fixtures/expected.json");
+const ATTACHED: &str = include_str!("../../platform-research/fixtures/attached.bsl");
+
+#[test]
+fn only_adjacent_literal_native_attachment_can_explain_both_candidates() {
+    let run = |src: &str| {
+        attachment_hint(src, digest(src.as_bytes()), 9, 14, || true)
+            .unwrap()
+            .is_some()
+    };
+    let hash = digest(ATTACHED.as_bytes());
+    let site = attachment_hint(ATTACHED, hash, 9, 14, || true)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (site.template, site.alias, site.line, site.column),
+        ("Delivery", "Route", 2, 5)
+    );
+    assert_eq!(site.call.method, "РассчитатьСрок");
+    assert_eq!(
+        site.call
+            .candidates
+            .iter()
+            .map(|x| (x.name, x.line))
+            .collect::<Vec<_>>(),
+        [("AddIn.Route.Fast", 4), ("AddIn.Route.Standard", 6)]
+    );
+    assert!(run(&ATTACHED.replace('\n', "\r\n")));
+    for (from, to) in [
+        ("ОбщийМакет.Delivery", "Другое.Delivery"),
+        ("ОбщийМакет.Delivery", "ОбщийМакет.Delivery.A"),
+        (
+            "ПодключитьВнешнююКомпоненту",
+            "Модуль.ПодключитьВнешнююКомпоненту",
+        ),
+        (
+            "ПодключитьВнешнююКомпоненту",
+            "// ПодключитьВнешнююКомпоненту",
+        ),
+        ("ТипВнешнейКомпоненты.Native", "ТипВнешнейКомпоненты.COM"),
+        ("AddIn.Route.Fast", "AddIn.Other.Fast"),
+        ("AddIn.Route.Standard", "AddIn.Route.Standard.More"),
+        ("\"Route\"", "Псевдоним"),
+        ("Если Экспресс", "Обновить(); Если Экспресс"),
+    ] {
+        assert!(!run(&ATTACHED.replace(from, to)), "{from}");
+    }
+    assert_eq!(
+        attachment_hint(ATTACHED, [0; 32], 9, 14, || true),
+        Err(Error::Stale)
+    );
+    let mut calls = 0;
+    assert_eq!(
+        attachment_hint(ATTACHED, hash, 9, 14, || {
+            calls += 1;
+            calls == 1
+        }),
+        Err(Error::Cancelled)
+    );
+}
+
+#[test]
+fn literal_attachment_uses_the_requested_method_only() {
+    let src="AttachAddIn(\"CommonTemplate.Delivery\",\"Route\",AddInType.Native);\nx=New(\"AddIn.Route.Order\");\nx.Check();";
+    let at = |n| attachment_hint(src, digest(src.as_bytes()), 3, n, || true).unwrap();
+    assert_eq!(at(3).unwrap().call.candidates[0].name, "AddIn.Route.Order");
+    assert!(at(1).is_none());
+}
 
 fn find<'a>(source: &'a str, method: &str) -> Option<ConstructorHint<'a>> {
     let (row, text) = source

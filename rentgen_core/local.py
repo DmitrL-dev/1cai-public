@@ -81,11 +81,11 @@ class LocalRuntime:
                                  mcp=mcp, cli_id=cli_id, cancelled=cancelled)
 
     def owned_component(self, ctx, snapshot, config, manifest, manifest_sha256, binary_sha256,
-                        *, cancelled=lambda: False):
+                        *, callsite=None, cancelled=lambda: False):
         """Internal batch projection for an owned fixture. No executable or local file arguments."""
         return self._native_read(ctx, snapshot, config, "source-batch",
                                  (manifest, manifest_sha256, binary_sha256),
-                                 cancelled=cancelled, component=True)
+                                 cancelled=cancelled, component=True, callsite=callsite)
 
     def module_source(self, ctx, snapshot, config, path, *, mcp=False, cli_id=None, cancelled=lambda: False,
                       verify_inputs=False):
@@ -178,7 +178,7 @@ class LocalRuntime:
             (repository, git_executable, git_sha256), initial, binding, opened, *selection, **options))
 
     def _native_read(self, ctx, snapshot, config, operation, args, *, mcp=False, cli_id=None, cancelled,
-                     verify_inputs=False, component=False):
+                     verify_inputs=False, component=False, callsite=None):
         """Own the existing Core session. Rust closes it before any cache commit."""
         from contextlib import ExitStack
         import json
@@ -259,7 +259,7 @@ class LocalRuntime:
             hooks = stack.close, authorize, cancelled
             identity = ctx.project_id, snapshot
             if operation == "source-batch" and component:
-                return json.loads(module.owned_component(identity, args, session, hooks))
+                return json.loads(module.owned_component(identity, args, session, hooks, callsite=callsite))
             if compile_inputs:
                 raw = module.compile_inputs(identity, args["selection"],
                     [(layer.layer_id, layer.kind, layer.source_format) for layer in layers],

@@ -16,6 +16,8 @@ pytestmark = [native, pytest.mark.skipif(
 MANIFEST = "Templates/Delivery/MANIFEST.XML"
 LIBRARY = "Templates/Delivery/delivery.so"
 XML = (Path(__file__).resolve().parents[2] / "rust/platform-research/fixtures/bundle.xml").read_bytes()
+CALLER = "CommonModules/Shipping/Ext/Module.bsl"
+BSL = (Path(__file__).resolve().parents[2] / "rust/platform-research/fixtures/attached.bsl").read_bytes()
 
 
 def digest(raw):
@@ -26,6 +28,7 @@ def digest(raw):
 def bundle(tmp_path, monkeypatch, make_generation):
     raw = Path(os.environ["RENTGEN_OWNED_DELIVERY"]).read_bytes()
     g, runtime, config = owned_installation(tmp_path, monkeypatch, make_generation, {
+        CALLER: BSL,
         MANIFEST: XML, LIBRARY: raw, "Templates/Other/delivery.so": raw,
         "Templates/Delivery/delivery32.so": b"unselected", "Templates/Delivery/delivery.dll": b"unselected",
     })
@@ -75,6 +78,23 @@ def test_owned_component_uses_only_verified_siblings_and_closes_before_return(bu
     assert error.value.code == "SNAPSHOT_CORRUPT"
 
 
+def test_callsite_and_manifest_must_belong_to_the_same_snapshot_and_layer(bundle):
+    _, inspect = bundle
+    path = "base/" + CALLER
+    selected = inspect(callsite=(path, digest(BSL), 9, 14))
+    site = selected["callsite"]
+    assert site["source"] == path and site["raw_sha256"] == digest(BSL)
+    assert site["method"] == "РассчитатьСрок" and site["confirmed"] is None
+    assert site["attachment"] == {"template":"Delivery", "alias":"Route", "line":2, "column":5}
+    assert [(c["name"], c["line"]) for c in site["candidates"]] == [
+        ("AddIn.Route.Fast", 4), ("AddIn.Route.Standard", 6)]
+    for candidate in [("other/" + CALLER, digest(BSL), 9, 14), (path, "0"*64, 9, 14),
+                      (path, digest(BSL), 9, 5), (path, digest(BSL), 8, 14)]:
+        with pytest.raises(CoreError) as error:
+            inspect(callsite=candidate)
+        assert error.value.code == "SOURCE_REF_MISMATCH"
+
+
 @pytest.mark.parametrize("stop", ["cancel", "revoke"])
 def test_no_selection_after_access_changes_at_session_exit(bundle, monkeypatch, stop):
     g, inspect = bundle
@@ -93,5 +113,5 @@ def test_no_selection_after_access_changes_at_session_exit(bundle, monkeypatch, 
 
     monkeypatch.setattr(posix._PosixSnapshotSession, "__exit__", changed)
     with pytest.raises(CoreError) as error:
-        inspect(cancelled=lambda: exited and stop == "cancel")
+        inspect(callsite=("base/" + CALLER, digest(BSL), 9, 14), cancelled=lambda: exited and stop == "cancel")
     assert exited and error.value.code == ("PROJECT_FORBIDDEN" if stop == "revoke" else "OPERATION_INTERRUPTED")
