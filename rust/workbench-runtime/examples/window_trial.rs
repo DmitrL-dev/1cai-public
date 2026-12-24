@@ -138,6 +138,8 @@ fn attachment_trial(host: &Value, owner: &Value) -> Option<Value> {
         || host["checkpoint"] != "complete"
         || host["attachment_source"] != SOURCE
         || host["attachment_verified"] != true
+        || host["attachment_back_verified"] != true
+        || !positive(&host["attachment_back_us"])
         || host["attachment_returned"] != true
         || !positive(&host["attachment_us"])
         || !positive(&host["host_rss_bytes"])
@@ -153,6 +155,7 @@ fn attachment_trial(host: &Value, owner: &Value) -> Option<Value> {
     }
     Some(
         json!({"source_sha256":SOURCE,"attachment_us":host["attachment_us"],
+        "back_us":host["attachment_back_us"],"reversed_selection_restored":true,
         "host_rss_bytes":host["host_rss_bytes"],"peak_job_bytes":owner["peak_job_bytes"],
         "selection_verified":true,"returned_to_module":true,"cleanup_complete":true,
         "scope":"owned-bsl-source-only"}),
@@ -226,6 +229,10 @@ fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
         || host.get("error").is_some()
         || !positive(&host["pid"])
         || !positive(&host["ready_ms"])
+        || !positive(&host["activation_ms"])
+        || host["activation_ms"].as_u64()? > host["ready_ms"].as_u64()?
+        || !positive(&host["probe_ready_us"])
+        || host["activate_us"].as_u64()? > host["probe_ready_us"].as_u64()?
         || !positive(&host["host_rss_bytes"])
         || owner["schema"] != 1
         || owner["runtime"] != "actual_windows_process_tree"
@@ -240,6 +247,8 @@ fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
         return None;
     }
     let mut output = json!({"phase":phase,"host_pid":host["pid"],"editor_pid":owner["editor_process_id"],
+        "probe_entry_ms":host["activation_ms"],"activate_us":host["activate_us"],
+        "probe_ready_us":host["probe_ready_us"],
         "ready_ms":host["ready_ms"],"host_rss_bytes":host["host_rss_bytes"],"peak_job_bytes":owner["peak_job_bytes"],
         "selection_restored":true,"cleanup_complete":true});
     for &key in flags.iter().chain(times) {
@@ -427,6 +436,7 @@ mod tests {
     fn input(phase: &str) -> (Value, Value) {
         (
             json!({"phase":phase,"passed":true,"checkpoint":"complete","pid":1,"trusted":true,"navigation_storage":"durable-v1",
+            "activation_ms":10,"activate_us":9005,"probe_ready_us":12000,
             "selection_restored":true,"ready_ms":22,"host_rss_bytes":525,"selection_published":true,"stale_save_refused":true,
             "stale_reset_refused":true,"selection_reloaded":true,"dirty_retained":true,"source_verified":true,
             "dirty_before_reload":true,"explicit_save_verified":true,"source_activation":"direct","source_activation_us":42,
@@ -439,6 +449,30 @@ mod tests {
             json!({"schema":1,"mode":phase,"editor_process_id":7,"runtime":"actual_windows_process_tree",
             "credential_environment":"explicit_allowlist","cleanup_complete":true,"accepted":true,"peak_job_bytes":909}),
         )
+    }
+    #[test]
+    fn distinguish_probe_entry_from_waiting_for_companion() {
+        let (host, owner) = input("nav-reopen");
+        let output = project("nav-reopen", &host, &owner).unwrap();
+        assert_eq!(output["probe_entry_ms"], 10);
+        assert_eq!(output["activate_us"], 9005);
+        assert_eq!(output["probe_ready_us"], 12000);
+        assert_eq!(output["ready_ms"], 22);
+        for (key, value) in [
+            ("activation_ms", json!(23)),
+            ("activate_us", Value::Null),
+            ("activate_us", json!(13000)),
+            ("probe_ready_us", json!(9004)),
+            ("probe_ready_us", json!(0)),
+            ("activation_ms", json!("unpublished")),
+        ] {
+            let mut changed = host.clone();
+            changed[key] = value;
+            assert!(project("nav-reopen", &changed, &owner).is_none());
+        }
+        let mut active = host;
+        active["activate_us"] = json!(0);
+        assert!(project("nav-reopen", &active, &owner).is_some());
     }
     #[test]
     fn failure_diagnostics_contain_only_known_categories_and_flags() {
@@ -494,12 +528,18 @@ mod tests {
         host["attachment_source"] = json!(format!("{:x}", Sha256::digest(raw)));
         host["attachment_us"] = json!(17);
         host["attachment_verified"] = json!(true);
+        host["attachment_back_verified"] = json!(true);
+        host["attachment_back_us"] = json!(22);
         host["attachment_returned"] = json!(true);
         let trial = attachment_trial(&host, &owner).unwrap();
         assert_eq!(trial["attachment_us"], 17);
+        assert_eq!(trial["back_us"], 22);
+        assert_eq!(trial["reversed_selection_restored"], true);
         assert!(trial.get("unpublished").is_none());
         for key in [
             "attachment_verified",
+            "attachment_back_verified",
+            "attachment_back_us",
             "attachment_returned",
             "attachment_source",
             "attachment_us",

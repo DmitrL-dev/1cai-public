@@ -106,7 +106,17 @@ jobs:
               ([.[] | [.trial,.name]] == [range(1;7) as $i |
                 (if $i % 2 == 1 then "previous","after" else "after","previous" end) | [$i,.]]) and
               all(.[]; .ns > 0 and .rss_bytes > 0);
+            def layouts:
+              if $ENV.RUNNER_OS == "Linux" then
+                ([.[] | [.trial,.layout,.name]] == [range(1;7) as $i |
+                  (if $i % 2 == 1 then "short","long" else "long","short" end) as $layout |
+                  (if (($i == 1 or $i == 4 or $i == 5) == ($layout == "short"))
+                   then "previous","after" else "after","previous" end) | [$i,$layout,.]]) and
+                all(.[]; .library == (if .name == "previous" then $previous else $lib end) and
+                  all((.calls.startup,.calls.read); .ns > 0 and .rss_bytes > 0))
+              else . == [] end;
             .files == 1024 and .library == $lib and .previous_library == $previous and
+            (.layout_samples | layouts) and
             (.samples | length) == 18 and
             ([.samples[].trial] == [range(1;7) | .,.,.]) and
             ([.samples | group_by(.trial)[] | map(.name)] | unique | length == 6) and

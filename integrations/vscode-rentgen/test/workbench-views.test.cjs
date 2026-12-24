@@ -486,7 +486,10 @@ test('the attachment command moves within verified BSL and keeps both dynamic al
     f.vscode.workspace.openTextDocument=async uri=>({...await open(uri),version:1,
       lineAt:i=>({text:lines[i]}),lineCount:lines.length,isClosed:false,isDirty:false});
     f.vscode.Selection=class {
-      constructor(line,character,last,end){this.start={line,character};this.active={line:last,character:end};}
+      constructor(line,character,last,end){
+        this.anchor={line,character};this.active={line:last,character:end};
+        this.start=line<last || (line===last && character<end) ? this.anchor : this.active;
+      }
     };
     win.setStatusBarMessage=message=>messages.push(message);
     let reads=0;
@@ -497,13 +500,55 @@ test('the attachment command moves within verified BSL and keeps both dynamic al
     const editor=win.activeTextEditor;
     editor.revealRange=range=>positions.push(range);
     const jump=f.commands.get('rentgen.revealAttachment'), original=f.storage.value();
-    const point=()=>{editor.selection={active:{line:8,character:19}};};
+    const back=f.commands.get('rentgen.returnToComponentCall');
+    const point=()=>{editor.selection={anchor:{line:8,character:27},active:{line:8,character:19}};};
     point();
+    await assert.rejects(back(),/Сначала перейдите/);
+    editor.selections=[editor.selection,{active:{line:1,character:4}}];
+    await assert.rejects(jump(),/один курсор/);
+    assert.equal(editor.selections.length,2);
+    delete editor.selections;
     await jump();
     assert.equal(reads,2);
     assert.equal(positions.length,1);
     assert.deepEqual(positions[0].start,{line:1,character:4});
     assert.match(messages[0],/Delivery.*AddIn\.Route\.Fast, AddIn\.Route\.Standard.*не подтверждена/);
+    const highlighted=editor.selection;
+    win.activeTextEditor={...editor};
+    await assert.rejects(back(),/Сначала перейдите/);
+    win.activeTextEditor=editor;
+    f.client.source=async()=>{throw new Error('PROJECT_FORBIDDEN');};
+    await assert.rejects(back(),/PROJECT_FORBIDDEN/);
+    assert.equal(editor.selection,highlighted);
+    f.client.source=read;
+    editor.selection={...highlighted,anchor:{line:1,character:5}};
+    await assert.rejects(back(),/WORKBENCH_BINDING_MISMATCH/);
+    editor.selection=highlighted;
+    f.client.source=async(r,transfer)=>{
+      const text=await read(r,transfer);
+      editor.selection={...highlighted,anchor:{line:1,character:6}};
+      return text;
+    };
+    await assert.rejects(back(),/STALE_SEMANTIC_PAGE/);
+    assert.equal(positions.length,1);
+    editor.selection=highlighted;
+    f.client.source=async(r,transfer)=>{
+      const text=await read(r,transfer);
+      editor.selections=[highlighted,{active:{line:3,character:0}}];
+      return text;
+    };
+    await assert.rejects(back(),/STALE_SEMANTIC_PAGE/);
+    assert.equal(positions.length,1);
+    assert.equal(editor.selections.length,2);
+    delete editor.selections;
+    f.client.source=read;
+    const count=reads;
+    await back({line:0,character:0});
+    assert.equal(reads,count+1);
+    assert.deepEqual(editor.selection.anchor,{line:8,character:27});
+    assert.deepEqual(editor.selection.active,{line:8,character:19});
+    assert.equal(positions.length,2);
+    await assert.rejects(back(),/Сначала перейдите/);
     editor.selection={active:{line:8,character:5}};
     await jump();
     assert.match(messages.at(-1),/не найдено/);
@@ -523,7 +568,7 @@ test('the attachment command moves within verified BSL and keeps both dynamic al
     lines[1]=valid;
     envelope.data=Buffer.alloc(bytes.length).toString('base64');
     await assert.rejects(jump(),/CONTENT_HASH_MISMATCH/);
-    assert.equal(positions.length,1);
+    assert.equal(positions.length,2);
     assert.equal(f.shown.length,1);
     assert.equal(f.storage.value(),original);
     f.dispose();

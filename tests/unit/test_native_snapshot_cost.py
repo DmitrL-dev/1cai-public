@@ -5,8 +5,10 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import shutil
 import statistics
 import sys
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 import pytest
@@ -138,6 +140,51 @@ print(json.dumps({'result': len(sys.argv) > 2}))
     return cost
 
 
+def read_layout_pairs(tmp_path, apps, roots, generation, runtime, expected):
+    """Linux control. Both builds occupy each CLI, source and extension path."""
+    samples = []
+    original_head = runtime.head(generation.principal, PROJECT)
+    # Each row is paired at the exact same paths. Across six trials each
+    # build runs first three times in each layout, with the layouts swapped.
+    with TemporaryDirectory(dir=tmp_path) as scratch:
+        base = Path(scratch)
+        (base / "src").mkdir()
+        (base / "previous").mkdir()
+        (base / "previous-module").mkdir()
+        for trial in range(6):
+            for layout in (["short", "long"] if trial % 2 == 0 else ["long", "short"]):
+                short = layout == "short"
+                root = base / "src" / ("current" if short else "previous")
+                folder = base if short else base / "previous"
+                launcher = private_launcher(folder, root=root)
+                module = (base if short else base / "previous-module") / "_rentgen_semantic.so"
+                names = ["previous", "after"]
+                if (trial % 4 in (1, 2)) == short:
+                    names.reverse()
+                for name in names:
+                    # Only the disposable directory changes. Never replace a
+                    # checkout, its installed library, or the original launcher.
+                    _, flags = apps[name]
+                    root.symlink_to(roots[name], target_is_directory=True)
+                    assert root.resolve(strict=True) == roots[name]
+                    shutil.copyfile(flags[1], module)
+                    pinned = sha256(module.read_bytes()).hexdigest()
+                    assert pinned == flags[3]
+                    args = [flags[0], module, flags[2], pinned]
+                    startup = load_cost(root, args, tmp_path)
+                    cost, source = measure([sys.executable, "-I", "-B", "-X", "utf8", launcher,
+                        "source-read", "--registry", runtime.registry_path, "--project", PROJECT,
+                        "--snapshot", generation.snapshot.snapshot_id, *args, "--layer", "base",
+                        "--path", MODULE, "--base64"], tmp_path)
+                    assert source == expected and sha256(module.read_bytes()).hexdigest() == pinned
+                    samples.append(dict(trial=trial+1, layout=layout, name=name, library=pinned,
+                                        calls=dict(startup=startup, read=cost)))
+                    root.unlink()
+                    module.unlink()
+    assert runtime.head(generation.principal, PROJECT) == original_head
+    return samples
+
+
 @native
 @pytest.mark.skipif(os.getenv("RENTGEN_CHECKPOINT_STRESS") != "1", reason="Large retained draft with explicit host policy")
 def test_large_draft_under_repeated_io_checks(tmp_path, monkeypatch, make_generation):
@@ -236,7 +283,11 @@ def test_same_cli_read_and_saved_bytes_on_a_full_snapshot(tmp_path, monkeypatch,
             rows = [r for r in batches if r["name"] == name]
             print("batch", name, statistics.median(r["ns"] for r in rows)/1e6,
                   statistics.median(r["rss_bytes"] for r in rows)/1048576)
+    layouts = []
+    if previous_digest and sys.platform == "linux":
+        layouts = read_layout_pairs(tmp_path, apps, roots, g, runtime, outputs["read"])
     result = dict(files=len(g.contents), library=digest, previous_library=previous_digest, snapshot=g.snapshot.snapshot_id,
+                  layout_samples=layouts,
                   batch_samples=batches, session_samples=phases, opening_samples=details, limit_samples=large_batches,
                   limit_snapshot=large_snapshot, batch_bytes={k: outputs[k]["total_bytes"]
                                                                for k in ("batch", "limit") if k in outputs},

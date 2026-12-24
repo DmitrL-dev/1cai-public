@@ -1,0 +1,274 @@
+{
+  "schema": 1,
+  "scope": "Installed Companion on Windows. Six reloads of an active pinned source. Job peak covers the editor process tree. RSS and heap are sampled in the extension host. The attachment command runs in a separate profile. PIDs omitted.",
+  "series": [
+    {
+      "source": "699f45b5b6ca7a0676ee53c3b2f347ab00cce42e",
+      "run": 51545618747,
+      "accepted_artifact": {
+        "id": 17752815833,
+        "name": "native-editor-workbench-evidence",
+        "sha256": "cbf5dfc9f8bd796e66da39fb45a56c5f703faf2a05fe22d74b5865a77953f182",
+        "bytes": 13606
+      },
+      "navigation_artifact": {
+        "id": 17751204835,
+        "name": "concurrent-navigation-evidence",
+        "sha256": "bcb5f96ba5d3de2ef5ba384457bcfad208e025d847b73e0af83390136d40c3eb",
+        "bytes": 2546
+      },
+      "reports": {
+        "codium": {
+          "attachment_trial": {
+            "attachment_us": 319661,
+            "cleanup_complete": true,
+            "host_rss_bytes": 165699584,
+            "peak_job_bytes": 1565032448,
+            "returned_to_module": true,
+            "scope": "owned-bsl-source-only",
+            "selection_verified": true,
+            "source_sha256": "dce01a94772589fd05fa57ade1768d5eb3f47e94384ee43e097d4a1c5c76c420"
+          },
+          "editor_sha256": "0a00f7fad6c4106f479d8123bfcf23693eda136220b22247e0cced5c634eead0",
+          "installed_extension_matches": true,
+          "live_1c_apply": false,
+          "observations": [
+            {
+              "change_us": 333837,
+              "cleanup_complete": true,
+              "draft_restore": "direct",
+              "host_rss_bytes": 161501184,
+              "peak_job_bytes": 976404480,
+              "phase": "nav-owner",
+              "ready_ms": 6322,
+              "selection_published": true,
+              "selection_restored": true
+            },
+            {
+              "autosave_off": true,
+              "cleanup_complete": true,
+              "dirty_before_reload": true,
+              "dirty_retained": true,
+              "draft_restore": "direct",
+              "explicit_save_verified": true,
+              "focus_before_edit": true,
+              "focus_retained": true,
+              "host_rss_bytes": 164179968,
+              "peak_job_bytes": 924418048,
+              "peer_activation": "direct",
+              "peer_activation_us": 31841,
+              "phase": "nav-peer",
+              "ready_ms": 6548,
+              "reload_us": 611655,
+              "selection_reloaded": true,
+              "selection_restored": true,
+              "stale_reset_refused": true,
+              "stale_reset_us": 239499,
+              "stale_save_refused": true,
+              "stale_save_us": 7549
+            },
+            {
+              "cleanup_complete": true,
+              "host_rss_bytes": 164102144,
+              "peak_job_bytes": 953667584,
+              "phase": "nav-reopen",
+              "ready_ms": 3963,
+              "recheck_us": 386110,
+              "selection_restored": true,
+              "source_activation": "direct",
+              "source_activation_us": 33416,
+              "source_layout_ms": 0,
+              "source_rechecked": true,
+              "source_reload": {
+                "models": 1,
+                "rows": [
+                  {
+                    "heap": 34546920,
+                    "open": 1,
+                    "rss": 163221504,
+                    "selection_retained": true,
+                    "us": 708990
+                  },
+                  {
+                    "heap": 34735560,
+                    "open": 1,
+                    "rss": 163368960,
+                    "selection_retained": true,
+                    "us": 567874
+                  },
+                  {
+                    "heap": 34906064,
+                    "open": 1,
+                    "rss": 163586048,
+                    "selection_retained": true,
+                    "us": 566816
+                  },
+                  {
+                    "heap": 35069672,
+                    "open": 1,
+                    "rss": 163753984,
+                    "selection_retained": true,
+                    "us": 559680
+                  },
+                  {
+                    "heap": 35239416,
+                    "open": 1,
+                    "rss": 163950592,
+                    "selection_retained": true,
+                    "us": 554958
+                  },
+                  {
+                    "heap": 35374596,
+                    "open": 1,
+                    "rss": 164102144,
+                    "selection_retained": true,
+                    "us": 555194
+                  }
+                ],
+                "start": {
+                  "heap": 34130788,
+                  "open": 1,
+                  "rss": 162480128
+                },
+                "switches": 0
+              },
+              "source_verified": true
+            }
+          ],
+          "schema": 1,
+          "scope": "two-windows-durable-v1",
+          "shell": "codium",
+          "source_commit": "699f45b5b6ca7a0676ee53c3b2f347ab00cce42e",
+          "vsix_sha256": "46ee981c19948126362bd416d89729d9bcb32eebb18e4def314ca9648911e5b1",
+          "wasm_sha256": "0c31310e1a16d0e4cc082b1d56192441e12352a6519913ef94f4c56738459675",
+          "wheel_sha256": "d72d8412d9c4e2b194e55e0f19be4ef84e0d1b340cf933eb963ffd022abb8542"
+        },
+        "theia": {
+          "attachment_trial": {
+            "attachment_us": 328876,
+            "cleanup_complete": true,
+            "host_rss_bytes": 187461632,
+            "peak_job_bytes": 1747177472,
+            "returned_to_module": true,
+            "scope": "owned-bsl-source-only",
+            "selection_verified": true,
+            "source_sha256": "dce01a94772589fd05fa57ade1768d5eb3f47e94384ee43e097d4a1c5c76c420"
+          },
+          "editor_sha256": "d18b0705491506785fd7ef9c6f5c7f71af4a85d223d724ec9656155288b3eef8",
+          "installed_extension_matches": true,
+          "live_1c_apply": false,
+          "observations": [
+            {
+              "change_us": 446420,
+              "cleanup_complete": true,
+              "draft_restore": "passive",
+              "host_rss_bytes": 182476800,
+              "peak_job_bytes": 1446219776,
+              "phase": "nav-owner",
+              "ready_ms": 11113,
+              "selection_published": true,
+              "selection_restored": true
+            },
+            {
+              "autosave_off": true,
+              "cleanup_complete": true,
+              "dirty_before_reload": true,
+              "dirty_retained": true,
+              "draft_restore": "deferred",
+              "explicit_save_verified": true,
+              "focus_before_edit": true,
+              "focus_retained": true,
+              "host_rss_bytes": 175202304,
+              "peak_job_bytes": 1355591680,
+              "peer_activation": "direct",
+              "peer_activation_us": 2336776,
+              "phase": "nav-peer",
+              "ready_ms": 10135,
+              "reload_us": 592613,
+              "selection_reloaded": true,
+              "selection_restored": true,
+              "stale_reset_refused": true,
+              "stale_reset_us": 224931,
+              "stale_save_refused": true,
+              "stale_save_us": 6389
+            },
+            {
+              "cleanup_complete": true,
+              "host_rss_bytes": 179843072,
+              "peak_job_bytes": 1437065216,
+              "phase": "nav-reopen",
+              "ready_ms": 7444,
+              "recheck_us": 308141,
+              "selection_restored": true,
+              "source_activation": "direct",
+              "source_activation_us": 1177133,
+              "source_layout_ms": 1100,
+              "source_rechecked": true,
+              "source_reload": {
+                "models": 1,
+                "rows": [
+                  {
+                    "heap": 42720184,
+                    "open": 1,
+                    "rss": 179175424,
+                    "selection_retained": true,
+                    "us": 587796
+                  },
+                  {
+                    "heap": 43010028,
+                    "open": 1,
+                    "rss": 179245056,
+                    "selection_retained": true,
+                    "us": 580910
+                  },
+                  {
+                    "heap": 43196512,
+                    "open": 1,
+                    "rss": 179437568,
+                    "selection_retained": true,
+                    "us": 559980
+                  },
+                  {
+                    "heap": 43365964,
+                    "open": 1,
+                    "rss": 180174848,
+                    "selection_retained": true,
+                    "us": 556522
+                  },
+                  {
+                    "heap": 43556196,
+                    "open": 1,
+                    "rss": 179777536,
+                    "selection_retained": true,
+                    "us": 561671
+                  },
+                  {
+                    "heap": 44146360,
+                    "open": 1,
+                    "rss": 179777536,
+                    "selection_retained": true,
+                    "us": 555405
+                  }
+                ],
+                "start": {
+                  "heap": 42520720,
+                  "open": 1,
+                  "rss": 179003392
+                },
+                "switches": 0
+              },
+              "source_verified": true
+            }
+          ],
+          "schema": 1,
+          "scope": "two-windows-durable-v1",
+          "shell": "theia",
+          "source_commit": "699f45b5b6ca7a0676ee53c3b2f347ab00cce42e",
+          "vsix_sha256": "46ee981c19948126362bd416d89729d9bcb32eebb18e4def314ca9648911e5b1",
+          "wasm_sha256": "0c31310e1a16d0e4cc082b1d56192441e12352a6519913ef94f4c56738459675",
+          "wheel_sha256": "d72d8412d9c4e2b194e55e0f19be4ef84e0d1b340cf933eb963ffd022abb8542"
+        }
+      }
+    }
+  ]
+}

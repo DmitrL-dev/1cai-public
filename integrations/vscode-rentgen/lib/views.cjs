@@ -604,32 +604,55 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     finally {sourceHandles.delete(token);}
   });
   register('rentgen.semanticSearch', () => semantic.search());
-  register('rentgen.revealAttachment', async () => {
+  // At most one small return point per live editor. Two split views of the
+  // same document must never consume each other's selection.
+  const componentOrigins=new WeakMap();
+  async function navigateComponent(back) {
     mutable();
     const editor=vscode.window.activeTextEditor, doc=editor?.document;
     if (!rustIndex?.attachment || !doc || doc.uri.scheme!=='rentgen-view' || doc.isDirty || doc.isClosed)
       throw new Error('Откройте исходный модуль BSL из снимка проекта.');
+    if (editor.selections?.length>1)
+      throw new Error('Для перехода к компоненте и обратно оставьте один курсор.');
     const record=boundDocument(doc.uri);
     const opened=openedSources.get(doc);
     if (record.kind!=='source' || !opened || opened.token!==doc.uri.authority || opened.version!==doc.version ||
         !record.ref.relative_path.endsWith('.bsl') ||
         !sameSnapshot(selected,record.ref.snapshot)) throw new Error('SOURCE_REF_MISMATCH');
-    const version=doc.version, generation=contextGeneration, {line,character}=editor.selection.active;
+    const version=doc.version, generation=contextGeneration;
+    const point=({line,character})=>({line,character});
+    const selection=()=>({anchor:point(editor.selection.anchor??editor.selection.active),active:point(editor.selection.active)});
+    const current=selection(), origin=componentOrigins.get(editor);
+    if (back && (!rustIndex.attachmentReturn || !origin || origin.generation!==generation || origin.opened!==opened))
+      throw new Error('Сначала перейдите к подключению из вызова метода в этом редакторе.');
     const visible_bom=doc.lineAt(0).text.startsWith('\ufeff');
     let target, displaced=false;
-    const watch=vscode.window.onDidChangeActiveTextEditor?.(next=>{if(next?.document!==doc) displaced=true;});
+    const watch=vscode.window.onDidChangeActiveTextEditor?.(next=>{if(next!==editor) displaced=true;});
     try {
       await client.source(record.ref, transfer=>{
         check();
-        target=rustIndex.attachment(record.ref,transfer,{line,character,visible_bom});
+        target=back ? rustIndex.attachmentReturn(record.ref,transfer,{original:origin.original,current,visible_bom})
+          : rustIndex.attachment(record.ref,transfer,{...current.active,visible_bom});
       });
     } finally { watch?.dispose(); }
     mutable();
     if (displaced || vscode.window.activeTextEditor!==editor || doc!==editor.document ||
         doc.isClosed || doc.isDirty || version!==doc.version || generation!==contextGeneration ||
-        line!==editor.selection.active.line || character!==editor.selection.active.character ||
-        record!==boundDocument(doc.uri)) throw new Error('STALE_SEMANTIC_PAGE');
+        editor.selections?.length>1 || !isDeepStrictEqual(current,selection()) || componentOrigins.get(editor)!==origin ||
+        openedSources.get(doc)!==opened || record!==boundDocument(doc.uri)) throw new Error('STALE_SEMANTIC_PAGE');
     if (target===undefined) throw new Error('INVALID_SOURCE_TRANSFER');
+    if (back) {
+      const {anchor,active}=target;
+      for (const p of [anchor,active]) {
+        if (p.line>=doc.lineCount || p.character>doc.lineAt(p.line).text.length)
+          throw new Error('STALE_SEMANTIC_PAGE');
+      }
+      const range=new vscode.Selection(anchor.line,anchor.character,active.line,active.character);
+      editor.selection=range;
+      editor.revealRange(range);
+      componentOrigins.delete(editor);
+      return;
+    }
     if (target===null) {
       vscode.window.setStatusBarMessage('Рентген. Для метода под курсором прямое подключение не найдено.',7000);
       return;
@@ -640,9 +663,12 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     const range=new vscode.Selection(target.line,target.character,target.line,end);
     editor.selection=range;
     editor.revealRange(range);
+    if (rustIndex.attachmentReturn) componentOrigins.set(editor,{opened,generation,original:current});
     vscode.window.setStatusBarMessage('Рентген. Макет '+target.template+'. Возможные типы '+
       target.candidates.join(', ')+'. Загрузка в 1С не подтверждена.',10000);
-  });
+  }
+  register('rentgen.revealAttachment',()=>navigateComponent(false));
+  register('rentgen.returnToComponentCall',()=>navigateComponent(true));
   register('rentgen.refreshSources', refreshSources);
   register('rentgen.selectSnapshot', selectSnapshot);
   register('rentgen.refreshDrafts', () => refreshDrafts());

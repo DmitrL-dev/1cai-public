@@ -9,7 +9,7 @@ const ATTACHED: &str = include_str!("../../platform-research/fixtures/attached.b
 
 #[test]
 fn editor_jumps_from_utf16_caret_to_a_verified_connection_without_picking_a_class() {
-    use rentgen_workbench_runtime::navigation::attachment::target;
+    use rentgen_workbench_runtime::navigation::attachment::{return_to_call, target};
     use serde_json::json;
     let request = |text: &str, line: u32, character: u32, visible: bool| {
         let sha: String = digest(text.as_bytes())
@@ -30,6 +30,30 @@ fn editor_jumps_from_utf16_caret_to_a_verified_connection_without_picking_a_clas
                 "confirmed":false})
             );
             assert!(target(cursor.as_bytes(), ATTACHED.as_bytes()).is_err());
+            let header: Value = serde_json::from_str(&cursor).unwrap();
+            let end = 4 + "ПодключитьВнешнююКомпоненту".encode_utf16().count();
+            for anchor in [13, offset, 27] {
+                let back = json!({"sha256":header["sha256"],"visible_bom":false,
+                "original":{"anchor":{"line":8,"character":anchor},"active":{"line":8,"character":offset}},
+                "current":{"anchor":{"line":1,"character":4},"active":{"line":1,"character":end}}});
+                let restore = |request: &Value| {
+                    return_to_call(request.to_string().as_bytes(), raw.as_bytes())
+                };
+                assert_eq!(restore(&back).unwrap(), back["original"]);
+                assert!(return_to_call(back.to_string().as_bytes(), ATTACHED.as_bytes()).is_err());
+                for (key, value) in [
+                    ("/current/anchor/character", 5),
+                    ("/current/active/character", u32::MAX),
+                    ("/current/active/line", 2),
+                    ("/original/anchor/line", u32::MAX),
+                    ("/original/anchor/character", 200),
+                    ("/original/active/character", 5),
+                ] {
+                    let mut changed = back.clone();
+                    *changed.pointer_mut(key).unwrap() = json!(value);
+                    assert!(restore(&changed).is_err());
+                }
+            }
         }
         for offset in [4, 7, 12, 29] {
             let cursor = request(&raw, 8, offset, false);
@@ -52,6 +76,17 @@ fn editor_jumps_from_utf16_caret_to_a_verified_connection_without_picking_a_clas
         assert_eq!(jump["character"], offset("Подключить"));
         let split = request(&text, 0, offset("📦") + 1, visible);
         assert!(target(split.as_bytes(), text.as_bytes()).is_err());
+        let header: Value = serde_json::from_str(&cursor).unwrap();
+        let point = |character: u32| json!({"line":0,"character":character});
+        let start = offset("Подключить");
+        let end = start + "ПодключитьВнешнююКомпоненту".encode_utf16().count() as u32;
+        let mut back = json!({"sha256":header["sha256"],"visible_bom":visible,
+            "original":{"anchor":point(offset("📦")),"active":point(offset("РассчитатьСрок")+3)},
+            "current":{"anchor":point(start),"active":point(end)}});
+        let restore = |r: &Value| return_to_call(r.to_string().as_bytes(), text.as_bytes());
+        assert_eq!(restore(&back).unwrap(), back["original"]);
+        back["original"]["anchor"] = point(offset("📦") + 1);
+        assert!(restore(&back).is_err());
     }
     for (line, pos) in [(8, 1000), (u32::MAX, 1), (8, u32::MAX)] {
         let request = request(ATTACHED, line, pos, false);
@@ -59,6 +94,9 @@ fn editor_jumps_from_utf16_caret_to_a_verified_connection_without_picking_a_clas
     }
     assert!(target(b"{}", ATTACHED.as_bytes()).is_err());
     assert!(target(b"{}", &vec![0; 1 + (1 << 20)]).is_err());
+    assert!(return_to_call(b"{}", ATTACHED.as_bytes()).is_err());
+    assert!(return_to_call(&[0; 513], ATTACHED.as_bytes()).is_err());
+    assert!(return_to_call(b"{}", &vec![0; 1 + (1 << 20)]).is_err());
 }
 #[test]
 fn only_adjacent_literal_native_attachment_can_explain_both_candidates() {

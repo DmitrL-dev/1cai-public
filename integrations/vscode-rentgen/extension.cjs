@@ -36,6 +36,7 @@ exports.activate = async context => {
   await vscode.commands.executeCommand('setContext', 'rentgen.metadataAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.semanticAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.attachmentAvailable', false);
+  await vscode.commands.executeCommand('setContext', 'rentgen.attachmentReturnAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.sourceBatchAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.revisionAvailable', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.retainedInputsAvailable', false);
@@ -144,6 +145,7 @@ exports.activate = async context => {
     await vscode.commands.executeCommand('setContext','rentgen.metadataAvailable',navigation.supported);
     await vscode.commands.executeCommand('setContext','rentgen.semanticAvailable',client.semanticAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.attachmentAvailable',!!rustIndex?.attachment);
+    await vscode.commands.executeCommand('setContext','rentgen.attachmentReturnAvailable',!!rustIndex?.attachment && !!rustIndex?.attachmentReturn);
     await vscode.commands.executeCommand('setContext','rentgen.sourceBatchAvailable',client.sourceBatchAvailable);
     await vscode.commands.executeCommand('setContext','rentgen.revisionAvailable',!!rustIndex?.compareRevision);
     await vscode.commands.executeCommand('setContext','rentgen.retainedInputsAvailable',

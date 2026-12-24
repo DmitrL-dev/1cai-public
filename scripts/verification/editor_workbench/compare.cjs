@@ -64,6 +64,7 @@ exports.run = async ({moduleRow,replace,problems}) => {
   const write = async (name,value) => fs.writeFile(path.join(root,name+'.json'),JSON.stringify(value),{flag:'wx'});
   const report = {phase,passed:false,checkpoint:'environment',pid:process.pid,api:vscode.version,
     activation_ms:Date.now()-Number(process.env.RENTGEN_START_MS)};
+  const probeStart=process.hrtime.bigint();
   let peer;
   const mark = async (name,run) => {
     report.checkpoint = name;
@@ -127,6 +128,7 @@ exports.run = async ({moduleRow,replace,problems}) => {
     report.checkpoint = 'profile-snapshot';
     assert.deepEqual(api.selectedSnapshot(),scenario.snapshot);
     report.ready_ms = Date.now()-Number(process.env.RENTGEN_START_MS);
+    report.probe_ready_us = Number((process.hrtime.bigint()-probeStart)/1000n);
     if (phase.startsWith('nav-') || paired) {
       assert.equal(trial.durable,true);
       const prior = await read('expected');
@@ -375,8 +377,11 @@ exports.run = async ({moduleRow,replace,problems}) => {
           verify();
         };
         assert.ok(doc.lineAt(8).text.slice(13).startsWith('РассчитатьСрок('));
-        active.selection=new vscode.Selection(8,19,8,19);
+        active.selection=new vscode.Selection(8,27,8,19);
         await waitAt(8,19);
+        assert.equal(active.selection.anchor.line,8);
+        assert.equal(active.selection.anchor.character,27);
+        assert.equal(active.selection.isReversed,true);
         const keyword='ПодключитьВнешнююКомпоненту';
         await mark('attachment',async()=>{
           await run('rentgen.revealAttachment');
@@ -387,6 +392,15 @@ exports.run = async ({moduleRow,replace,problems}) => {
         });
         report.attachment_source=ref.raw_sha256;
         report.attachment_verified=true;
+        await mark('attachment_back',async()=>{
+          await run('rentgen.returnToComponentCall');
+          await waitAt(8,19);
+          assert.equal(active.selection.anchor.line,8);
+          assert.equal(active.selection.anchor.character,27);
+          assert.equal(active.selection.isReversed,true);
+          assert.deepEqual(api.revisionBinding(doc.uri),{ref,receipt:null});
+        });
+        report.attachment_back_verified=true;
         report.checkpoint='attachment-return';
         const prior=(await waitForModel(await api.openSourceRef(scenario.ref))).document;
         assert.deepEqual(api.revisionBinding(prior.uri),{ref:scenario.ref,receipt:null});

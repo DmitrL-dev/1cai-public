@@ -268,6 +268,13 @@ async function loadIndex(root, expected, observationHash, debug) {
       ? (binding,base,current,upstream)=>update(binding,base,current,upstream) : undefined,
     resolveBslUpdate: typeof wasm.resolve_bsl_update === 'function' && typeof wasm.reserve_resolution === 'function'
       ? (binding,base,current,upstream,decisions)=>update(binding,base,current,upstream,decisions ?? null) : undefined,
+    attachmentReturn: typeof wasm.workbench_attachment_return !== 'function' ? undefined : (ref,input,request) => {
+      const {bytes}=takeSource(input,ref);
+      if (bytes.length>1048576) throw new Error('MODULE_INDEX_LIMIT');
+      const result=exchange(wasm.workbench_attachment_return,{...request,sha256:ref.raw_sha256},bytes,512);
+      if (!result || !isDeepStrictEqual(result,request.original)) throw new Error('INVALID_WORKBENCH_REPLY');
+      return result;
+    },
     attachment: typeof wasm.workbench_attachment !== 'function' ? undefined : (ref,input,position) => {
       const {bytes}=takeSource(input,ref);
       if (bytes.length>1048576) throw new Error('MODULE_INDEX_LIMIT');

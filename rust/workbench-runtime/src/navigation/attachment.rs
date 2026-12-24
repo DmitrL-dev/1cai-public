@@ -3,7 +3,7 @@
 //! units from zero. Neither paths nor executable bytes are returned here.
 use super::{hash, Result};
 use crate::{attachment_hint, scan::ident_part};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 const INVALID: &str = "WORKBENCH_BINDING_MISMATCH";
@@ -15,6 +15,29 @@ struct Cursor {
     line: u32,
     character: u32,
     visible_bom: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Point {
+    line: u32,
+    character: u32,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Selection {
+    anchor: Point,
+    active: Point,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Return {
+    sha256: String,
+    visible_bom: bool,
+    original: Selection,
+    current: Selection,
 }
 
 fn row(mut text: &str, index: u32) -> Option<&str> {
@@ -50,6 +73,10 @@ pub fn target(header: &[u8], bytes: &[u8]) -> Result<Value> {
     }
     let c: Cursor = serde_json::from_slice(header).map_err(|_| INVALID)?;
     let raw = std::str::from_utf8(bytes).map_err(|_| "DOCUMENT_NOT_UTF8")?;
+    project(&c, raw)
+}
+
+fn project(c: &Cursor, raw: &str) -> Result<Value> {
     let source = raw.strip_prefix('\u{feff}').unwrap_or(raw);
     if c.visible_bom && raw.len() == source.len() {
         return Err(INVALID);
@@ -79,4 +106,43 @@ pub fn target(header: &[u8], bytes: &[u8]) -> Result<Value> {
         "template":site.template,"alias":site.alias,"candidates":candidates,
         "confirmed":false}),
     )
+}
+
+/// The host owns the original selection for this document. Resolve the
+/// attachment again on fresh bytes and require that its exact highlighted
+/// keyword is still selected. Preserve direction, including reversed ranges.
+pub fn return_to_call(header: &[u8], bytes: &[u8]) -> Result<Value> {
+    if bytes.len() > 1024 * 1024 || header.len() > 512 {
+        return Err("MODULE_INDEX_LIMIT");
+    }
+    let back: Return = serde_json::from_slice(header).map_err(|_| INVALID)?;
+    let raw = std::str::from_utf8(bytes).map_err(|_| "DOCUMENT_NOT_UTF8")?;
+    let cursor = Cursor {
+        sha256: back.sha256,
+        visible_bom: back.visible_bom,
+        line: back.original.active.line,
+        character: back.original.active.character,
+    };
+    let jump = project(&cursor, raw)?;
+    let keyword = jump["keyword"].as_str().ok_or(INVALID)?;
+    let selected = &back.current;
+    if selected.anchor.line != selected.active.line
+        || jump["line"] != selected.anchor.line
+        || jump["character"] != selected.anchor.character
+        || selected
+            .active
+            .character
+            .checked_sub(selected.anchor.character)
+            != Some(keyword.encode_utf16().count() as u32)
+    {
+        return Err(INVALID);
+    }
+    let visible = if back.visible_bom {
+        raw
+    } else {
+        raw.strip_prefix('\u{feff}').unwrap_or(raw)
+    };
+    let anchor = &back.original.anchor;
+    column(row(visible, anchor.line).ok_or(INVALID)?, anchor.character).ok_or(INVALID)?;
+    Ok(json!(back.original))
 }
