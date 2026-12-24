@@ -196,6 +196,43 @@ def read_layout_pairs(tmp_path, apps, roots, generation, runtime, expected):
     return samples
 
 
+@native
+@pytest.mark.skipif(not os.getenv("RENTGEN_BUILD_REPLAY"), reason="Four Linux builds on one runner required")
+def test_linux_module_rebuild(tmp_path, monkeypatch, make_generation):
+    """Match both launch layouts using the same Python tree and authenticated snapshot."""
+    base = Path(os.environ["RENTGEN_BUILD_REPLAY"]).resolve(strict=True)
+    root = Path(__file__).resolve().parents[2]
+    assert sys.platform == "linux" and not list((root / "rentgen_core").rglob("*.pyc"))
+    g, runtime, (lib, digest, _) = owned_installation(tmp_path, monkeypatch, make_generation, extra())
+    assert len(g.contents) == 1024 and lib == base / "mapped-root" / "_rentgen_semantic.so"
+    original = g.contents[MODULE]
+    ref = SourceRef(g.snapshot, "base", MODULE, sha256(original).hexdigest())
+    launcher = private_launcher(tmp_path, root=root)
+    _, expected = measure([sys.executable, "-I", "-B", "-X", "utf8", launcher, "source-read",
+                           "--registry", runtime.registry_path, "--project", PROJECT,
+                           "--snapshot", g.snapshot.snapshot_id, "--semantic-module", lib,
+                           "--semantic-sha256", digest, "--layer", "base", "--path", MODULE, "--base64"], tmp_path)
+    assert expected["ref"] == asdict(ref) and base64.b64decode(expected["data"], validate=True) == original
+    samples, builds = [], {}
+    for checkout in ("root", "nested"):
+        apps = {}
+        for side, mode in (("previous", "raw"), ("after", "mapped")):
+            key = f"{mode}-{checkout}"
+            module = base / key / "_rentgen_semantic.so"
+            identity = sha256(module.read_bytes()).hexdigest()
+            assert (identity == digest) == (mode == "mapped")
+            builds[key] = identity
+            apps[side] = (launcher, ["--semantic-module", module, "--semantic-sha256", identity])
+        rows = read_layout_pairs(tmp_path, apps, {k: root for k in apps}, g, runtime, expected)
+        assert len(rows) == 24
+        samples.extend(dict(checkout=checkout, **row) for row in rows)
+    assert builds["raw-root"] != builds["raw-nested"]
+    assert not list((root / "rentgen_core").rglob("*.pyc"))
+    with (base / "runtime.json").open("x") as out:
+        json.dump(dict(builds=builds, files=len(g.contents), snapshot=g.snapshot.snapshot_id,
+                       read=stable_hash(expected), layout_samples=samples), out)
+
+
 TEMPLATE_COST = """import json, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])

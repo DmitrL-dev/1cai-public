@@ -52,6 +52,31 @@ def job_peak(child):
     return stats.peak_job
 
 
+def job_sampler(path, expected):
+    """Bind the CI-only Rust observer before opening the editor."""
+    import ctypes
+    module = Path(path)
+    if (not module.is_absolute() or module.name != "rentgen_job_memory.dll"
+            or module.is_symlink() or not module.is_file() or not 0 < module.stat().st_size <= 8 * 1024**2
+            or hashlib.sha256(module.read_bytes()).hexdigest() != expected):
+        raise ValueError("Invalid job observer")
+    # Only the explicitly pinned DLL and Windows system dependencies.
+    dll = ctypes.WinDLL(str(module), winmode=0x800)
+    output = ctypes.c_uint64 * 5
+    query = dll.rentgen_job_memory
+    query.argtypes = (ctypes.c_void_p, ctypes.POINTER(output))
+    query.restype = ctypes.c_int
+
+    def sample(child):
+        row = output()
+        if query(child.job.handle, ctypes.byref(row)) != 1:
+            raise RuntimeError("No stable editor job observation")
+        return dict(zip(("private_bytes", "largest_private_bytes", "processes",
+                         "sample_us", "sample_attempts"), row, strict=True))
+
+    return sample
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--launch", required=True, type=Path)
@@ -91,6 +116,8 @@ def main():
     trial = args.mode in TRIALS
     extended = args.mode == "nav-reopen" and original.get("RENTGEN_LONG_RELOAD") == "1"
     if extended:
+        sampler_pin = original["RENTGEN_JOB_MEMORY_SHA256"]
+        sample = job_sampler(original["RENTGEN_JOB_MEMORY"], sampler_pin)
         env["RENTGEN_LONG_RELOAD"] = "1"
     if trial:
         env.update(RENTGEN_SHELL_TRIAL=args.mode, RENTGEN_START_MS=str(time.time_ns() // 1_000_000))
@@ -128,7 +155,8 @@ def main():
                             if len(peaks) < len(points):
                                 completed = points[len(peaks)]
                                 if (profile / f"sample-{completed}").is_dir():
-                                    peaks.append({"completed": completed, "peak_job_bytes": job_peak(child)})
+                                    memory = sample(child)
+                                    peaks.append({"completed": completed, "peak_job_bytes": job_peak(child), **memory})
                                     (profile / f"sampled-{completed}").mkdir()
                             time.sleep(0.25)
                         # A shell without workbench.action.quit is still closed
@@ -139,6 +167,7 @@ def main():
                             report["exit_code"] = None
                         report["peak_job_bytes"] = job_peak(child)
                         if extended:
+                            report["job_memory_sha256"] = sampler_pin
                             report["reload_peaks"] = peaks
                     else:
                         report["exit_code"] = child.wait(timeout=360 if args.mode != "install" else 120)

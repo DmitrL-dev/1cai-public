@@ -27,6 +27,112 @@ permissions:
   contents: read
 
 jobs:
+  linux-rebuild:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Reserve an independent nested checkout
+        run: test ! -e current && test ! -L current
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          path: current
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12.10'
+      - name: Freeze both checkouts and test the compiler path mappings
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          for checkout in . current; do
+            test "$(git -C "$checkout" rev-parse HEAD)" = "$GITHUB_SHA"
+            git -C "$checkout" diff --exit-code HEAD --
+          done
+          test "$(git rev-parse HEAD^{tree})" = "$(git -C current rev-parse HEAD^{tree})"
+          rustup toolchain install 1.92.0 --profile minimal
+          file=rust/semantic-core/ci/linux_build.rs
+          cmp "$file" "current/$file"
+          rustc +1.92.0 --edition=2021 --test "$file" -o "$RUNNER_TEMP/check-build"
+          "$RUNNER_TEMP/check-build"
+          rustc +1.92.0 --edition=2021 -Dwarnings -O "$file" -o "$RUNNER_TEMP/linux_build"
+          cargo +1.92.0 fetch --locked --manifest-path rust/semantic-core/Cargo.toml
+          python -m pip install -r requirements-test.txt
+      - name: Compare raw and normalized modules byte for byte in fresh target directories
+        shell: bash
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          export PYO3_PYTHON="$(command -v python)"
+          store="$RUNNER_TEMP/rebuild"
+          mkdir -m 700 "$store"
+          build_one_module() {
+            local mode="$1" source="$2" root="$GITHUB_WORKSPACE"
+            local slot="$mode-$source" flags=()
+            if [[ "$source" == nested ]]; then root="$root/current"; fi
+            if [[ "$mode" == raw ]]; then flags=(--measure-control); fi
+            local dir="$store/$slot"
+            mkdir -m 700 "$dir"
+            (
+              cd "$root"
+              /usr/bin/time -f '{"seconds":"%e","max_rss_kib":%M}' -o "$dir/cost.json" \
+                "$RUNNER_TEMP/linux_build" "$dir/target" "${flags[@]}" > "$dir/counts.json"
+            )
+            install -m 700 "$dir/target/release/lib_rentgen_semantic.so" "$dir/_rentgen_semantic.so"
+            jq -sce --arg key "$slot" --arg hash "$(sha256sum "$dir/_rentgen_semantic.so" | cut -d ' ' -f1)" \
+              'select(length==2) | .[0] + {slot:$key,sha256:$hash,elapsed_ms:(.[1].seconds|tonumber|.*1000|round),
+                 peak_rss_bytes:(.[1].max_rss_kib*1024)}' "$dir/counts.json" "$dir/cost.json" >> "$store/builds.jsonl"
+          }
+          build_one_module raw root
+          build_one_module mapped nested
+          build_one_module mapped root
+          build_one_module raw nested
+          if cmp -s "$store"/raw-{root,nested}/_rentgen_semantic.so; then exit 1; fi
+          cmp "$store"/mapped-{root,nested}/_rentgen_semantic.so
+          echo "RENTGEN_BUILD_REPLAY=$store" >> "$GITHUB_ENV"
+          echo "RENTGEN_SEMANTIC_MODULE=$store/mapped-root/_rentgen_semantic.so" >> "$GITHUB_ENV"
+      - name: Compare reads at identical paths before and after path mapping
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B -m pytest -q --tb=short tests/unit/test_native_snapshot_cost.py::test_linux_module_rebuild
+          jq -e --slurpfile cost "$RENTGEN_BUILD_REPLAY/builds.jsonl" \
+            --arg run "$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" --arg sha "$GITHUB_SHA" --arg tree "$(git rev-parse HEAD^{tree})" \
+            --arg recipe "$(sha256sum rust/semantic-core/ci/linux_build.rs | cut -d ' ' -f1)" \
+            --arg rust "$(rustc +1.92.0 -V)" --arg python "$(python -V)" --arg runner "$ImageVersion" '
+            .builds as $modules |
+            select(.files==1024 and (.layout_samples|length)==48 and
+              ($cost|map(.slot))==["raw-root","mapped-nested","mapped-root","raw-nested"] and
+              ($modules|values|length)==4 and ($modules|[.[]]|unique|length)==3 and
+              $modules["mapped-root"]==$modules["mapped-nested"] and
+              all($cost[]; .sha256==$modules[.slot] and .elapsed_ms>0 and .peak_rss_bytes>0 and .bytes>0 and
+                (if (.slot|startswith("raw-"))
+                 then .control and .checkout>0 and .cargo>0 and .mapped_source==0 and .mapped_registry==0
+                 else .control==false and .checkout==0 and .cargo==0 and .mapped_source>0 and .mapped_registry>0 end)) and
+              ([.layout_samples[]|[.checkout,.layout,.trial,.name]]|sort)==
+                (["root","nested"]|[.[] as $c|("short","long") as $l|range(1;7) as $t|
+                  ("previous","after") as $n|[$c,$l,$t,$n]]|sort) and
+              all(.layout_samples[]; .library==$modules[(if .name=="after" then "mapped-" else "raw-" end)+.checkout]
+                and all(.calls.startup,.calls.read; .ns>0 and .rss_bytes>0))) |
+            . + {schema:1,source:$sha,tree:$tree,run:$run,recipe_sha256:$recipe,
+                 rust:$rust,python:$python,runner:$runner,cost:$cost}
+          ' "$RENTGEN_BUILD_REPLAY"/runtime.json > linux-rebuild.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: linux-rebuild-x64
+          path: linux-rebuild.json
+          if-no-files-found: error
+
   snapshot:
     strategy:
       fail-fast: false
@@ -86,7 +192,12 @@ jobs:
           python -m pip install -r requirements-test.txt
           export PYO3_PYTHON="$(command -v python)"
           cargo +1.92.0 build --release --locked --manifest-path ../previous/rust/semantic-core/Cargo.toml --target-dir "$RUNNER_TEMP/previous-target"
-          cargo +1.92.0 build --release --locked --manifest-path rust/semantic-core/Cargo.toml --target-dir "$RUNNER_TEMP/target"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            rustc +1.92.0 --edition=2021 -Dwarnings -O rust/semantic-core/ci/linux_build.rs -o "$RUNNER_TEMP/linux_build"
+            "$RUNNER_TEMP/linux_build" "$RUNNER_TEMP/target"
+          else
+            cargo +1.92.0 build --release --locked --manifest-path rust/semantic-core/Cargo.toml --target-dir "$RUNNER_TEMP/target"
+          fi
           extension=so
           if [[ "$RUNNER_OS" == macOS ]]; then extension=dylib; fi
           install -m 700 "$RUNNER_TEMP/target/release/lib_rentgen_semantic.$extension" "$RUNNER_TEMP/_rentgen_semantic.so"

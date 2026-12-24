@@ -91,6 +91,16 @@ foreach ($trial in @('codium','theia','theia-delayed','codium-durable','theia-du
     }
 }
 
+# The observer stays in the CI supervisor, outside every editor and kit.
+if ($env:RENTGEN_LONG_RELOAD -eq '1') {
+    $target = Join-Path $env:RUNNER_TEMP 'rentgen-job-memory'
+    $manifest = Join-Path $PSScriptRoot 'job_memory/Cargo.toml'
+    cargo +1.92.0 test --locked --manifest-path $manifest --target-dir $target
+    cargo +1.92.0 build --locked --release --manifest-path $manifest --target-dir $target
+    $env:RENTGEN_JOB_MEMORY = Join-Path $target 'release/rentgen_job_memory.dll'
+    $env:RENTGEN_JOB_MEMORY_SHA256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $env:RENTGEN_JOB_MEMORY).Hash.ToLowerInvariant()
+}
+
 # Finish both original restart experiments before starting two windows.
 foreach ($shell in @('codium','theia')) {
     Write-Host "Testing two $shell windows and a fresh process"

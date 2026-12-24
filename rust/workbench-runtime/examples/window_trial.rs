@@ -204,6 +204,10 @@ fn long_trial(host: &Value, owner: &Value) -> Option<Value> {
     short["source_reload"] = clean;
     let mut report = project("nav-reopen", &short, owner)?;
     let expected = [0, 6, 38, 70, 102, 130];
+    let observer = owner["job_memory_sha256"].as_str()?;
+    if observer.len() != 64 || !observer.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
     let points = owner["reload_peaks"].as_array()?;
     if points.len() != expected.len() {
         return None;
@@ -212,17 +216,31 @@ fn long_trial(host: &Value, owner: &Value) -> Option<Value> {
     let mut peaks = Vec::new();
     for (point, completed) in points.iter().zip(expected) {
         let bytes = point["peak_job_bytes"].as_u64()?;
+        let private = point["private_bytes"].as_u64()?;
+        let largest = point["largest_private_bytes"].as_u64()?;
+        let processes = point["processes"].as_u64()?;
+        let elapsed = point["sample_us"].as_u64()?;
+        let attempts = point["sample_attempts"].as_u64()?;
         if point["completed"] != completed
             || bytes == 0
             || bytes < prior
             || bytes > owner["peak_job_bytes"].as_u64()?
+            || !(2..=256).contains(&processes)
+            || largest == 0
+            || private <= largest
+            || private > largest.checked_mul(processes)?
+            || elapsed == 0
+            || !(1..=16).contains(&attempts)
         {
             return None;
         }
-        peaks.push(json!({"completed":completed,"peak_job_bytes":bytes}));
+        peaks.push(json!({"completed":completed,"peak_job_bytes":bytes,
+            "private_bytes":private,"largest_private_bytes":largest,"processes":processes,
+            "sample_us":elapsed,"sample_attempts":attempts}));
         prior = bytes;
     }
-    report["extended_reload"] = json!({"total":130,"additional":tail,"group_peaks":peaks});
+    report["extended_reload"] = json!({"total":130,"additional":tail,"group_peaks":peaks,
+        "job_memory_sha256":observer});
     Some(report)
 }
 
@@ -420,6 +438,12 @@ fn main() {
     check();
     let python = root.join("python/python.exe");
     let extended = env::var("RENTGEN_LONG_RELOAD").as_deref() == Ok("1");
+    let check_observer = |owner: &Value| {
+        let expected = env::var("RENTGEN_JOB_MEMORY_SHA256").unwrap();
+        let observer = env::var("RENTGEN_JOB_MEMORY").unwrap();
+        assert_eq!(owner["job_memory_sha256"], expected);
+        assert_eq!(digest(Path::new(&observer)), expected);
+    };
     let run = |phase: &str| {
         let status = Command::new(&python)
             .args(["-I", "-B", &supervisor, "--launch"])
@@ -431,6 +455,7 @@ fn main() {
         let owner = read(&base.join(format!("evidence/supervisor-{phase}.json")));
         let host = read(&profile.join(format!("result-{phase}.json")));
         let result = if phase == "nav-reopen" && extended {
+            check_observer(&owner);
             long_trial(&host, &owner)
         } else {
             project(phase, &host, &owner)
@@ -533,20 +558,37 @@ mod tests {
         host["source_reload"]["rows"] = json!(vec![row; 130]);
         assert!(project("nav-reopen", &host, &owner).is_none());
         assert!(long_trial(&host, &owner).is_none());
-        let peaks = [0, 6, 38, 70, 102, 130]
-            .map(|n| json!({"completed":n,"peak_job_bytes":500+n,"private":"unpublished"}));
+        let peaks = [0, 6, 38, 70, 102, 130].map(|n| {
+            json!({"completed":n,"peak_job_bytes":500+n,"private":"unpublished",
+                "processes":4,"private_bytes":450-n,"largest_private_bytes":200,
+                "sample_us":1200,"sample_attempts":1})
+        });
         owner["reload_peaks"] = json!(peaks);
+        assert!(long_trial(&host, &owner).is_none());
+        owner["job_memory_sha256"] = json!("b".repeat(64));
         let saved = long_trial(&host, &owner).unwrap();
         assert_eq!(saved["source_reload"]["rows"].as_array().unwrap().len(), 6);
         let extra = &saved["extended_reload"];
         assert_eq!(extra["additional"].as_array().unwrap().len(), 124);
         assert_eq!(extra["group_peaks"][5]["peak_job_bytes"], 630);
+        assert_eq!(extra["group_peaks"][5]["private_bytes"], 320);
+        assert_eq!(extra["group_peaks"][0]["private_bytes"], 450);
+        assert_eq!(extra["job_memory_sha256"], owner["job_memory_sha256"]);
         assert!(!extra.to_string().contains("unpublished"));
         for (key, bad) in [
             ("/reload_peaks/1/completed", json!(7)),
             ("/reload_peaks/4/peak_job_bytes", json!(1)),
             ("/reload_peaks/0/peak_job_bytes", json!(0)),
             ("/reload_peaks/5/peak_job_bytes", json!(910)),
+            ("/reload_peaks/2/private_bytes", json!(0)),
+            ("/reload_peaks/2/private_bytes", json!(801)),
+            ("/reload_peaks/2/largest_private_bytes", json!(0)),
+            ("/reload_peaks/2/largest_private_bytes", json!(u64::MAX)),
+            ("/reload_peaks/2/processes", json!(1)),
+            ("/reload_peaks/2/processes", json!(257)),
+            ("/reload_peaks/1/sample_attempts", json!(17)),
+            ("/reload_peaks/1/sample_us", json!(0)),
+            ("/job_memory_sha256", json!("not a hash")),
         ] {
             let mut wrong = owner.clone();
             *wrong.pointer_mut(key).unwrap() = bad;

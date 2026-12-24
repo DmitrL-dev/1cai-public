@@ -9,6 +9,7 @@ on:
       - rust/platform-research/**
       - rust/input-core/src/pair.rs
       - rust/semantic-core/src/component.rs
+      - rust/semantic-core/ci/linux_build.rs
       - rust/semantic-core/src/component/**
       - rust/semantic-core/src/lib.rs
       - rentgen_core/local.py
@@ -85,9 +86,10 @@ jobs:
           set -euo pipefail
           python -m pip install -r requirements-test.txt
           export PYO3_PYTHON="$(command -v python)"
-          PYO3_BUILD_EXTENSION_MODULE=1 cargo +1.92.0 build --locked --release --manifest-path rust/semantic-core/Cargo.toml
+          rustc +1.92.0 --edition=2021 -Dwarnings -O rust/semantic-core/ci/linux_build.rs -o "$RUNNER_TEMP/linux_build"
+          "$RUNNER_TEMP/linux_build" "$RUNNER_TEMP/semantic-target"
           export RENTGEN_SEMANTIC_MODULE="$RUNNER_TEMP/_rentgen_semantic.so"
-          install -m 700 rust/semantic-core/target/release/lib_rentgen_semantic.so "$RENTGEN_SEMANTIC_MODULE"
+          install -m 700 "$RUNNER_TEMP/semantic-target/release/lib_rentgen_semantic.so" "$RENTGEN_SEMANTIC_MODULE"
           export RENTGEN_OWNED_PAIR="$RUNNER_TEMP/case"
           export RENTGEN_OWNED_DELIVERY="$RENTGEN_OWNED_PAIR/old/delivery.so"
           python -B -m pytest -q --tb=short --basetemp="$RUNNER_TEMP/owned-generations" \

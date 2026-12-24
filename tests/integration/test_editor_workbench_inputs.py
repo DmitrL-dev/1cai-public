@@ -468,6 +468,25 @@ def test_editor_install_still_uses_exact_vsix_and_unknown_launch_mode_refuses(mo
         supervisor.editor_command(launch, tmp_path, "unknown")
 
 
+def test_job_sampler_refuses_unpinned_or_unexpected_libraries_before_loading(modules, tmp_path, monkeypatch):
+    import ctypes
+    inputs, _ = modules
+    supervisor = inputs.load(HERE / "supervisor.py", "editor_observer_controls")
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *a, **kw: pytest.fail("unexpected load"), raising=False)
+    body = b"test only"
+    pin = hashlib.sha256(body).hexdigest()
+    observer = tmp_path / "rentgen_job_memory.dll"
+    other = tmp_path / "different.dll"
+    other.write_bytes(body)
+    observer.write_bytes(body)
+    for path, key in [(observer, "0" * 64), (other, pin), (Path(observer.name), pin)]:
+        with pytest.raises(ValueError, match="Invalid job observer"):
+            supervisor.job_sampler(path, key)
+    observer.write_bytes(b"")
+    with pytest.raises(ValueError, match="Invalid job observer"):
+        supervisor.job_sampler(observer, hashlib.sha256(b"").hexdigest())
+
+
 @pytest.mark.parametrize("phase", ["start", "resume"])
 def test_shell_trial_preserves_the_workspace_argument(modules, tmp_path, phase):
     inputs, _ = modules
