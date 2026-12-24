@@ -1,4 +1,5 @@
 """The two versions belong to one synthetic project. No live platform access."""
+from itertools import permutations
 import json
 import os
 from pathlib import Path
@@ -36,9 +37,9 @@ def project_pair(tmp_path, monkeypatch, make_generation):
                     rows=[dict(old=item, new=item, basis="name", **{"class": view})])
 
     def review(before=pins[0], after=pins[1], profile=PROFILE, changed=None, identical=None,
-               cancelled=lambda: False):
+               cancelled=lambda: False, explain=False):
         return runtime.owned_review(
-            ctx, config, before, after, **own.review_options(), cancelled=cancelled, profile=profile,
+            ctx, config, before, after, **own.review_options(), cancelled=cancelled, profile=profile, explain=explain,
             changed=changed if changed is not None else json.dumps(page("changed", "days")).encode(),
             identical=identical if identical is not None else json.dumps(page("identical", "fee")).encode())
 
@@ -64,6 +65,60 @@ def test_owned_review_reopens_both_generations_and_projects_only_known_fields(pr
     assert "private details" not in json.dumps(result)
 
 
+def test_explanation_is_optional_and_tracks_the_observed_lists(project_pair, monkeypatch):
+    _, _, page, review = project_pair
+    plain = review()
+    assert "explanation" not in plain
+    report = review(explain=True)
+    explanation = report.pop("explanation")
+    assert report == plain
+    assert explanation["schema"] == 1 and explanation["partial"] is True
+    assert explanation["limitations"] == ["Индекс функций старой библиотеки неполный."]
+    assert "строка 9" in explanation["location"] and "строке 2" in explanation["location"]
+    assert "исходнику — 2" in explanation["location"]
+    assert "неизвестно" in explanation["unconfirmed"]
+    assert "private details" not in json.dumps(explanation)
+
+    # The alternative comparison reverses the fixture verdicts. Neither name
+    # nor completeness can be inferred from the BSL method being inspected.
+    changed, identical = page("changed", "fee"), page("identical", "days")
+    for listing in (changed, identical):
+        listing.update(status="complete", partial=[])
+    other = review(explain=True, changed=json.dumps(changed).encode(), identical=json.dumps(identical).encode())
+    text = other["explanation"]
+    assert text["partial"] is False and text["limitations"] == []
+    assert "rentgen_delivery_fee" in text["changed"] and "rentgen_delivery_days" in text["identical"]
+    assert text["unconfirmed"] == explanation["unconfirmed"] and not other["call_to_export_confirmed"]
+
+    # A complete view may be empty. Do not silently switch to the control
+    # verdict when all compared exports are identical.
+    moved = changed["rows"].pop()
+    moved["class"] = "identical"
+    identical["rows"].append(moved)
+    changed["total"], identical["total"] = 0, 2
+    both = review(explain=True, changed=json.dumps(changed).encode(), identical=json.dumps(identical).encode())
+    assert "нет в этой выборке" in both["explanation"]["changed"]
+    assert both["explanation"]["identical"].count("rentgen_delivery_") == 2
+
+    load = local._semantic_module
+
+    def older(*args):
+        module = load(*args)
+
+        class Previous:
+            OWNED_EXPLANATION_SCHEMA = None
+
+            def __getattr__(self, name):
+                return getattr(module, name)
+        return Previous()
+
+    monkeypatch.setattr(local, "_semantic_module", older)
+    assert review() == plain
+    with pytest.raises(CoreError) as error:
+        review(explain=True)
+    assert error.value.code == "SEMANTIC_MODULE_UNAVAILABLE"
+
+
 def test_owned_review_rejects_foreign_reordered_incomplete_or_oversized_observations(project_pair):
     _, pins, page, review = project_pair
     other = page("identical", "fee")
@@ -81,13 +136,15 @@ def test_owned_review_rejects_foreign_reordered_incomplete_or_oversized_observat
         (dict(changed=b" " * 65537), "SEMANTIC_LIMIT_EXCEEDED"),
         (dict(identical=b" " * 65537), "SEMANTIC_LIMIT_EXCEEDED"),
     ]:
-        with pytest.raises(CoreError) as error:
-            review(**changes)
-        assert error.value.code == code
+        for explain in (False, True):
+            with pytest.raises(CoreError) as error:
+                review(**changes, explain=explain)
+            assert error.value.code == code
 
 
 @pytest.mark.parametrize("reason", ["cancel", "revoked", "layers"])
-def test_owned_review_checks_authority_after_native_projection(project_pair, monkeypatch, reason):
+@pytest.mark.parametrize("explain", [False, True])
+def test_owned_review_checks_authority_after_native_projection(project_pair, monkeypatch, reason, explain):
     g, _, _, review = project_pair
     original = local._semantic_module
     finished = False
@@ -99,10 +156,11 @@ def test_owned_review_checks_authority_after_native_projection(project_pair, mon
             def __getattr__(self, key):
                 return getattr(extension, key)
 
-            def owned_review(self, *values):
+            def owned_review(self, *values, **kwargs):
                 nonlocal finished
-                result = extension.owned_review(*values)
+                result = extension.owned_review(*values, **kwargs)
                 assert json.loads(result)["comparison"]
+                assert ("explanation" in json.loads(result)) == explain
                 finished = True
                 if reason == "revoked":
                     with g.state.transaction(g.owner, write=True) as tx:
@@ -118,7 +176,7 @@ def test_owned_review_checks_authority_after_native_projection(project_pair, mon
 
     monkeypatch.setattr(local, "_semantic_module", instrument)
     with pytest.raises(CoreError) as error:
-        review(cancelled=lambda: finished and reason == "cancel")
+        review(cancelled=lambda: finished and reason == "cancel", explain=explain)
     assert finished and error.value.code == {
         "cancel": "OPERATION_INTERRUPTED", "revoked": "PROJECT_FORBIDDEN", "layers": "SNAPSHOT_CORRUPT"}[reason]
 
@@ -139,9 +197,9 @@ options["callsite"] = tuple(options["callsite"])
 options["template_pin"] = tuple(options["template_pin"])
 observation = json.loads((folder.parent / "review-input.json").read_bytes())
 changed, identical = [page.encode() for page in observation["observations"]]
-if sys.argv[4] == "review":
+if sys.argv[4] in ("review", "explain"):
     data = api.owned_review(ctx, config, *spec["pins"], profile=observation["profile"],
-                            changed=changed, identical=identical, **options)
+                            changed=changed, identical=identical, explain=sys.argv[4] == "explain", **options)
 else:
     assert sys.argv[4] == "separate"
     data = [api.owned_archive(ctx, snap, config, archive_sha256=archive, binary_sha256=binary, **options)
@@ -174,14 +232,22 @@ def test_readback_from_isolated_comparison(tmp_path):
         json.dump(spec, stream)
     source = Path(__file__).resolve().parents[2]
     rows, outputs = [], {}
-    for index in range(6):
-        order = ["separate", "review"]
-        for mode in (reversed(order) if index % 2 else order):
+    for index, order in enumerate(permutations(("separate", "review", "explain"))):
+        for mode in order:
             cost, result = measure([sys.executable, "-I", "-B", "-X", "utf8", "-c", TRIAL,
                                     source, folder, lib, mode], tmp_path)
             assert outputs.setdefault(mode, result) == result
             rows.append(dict(trial=index + 1, mode=mode, **cost))
     review = outputs["review"]
+    annotated = outputs["explain"].copy()
+    note = annotated.pop("explanation")
+    assert annotated == review and note["partial"] is True
+    assert note["limitations"] == [
+        "Индекс функций старой библиотеки неполный.", "Индекс функций новой библиотеки неполный."]
+    assert note["changed"] == "Изменения по данным Zword — rentgen_delivery_days."
+    assert note["identical"] == "Совпадения по данным Zword — rentgen_delivery_fee."
+    assert "строка 9" in note["location"] and "строке 2" in note["location"]
+    assert "неизвестно" in note["unconfirmed"]
     for side, item in zip(("old", "new"), outputs["separate"], strict=True):
         assert review[side] == proof["sides"][side]
         assert review[side]["snapshot"] == item["snapshot_id"]
@@ -198,16 +264,19 @@ def test_readback_from_isolated_comparison(tmp_path):
     config = lib, proof["semantic_sha256"], folder / "private"
     options = dict(**own.review_options(), profile=PROFILE, changed=changed, identical=identical)
     assert runtime.owned_review(ctx, config, *pins, **options) == review
-    with pytest.raises(CoreError) as cancelled:
-        runtime.owned_review(ctx, config, *pins, **options, cancelled=lambda: True)
-    assert cancelled.value.code == "OPERATION_INTERRUPTED"
+    assert runtime.owned_review(ctx, config, *pins, **options, explain=True) == outputs["explain"]
+    for explain in (False, True):
+        with pytest.raises(CoreError) as cancelled:
+            runtime.owned_review(ctx, config, *pins, **options, cancelled=lambda: True, explain=explain)
+        assert cancelled.value.code == "OPERATION_INTERRUPTED"
     with ctx.state.transaction(Principal("owner", "local_os"), write=True) as tx:
         revoke_membership(tx, ctx.principal)
-    with pytest.raises(CoreError) as revoked:
-        runtime.owned_review(ctx, config, *pins, **options)
-    assert revoked.value.code == "PROJECT_FORBIDDEN"
+    for explain in (False, True):
+        with pytest.raises(CoreError) as revoked:
+            runtime.owned_review(ctx, config, *pins, **options, explain=explain)
+        assert revoked.value.code == "PROJECT_FORBIDDEN"
     with (root / "review-result.json").open("x", encoding="ascii") as stream:
-        json.dump(dict(schema=1, sides=proof["sides"], comparison=review["comparison"],
+        json.dump(dict(schema=1, sides=proof["sides"], comparison=review["comparison"], explanation=note,
                        semantic_sha256=proof["semantic_sha256"], zword=PROFILE,
                        cancelled=cancelled.value.code, revoked=revoked.value.code,
                        runtime_observed=review["runtime_observed"], analyzer_started=review["analyzer_started"],

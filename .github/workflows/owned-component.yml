@@ -224,20 +224,36 @@ jobs:
           )
           jq -e --slurpfile binding owned-archive-binding.json '
             $binding[0] as $b |
+            [["separate","review","explain"],["separate","explain","review"],
+             ["review","separate","explain"],["review","explain","separate"],
+             ["explain","separate","review"],["explain","review","separate"]] as $orders |
             select(($binding|length)==1 and .schema==1 and .zword==$b.zword and
               .semantic_sha256==$b.selection.semantic_sha256 and .sides==$b.selection.sides and
               .comparison==$b.comparison and .cancelled=="OPERATION_INTERRUPTED" and
               .revoked=="PROJECT_FORBIDDEN" and .runtime_observed==false and
               .analyzer_started==false and .call_to_export_confirmed==false and
-              (.samples|length)==12 and
+              .explanation.schema==1 and .explanation.partial==true and
+              (.explanation.limitations|length)==2 and
+              all(.explanation | (.location,.changed,.identical,.unconfirmed,.limitations[]);
+                type=="string" and length>0 and length<=256 and
+                test("^[А-Яа-яЁёA-Za-z0-9., _—]+$")) and
+              (.samples|length)==18 and
               ([.samples[]|[.trial,.mode]] == [range(1;7) as $i |
-                (if $i%2==1 then "separate","review" else "review","separate" end) as $mode | [$i,$mode]]) and
+                $orders[$i-1][] as $mode | [$i,$mode]]) and
               all(.samples[]; .ns>0 and .rss_bytes>0)) |
             {schema,source:$b.source,tree:$b.tree,run:$b.run,engine_sha256:$b.engine_sha256,
              probe_sha256:$b.probe_sha256,zword,semantic_sha256,sides,comparison,cancelled,revoked,
              runtime_observed,analyzer_started,call_to_export_confirmed,
+             explanation:(.explanation|{schema,partial,location,changed,identical,limitations,unconfirmed}),
              samples:[.samples[]|{trial,mode,ns,rss_bytes}]}
           ' "$RUNNER_TEMP/review-result.json" > owned-review.json
+          {
+            printf '### Delivery · Linux x64\n\n'
+            printf '[Вызов в BSL](%s/%s/blob/%s/rust/platform-research/fixtures/attached.bsl#L9)\n\n' \
+              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+            jq -r '.explanation | .location, "", .changed, "", .identical, "",
+              (.limitations[] | "- " + .), "", .unconfirmed' owned-review.json
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: owned-review-linux-x64

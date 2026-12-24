@@ -250,16 +250,19 @@ exports.run = async ({moduleRow,replace,problems}) => {
         report.source_activation=focus.path;
         report.source_activation_us=focus.elapsed_us;
         report.source_layout_ms=focus.layout_ms;
-        if (baseline) {
-          assert.equal(api.activationClock,undefined);
-          assert.equal(focus.initial_read_us,undefined);
-        } else {
-          const {entry_ms,marks_us}=api.activationClock;
-          const start=Number(process.env.RENTGEN_START_MS);
-          assert.ok(Number.isSafeInteger(entry_ms) && entry_ms>=start);
-          assert.ok(Array.isArray(marks_us) && marks_us.length===8);
-          assert.ok(Number.isSafeInteger(focus.initial_read_us) && focus.initial_read_us>0);
-          report.companion_clock={entry_ms:entry_ms-start,marks_us,initial_read_us:focus.initial_read_us};
+        const {entry_ms,marks_us}=api.activationClock;
+        const start=Number(process.env.RENTGEN_START_MS);
+        assert.ok(Number.isSafeInteger(entry_ms) && entry_ms>=start);
+        assert.ok(Array.isArray(marks_us) && marks_us.length===8);
+        assert.ok(Number.isSafeInteger(focus.initial_read_us) && focus.initial_read_us>0);
+        report.companion_clock={entry_ms:entry_ms-start,marks_us,initial_read_us:focus.initial_read_us};
+        if (baseline) assert.equal(focus.layout_overlap_ms,undefined);
+        else {
+          const overlap=focus.layout_overlap_ms;
+          assert.ok(Number.isSafeInteger(overlap) && overlap>=0 && overlap<=900);
+          if (trial.shell!=='theia') assert.equal(overlap,0);
+          if (overlap) assert.equal(overlap,Math.min(900,Math.floor(focus.initial_read_us/1000)));
+          report.source_overlap_ms=overlap;
         }
         assert.ok(Number.isSafeInteger(focus.layout_ms));
         assert.ok(trial.shell==='theia' ? focus.layout_ms>=1100 && focus.layout_ms<=2500 : focus.layout_ms===0);

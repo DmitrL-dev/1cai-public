@@ -823,6 +823,73 @@ test('Theia initial draft comparison yields to typing, blur and selection change
       f.dispose();
     }
   });
+test('Theia counts only an uninterrupted Core read and preserves a full quiet interval',
+  {skip:!process.env.RENTGEN_TEST_WORKBENCH_WASM},async t=>{
+    const engine=await focusEngine(t);
+    assert.equal(typeof engine.layoutOverlap,'function');
+    t.mock.timers.enable({apis:['setTimeout']});
+    const flush=()=>new Promise(resolve=>setImmediate(resolve));
+    let clock=10000000000n;
+    t.mock.method(process.hrtime,'bigint',()=>clock);
+    for (const stage of ['stable','slow','visibility','background','old','unsupported','late','switched','returned','silent',
+                         'typing','blur','late-key']) {
+      const f=await sourceRestore(stage==='old'?{...engine,layoutOverlap:undefined}:engine);
+      const {window:win,workspace,EventEmitter}=f.vscode;
+      const signals=Array.from({length:4},()=>new EventEmitter());
+      const [visible,selection,edits,focus]=signals;
+      const previous={document:{uri:{scheme:'file'},isClosed:false,isDirty:false}};
+      win.activeTextEditor=previous;
+      win.state={focused:stage!=='background'};
+      win.onDidChangeTextEditorSelection=selection.event;
+      if (stage!=='unsupported') win.onDidChangeVisibleTextEditors=visible.event;
+      win.onDidChangeWindowState=focus.event;
+      workspace.onDidChangeTextDocument=edits.event;
+      f.vscode.TextEditorSelectionChangeKind={Keyboard:1,Mouse:2};
+      f.vscode.env={appName:'Theia IDE'};
+      const initial=f.storage.value(), source=f.client.source;
+      f.client.source=async pin=>{
+        clock+=stage==='slow'?3000000000n:341999000n;
+        if (stage==='visibility') visible.fire([previous]);
+        if (stage==='background') {win.state.focused=true;focus.fire({focused:true});}
+        if (stage==='switched'||stage==='returned'||stage==='silent') {
+          win.activeTextEditor={document:{uri:{scheme:'file'},isDirty:false}};
+          if (stage!=='silent') f.active.fire(win.activeTextEditor);
+          if(stage==='returned') {win.activeTextEditor=previous;f.active.fire(previous);}
+        }
+        if (stage==='typing') edits.fire({document:previous.document,contentChanges:[{}]});
+        if (stage==='blur') {focus.fire({focused:false});focus.fire({focused:true});}
+        return source(pin);
+      };
+      const done=f.views.initialize().then(()=>null,e=>e.message);
+      await flush();
+      const cancelled=['switched','returned','silent','typing','blur'].includes(stage);
+      const overlap=stage==='slow'?900:['stable','late','late-key'].includes(stage)?341:0;
+      t.mock.timers.tick(1100-overlap-1);await flush();
+      assert.equal(f.shown.length,0,stage);
+      if (stage==='late') visible.fire([previous]);
+      if (stage==='late-key') selection.fire({kind:1});
+      t.mock.timers.tick(1);await flush();
+      if (stage==='late') {
+        t.mock.timers.tick(199);await flush();
+        assert.equal(f.shown.length,0);
+        t.mock.timers.tick(1);await flush();
+      }
+      assert.equal(await done,stage==='late-key'?'WORKBENCH_FOCUS_ELSEWHERE':null,stage);
+      if (cancelled || stage==='late-key') {
+        assert.equal(f.shown.length,0,stage);
+        assert.equal(f.views.sourceRestoreStatus(),undefined);
+      } else {
+        assert.equal(f.shown.length,1,stage);
+        const status=f.views.sourceRestoreStatus();
+        assert.equal(status.layout_overlap_ms,overlap,stage);
+        assert.equal(status.layout_ms,stage==='late'?1300:1100,stage);
+      }
+      assert.deepEqual(f.calls,[ref(snapshot('a'))]);
+      assert.equal(f.storage.value(),initial);
+      for(const event of [f.active,...signals]) assert.equal(event.listeners.size,0,stage);
+      f.dispose();
+    }
+  });
 test('startup layout can restore a file after activation but before the first source show',
   {skip:!process.env.RENTGEN_TEST_WORKBENCH_WASM},async t=>{
     const engine=await focusEngine(t);

@@ -227,6 +227,12 @@ async function loadIndex(root, expected, observationHash, debug) {
       if (![null,0,200,1100].includes(wait_ms)) throw new Error('INVALID_WORKBENCH_REPLY');
       return wait_ms;
     },
+    layoutOverlap: typeof wasm.workbench_layout_overlap !== 'function' ? undefined : state => {
+      const {overlap_ms}=exchange(wasm.workbench_layout_overlap,state,Buffer.alloc(0),256);
+      if (!Number.isSafeInteger(overlap_ms) || overlap_ms<0 || overlap_ms>900 ||
+          overlap_ms*1000>state.read_us) throw new Error('INVALID_WORKBENCH_REPLY');
+      return overlap_ms;
+    },
     beforeShow: typeof wasm.workbench_before_show !== 'function' ? undefined : state => {
       const reply=exchange(wasm.workbench_before_show,state,Buffer.alloc(0),128);
       if (['WORKBENCH_FOCUS_ELSEWHERE','WORKBENCH_FOCUS_UNAVAILABLE'].includes(reply?.error))

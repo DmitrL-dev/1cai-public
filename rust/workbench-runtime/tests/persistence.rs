@@ -114,6 +114,45 @@ fn reuse_requires_the_complete_verified_reference_and_original_document_version(
     assert!(reuse_source(&[b' '; 32769]).is_err());
 }
 #[test]
+fn overlap_requires_a_stable_initial_read_and_preserves_one_quiet_window() {
+    use rentgen_workbench_runtime::persistence::layout_overlap;
+    let base = json!({"initial":true,"theia":true,"read_us":341_999,
+        "focused_before":true,"focused_after":true,"changed":false,"interrupted":false});
+    let step = |v: &Value| layout_overlap(v.to_string().as_bytes());
+    assert_eq!(step(&base), Ok(341));
+    for (us, expected) in [
+        (1, 0),
+        (999, 0),
+        (1000, 1),
+        (900_001, 900),
+        (8_000_000, 900),
+    ] {
+        let mut v = base.clone();
+        v["read_us"] = json!(us);
+        assert_eq!(step(&v), Ok(expected));
+    }
+    for key in ["changed", "interrupted", "focused_before", "focused_after"] {
+        let mut v = base.clone();
+        v[key] = json!(!base[key].as_bool().unwrap());
+        assert_eq!(step(&v), Ok(0));
+    }
+    for (key, value) in [
+        ("initial", json!(false)),
+        ("theia", json!(false)),
+        ("read_us", json!(0)),
+        ("read_us", json!(u64::MAX)),
+        ("read_us", json!(1.2)),
+        ("changed", Value::Null),
+        ("extra", json!(true)),
+    ] {
+        let mut v = base.clone();
+        v[key] = value;
+        assert!(step(&v).is_err());
+    }
+    assert!(layout_overlap(&[b' '; 257]).is_err());
+}
+
+#[test]
 fn only_initial_theia_layout_may_defer_the_first_show_and_never_indefinitely() {
     use rentgen_workbench_runtime::persistence::before_show;
     let mut frame = json!({"initial":true,"theia":true,"round":0,"focused":true,"changed":false,"interrupted":false});

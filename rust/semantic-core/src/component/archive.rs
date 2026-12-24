@@ -53,6 +53,7 @@ impl Binding {
         profile: &str,
         changed: &[u8],
         identical: &[u8],
+        explain: bool,
     ) -> Result<String> {
         if changed.len() > MAX_REPLY || identical.len() > MAX_REPLY {
             return Err(Failure::Limit);
@@ -78,14 +79,49 @@ impl Binding {
             .to_vec())
         })
         .map_err(failure)?;
-        Ok(json!({
+        let mut report = json!({
             "schema":1, "profile":"owned-delivery-review-linux-x86_64", "zword":profile,
             "project_id":self.project, "old":self.side(), "new":other.side(),
             "archive_source":self.path, "template_declaration":self.owner, "callsite":self.hint,
             "comparison":pages, "runtime_observed":false, "analyzer_started":false,
             "call_to_export_confirmed":false
-        })
-        .to_string())
+        });
+        if explain {
+            report["explanation"] = self.explain(&pages)?;
+        }
+        Ok(report.to_string())
+    }
+
+    // Never interpolate an analyzer message, project path or raw BSL string.
+    // All names in these two lists belong to the reviewed export vocabulary.
+    fn explain(&self, pages: &[diff::Comparison; 2]) -> Result<Value> {
+        let line = self.hint["line"].as_u64().ok_or(Failure::RefMismatch)?;
+        let attachment = self.hint["attachment"]["line"]
+            .as_u64()
+            .ok_or(Failure::RefMismatch)?;
+        let candidates = self.hint["candidates"]
+            .as_array()
+            .ok_or(Failure::RefMismatch)?
+            .len();
+        let reasons = pages[0]
+            .partial_codes
+            .iter()
+            .map(|code| diff::limitation(code).ok_or(Failure::InvalidSource))
+            .collect::<Result<Vec<_>>>()?;
+        let names = |page: &diff::Comparison| {
+            if page.inferred.is_empty() {
+                "нет в этой выборке".to_owned()
+            } else {
+                page.inferred.join(", ")
+            }
+        };
+        Ok(json!({
+            "schema":1, "partial":!reasons.is_empty(), "limitations":reasons,
+            "location":format!("BSL, строка {line}. Подключение общего макета Delivery на строке {attachment}. Вариантов типа по исходнику — {candidates}."),
+            "changed":format!("Изменения по данным Zword — {}.", names(&pages[0])),
+            "identical":format!("Совпадения по данным Zword — {}.", names(&pages[1])),
+            "unconfirmed":"Функции сопоставлены по имени. Какой тип создан и какой экспорт вызван, неизвестно. Для проверки нужен сеанс 1С с подтверждённой версией библиотеки."
+        }))
     }
 }
 

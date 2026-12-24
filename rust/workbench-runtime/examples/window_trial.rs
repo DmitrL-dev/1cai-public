@@ -348,18 +348,25 @@ fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
     }
     if reopening {
         output["source_reload"] = reload_series(&host["source_reload"])?;
-        if paired == Some(true) {
-            if host.get("companion_clock").is_some() {
-                return None;
-            }
-        } else {
-            output["companion"] = companion_timing(host)?;
-        }
+        output["companion"] = companion_timing(host)?;
         let wait = host["source_layout_ms"].as_u64()?;
         if wait != 0 && (!(1100..=2500).contains(&wait) || (wait - 1100) % 200 != 0) {
             return None;
         }
         output["source_layout_ms"] = json!(wait);
+        if paired == Some(true) {
+            if host.get("source_overlap_ms").is_some() {
+                return None;
+            }
+        } else {
+            let overlap = host["source_overlap_ms"].as_u64()?;
+            let read = output["companion"]["initial_read_us"].as_u64()?;
+            if overlap != 0 && (wait == 0 || overlap != (read / 1000).min(900)) {
+                return None;
+            }
+            output["source_overlap_ms"] = json!(overlap);
+            output["source_remaining_ms"] = json!(wait.checked_sub(overlap)?);
+        }
         match host["source_activation"].as_str()? {
             path @ ("direct" | "deferred" | "refocused") => {
                 output["source_activation"] = json!(path)
@@ -540,7 +547,7 @@ mod tests {
             "selection_restored":true,"ready_ms":22,"host_rss_bytes":525,"selection_published":true,"stale_save_refused":true,
             "stale_reset_refused":true,"selection_reloaded":true,"dirty_retained":true,"source_verified":true,
             "dirty_before_reload":true,"explicit_save_verified":true,"source_activation":"direct","source_activation_us":42,
-            "source_rechecked":true,"recheck_us":143,"source_layout_ms":0,
+            "source_rechecked":true,"recheck_us":143,"source_layout_ms":0,"source_overlap_ms":0,
             "source_reload":{"models":1,"switches":0,"start":{"rss":100,"heap":51,"open":1},
                 "rows":vec![json!({"us":23,"rss":111,"heap":62,"open":1,"selection_retained":true,"direct_read":true,"unpublished":"data"});6]},
             "draft_restore":"direct","autosave_off":true,"focus_before_edit":true,"focus_retained":true,
@@ -753,14 +760,42 @@ mod tests {
             let (mut host, owner) = input(&phase);
             let before = i % 4 == 0 || i % 4 == 3;
             assert_eq!(project(&phase, &host, &owner).is_none(), before);
-            host.as_object_mut().unwrap().remove("companion_clock");
+            host.as_object_mut().unwrap().remove("source_overlap_ms");
             assert_eq!(project(&phase, &host, &owner).is_some(), before);
+            if !before {
+                host["source_overlap_ms"] = json!(0);
+            }
+            let mut missing = host.clone();
+            missing.as_object_mut().unwrap().remove("companion_clock");
+            assert!(project(&phase, &missing, &owner).is_none());
             host["source_reload"]["rows"][1]["direct_read"] = json!(false);
             assert!(project(&phase, &host, &owner).is_none());
             host["source_reload"]["rows"][1]["direct_read"] = json!(true);
             host["source_reload"]["rows"][0]["selection_retained"] = json!(false);
             assert!(project(&phase, &host, &owner).is_none());
         }
+    }
+    #[test]
+    fn observed_overlap_must_match_the_read_and_leave_a_quiet_interval() {
+        let (mut host, owner) = input("nav-reopen");
+        host["companion_clock"]["initial_read_us"] = json!(341_999);
+        host["companion_clock"]["marks_us"] = json!([11, 12, 13, 15, 21, 24, 1_500_000, 1_500_001]);
+        host["source_overlap_ms"] = json!(341);
+        assert!(project("nav-reopen", &host, &owner).is_none());
+        host["source_layout_ms"] = json!(1300);
+        let output = project("nav-reopen", &host, &owner).unwrap();
+        assert_eq!(output["source_remaining_ms"], 959);
+        for invalid in [Value::Null, json!(340), json!(342), json!(901), json!(-1)] {
+            host["source_overlap_ms"] = invalid;
+            assert!(project("nav-reopen", &host, &owner).is_none());
+        }
+        host["source_layout_ms"] = json!(1100);
+        host["companion_clock"]["initial_read_us"] = json!(1_300_000);
+        host["source_overlap_ms"] = json!(900);
+        assert_eq!(
+            project("nav-reopen", &host, &owner).unwrap()["source_remaining_ms"],
+            200
+        );
     }
     #[test]
     fn activation_intervals_are_ordered_bounded_and_exclude_unrecognized_fields() {

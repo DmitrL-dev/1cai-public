@@ -70,25 +70,29 @@ pub struct Comparison {
     pub partial_codes: Vec<String>,
 }
 
-// Keep only the pinned engine's documented cause keys. Free text from an
-// engine reply must never enter the public report.
+/// The same closed vocabulary drives validation and display. Never use
+/// details from the analyzer as user-facing text, even for an unknown key.
+pub fn limitation(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "old_function_index_partial" => "Индекс функций старой библиотеки неполный.",
+        "new_function_index_partial" => "Индекс функций новой библиотеки неполный.",
+        "old_unreadable_functions" => "Часть функций старой библиотеки не удалось прочитать.",
+        "new_unreadable_functions" => "Часть функций новой библиотеки не удалось прочитать.",
+        "old_truncated_functions" => "В старой библиотеке есть функции, прочитанные не целиком.",
+        "new_truncated_functions" => "В новой библиотеке есть функции, прочитанные не целиком.",
+        "old_skipped_functions" => "При анализе старой библиотеки пропущены функции.",
+        "new_skipped_functions" => "При анализе новой библиотеки пропущены функции.",
+        "work_bound_reached" => "Анализ остановился по достижении лимита работы.",
+        _ => return None,
+    })
+}
+
 fn cause_codes(reasons: &[String]) -> Result<Vec<String>, Error> {
     let mut codes = Vec::new();
     for reason in reasons {
         let (code, detail) = reason.split_once(':').ok_or(Error::Schema)?;
         if detail.trim().is_empty()
-            || !matches!(
-                code,
-                "old_function_index_partial"
-                    | "new_function_index_partial"
-                    | "old_unreadable_functions"
-                    | "new_unreadable_functions"
-                    | "old_truncated_functions"
-                    | "new_truncated_functions"
-                    | "old_skipped_functions"
-                    | "new_skipped_functions"
-                    | "work_bound_reached"
-            )
+            || limitation(code).is_none()
             || codes.iter().any(|v: &String| v == code)
         {
             return Err(Error::Schema);
@@ -305,6 +309,34 @@ mod tests {
             View::Identical => Err(Error::Limit),
         });
         assert_eq!(result, Err(Error::Limit));
+    }
+
+    #[test]
+    fn limitations_preserve_side_and_discard_engine_details() {
+        let mut reasons = Vec::new();
+        for (side, adjective) in [("old", "старой"), ("new", "новой")] {
+            for suffix in [
+                "function_index_partial",
+                "unreadable_functions",
+                "truncated_functions",
+                "skipped_functions",
+            ] {
+                let key = format!("{side}_{suffix}");
+                assert!(limitation(&key).unwrap().contains(adjective));
+                reasons.push(format!("{key}: private details"));
+            }
+        }
+        reasons.push("work_bound_reached: private details".into());
+        let keys = cause_codes(&reasons).unwrap();
+        assert_eq!(keys.len(), 9);
+        let labels = keys
+            .iter()
+            .map(|key| limitation(key).unwrap())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(labels.len(), keys.len());
+        assert!(labels.iter().all(|label| !label.contains("private")));
+        assert!(limitation("new_function_index_partial: detail").is_none());
+        assert!(limitation("other").is_none());
     }
 
     #[test]

@@ -493,6 +493,7 @@ fn _rentgen_semantic(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("OWNED_TEMPLATE_SCHEMA", 1_u32)?;
     m.add("OWNED_ARCHIVE_SCHEMA", 1_u32)?;
     m.add("OWNED_REVIEW_SCHEMA", 1_u32)?;
+    m.add("OWNED_EXPLANATION_SCHEMA", 1_u32)?;
     m.add("GIT_MERGE_BASE_SCHEMA", 2_u32)?;
     m.add("GIT_PLAN_SCHEMA", 3_u32)?;
     m.add("GIT_MODULE_REVIEW_SCHEMA", 1_u32)?;

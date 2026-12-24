@@ -304,9 +304,28 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
         if (e.document===active() && e.contentChanges.length) interrupt();
       }));
   }
+  function observeLayout(listeners, interrupt) {
+    const win=vscode.window;
+    if (!rustIndex?.layoutOverlap || !rustIndex.beforeShow || vscode.env?.appName!=='Theia IDE' ||
+        !win.onDidChangeActiveTextEditor || !win.onDidChangeVisibleTextEditors || !win.onDidChangeWindowState)
+      return;
+    const first=win.activeTextEditor, focused_before=win.state?.focused===true;
+    let prior=first?.document, changed=false;
+    listeners.push(win.onDidChangeActiveTextEditor(editor=>{
+      changed=true;
+      const next=editor?.document;
+      if (next?.isDirty || (next && prior && next!==prior)) interrupt();
+      if (next) prior=next;
+    }));
+    listeners.push(win.onDidChangeVisibleTextEditors(()=>{changed=true;}));
+    return (read_us,interrupted)=>rustIndex.layoutOverlap({
+      initial:true,theia:true,read_us,focused_before,focused_after:win.state?.focused===true,
+      changed:changed || first!==win.activeTextEditor,interrupted
+    });
+  }
   // Theia starts extension hosts while its own tabs are still being restored.
   // Observe the first editor and layout events before the only initial show.
-  async function waitForLayout(current,initial,theia,draft=false) {
+  async function waitForLayout(current,initial,theia,draft=false,overlap=0) {
     const win=vscode.window, listeners=[];
     let prior=win.activeTextEditor?.document,changed=false,interrupted=false,delay=0;
     const observe=editor=>{
@@ -334,17 +353,21 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
         delay+=ms;
         if (delay>2500) throw new Error('WORKBENCH_FOCUS_UNAVAILABLE');
         changed=false;
-        await new Promise(resolve=>setTimeout(resolve,ms));
+        // The first budget starts with Core's authorized read. Later quiet
+        // intervals always run in full, including after a tab change.
+        const remaining=round===0 ? ms-overlap : ms;
+        if (overlap && remaining<200) throw new Error('INVALID_WORKBENCH_REPLY');
+        await new Promise(resolve=>setTimeout(resolve,remaining));
       }
       throw new Error('WORKBENCH_FOCUS_UNAVAILABLE');
     } finally { for (const listener of listeners) listener.dispose(); }
   }
-  async function showRestored(document, options, sameUri, current, initial) {
+  async function showRestored(document, options, sameUri, current, initial, overlap) {
     const win=vscode.window, started=process.hrtime.bigint();
     const invalid='WORKBENCH_SHOW_UNCONFIRMED';
     const theia=vscode.env?.appName==='Theia IDE';
     const layout_ms=initial && rustIndex?.beforeShow && theia ?
-      await waitForLayout(current,initial,theia) : 0;
+      await waitForLayout(current,initial,theia,false,overlap) : 0;
     const prior=win.activeTextEditor;
     let activity=false, requested=false, path='direct';
     const watches=[];
@@ -482,13 +505,15 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
         }
         if (restoring) {
           // Hand off to the layout/focus observers without an intervening await.
+          const overlap=startup?.overlap() ?? 0;
           startup?.finishInput();
-          await showRestored(document,options,sameUri,current,initial);
+          await showRestored(document,options,sameUri,current,initial,overlap);
           check();
           boundDocument(document.uri);
           if (!current() || vscode.window.activeTextEditor?.document!==document || document.isClosed || document.isDirty)
             throw new Error('WORKBENCH_SHOW_UNCONFIRMED');
-          if (prepared) lastSourceRestore=Object.freeze({...lastSourceRestore,initial_read_us:prepared.read_us});
+          if (prepared) lastSourceRestore=Object.freeze({...lastSourceRestore,initial_read_us:prepared.read_us,
+            layout_overlap_ms:overlap});
         } else await vscode.window.showTextDocument(document, options);
         displayed = true;
         check();
@@ -731,7 +756,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     const generation = ++selectionGeneration;
     const watches=[];
     const finishInput=()=>{for (const watch of watches.splice(0)) watch.dispose();};
-    let prepared, interrupted=false;
+    let prepared, layout, interrupted=false;
     try {
       if (!explicit && rustIndex?.initialSource)
         observeInput(watches,()=>vscode.window.activeTextEditor?.document,()=>{interrupted=true;});
@@ -754,6 +779,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
           rustIndex?.initialSource?.({snapshot:saved.snapshot,query:saved.query,source:saved.selection.ref})) {
         // Authorize the historical file before publishing any selection. Pass the
         // checked text once to the private provider, never to a command argument.
+        layout=observeLayout(watches,()=>{interrupted=true;});
         const ref=saved.selection.ref, stamp=contextGeneration, start=process.hrtime.bigint();
         prepared={ref,text:await client.source(ref),read_us:Math.max(1,Number((process.hrtime.bigint()-start)/1000n))};
         check();
@@ -771,7 +797,8 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
       if (repeated) return;
       if (selection?.kind === 'source') {
         const active=vscode.window.activeTextEditor?.document;
-        if (active?.isDirty || (explicit && active!==prior) || (prepared && interrupted)) {
+        if (active?.isDirty || (explicit && active!==prior) ||
+            (prepared && (interrupted || (layout && prior && active!==prior)))) {
           // Reauthorize even when display is deferred. The selected source
           // may be outside the first page or the saved filter.
           if (!prepared) await client.source(selection.ref);
@@ -779,7 +806,8 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
         } else if (!explicit || !await recheckActive(active,selection.ref,current)) {
           const token = row('source', {ref:selection.ref}, sourceHandles).token;
           const live=prepared ? ()=>current() && !interrupted : current;
-          await openSelection(token, live, true, !explicit, prepared ? {prepared,finishInput} : undefined);
+          const overlap=()=>layout?.(prepared.read_us,interrupted);
+          await openSelection(token, live, true, !explicit, prepared ? {prepared,finishInput,overlap} : undefined);
         }
       } else if (selection?.kind === 'draft') {
         const savedDraft = await client.draft(selection.draft_id, selection.revision); check();

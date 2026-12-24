@@ -252,6 +252,7 @@ pub(super) fn owned_selection(
 }
 
 #[pyfunction]
+#[pyo3(signature = (old, new, profile, changed, identical, *, explain=false))]
 pub(super) fn owned_review(
     py: Python<'_>,
     old: PyRef<'_, archive::Binding>,
@@ -259,7 +260,8 @@ pub(super) fn owned_review(
     profile: &str,
     changed: &[u8],
     identical: &[u8],
+    explain: bool,
 ) -> PyResult<String> {
-    old.review(&new, profile, changed, identical)
+    old.review(&new, profile, changed, identical, explain)
         .map_err(|error| invalid(py, error))
 }

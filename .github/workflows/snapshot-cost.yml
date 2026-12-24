@@ -67,7 +67,7 @@ jobs:
           rustc +1.92.0 --edition=2021 -Dwarnings -O "$file" -o "$RUNNER_TEMP/linux_build"
           cargo +1.92.0 fetch --locked --manifest-path rust/semantic-core/Cargo.toml
           python -m pip install -r requirements-test.txt
-      - name: Compare raw and normalized modules byte for byte in fresh target directories
+      - name: Compare original, prefix-only and workspace builds from both checkouts
         shell: bash
         env:
           CARGO_NET_OFFLINE: 'true'
@@ -81,6 +81,7 @@ jobs:
             local slot="$mode-$source" flags=()
             if [[ "$source" == nested ]]; then root="$root/current"; fi
             if [[ "$mode" == raw ]]; then flags=(--measure-control); fi
+            if [[ "$mode" == prefixes ]]; then flags=(--measure-prefixes); fi
             local dir="$store/$slot"
             mkdir -m 700 "$dir"
             (
@@ -94,9 +95,12 @@ jobs:
                  peak_rss_bytes:(.[1].max_rss_kib*1024)}' "$dir/counts.json" "$dir/cost.json" >> "$store/builds.jsonl"
           }
           build_one_module raw root
+          build_one_module prefixes nested
           build_one_module mapped nested
           build_one_module mapped root
+          build_one_module prefixes root
           build_one_module raw nested
+          jq -sc 'map({slot,bytes,sha256,checkout,cargo,mapped_source,mapped_registry,local_sources,workspace})' "$store/builds.jsonl"
           if cmp -s "$store"/raw-{root,nested}/_rentgen_semantic.so; then exit 1; fi
           cmp "$store"/mapped-{root,nested}/_rentgen_semantic.so
           echo "RENTGEN_BUILD_REPLAY=$store" >> "$GITHUB_ENV"
@@ -112,13 +116,16 @@ jobs:
             --arg rust "$(rustc +1.92.0 -V)" --arg python "$(python -V)" --arg runner "$ImageVersion" '
             .builds as $modules |
             select(.files==1024 and (.layout_samples|length)==48 and
-              ($cost|map(.slot))==["raw-root","mapped-nested","mapped-root","raw-nested"] and
+              ($cost|map(.slot))==["raw-root","prefixes-nested","mapped-nested","mapped-root","prefixes-root","raw-nested"] and
               ($modules|values|length)==4 and ($modules|[.[]]|unique|length)==3 and
               $modules["mapped-root"]==$modules["mapped-nested"] and
-              all($cost[]; .sha256==$modules[.slot] and .elapsed_ms>0 and .peak_rss_bytes>0 and .bytes>0 and
+              all($cost[]; (.sha256|test("^[a-f0-9]{64}$")) and .elapsed_ms>0 and .peak_rss_bytes>0 and .bytes>0 and
+                (if (.slot|startswith("prefixes-")) then .workspace==false else .sha256==$modules[.slot] end) and
+                .workspace==(.slot|startswith("mapped-")) and
                 (if (.slot|startswith("raw-"))
                  then .control and .checkout>0 and .cargo>0 and .mapped_source==0 and .mapped_registry==0
-                 else .control==false and .checkout==0 and .cargo==0 and .mapped_source>0 and .mapped_registry>0 end)) and
+                 else .control==false and .checkout==0 and .cargo==0 and
+                   (.mapped_source>0 or .local_sources>0) and .mapped_registry>0 end)) and
               ([.layout_samples[]|[.checkout,.layout,.trial,.name]]|sort)==
                 (["root","nested"]|[.[] as $c|("short","long") as $l|range(1;7) as $t|
                   ("previous","after") as $n|[$c,$l,$t,$n]]|sort) and

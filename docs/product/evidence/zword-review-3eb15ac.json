@@ -1,0 +1,143 @@
+{
+  "artifact": {
+    "id": 17765818614,
+    "name": "owned-review-linux-x64",
+    "sha256": "821c8d49a7f8fbc4df82728bb0261544b0a65bce0de476f254d9370845b24a0e",
+    "bytes": 1312
+  },
+  "report": {
+    "schema": 1,
+    "source": "3eb15ac565c2900409596fa360f176a846f511e2",
+    "tree": "dfe994b98c7e799c0c38544194794e0bf9ec6c18",
+    "run": "51580605306/1",
+    "engine_sha256": "6aa471eeaa5c5360d027aae854c7f071a660aa04ac307c4283f06170ce67f2a8",
+    "probe_sha256": "9b262e75deca700c1a14c891ae7e102e4b2c03cd9915225e23d420c25c4dfa62",
+    "zword": "9c1c018516588125ae42fa8869b19bb490ae880b",
+    "semantic_sha256": "a44460889c1561199f14ccbdda7e5a04f67bc724172fa6e61c770190464f983b",
+    "sides": {
+      "old": {
+        "snapshot": "bac65a7b87d75d8e55fe74eeac67f23274b76f84838c128687774fcc56d848d8",
+        "archive_sha256": "f6ee9a79d4b589356cb961da664126a11faaaf7fc4f162ded5330a4c4c57721e",
+        "selected": {
+          "bytes": 2480,
+          "manifest_sha256": "0f87f8a0dbf400f41000fbcbd858c1cd897b08e15db10d9221a0d132f4df2ac7",
+          "sha256": "2c9366352eea347ffd6a1a2d76ed77b110ff22a7bf6046277856cd8af27dee28"
+        }
+      },
+      "new": {
+        "snapshot": "5791e99bc48df3b172dfaefab3672d7885e7428f5db87763d0c62b06d342a634",
+        "archive_sha256": "8fe6e045a6b98f3ee9b5ce47a09a2dde4ba610b5c5eca4d8a950eb89f730cacd",
+        "selected": {
+          "bytes": 2480,
+          "manifest_sha256": "0f87f8a0dbf400f41000fbcbd858c1cd897b08e15db10d9221a0d132f4df2ac7",
+          "sha256": "ef2f6858bf06050e7c83570ebd307c3843546e36bcfda63952e10c21095e38b4"
+        }
+      }
+    },
+    "comparison": [
+      {
+        "diff_id": "3149b2faf0df52bcca46da3ca1103ec7b3ac92b15aa942b0653a945fcd2b4c75",
+        "inferred": [
+          "rentgen_delivery_days"
+        ],
+        "partial_causes": 2,
+        "partial_codes": [
+          "old_function_index_partial",
+          "new_function_index_partial"
+        ],
+        "view": "changed"
+      },
+      {
+        "diff_id": "3149b2faf0df52bcca46da3ca1103ec7b3ac92b15aa942b0653a945fcd2b4c75",
+        "inferred": [
+          "rentgen_delivery_fee"
+        ],
+        "partial_causes": 2,
+        "partial_codes": [
+          "old_function_index_partial",
+          "new_function_index_partial"
+        ],
+        "view": "identical"
+      }
+    ],
+    "cancelled": "OPERATION_INTERRUPTED",
+    "revoked": "PROJECT_FORBIDDEN",
+    "runtime_observed": false,
+    "analyzer_started": false,
+    "call_to_export_confirmed": false,
+    "samples": [
+      {
+        "trial": 1,
+        "mode": "separate",
+        "ns": 566046316,
+        "rss_bytes": 38318080
+      },
+      {
+        "trial": 1,
+        "mode": "review",
+        "ns": 564218199,
+        "rss_bytes": 38465536
+      },
+      {
+        "trial": 2,
+        "mode": "review",
+        "ns": 564827878,
+        "rss_bytes": 38338560
+      },
+      {
+        "trial": 2,
+        "mode": "separate",
+        "ns": 561149223,
+        "rss_bytes": 38293504
+      },
+      {
+        "trial": 3,
+        "mode": "separate",
+        "ns": 560848962,
+        "rss_bytes": 38330368
+      },
+      {
+        "trial": 3,
+        "mode": "review",
+        "ns": 564622166,
+        "rss_bytes": 38428672
+      },
+      {
+        "trial": 4,
+        "mode": "review",
+        "ns": 570571532,
+        "rss_bytes": 38449152
+      },
+      {
+        "trial": 4,
+        "mode": "separate",
+        "ns": 558295926,
+        "rss_bytes": 38273024
+      },
+      {
+        "trial": 5,
+        "mode": "separate",
+        "ns": 558950407,
+        "rss_bytes": 38379520
+      },
+      {
+        "trial": 5,
+        "mode": "review",
+        "ns": 564276556,
+        "rss_bytes": 38424576
+      },
+      {
+        "trial": 6,
+        "mode": "review",
+        "ns": 567354799,
+        "rss_bytes": 38068224
+      },
+      {
+        "trial": 6,
+        "mode": "separate",
+        "ns": 559795134,
+        "rss_bytes": 38207488
+      }
+    ]
+  }
+}

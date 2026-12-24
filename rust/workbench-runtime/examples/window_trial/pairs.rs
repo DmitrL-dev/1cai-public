@@ -8,12 +8,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const SOURCE: &str = "8b8015288ad246685d3255c616c3f07899d0c1ea";
-const VSIX: &str = "ba7132cdf205cae5cebfe1f969b84c7fe390893ee8ce12df2995451bbb05307d";
+const SOURCE: &str = "9f1d06efc906c15ea23a81a3ad322a7d569695d4";
+const VSIX: &str = "2765e3bbcbc99f2bdc6ee8a3a0b058eec7e85547112ab57e7acf7457afb705ca";
 const SAMPLES: usize = 12;
 
-// Only the pinned control may lack a first-open clock. All subsequent
-// reloads on both sides must use a direct read and retain the live model.
+// Both versions report the same first-open clock. Only the candidate
+// can credit an observed foreground read toward the first layout wait.
 pub(super) fn before(mode: &str) -> Option<bool> {
     let n = mode.strip_prefix("reload-")?.parse::<usize>().ok()?;
     (n < SAMPLES && mode == format!("reload-{n}")).then_some(matches!(n % 4, 0 | 3))

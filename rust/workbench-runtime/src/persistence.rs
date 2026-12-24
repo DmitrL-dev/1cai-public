@@ -77,6 +77,39 @@ pub fn reuse_source(bytes: &[u8]) -> Result<bool> {
         && view.opened_version == view.current_version)
 }
 
+const FIRST_LAYOUT_MS: u16 = 1100;
+const QUIET_MS: u16 = 200;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InitialRead {
+    initial: bool,
+    theia: bool,
+    read_us: u64,
+    focused_before: bool,
+    focused_after: bool,
+    changed: bool,
+    interrupted: bool,
+}
+
+/// Credit only the observed portion of the first authorized read. Never
+/// consume the last quiet interval, even if Core took longer than the layout.
+/// This does not grant permission to display or activate an editor.
+pub fn layout_overlap(bytes: &[u8]) -> Result<u16> {
+    if bytes.len() > 256 {
+        return Err(INVALID);
+    }
+    let read: InitialRead = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+    if !read.initial || !read.theia || !(1..=9_007_199_254_740_991).contains(&read.read_us) {
+        return Err(INVALID);
+    }
+    if !read.focused_before || !read.focused_after || read.changed || read.interrupted {
+        return Ok(0);
+    }
+    let cap = u64::from(FIRST_LAYOUT_MS - QUIET_MS);
+    Ok((read.read_us / 1000).min(cap) as u16)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Layout {
@@ -122,10 +155,10 @@ pub fn before_draft(bytes: &[u8]) -> Result<Option<u16>> {
 fn next_frame(frame: Layout) -> Result<u16> {
     match frame.round {
         _ if frame.interrupted => Err("WORKBENCH_FOCUS_ELSEWHERE"),
-        0 => Ok(1100),
+        0 => Ok(FIRST_LAYOUT_MS),
         _ if !frame.changed && frame.focused => Ok(0),
         8 => Err("WORKBENCH_FOCUS_UNAVAILABLE"),
-        _ => Ok(200),
+        _ => Ok(QUIET_MS),
     }
 }
 

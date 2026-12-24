@@ -98,7 +98,7 @@ class LocalRuntime:
                                  archive_sha256=archive_sha256)
 
     def owned_review(self, ctx, config, old, new, *, archive, manifest_sha256, callsite, template_pin,
-                     profile, changed, identical, cancelled=lambda: False):
+                     profile, changed, identical, cancelled=lambda: False, explain=False):
         """Reopen two owned archives for a local static comparison. No analyzer launch."""
         import json
         from .capabilities import require_operation
@@ -123,6 +123,7 @@ class LocalRuntime:
             raise CoreError("SOURCE_REF_MISMATCH", "Project registration changed")
         module = _semantic_module(*config[:2])
         if (getattr(module, "OWNED_REVIEW_SCHEMA", None) != 1
+                or (explain and getattr(module, "OWNED_EXPLANATION_SCHEMA", None) != 1)
                 or not callable(getattr(module, "owned_selection", None))
                 or not callable(getattr(module, "owned_review", None))):
             raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Archive comparison requires a compatible module")
@@ -137,7 +138,8 @@ class LocalRuntime:
         first = reopen(left, old_zip, old_binary)
         second = reopen(right, new_zip, new_binary)
         checkpoint()
-        report = json.loads(module.owned_review(first, second, profile, changed, identical))
+        options = {} if explain is False else {"explain": explain}
+        report = json.loads(module.owned_review(first, second, profile, changed, identical, **options))
         if self.registry.get(ctx.project_id) != registration:
             raise CoreError("SOURCE_REF_MISMATCH", "Project registration changed")
         if binding() != before:

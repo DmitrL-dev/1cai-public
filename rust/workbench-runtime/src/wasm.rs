@@ -204,6 +204,19 @@ pub extern "C" fn workbench_reuse_source(offset: usize) -> usize {
 }
 
 #[no_mangle]
+pub extern "C" fn workbench_layout_overlap(offset: usize) -> usize {
+    reply(|bytes| {
+        if bytes.len() != offset {
+            return json!({"error":"WORKBENCH_STATE_INVALID"});
+        }
+        match crate::persistence::layout_overlap(bytes) {
+            Ok(ms) => json!({"overlap_ms":ms}),
+            Err(error) => json!({"error":error}),
+        }
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn workbench_before_show(offset: usize) -> usize {
     reply(|bytes| {
         if bytes.len() != offset {
