@@ -31,13 +31,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-24.04, macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
       CONTROL: f73f274d98509ef25e152fe04df1ec26f4736d3a
-      # Prior declaration check, before linking the in-memory ZIP decoder.
-      PREVIOUS: 8aaa0e69cb44ff5d56d0794fcd690f24b05e5e99
+      # Pinned ZIP reader before the comparison can return to Core.
+      PREVIOUS: 8b8015288ad246685d3255c616c3f07899d0c1ea
       PYTHONUTF8: '1'
       PYO3_BUILD_EXTENSION_MODULE: '1'
     steps:
@@ -61,13 +61,28 @@ jobs:
       - name: Verify all sources and build both native modules separately
         working-directory: current
         shell: bash
+        env:
+          HOST_LABEL: ${{ matrix.os }}
         run: |
           set -euo pipefail
+          case "$HOST_LABEL" in
+            macos-15)       expected=arm64;  architecture=ARM64 ;;
+            macos-15-intel) expected=x86_64; architecture=X64 ;;
+            ubuntu-24.04)   expected=x86_64; architecture=X64 ;;
+            *) exit 1 ;;
+          esac
+          test "$RUNNER_ARCH" = "$architecture"
+          test "$(uname -m)" = "$expected"
+          test "$(python -c 'import platform; print(platform.machine())')" = "$expected"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git -C ../control rev-parse HEAD)" = "$CONTROL"
           test "$(git -C ../previous rev-parse HEAD)" = "$PREVIOUS"
           test -f ../control/rentgen_core/cli.py
           rustup toolchain install 1.92.0 --profile minimal
+          host="$(rustc +1.92.0 -vV | sed -n 's/^host: //p')"
+          if [[ "$expected" == arm64 ]]; then expected=aarch64; fi
+          test "${host%%-*}" = "$expected"
+          echo "RUST_HOST=$host" >> "$GITHUB_ENV"
           python -m pip install -r requirements-test.txt
           export PYO3_PYTHON="$(command -v python)"
           cargo +1.92.0 build --release --locked --manifest-path ../previous/rust/semantic-core/Cargo.toml --target-dir "$RUNNER_TEMP/previous-target"
@@ -132,13 +147,13 @@ jobs:
             def template:
               if $ENV.RUNNER_OS == "Linux" then
                 .files == 1024 and .binary == $ENV.DELIVERY_SHA256 and
-                .old_module == {"declaration_unchanged":true,"archive":"SEMANTIC_MODULE_UNAVAILABLE"} and
+                .old_module == {"declaration_unchanged":true,"archive_unchanged":true,"review":"SEMANTIC_MODULE_UNAVAILABLE"} and
                 all((.snapshot,.binary,.payload,.manifest,.outputs.unpacked,.outputs.archive); test("^[0-9a-f]{64}$")) and
                 .outputs.unpacked != .outputs.archive and .archive_bytes > 0 and .archive_bytes <= 2097152 and
-                ([.samples[].trial] == [range(1;7) | .,.,.]) and
+                ([.samples[].trial] == [range(1;7) | .,.,.,.]) and
                 ([.samples | group_by(.trial)[] | map(.name)] | unique | length == 6) and
-                all(.samples | group_by(.trial)[]; map(.name) | sort == ["after","archive","previous"]) and
-                all(.samples[]; .library == (if .name == "previous" then $previous else $lib end) and
+                all(.samples | group_by(.trial)[]; map(.name) | sort == ["after","archive","previous","prior_archive"]) and
+                all(.samples[]; .library == (if .name == "previous" or .name == "prior_archive" then $previous else $lib end) and
                   .ns > 0 and .rss_bytes > 0)
               else . == null end;
             .files == 1024 and .library == $lib and .previous_library == $previous and
@@ -166,7 +181,9 @@ jobs:
           jq --arg before "$CONTROL" --arg previous "$PREVIOUS" --arg after "$GITHUB_SHA" --arg tree "$(git rev-parse HEAD^{tree})" \
             --arg run "$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" --arg os "$RUNNER_OS" --arg arch "$RUNNER_ARCH" \
             --arg image "$ImageVersion" --arg python "$(python -V)" --arg rust "$(rustc +1.92.0 -V)" \
+            --arg label "${{ matrix.os }}" --arg host "$RUST_HOST" \
             --arg git "$(git --version)" '. + {before:$before,previous:$previous,after:$after,tree:$tree,run:$run,
+              runner_label:$label,rust_host:$host,
               os:$os,arch:$arch,image:$image,python:$python,rust:$rust,git:$git,core_bytecode:"absent"}' \
             "$report" > ../snapshot-facade-pairs.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7

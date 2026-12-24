@@ -6,7 +6,7 @@ function fixture(mode, trusted = true) {
   const calls = [], env = {RENTGEN_EDITOR_PROFILE:'C:\\constructed-profile', RENTGEN_EDITOR_OWNER:'{"accepted":true,"pid":42}'};
   if (mode !== undefined) env.RENTGEN_D10_OWNER_MODE = mode;
   const editor = {workspace:{isTrusted:trusted}, commands:{async executeCommand(name, key, value) {calls.push(['context', key, value]);}}, window:{showErrorMessage(){calls.push(['message']);}}};
-  const context = vm.createContext({exports:{}, process:{env,platform:'win32'}, Buffer, TextDecoder, require(name) {
+  const context = vm.createContext({exports:{}, process:{env,platform:'win32',hrtime:process.hrtime}, Buffer, TextDecoder, require(name) {
     if (name === 'vscode') return editor;
     if (name === 'node:fs/promises') return {async open(){calls.push(['profile-IO']); throw new Error('PROFILE_IO_REACHED');}};
     if (name === 'node:path') return path.win32;

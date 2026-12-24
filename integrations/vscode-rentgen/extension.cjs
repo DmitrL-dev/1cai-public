@@ -1,4 +1,6 @@
 'use strict';
+const moduleEntryMs=Date.now(), moduleStart=process.hrtime.bigint();
+const moduleClock=()=>Number((process.hrtime.bigint()-moduleStart)/1000n);
 const {NATIVE_CORE_VERSIONS,REPAIR_CORE_VERSIONS}=require('./lib/core-versions.cjs');
 const vscode = require('vscode');
 const fs = require('node:fs/promises');
@@ -28,8 +30,10 @@ const {createBslProblems}=require('./lib/bsl-problems.cjs');
 // Captured at module load: an explicit D10 selection cannot downgrade to local spawn.
 const selectedOwnerMode=process.env.RENTGEN_D10_OWNER_MODE;
 const coldOwnerBootstrap=selectedOwnerMode===undefined?null:createOwnerBootstrap();
+const importsUs=moduleClock();
 
 exports.activate = async context => {
+  const activateUs=moduleClock();
   const initialSubscriptions = context.subscriptions.length;
   await vscode.commands.executeCommand('setContext', 'rentgen.ready', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.profileLoaded', false);
@@ -69,6 +73,7 @@ exports.activate = async context => {
   if (!vscode.workspace.isTrusted) return Object.freeze({ready: false, error: 'TRUST_REQUIRED'});
   const root = process.env.RENTGEN_EDITOR_PROFILE;
   if (!root) return Object.freeze({ready: false, error: 'EDITOR_PROFILE_REQUIRED'});
+  const contextsUs=moduleClock();
   let runner;
   try {
     if (process.platform !== 'win32' || !path.isAbsolute(root)) throw new Error('WINDOWS_PROFILE_REQUIRED');
@@ -88,8 +93,10 @@ exports.activate = async context => {
       (gitRunner && args[3]==='snapshot-git-base' ? gitRunner : runner).execute(command,args),
       trusted: () => vscode.workspace.isTrusted});
     context.subscriptions.push(client);
+    const profileUs=moduleClock();
     const rustIndex = config.workbench_wasm_sha256 ?
       await loadIndex(root, config.workbench_wasm_sha256, config.workbench_observations_sha256, config.workbench_debug) : null;
+    const wasmUs=moduleClock();
     const storage = config.workbench_navigation ?
       navigationStorage(vscode, root, rustIndex, context.workspaceState) : context.workspaceState;
     const workbench = createWorkbenchState(storage, config);
@@ -169,13 +176,19 @@ exports.activate = async context => {
     // Complete capability reads and UI setup before asking the shell for the
     // saved editor. Do not leave more CLI round trips after focus confirmation.
     await vscode.commands.executeCommand('setContext','rentgen.profileLoaded',true);
+    const servicesUs=moduleClock();
     try {await views.initialize();}
     catch (error) {
       // Keep explicit recovery available. Never replace an unavailable pin with HEAD.
       void vscode.window.showErrorMessage('Рентген: сохранённый рабочий контекст не открыт. ' + error.message + '. Для явного выбора последнего снимка используйте «Сбросить рабочий контекст».');
     }
+    const restoreUs=moduleClock();
     await vscode.commands.executeCommand('setContext','rentgen.ready', views.workbenchError() === undefined);
+    const readyUs=moduleClock();
     return Object.freeze({
+      // Local, read-only milestones. No paths, document contents or telemetry transport.
+      activationClock:Object.freeze({entry_ms:moduleEntryMs,marks_us:Object.freeze([
+        importsUs,activateUs,contextsUs,profileUs,wasmUs,servicesUs,restoreUs,readyUs])}),
       get ready() {return views.workbenchError() === undefined;},
       get error() {return views.workbenchError();},
       workbenchIndexStats: () => rustIndex?.stats(), revisionStatus,compareRetainedInputs,verifyRetainedInputs,compareBreakpoints,

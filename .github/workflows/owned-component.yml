@@ -10,7 +10,10 @@ on:
       - rust/input-core/src/pair.rs
       - rust/semantic-core/src/component.rs
       - rust/semantic-core/src/component/**
+      - rust/semantic-core/src/lib.rs
+      - rentgen_core/local.py
       - tests/unit/test_native_owned_component.py
+      - tests/unit/test_native_owned_review.py
       - rust/workbench-runtime/src/scan/constructor.rs
       - rust/workbench-runtime/tests/constructor.rs
 
@@ -87,7 +90,8 @@ jobs:
           install -m 700 rust/semantic-core/target/release/lib_rentgen_semantic.so "$RENTGEN_SEMANTIC_MODULE"
           export RENTGEN_OWNED_PAIR="$RUNNER_TEMP/case"
           export RENTGEN_OWNED_DELIVERY="$RENTGEN_OWNED_PAIR/old/delivery.so"
-          python -B -m pytest -q --tb=short tests/unit/test_native_owned_component.py::test_archive_pair_for_isolated_comparison
+          python -B -m pytest -q --tb=short --basetemp="$RUNNER_TEMP/owned-generations" \
+            tests/unit/test_native_owned_component.py::test_archive_pair_for_isolated_comparison
           test -s "$RUNNER_TEMP/archive-proof.json"
           for side in old new; do
             file="$RENTGEN_OWNED_PAIR/$side/delivery.so.selected"
@@ -125,6 +129,7 @@ jobs:
             local mode="$1" trial="$2" program="${3:-probe}"
             local log="$rows.$program"
             if [[ "$mode" == archive ]]; then log="$rows.archive"; fi
+            if [[ "$mode" == observe ]]; then log="$RUNNER_TEMP/review-input.json"; fi
             local mounts=()
             if [[ "$mode" != bare ]]; then mounts=(-v "$RUNNER_TEMP/engine:/engine:ro"); fi
             docker run --rm --network none --read-only --security-opt no-new-privileges \
@@ -155,6 +160,8 @@ jobs:
             done
           done
           test "$(hash_owned_input "$RUNNER_TEMP/engine/zword")" = "$engine"
+          # The private replies are consumed on this runner, never uploaded.
+          run_owned_probe observe 0
           test "$(hash_owned_input "$RUNNER_TEMP/case/probe")" = "$probe"
           test "$(hash_owned_input "$RUNNER_TEMP/case/control")" = "$control"
           jq -se --arg sha "$GITHUB_SHA" --arg tree "$(git -C current rev-parse HEAD^{tree})" \
@@ -201,6 +208,39 @@ jobs:
              probe_sha256:$c.probe_sha256,zword:$c.zword,selection:$p,comparison:$c.comparison,
              samples:map({trial,elapsed_ns,probe_rss_bytes,child_peak_rss_bytes})}
           ' "$rows.archive" > owned-archive-binding.json
+      - name: Reauthorize both generations and compare the isolated replies in Core
+        shell: bash
+        run: |
+          set -euo pipefail
+          export RENTGEN_SEMANTIC_MODULE="$RUNNER_TEMP/_rentgen_semantic.so"
+          export RENTGEN_OWNED_PAIR="$RUNNER_TEMP/case"
+          export RENTGEN_OWNED_DELIVERY="$RENTGEN_OWNED_PAIR/old/delivery.so"
+          test "$(wc -c < "$RUNNER_TEMP/review-input.json")" -le 1048576
+          (
+            cd current
+            python -B -m pytest -q --tb=short tests/unit/test_native_owned_review.py::test_readback_from_isolated_comparison
+          )
+          jq -e --slurpfile binding owned-archive-binding.json '
+            $binding[0] as $b |
+            select(($binding|length)==1 and .schema==1 and .zword==$b.zword and
+              .semantic_sha256==$b.selection.semantic_sha256 and .sides==$b.selection.sides and
+              .comparison==$b.comparison and .cancelled=="OPERATION_INTERRUPTED" and
+              .revoked=="PROJECT_FORBIDDEN" and .runtime_observed==false and
+              .analyzer_started==false and .call_to_export_confirmed==false and
+              (.samples|length)==12 and
+              ([.samples[]|[.trial,.mode]] == [range(1;7) as $i |
+                (if $i%2==1 then "separate","review" else "review","separate" end) as $mode | [$i,$mode]]) and
+              all(.samples[]; .ns>0 and .rss_bytes>0)) |
+            {schema,source:$b.source,tree:$b.tree,run:$b.run,engine_sha256:$b.engine_sha256,
+             probe_sha256:$b.probe_sha256,zword,semantic_sha256,sides,comparison,cancelled,revoked,
+             runtime_observed,analyzer_started,call_to_export_confirmed,
+             samples:[.samples[]|{trial,mode,ns,rss_bytes}]}
+          ' "$RUNNER_TEMP/review-result.json" > owned-review.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: owned-review-linux-x64
+          path: owned-review.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: owned-archive-binding-linux-x64

@@ -378,6 +378,103 @@ async function sourceRestore(engine=null) {
   return {...f,opened,active,calls};
 }
 
+test('first restore reauthorizes the historical source once and never caches text in a document handle',
+  {skip:!process.env.RENTGEN_TEST_WORKBENCH_WASM},async t=>{
+    const engine=await focusEngine(t);
+    assert.equal(typeof engine.initialSource,'function');
+    for (const direct of [false,true]) {
+      const f=await sourceRestore(direct?engine:{...engine,initialSource:undefined});
+      const pin=f.storage.value();
+      const exact=ref(snapshot('a'));
+      await f.views.initialize();
+      assert.equal(f.storage.value(),pin);
+      assert.equal(f.state.headReads,0);
+      assert.deepEqual(f.state.sourceReads,direct?[]:[snapshot('a')]);
+      assert.deepEqual(f.calls,[exact]);
+      assert.deepEqual(f.views.workbenchSnapshot().selection,{kind:'source',ref:exact});
+      assert.equal(f.shown.length,1);
+      assert.equal(f.shown[0].text,'a'.repeat(64));
+      const status=f.views.sourceRestoreStatus();
+      if (direct) assert.ok(Number.isSafeInteger(status.initial_read_us) && status.initial_read_us>0);
+      else assert.equal(status.initial_read_us,undefined);
+      // The provider must perform a fresh check when asked a second time.
+      f.state.denied=new Error('PROJECT_FORBIDDEN');
+      await assert.rejects(f.read(f.shown[0].uri),/PROJECT_FORBIDDEN/);
+      assert.deepEqual(f.calls,[exact,exact]);
+      assert.equal(f.active.listeners.size,0);
+      f.dispose();
+    }
+  });
+test('first restore cannot publish a stale, unauthorized or unconsumed transfer or steal a dirty editor',
+  {skip:!process.env.RENTGEN_TEST_WORKBENCH_WASM},async t=>{
+    const engine=await focusEngine(t);
+    for (const reason of ['dirty','denied','untrusted','changed','invalid','unconsumed','revoked']) {
+      const f=await sourceRestore(engine), win=f.vscode.window, original=f.storage.value();
+      const prior={document:{uri:{scheme:'file'},isDirty:false}};
+      win.activeTextEditor=prior;
+      const read=f.client.source;
+      f.client.source=async ref=>{
+        if (reason==='denied') f.state.denied=new Error('PROJECT_FORBIDDEN');
+        const text=await read(ref);
+        assert.equal(f.views.selectedSnapshot(),null);
+        if (reason==='dirty') prior.document.isDirty=true;
+        if (reason==='changed') f.views.refreshDrafts();
+        if (reason==='untrusted') f.trust(false);
+        if (reason==='revoked') f.reject('source-read');
+        return reason==='invalid'?undefined:text;
+      };
+      let unused;
+      if (reason==='unconsumed') f.vscode.workspace.openTextDocument=async uri=>{
+        unused=uri; return {uri,text:'previous model'};
+      };
+      const error={denied:/PROJECT_FORBIDDEN/,untrusted:/TRUST_REQUIRED/,changed:/WORKBENCH_OPEN_UNCONFIRMED/,
+        invalid:/INVALID_SOURCE_TRANSFER/,unconsumed:/WORKBENCH_OPEN_UNCONFIRMED/}[reason];
+      if (error) await assert.rejects(f.views.initialize(),error);
+      else await f.views.initialize();
+      if (reason==='untrusted') f.trust(true);
+      if (reason==='revoked') assert.equal(f.views.workbenchError(),'PROJECT_FORBIDDEN');
+      if (unused) await assert.rejects(f.read(unused),/UNKNOWN_VIEW_HANDLE/);
+      assert.deepEqual(f.calls,[ref(snapshot('a'))]);
+      assert.deepEqual(f.state.sourceReads,[]);
+      assert.equal(f.state.headReads,0);
+      assert.equal(f.views.sourceRestoreStatus(),undefined);
+      assert.deepEqual(f.views.selectedSnapshot(),reason==='dirty'?snapshot('a'):null);
+      assert.equal(f.storage.value(),original);
+      assert.equal(win.activeTextEditor,prior);
+      assert.equal(f.shown.length,0);
+      f.dispose();
+    }
+  });
+test('input or blur during the first Core read defers the editor even after focus returns',
+  {skip:!process.env.RENTGEN_TEST_WORKBENCH_WASM},async t=>{
+    const engine=await focusEngine(t);
+    for (const reason of ['mouse','keyboard','blur','typing']) {
+      const f=await sourceRestore(engine), win=f.vscode.window;
+      const prior={document:{uri:{scheme:'file'},isDirty:false}};
+      win.activeTextEditor=prior;
+      const [selection,state,edits]=Array.from({length:3},()=>new f.vscode.EventEmitter());
+      f.vscode.TextEditorSelectionChangeKind={Keyboard:1,Mouse:2};
+      win.onDidChangeTextEditorSelection=selection.event;
+      win.onDidChangeWindowState=state.event;
+      f.vscode.workspace.onDidChangeTextDocument=edits.event;
+      const read=f.client.source;
+      f.client.source=async ref=>{
+        if(reason==='blur') {state.fire({focused:false});state.fire({focused:true});}
+        else if(reason==='typing') edits.fire({document:prior.document,contentChanges:[{}]});
+        else selection.fire({kind:reason==='mouse'?2:1});
+        return read(ref);
+      };
+      await f.views.initialize();
+      assert.equal(win.activeTextEditor,prior);
+      assert.equal(f.shown.length,0);
+      assert.deepEqual(f.views.selectedSnapshot(),snapshot('a'));
+      assert.equal(f.views.sourceRestoreStatus(),undefined);
+      assert.equal(f.calls.length,1);
+      assert.deepEqual(f.state.sourceReads,[]);
+      for (const event of [selection,state,edits]) assert.equal(event.listeners.size,0);
+      f.dispose();
+    }
+  });
 test('a late document or editor notification can confirm one restored source without a second open',async()=>{
   for (const immediate of [false,true]) {
     const f=await sourceRestore(), {workspace,window}=f.vscode;

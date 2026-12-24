@@ -291,11 +291,23 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
       for (const [key, uri] of draftDocuments) if (uri.authority === doc.uri.authority) draftDocuments.delete(key);
     }
   }));
+  function observeInput(listeners, active, interrupt) {
+    const win=vscode.window, kinds=vscode.TextEditorSelectionChangeKind;
+    if (win.onDidChangeWindowState)
+      listeners.push(win.onDidChangeWindowState(s=>{if (!s.focused) interrupt();}));
+    if (win.onDidChangeTextEditorSelection && kinds)
+      listeners.push(win.onDidChangeTextEditorSelection(e=>{
+        if (e.kind===kinds.Mouse || e.kind===kinds.Keyboard) interrupt();
+      }));
+    if (vscode.workspace.onDidChangeTextDocument)
+      listeners.push(vscode.workspace.onDidChangeTextDocument(e=>{
+        if (e.document===active() && e.contentChanges.length) interrupt();
+      }));
+  }
   // Theia starts extension hosts while its own tabs are still being restored.
   // Observe the first editor and layout events before the only initial show.
   async function waitForLayout(current,initial,theia,draft=false) {
     const win=vscode.window, listeners=[];
-    const kinds=vscode.TextEditorSelectionChangeKind;
     let prior=win.activeTextEditor?.document,changed=false,interrupted=false,delay=0;
     const observe=editor=>{
       const doc=editor?.document;
@@ -306,16 +318,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
       listeners.push(win.onDidChangeActiveTextEditor(editor=>{changed=true;observe(editor);}));
       if (win.onDidChangeVisibleTextEditors)
         listeners.push(win.onDidChangeVisibleTextEditors(()=>{changed=true;}));
-      if (win.onDidChangeWindowState)
-        listeners.push(win.onDidChangeWindowState(s=>{if (!s.focused) interrupted=true;}));
-      if (win.onDidChangeTextEditorSelection && kinds)
-        listeners.push(win.onDidChangeTextEditorSelection(e=>{
-          if (e.kind===kinds.Mouse || e.kind===kinds.Keyboard) interrupted=true;
-        }));
-      if (vscode.workspace.onDidChangeTextDocument)
-        listeners.push(vscode.workspace.onDidChangeTextDocument(e=>{
-          if (e.document===prior && e.contentChanges.length) interrupted=true;
-        }));
+      observeInput(listeners,()=>prior,()=>{interrupted=true;});
       for (let round=0;round<=8;round++) {
         check();
         if (!current()) {
@@ -416,7 +419,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
       for (const watcher of watches) watcher.dispose();
     }
   }
-  async function openSelection(token, isCurrent = () => true, restoring = false, initial = false) {
+  async function openSelection(token, isCurrent = () => true, restoring = false, initial = false, startup) {
     if (restoring) check(); else mutable();
     let record;
     try { record = sourceHandles.get(token); } catch { record = draftHandles.get(token); }
@@ -434,7 +437,12 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
           location = modules.locate(record.ref, transfer, record.handler, record.binding);
         }
       } : undefined;
-      const uri = document({...record, basename, onSource}, basename);
+      const prepared=startup?.prepared;
+      if (prepared) {
+        if (!initial || !restoring || record.ref!==prepared.ref) throw new Error('SOURCE_REF_MISMATCH');
+        prepared.generation=ticket;
+      }
+      const uri = document({...record, basename, onSource, pending:prepared}, basename);
       let displayed = false;
       try {
         let document = await vscode.workspace.openTextDocument(uri); check();
@@ -446,6 +454,8 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
           check();
         }
         if (!current()) {documents.delete(uri.authority); return null;}
+        // A cached editor model that never consumed the verified text is not evidence of a reopen.
+        if (prepared?.text!==undefined) throw new Error('WORKBENCH_OPEN_UNCONFIRMED');
         if (restoring && (!sameUri(document) || document.isClosed || document.isDirty))
           throw new Error('WORKBENCH_OPEN_UNCONFIRMED');
         const options = {preview:false};
@@ -471,11 +481,14 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
           options.selection = new vscode.Range(line, 0, line, 0);
         }
         if (restoring) {
+          // Hand off to the layout/focus observers without an intervening await.
+          startup?.finishInput();
           await showRestored(document,options,sameUri,current,initial);
           check();
           boundDocument(document.uri);
           if (!current() || vscode.window.activeTextEditor?.document!==document || document.isClosed || document.isDirty)
             throw new Error('WORKBENCH_SHOW_UNCONFIRMED');
+          if (prepared) lastSourceRestore=Object.freeze({...lastSourceRestore,initial_read_us:prepared.read_us});
         } else await vscode.window.showTextDocument(document, options);
         displayed = true;
         check();
@@ -716,7 +729,12 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     lastDraftRestore=undefined;
     sourceAttempt=undefined;
     const generation = ++selectionGeneration;
+    const watches=[];
+    const finishInput=()=>{for (const watch of watches.splice(0)) watch.dispose();};
+    let prepared, interrupted=false;
     try {
+      if (!explicit && rustIndex?.initialSource)
+        observeInput(watches,()=>vscode.window.activeTextEditor?.document,()=>{interrupted=true;});
       const saved = workbench ? await (explicit ? workbench.reload() : workbench.load()) : null; check();
       if (generation !== selectionGeneration) return;
       if (saved === null && !explicit) return refreshSources();
@@ -732,6 +750,17 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
         ) && await recheckActive(prior,saved.selection.ref,current,true);
       let head;
       if (!saved?.snapshot) head = await client.head();
+      else if (!explicit && !readBlocked && contextError===undefined && saved.selection?.kind==='source' &&
+          rustIndex?.initialSource?.({snapshot:saved.snapshot,query:saved.query,source:saved.selection.ref})) {
+        // Authorize the historical file before publishing any selection. Pass the
+        // checked text once to the private provider, never to a command argument.
+        const ref=saved.selection.ref, stamp=contextGeneration, start=process.hrtime.bigint();
+        prepared={ref,text:await client.source(ref),read_us:Math.max(1,Number((process.hrtime.bigint()-start)/1000n))};
+        check();
+        if (generation!==selectionGeneration) return;
+        if (stamp!==contextGeneration) throw new Error('WORKBENCH_OPEN_UNCONFIRMED');
+        if (typeof prepared.text!=='string') throw new Error('INVALID_SOURCE_TRANSFER');
+      }
       else if (!repeated) await client.sources(saved.snapshot, {query:saved.query});
       check(); if (generation !== selectionGeneration) return;
       const target = saved === null ? head.snapshot : saved.snapshot;
@@ -742,14 +771,15 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
       if (repeated) return;
       if (selection?.kind === 'source') {
         const active=vscode.window.activeTextEditor?.document;
-        if (active?.isDirty || (explicit && active!==prior)) {
+        if (active?.isDirty || (explicit && active!==prior) || (prepared && interrupted)) {
           // Reauthorize even when display is deferred. The selected source
           // may be outside the first page or the saved filter.
-          await client.source(selection.ref);
+          if (!prepared) await client.source(selection.ref);
           check();
         } else if (!explicit || !await recheckActive(active,selection.ref,current)) {
           const token = row('source', {ref:selection.ref}, sourceHandles).token;
-          await openSelection(token, current, true, !explicit);
+          const live=prepared ? ()=>current() && !interrupted : current;
+          await openSelection(token, live, true, !explicit, prepared ? {prepared,finishInput} : undefined);
         }
       } else if (selection?.kind === 'draft') {
         const savedDraft = await client.draft(selection.draft_id, selection.revision); check();
@@ -759,6 +789,9 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     } catch (error) {
       if (generation === selectionGeneration) unavailable(error);
       throw error;
+    } finally {
+      if (prepared) delete prepared.text;
+      finishInput();
     }
   }
   async function initialize() {

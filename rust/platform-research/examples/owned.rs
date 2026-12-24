@@ -114,7 +114,7 @@ mod linux {
         let mode = std::env::args().nth(1).unwrap();
         assert!(matches!(
             mode.as_str(),
-            "bare" | "idle" | "diff" | "same" | "rejected" | "archive"
+            "bare" | "idle" | "diff" | "same" | "rejected" | "archive" | "observe"
         ));
         assert_eq!(fs::exists(ENGINE).unwrap(), mode != "bare");
         let expected: Value = serde_json::from_str(ORACLE).unwrap();
@@ -133,14 +133,19 @@ mod linux {
             .unwrap()
             .contains(bsl["method"].as_str().unwrap()));
         let started = Instant::now();
-        let archived = mode == "archive";
+        let archived = matches!(mode.as_str(), "archive" | "observe");
+        let mut raw = Vec::new();
         let old = image(OLD, archived);
         let new = image(NEW, archived);
         assert_ne!(old.sha256, new.sha256);
         let pages = match mode.as_str() {
-            "diff" | "archive" => {
+            "diff" | "archive" | "observe" => {
                 let [changed, identical] = compare(PROFILE, &old, &new, |view| {
-                    probe(&old, &new, NEW, view, archived)
+                    let reply = probe(&old, &new, NEW, view, archived)?;
+                    if mode == "observe" {
+                        raw.push(String::from_utf8(reply.clone()).map_err(|_| Error::Schema)?);
+                    }
+                    Ok(reply)
                 })
                 .unwrap();
                 assert_eq!(json!(changed.inferred), expected["changed"]);
@@ -187,6 +192,16 @@ mod linux {
         assert_eq!(pages.is_empty(), children == 0);
         assert_eq!(pages.is_empty(), !fs::exists("/tmp/store").unwrap());
         assert!(host > 0 && elapsed > 0);
+        if mode == "observe" {
+            // Separate private pipe for the hosted readback. The measured
+            // public rows never carry engine text or store locations.
+            assert_eq!(raw.len(), 2);
+            println!(
+                "{}",
+                json!({"mode":mode,"profile":PROFILE,"observations":raw})
+            );
+            return;
+        }
         println!(
             "{}",
             json!({

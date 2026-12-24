@@ -8,12 +8,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const SOURCE: &str = "8aaa0e69cb44ff5d56d0794fcd690f24b05e5e99";
-const VSIX: &str = "93ed073c4ed5c1e72d78cda80ffdc1280f0e3c8927fe6960ff0419abab28a398";
+const SOURCE: &str = "8b8015288ad246685d3255c616c3f07899d0c1ea";
+const VSIX: &str = "ba7132cdf205cae5cebfe1f969b84c7fe390893ee8ce12df2995451bbb05307d";
 const SAMPLES: usize = 12;
 
-// Only an explicit pair slot may lack the direct read marker. Both
-// installed versions must retain the same live model and selection.
+// Only the pinned control may lack a first-open clock. All subsequent
+// reloads on both sides must use a direct read and retain the live model.
 pub(super) fn before(mode: &str) -> Option<bool> {
     let n = mode.strip_prefix("reload-")?.parse::<usize>().ok()?;
     (n < SAMPLES && mode == format!("reload-{n}")).then_some(matches!(n % 4, 0 | 3))

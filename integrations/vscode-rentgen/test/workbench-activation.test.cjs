@@ -45,7 +45,7 @@ function fixture({metadata=true,stored,onCapabilities,render=false}={}){
   return {code:0,stdout:Buffer.from(JSON.stringify({result:value}))};
  }};
  const raw=Buffer.from(JSON.stringify(config));
- const sandbox=vm.createContext({exports:{},Buffer,TextDecoder,process:{env:{RENTGEN_EDITOR_PROFILE:'C:\\profile'},platform:'win32'},require:name=>{
+ const sandbox=vm.createContext({exports:{},Buffer,TextDecoder,process:{env:{RENTGEN_EDITOR_PROFILE:'C:\\profile'},platform:'win32',hrtime:process.hrtime},require:name=>{
   if(name==='vscode')return editor;if(name==='node:path')return path.win32;
   if(name==='node:fs/promises')return {open:async()=>({stat:async()=>({size:raw.length}),read:async buffer=>{raw.copy(buffer);return {bytesRead:raw.length};},close:async()=>{}})};
   if(name==='./lib/process.cjs')return {createRunner:()=>runner};
@@ -60,6 +60,19 @@ async function savedSource(){
  await api.openSourceRef(moduleRef);
  return initial.state();
 }
+test('activation reports only immutable ordered local milestones',async()=>{
+ const f=fixture();
+ const begin=Date.now(), api=await f.activate();
+ assert.equal(api.ready,true);
+ const clock=api.activationClock;
+ assert.deepEqual(Object.keys(clock).sort(),['entry_ms','marks_us']);
+ assert.ok(Number.isSafeInteger(clock.entry_ms) && clock.entry_ms>0 && clock.entry_ms<=begin);
+ assert.ok(Object.isFrozen(clock) && Object.isFrozen(clock.marks_us));
+ assert.equal(clock.marks_us.length,8);
+ assert.ok(clock.marks_us.every((v,i,a)=>Number.isSafeInteger(v) && v>=0 && (!i || v>=a[i-1])));
+ assert.ok(clock.marks_us[7]>0);
+ for(const item of f.context.subscriptions.splice(0).reverse()) item.dispose();
+});
 test('a late startup file cannot displace a restored source during capability discovery',async()=>{
  const stored=await savedSource();
  for(const dirty of [false,true]){

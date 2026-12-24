@@ -207,6 +207,11 @@ async function loadIndex(root, expected, observationHash, debug) {
       exchange(wasm.workbench_storage, {op, workspace}, payload, 40*1024),
     storageVersion: typeof wasm.workbench_version !== 'function' ? undefined : (header, payload) =>
       exchange(wasm.workbench_version, header, payload, 128).version,
+    initialSource: typeof wasm.workbench_initial_source !== 'function' ? undefined : choice => {
+      const {direct}=exchange(wasm.workbench_initial_source,choice,Buffer.alloc(0),128);
+      if (typeof direct!=='boolean') throw new Error('INVALID_WORKBENCH_REPLY');
+      return direct;
+    },
     repeatSource: typeof wasm.workbench_repeat_source !== 'function' ? undefined : (opened,saved) => {
       const {repeated}=exchange(wasm.workbench_repeat_source,[opened,saved],Buffer.alloc(0),128);
       if (typeof repeated!=='boolean') throw new Error('INVALID_WORKBENCH_REPLY');

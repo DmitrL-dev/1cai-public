@@ -1,16 +1,93 @@
 //! Inspect a single owned Designer fixture without asking the operating
 //! system to load a library or to materialize an archive member on disk.
 use super::{connection, exact, failure, template, Batch, CallSite, TemplatePin};
+use pyo3::prelude::*;
 use rentgen_input_core::{read_pair, ErrorCode};
-use rentgen_platform_research::{select, MAX_BYTES, MAX_MANIFEST};
+use rentgen_platform_research::{
+    diff::{self, View, MAX_REPLY},
+    select, Selected, MAX_BYTES, MAX_MANIFEST,
+};
 use rentgen_workbench_runtime::{
     digest,
     semantic::{hash, Capture, Failure, Result},
 };
-use serde_json::json;
+use serde_json::{json, Value};
 
 const PAYLOAD: &str = "CommonTemplates/Delivery/Ext/Template.bin";
 const ARCHIVE_LIMIT: usize = 2 * MAX_BYTES;
+
+// Only a completed capture can produce this internal handle. It has no
+// public constructor, no payload bytes and no authority to reopen a file.
+#[pyclass(frozen, module = "_rentgen_semantic")]
+pub(crate) struct Binding {
+    project: String,
+    snapshot: String,
+    path: String,
+    archive_sha: String,
+    size: usize,
+    selected: Selected,
+    owner: Value,
+    hint: Value,
+}
+
+impl Binding {
+    pub(super) fn document(&self) -> String {
+        json!({
+            "schema":1, "profile":"owned-delivery-archive-linux-x86_64",
+            "project_id":self.project, "snapshot_id":self.snapshot,
+            "archive":{"source":self.path,"raw_sha256":self.archive_sha,"bytes":self.size,
+                       "manifest_member":"MANIFEST.XML","component_member":"delivery.so"},
+            "selected":self.selected, "template_declaration":self.owner, "callsite":self.hint,
+            "runtime_observed":false, "analyzer_started":false
+        })
+        .to_string()
+    }
+
+    fn side(&self) -> Value {
+        json!({"snapshot":self.snapshot,"archive_sha256":self.archive_sha,"selected":self.selected})
+    }
+
+    pub(super) fn review(
+        &self,
+        other: &Self,
+        profile: &str,
+        changed: &[u8],
+        identical: &[u8],
+    ) -> Result<String> {
+        if changed.len() > MAX_REPLY || identical.len() > MAX_REPLY {
+            return Err(Failure::Limit);
+        }
+        if self.project != other.project
+            || self.snapshot == other.snapshot
+            || self.path != other.path
+            || self.archive_sha == other.archive_sha
+            || self.owner != other.owner
+            || self.hint != other.hint
+            || self.selected.manifest_sha256 != other.selected.manifest_sha256
+            || self.selected.sha256 == other.selected.sha256
+        {
+            return Err(Failure::RefMismatch);
+        }
+        // The adapter validates the two complete pages as a pair, including
+        // their order, binary IDs, diff ID and identical partial-result codes.
+        let pages = diff::compare(profile, &self.selected, &other.selected, |view| {
+            Ok(match view {
+                View::Changed => changed,
+                View::Identical => identical,
+            }
+            .to_vec())
+        })
+        .map_err(failure)?;
+        Ok(json!({
+            "schema":1, "profile":"owned-delivery-review-linux-x86_64", "zword":profile,
+            "project_id":self.project, "old":self.side(), "new":other.side(),
+            "archive_source":self.path, "template_declaration":self.owner, "callsite":self.hint,
+            "comparison":pages, "runtime_observed":false, "analyzer_started":false,
+            "call_to_export_confirmed":false
+        })
+        .to_string())
+    }
+}
 
 fn decode_error(error: ErrorCode) -> Failure {
     match error {
@@ -26,7 +103,7 @@ pub(super) fn inspect(
     archive_sha: String,
     callsite: CallSite,
     declaration: TemplatePin,
-) -> Result<String> {
+) -> Result<Binding> {
     batch.authorize()?;
     hash(&batch.snapshot)?;
     let (path, manifest_sha, binary_sha) = request;
@@ -66,13 +143,14 @@ pub(super) fn inspect(
     batch.finish()?;
     batch.authorize()?;
     owner["payload_verified"] = json!(true);
-    Ok(json!({
-        "schema":1, "profile":"owned-delivery-archive-linux-x86_64",
-        "project_id":batch.project, "snapshot_id":batch.snapshot,
-        "archive":{"source":path,"raw_sha256":archive_sha,"bytes":payload.size,
-                   "manifest_member":"MANIFEST.XML","component_member":"delivery.so"},
-        "selected":selected, "template_declaration":owner, "callsite":hint,
-        "runtime_observed":false, "analyzer_started":false
+    Ok(Binding {
+        project: batch.project.clone(),
+        snapshot: batch.snapshot.clone(),
+        path,
+        archive_sha,
+        size: payload.size,
+        selected,
+        owner,
+        hint,
     })
-    .to_string())
 }

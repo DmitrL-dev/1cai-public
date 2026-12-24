@@ -492,6 +492,7 @@ fn _rentgen_semantic(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("UNLINKED_SCHEMA", 1_u32)?;
     m.add("OWNED_TEMPLATE_SCHEMA", 1_u32)?;
     m.add("OWNED_ARCHIVE_SCHEMA", 1_u32)?;
+    m.add("OWNED_REVIEW_SCHEMA", 1_u32)?;
     m.add("GIT_MERGE_BASE_SCHEMA", 2_u32)?;
     m.add("GIT_PLAN_SCHEMA", 3_u32)?;
     m.add("GIT_MODULE_REVIEW_SCHEMA", 1_u32)?;
@@ -503,6 +504,8 @@ fn _rentgen_semantic(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(metadata, m)?)?;
     m.add_function(wrap_pyfunction!(component::owned_component, m)?)?;
     m.add_function(wrap_pyfunction!(component::owned_archive, m)?)?;
+    m.add_function(wrap_pyfunction!(component::owned_selection, m)?)?;
+    m.add_function(wrap_pyfunction!(component::owned_review, m)?)?;
     m.add_function(wrap_pyfunction!(identity, m)?)?;
     m.add_function(wrap_pyfunction!(git_base::git_base, m)?)?;
     m.add_function(wrap_pyfunction!(module_source, m)?)?;

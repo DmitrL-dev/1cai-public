@@ -165,6 +165,19 @@ pub extern "C" fn workbench_attachment_return(offset: usize) -> usize {
 }
 
 #[no_mangle]
+pub extern "C" fn workbench_initial_source(offset: usize) -> usize {
+    reply(|bytes| {
+        if bytes.len() != offset {
+            return json!({"error":"WORKBENCH_STATE_INVALID"});
+        }
+        match crate::persistence::initial_source(bytes) {
+            Ok(direct) => json!({"direct":direct}),
+            Err(error) => json!({"error":error}),
+        }
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn workbench_repeat_source(offset: usize) -> usize {
     reply(|bytes| {
         if bytes.len() != offset {

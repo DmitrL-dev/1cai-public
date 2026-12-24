@@ -147,7 +147,7 @@ jobs:
           rustc +1.92.0 --edition 2021 --crate-type cdylib -C panic=abort -C opt-level=2 -C link-arg=-nostdlib \
             rust/platform-research/fixtures/delivery.rs -o "$RENTGEN_OWNED_DELIVERY"
           python -m pytest -q --tb=short \
-            tests/unit/test_native_owned_component.py \
+            tests/unit/test_native_owned_component.py tests/unit/test_native_owned_review.py \
             tests/unit/test_semantic_core.py tests/unit/test_native_snapshot_facade.py tests/unit/test_retained_git_base.py \
             tests/unit/test_retained_git_plan.py tests/unit/test_retained_directory_chain.py \
             tests/unit/test_git_module_review.py tests/unit/test_git_module_moves.py \

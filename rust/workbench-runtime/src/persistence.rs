@@ -23,6 +23,23 @@ struct SourceChoice {
     source: Source,
 }
 
+impl SourceChoice {
+    fn valid(&self) -> bool {
+        valid_filter(&self.query) && self.source.belongs_to(&self.snapshot)
+    }
+}
+
+/// A restored descriptor may address the source even when it is outside
+/// the first catalog page. Only Core can verify access and return the text.
+/// No source bytes or tokens are retained by the decision.
+pub fn initial_source(bytes: &[u8]) -> Result<bool> {
+    if bytes.len() > MAX_STATE {
+        return Err(INVALID);
+    }
+    let choice: SourceChoice = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+    Ok(choice.valid())
+}
+
 /// An explicit reload of the same choice can use an exact source read
 /// instead of first requesting a throwaway catalog page. This never
 /// authorizes disclosure or reuse of an unverified editor model.
@@ -31,7 +48,7 @@ pub fn repeat_source(bytes: &[u8]) -> Result<bool> {
         return Err(INVALID);
     }
     let [open, saved]: [SourceChoice; 2] = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
-    Ok(open == saved && valid_filter(&open.query) && open.source.belongs_to(&open.snapshot))
+    Ok(open == saved && open.valid())
 }
 
 #[derive(Deserialize)]

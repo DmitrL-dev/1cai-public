@@ -161,10 +161,10 @@ fn attachment_trial(host: &Value, owner: &Value) -> Option<Value> {
         "scope":"owned-bsl-source-only"}),
     )
 }
-fn reload_series(series: &Value, before: bool) -> Option<Value> {
-    measured_rows(series, before, 6)
+fn reload_series(series: &Value) -> Option<Value> {
+    measured_rows(series, 6)
 }
-fn measured_rows(series: &Value, before: bool, count: usize) -> Option<Value> {
+fn measured_rows(series: &Value, count: usize) -> Option<Value> {
     let memory = |v: &Value| {
         if !positive(&v["rss"]) || !positive(&v["heap"]) || !positive(&v["open"]) {
             return None;
@@ -183,7 +183,7 @@ fn measured_rows(series: &Value, before: bool, count: usize) -> Option<Value> {
         let mut saved = memory(row)?;
         let kept = row["selection_retained"].as_bool()?;
         let direct = row["direct_read"].as_bool()?;
-        if !positive(&row["us"]) || row["open"].as_u64()? > open || !kept || direct == before {
+        if !positive(&row["us"]) || row["open"].as_u64()? > open || !kept || !direct {
             return None;
         }
         saved["us"] = row["us"].clone();
@@ -198,7 +198,7 @@ fn measured_rows(series: &Value, before: bool, count: usize) -> Option<Value> {
 // Only a fresh, installed third host can produce the longer series. Keep
 // the original six rows readable by consumers of the short observation.
 fn long_trial(host: &Value, owner: &Value) -> Option<Value> {
-    let mut clean = measured_rows(&host["source_reload"], false, 130)?;
+    let mut clean = measured_rows(&host["source_reload"], 130)?;
     let tail = clean["rows"].as_array_mut()?.split_off(6);
     let mut short = host.clone();
     short["source_reload"] = clean;
@@ -224,6 +224,31 @@ fn long_trial(host: &Value, owner: &Value) -> Option<Value> {
     }
     report["extended_reload"] = json!({"total":130,"additional":tail,"group_peaks":peaks});
     Some(report)
+}
+
+// Only the relative module entry uses wall time. Intervals in the
+// extension share one monotonic clock and never include the probe wait.
+fn companion_timing(host: &Value) -> Option<Value> {
+    let clock = &host["companion_clock"];
+    let entry = clock["entry_ms"].as_u64()?;
+    let marks: [u64; 8] = serde_json::from_value(clock["marks_us"].clone()).ok()?;
+    let read = clock["initial_read_us"].as_u64()?;
+    let [imports, activate, contexts, profile, wasm, services, restore, ready] = marks;
+    if entry > host["ready_ms"].as_u64()?
+        || !marks.is_sorted()
+        || ready > 600_000_000
+        || read == 0
+        || read.checked_add(host["source_activation_us"].as_u64()?)? > restore - services
+    {
+        return None;
+    }
+    Some(json!({
+        "entry_ms":entry,"imports_us":imports,"until_activate_us":activate-imports,
+        "contexts_us":contexts-activate,"profile_us":profile-contexts,
+        "wasm_us":wasm-profile,"services_us":services-wasm,
+        "restore_us":restore-services,"initial_read_us":read,
+        "publish_us":ready-restore,"module_to_ready_us":ready
+    }))
 }
 
 fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
@@ -304,7 +329,14 @@ fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
         }
     }
     if reopening {
-        output["source_reload"] = reload_series(&host["source_reload"], paired == Some(true))?;
+        output["source_reload"] = reload_series(&host["source_reload"])?;
+        if paired == Some(true) {
+            if host.get("companion_clock").is_some() {
+                return None;
+            }
+        } else {
+            output["companion"] = companion_timing(host)?;
+        }
         let wait = host["source_layout_ms"].as_u64()?;
         if wait != 0 && (!(1100..=2500).contains(&wait) || (wait - 1100) % 200 != 0) {
             return None;
@@ -479,6 +511,7 @@ mod tests {
         (
             json!({"phase":phase,"passed":true,"checkpoint":"complete","pid":1,"trusted":true,"navigation_storage":"durable-v1",
             "activation_ms":10,"activate_us":9005,"probe_ready_us":12000,
+            "companion_clock":{"entry_ms":11,"marks_us":[11,12,13,15,21,24,160,161],"initial_read_us":80},
             "selection_restored":true,"ready_ms":22,"host_rss_bytes":525,"selection_published":true,"stale_save_refused":true,
             "stale_reset_refused":true,"selection_reloaded":true,"dirty_retained":true,"source_verified":true,
             "dirty_before_reload":true,"explicit_save_verified":true,"source_activation":"direct","source_activation_us":42,
@@ -651,20 +684,20 @@ mod tests {
         ] {
             let mut bad = series.clone();
             *bad.pointer_mut(path).unwrap() = json!(0);
-            assert!(reload_series(&bad, false).is_none());
+            assert!(reload_series(&bad).is_none());
         }
         let mut missing = series.clone();
         missing["rows"].as_array_mut().unwrap().pop();
-        assert!(reload_series(&missing, false).is_none());
+        assert!(reload_series(&missing).is_none());
         for value in [Value::Null, json!(false), json!(1)] {
             let mut moved = series.clone();
             moved["rows"][3]["selection_retained"] = value;
-            assert!(reload_series(&moved, false).is_none());
+            assert!(reload_series(&moved).is_none());
         }
         for path in ["/models", "/switches", "/rows/2/open"] {
             let mut bad = series.clone();
             *bad.pointer_mut(path).unwrap() = json!(2);
-            assert!(reload_series(&bad, false).is_none());
+            assert!(reload_series(&bad).is_none());
         }
     }
     #[test]
@@ -678,15 +711,38 @@ mod tests {
             let (mut host, owner) = input(&phase);
             let before = i % 4 == 0 || i % 4 == 3;
             assert_eq!(project(&phase, &host, &owner).is_none(), before);
-            for row in host["source_reload"]["rows"].as_array_mut().unwrap() {
-                row["direct_read"] = json!(false);
-            }
+            host.as_object_mut().unwrap().remove("companion_clock");
             assert_eq!(project(&phase, &host, &owner).is_some(), before);
-            host["source_reload"]["rows"][1]["direct_read"] = json!(true);
-            assert!(project(&phase, &host, &owner).is_none());
             host["source_reload"]["rows"][1]["direct_read"] = json!(false);
+            assert!(project(&phase, &host, &owner).is_none());
+            host["source_reload"]["rows"][1]["direct_read"] = json!(true);
             host["source_reload"]["rows"][0]["selection_retained"] = json!(false);
             assert!(project(&phase, &host, &owner).is_none());
+        }
+    }
+    #[test]
+    fn activation_intervals_are_ordered_bounded_and_exclude_unrecognized_fields() {
+        let (mut host, owner) = input("nav-reopen");
+        host["companion_clock"]["private"] = json!("omitted");
+        let result = project("nav-reopen", &host, &owner).unwrap();
+        assert_eq!(
+            result["companion"],
+            json!({"entry_ms":11,"imports_us":11,"until_activate_us":1,"contexts_us":1,
+                "profile_us":2,"wasm_us":6,"services_us":3,"restore_us":136,
+                "initial_read_us":80,"publish_us":1,"module_to_ready_us":161})
+        );
+        for (key, value) in [
+            ("entry_ms", json!(23)),
+            ("initial_read_us", json!(0)),
+            ("initial_read_us", json!(95)),
+            ("initial_read_us", json!(u64::MAX)),
+            ("marks_us", json!([])),
+            ("marks_us", json!([0, 1, 2, 3, 4, 6, 5, 9])),
+            ("marks_us", json!([0, 1, 2, 3, 4, 5, 200, 600_000_001])),
+        ] {
+            let mut bad = host.clone();
+            bad["companion_clock"][key] = value;
+            assert!(project("nav-reopen", &bad, &owner).is_none());
         }
     }
     #[test]

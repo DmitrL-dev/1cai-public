@@ -97,6 +97,53 @@ class LocalRuntime:
                                  cancelled=cancelled, callsite=callsite, template_pin=template_pin,
                                  archive_sha256=archive_sha256)
 
+    def owned_review(self, ctx, config, old, new, *, archive, manifest_sha256, callsite, template_pin,
+                     profile, changed, identical, cancelled=lambda: False):
+        """Reopen two owned archives for a local static comparison. No analyzer launch."""
+        import json
+        from .capabilities import require_operation
+
+        require_operation("source-batch")
+        left, old_zip, old_binary = old
+        right, new_zip, new_binary = new
+
+        def checkpoint():
+            if cancelled():
+                raise CoreError("OPERATION_INTERRUPTED", "Comparison cancelled")
+
+        def binding():
+            checkpoint()
+            with ctx.state.transaction(ctx.principal) as tx:
+                tx.require_all({"project:read"})
+                return tuple((tx.get_snapshot(key), tx.get_snapshot_layers(key)) for key in (left, right))
+
+        before = binding()
+        registration = self.registry.get(ctx.project_id)
+        if not self.registry_path.is_absolute() or registration.state_root != ctx.state.path.parent:
+            raise CoreError("SOURCE_REF_MISMATCH", "Project registration changed")
+        module = _semantic_module(*config[:2])
+        if (getattr(module, "OWNED_REVIEW_SCHEMA", None) != 1
+                or not callable(getattr(module, "owned_selection", None))
+                or not callable(getattr(module, "owned_review", None))):
+            raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Archive comparison requires a compatible module")
+
+        def reopen(snapshot, payload, binary):
+            checkpoint()
+            return self._native_read(ctx, snapshot, config, "source-batch",
+                                     (archive, manifest_sha256, binary), component=True, cancelled=cancelled,
+                                     callsite=callsite, template_pin=template_pin, archive_sha256=payload,
+                                     selection_only=True)
+
+        first = reopen(left, old_zip, old_binary)
+        second = reopen(right, new_zip, new_binary)
+        checkpoint()
+        report = json.loads(module.owned_review(first, second, profile, changed, identical))
+        if self.registry.get(ctx.project_id) != registration:
+            raise CoreError("SOURCE_REF_MISMATCH", "Project registration changed")
+        if binding() != before:
+            raise CoreError("SNAPSHOT_CORRUPT", "Snapshot catalog binding changed")
+        return report
+
     def module_source(self, ctx, snapshot, config, path, *, mcp=False, cli_id=None, cancelled=lambda: False,
                       verify_inputs=False):
         return self._native_read(ctx, snapshot, config, "module-source", path,
@@ -188,7 +235,8 @@ class LocalRuntime:
             (repository, git_executable, git_sha256), initial, binding, opened, *selection, **options))
 
     def _native_read(self, ctx, snapshot, config, operation, args, *, mcp=False, cli_id=None, cancelled,
-                     verify_inputs=False, component=False, callsite=None, template_pin=None, archive_sha256=None):
+                     verify_inputs=False, component=False, callsite=None, template_pin=None, archive_sha256=None,
+                     selection_only=False):
         """Own the existing Core session. Rust closes it before any cache commit."""
         from contextlib import ExitStack
         import json
@@ -199,6 +247,8 @@ class LocalRuntime:
 
         require_operation(operation)
         library, sha256, cache = config
+        if selection_only and (archive_sha256 is None or callsite is None or template_pin is None):
+            raise CoreError("INVALID_QUERY_OPTIONS", "Archive, template and call site are required")
         pin = SnapshotRef(ctx.project_id, snapshot, snapshot)
         metadata = operation == "semantic-query" and args["query"] == "metadata"
         compile_inputs = operation == "proposal-platform-result"
@@ -289,6 +339,9 @@ class LocalRuntime:
                         (layer.layer_id, layer.ordinal, layer.kind, layer.source_format) for layer in layers
                     ])
                 if archive_sha256 is not None:
+                    if selection_only:
+                        return module.owned_selection(identity, args, session, hooks, callsite=callsite,
+                                                      archive_sha=archive_sha256, **opts)
                     return json.loads(module.owned_archive(identity, args, session, hooks, callsite=callsite,
                                                            archive_sha=archive_sha256, **opts))
                 return json.loads(module.owned_component(identity, args, session, hooks, callsite=callsite, **opts))

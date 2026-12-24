@@ -1,6 +1,6 @@
 //! Resolve an owned Delivery fixture from verified snapshot bytes.
 //! No executable is opened, loaded or launched.
-mod archive;
+pub(super) mod archive;
 
 use super::{invalid, Batch, Hooks};
 use pyo3::prelude::*;
@@ -221,7 +221,45 @@ pub(super) fn owned_archive(
     callsite: CallSite,
     declaration: TemplatePin,
 ) -> PyResult<String> {
+    owned_selection(
+        py,
+        pin,
+        request,
+        session,
+        hooks,
+        archive_sha,
+        callsite,
+        declaration,
+    )
+    .map(|v| v.document())
+}
+
+#[pyfunction]
+#[pyo3(signature = (pin, request, session, hooks, *, archive_sha, callsite, declaration))]
+pub(super) fn owned_selection(
+    py: Python<'_>,
+    pin: (String, String),
+    request: (String, String, String),
+    session: Py<PyAny>,
+    hooks: Hooks,
+    archive_sha: String,
+    callsite: CallSite,
+    declaration: TemplatePin,
+) -> PyResult<archive::Binding> {
     let mut batch = Batch::new(pin, session, hooks);
     py.detach(|| archive::inspect(&mut batch, request, archive_sha, callsite, declaration))
         .map_err(|e| batch.error.unwrap_or_else(|| invalid(py, e)))
+}
+
+#[pyfunction]
+pub(super) fn owned_review(
+    py: Python<'_>,
+    old: PyRef<'_, archive::Binding>,
+    new: PyRef<'_, archive::Binding>,
+    profile: &str,
+    changed: &[u8],
+    identical: &[u8],
+) -> PyResult<String> {
+    old.review(&new, profile, changed, identical)
+        .map_err(|error| invalid(py, error))
 }

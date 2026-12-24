@@ -4,6 +4,7 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
 import pytest
@@ -349,20 +350,49 @@ def test_owned_archive_refuses_disclosure_after_close(tmp_path, monkeypatch, mak
     check_exit_refusal(g, monkeypatch, stop, inspect)
 
 
+def review_installation(folder, monkeypatch, make_generation, binaries):
+    def capture(lib):
+        return {ARCHIVE: owned_zip(lib, compressed=True), CALLER: BSL, TEMPLATE_XML: SCHEMA_XML}
+
+    first, runtime, config = owned_installation(folder, monkeypatch, make_generation,
+                                                ("designer_xml", capture(binaries[0])))
+    # This builder creates a private generation with a fresh graph. Publish
+    # it alongside the first one under the same reader and project state.
+    next_capture = make_generation(source_format="designer_xml", extra=capture(binaries[1]))
+    destination = first.root / next_capture.catalog.generation_relpath
+    assert not destination.exists()
+    next_capture.path.rename(destination)
+    with first.state.transaction(first.owner, write=True) as tx:
+        tx.commit_publication(expected_head=tx.get_project_head(), catalog=next_capture.catalog,
+                              layers=tx.get_snapshot_layers(first.snapshot.snapshot_id), operation_id=str(uuid4()))
+    assert runtime.head(first.principal, PROJECT).snapshot == next_capture.snapshot
+    pins = [(snap.snapshot_id, digest(owned_zip(lib, compressed=True)), digest(lib))
+            for snap, lib in zip([first.snapshot, next_capture.snapshot], binaries, strict=True)]
+    return first, runtime, config, pins
+
+
+def review_options():
+    return dict(archive="base/" + ARCHIVE, manifest_sha256=digest(SINGLE),
+                callsite=("base/" + CALLER, digest(BSL), 9, 14), template_pin=(digest(SCHEMA_XML), TEMPLATE_ID))
+
+
 @pytest.mark.skipif(not os.getenv("RENTGEN_OWNED_PAIR"), reason="Two frozen CI builds required")
 def test_archive_pair_for_isolated_comparison(tmp_path, monkeypatch, make_generation):
     root = Path(os.environ["RENTGEN_OWNED_PAIR"])
+    folder = root.parent / "review-runtime"
+    folder.mkdir(mode=0o700)
+    assert root not in folder.resolve().parents and root not in tmp_path.resolve().parents
+    binaries = [(root / side / "delivery.so").read_bytes() for side in ("old", "new")]
+    first, runtime, config, pins = review_installation(folder, monkeypatch, make_generation, binaries)
+    ctx = runtime.state_context(first.principal, PROJECT)
     receipts = {}
-    for side in ["old", "new"]:
-        directory = tmp_path / side
-        directory.mkdir(mode=0o700)
-        binary = (root / side / "delivery.so").read_bytes()
+    for side, binary, (snapshot, archive_sha, binary_sha) in zip(["old", "new"], binaries, pins, strict=True):
         frozen = (root / side / "delivery.so.sha256").read_text("ascii").strip()
-        assert digest(binary) == frozen
+        assert digest(binary) == frozen == binary_sha
         payload = owned_zip(binary, compressed=True)
-        generation, inspect = archived(directory, monkeypatch, make_generation, payload, binary)
-        result = inspect()
-        assert result["snapshot_id"] == generation.snapshot.snapshot_id
+        result = runtime.owned_archive(ctx, snapshot, config, archive_sha256=archive_sha, binary_sha256=binary_sha,
+                                       **review_options())
+        assert result["snapshot_id"] == snapshot
         assert result["archive"]["raw_sha256"] == digest(payload)
         assert result["template_declaration"]["payload_verified"] is True
         assert result["template_declaration"]["raw_sha256"] == digest(SCHEMA_XML)

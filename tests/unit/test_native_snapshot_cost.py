@@ -208,12 +208,17 @@ config = (Path(sys.argv[4]), sys.argv[5], None)
 manifest, archive, callsite, declaration = json.loads(sys.argv[6])
 options = {"template_pin": tuple(declaration), "callsite": tuple(callsite)}
 try:
-    if sys.argv[7] in {"archive", "legacy"}:
+    if sys.argv[7] == "legacy_review":
+        # Capability refusal must precede interpretation of any supplied observation.
+        pin = (sys.argv[8], archive[1], archive[3])
+        reply = runtime.owned_review(ctx, config, pin, pin, archive=archive[0], manifest_sha256=archive[2],
+                                     profile="", changed=b"", identical=b"", **options)
+    elif sys.argv[7] in {"archive", "prior_archive"}:
         reply = runtime.owned_archive(ctx, sys.argv[8], config, *archive, **options)
     else:
         reply = runtime.owned_component(ctx, sys.argv[8], config, *manifest, **options)
 except CoreError as error:
-    if sys.argv[7] != "legacy" or error.code != "SEMANTIC_MODULE_UNAVAILABLE":
+    if sys.argv[7] != "legacy_review" or error.code != "SEMANTIC_MODULE_UNAVAILABLE":
         raise
     reply = {"refused": error.code}
 print(json.dumps({"result": reply}))
@@ -240,9 +245,8 @@ def template_pairs(tmp_path, apps, roots, monkeypatch, make_generation):
                          ["base/" + ARCHIVE, digest(payload), digest(SINGLE), digest(binary)],
                          ["base/" + CALLER, digest(BSL), 9, 14], [digest(SCHEMA_XML), TEMPLATE_ID]])
     rows, outputs = [], {}
-    # Both versions verify the declaration and the identical loose files.
-    # The third arm checks the same two members in the archived template.
-    order = ["previous", "after", "archive"]
+    # Three rotations and their reversals balance the order of each pair.
+    order = ["previous", "after", "prior_archive", "archive"]
     with TemporaryDirectory(dir=folder) as scratch:
         root, module = Path(scratch) / "src", Path(scratch) / "_rentgen_semantic.so"
         def invoke(flags, mode):
@@ -253,8 +257,8 @@ def template_pairs(tmp_path, apps, roots, monkeypatch, make_generation):
             shift = trial // 2
             sequence = order[shift:] + order[:shift]
             for name in (sequence if trial % 2 == 0 else reversed(sequence)):
-                packed = name == "archive"
-                build = "after" if packed else name
+                packed = name in {"prior_archive", "archive"}
+                build = "previous" if name in {"previous", "prior_archive"} else "after"
                 with staged_module(root, module, roots[build], apps[build][1]) as flags:
                     cost, reply = invoke(flags, name)
                     assert reply["snapshot_id"] == snapshot and reply["project_id"] == PROJECT
@@ -270,11 +274,12 @@ def template_pairs(tmp_path, apps, roots, monkeypatch, make_generation):
                         assert "archive" not in reply and reply["manifest"] == "base/" + MANIFEST
                     assert reply == outputs.setdefault("archive" if packed else "unpacked", reply)
                     rows.append(dict(trial=trial+1, name=name, library=flags[3], **cost))
-        # New host with the pinned old module. Keep these two compatibility
+        # New host with the pinned old module. Keep these compatibility
         # checks outside the timed series and never silently drop the pin.
         with staged_module(root, module, roots["after"], apps["previous"][1]) as flags:
             assert invoke(flags, "after")[1] == outputs["unpacked"]
-            legacy = invoke(flags, "legacy")[1]
+            assert invoke(flags, "archive")[1] == outputs["archive"]
+            legacy = invoke(flags, "legacy_review")[1]
             assert legacy == {"refused": "SEMANTIC_MODULE_UNAVAILABLE"}
     assert runtime.head(g.principal, PROJECT) == head
     for field in ("selected", "callsite"):
@@ -282,7 +287,7 @@ def template_pairs(tmp_path, apps, roots, monkeypatch, make_generation):
     assert outputs["archive"]["selected"]["manifest_sha256"] == digest(SINGLE)
     return dict(files=len(g.contents), snapshot=snapshot, binary=digest(binary), samples=rows,
                 payload=digest(payload), manifest=digest(SINGLE), archive_bytes=len(payload),
-                old_module=dict(declaration_unchanged=True, archive=legacy["refused"]),
+                old_module=dict(declaration_unchanged=True, archive_unchanged=True, review=legacy["refused"]),
                 outputs={k: stable_hash(v) for k, v in outputs.items()})
 
 

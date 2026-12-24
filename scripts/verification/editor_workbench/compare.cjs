@@ -250,6 +250,17 @@ exports.run = async ({moduleRow,replace,problems}) => {
         report.source_activation=focus.path;
         report.source_activation_us=focus.elapsed_us;
         report.source_layout_ms=focus.layout_ms;
+        if (baseline) {
+          assert.equal(api.activationClock,undefined);
+          assert.equal(focus.initial_read_us,undefined);
+        } else {
+          const {entry_ms,marks_us}=api.activationClock;
+          const start=Number(process.env.RENTGEN_START_MS);
+          assert.ok(Number.isSafeInteger(entry_ms) && entry_ms>=start);
+          assert.ok(Array.isArray(marks_us) && marks_us.length===8);
+          assert.ok(Number.isSafeInteger(focus.initial_read_us) && focus.initial_read_us>0);
+          report.companion_clock={entry_ms:entry_ms-start,marks_us,initial_read_us:focus.initial_read_us};
+        }
         assert.ok(Number.isSafeInteger(focus.layout_ms));
         assert.ok(trial.shell==='theia' ? focus.layout_ms>=1100 && focus.layout_ms<=2500 : focus.layout_ms===0);
         // Require the same active model across a real fresh Core read.
@@ -306,7 +317,7 @@ exports.run = async ({moduleRow,replace,problems}) => {
             const status=api.sourceRestoreStatus();
             assert.equal(status?.path,'retained');
             const direct_read=status.direct===true;
-            assert.equal(direct_read,!baseline);
+            assert.equal(direct_read,true);
             assert.equal(doc.uri.scheme,'rentgen-view');
             assert.deepEqual(api.revisionBinding(doc.uri),{ref:scenario.ref,receipt:null});
             assert.deepEqual(api.workbenchSnapshot().selection,restored);
