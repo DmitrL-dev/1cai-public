@@ -122,6 +122,31 @@ fn observed_focus(host: &Value) -> String {
 fn positive(value: &Value) -> bool {
     value.as_u64().is_some_and(|v| v > 0)
 }
+fn reload_series(series: &Value) -> Option<Value> {
+    let memory = |v: &Value| {
+        if !positive(&v["rss"]) || !positive(&v["heap"]) || !positive(&v["open"]) {
+            return None;
+        }
+        Some(json!({"rss":v["rss"],"heap":v["heap"],"open":v["open"]}))
+    };
+    let models = series["models"].as_u64()?;
+    let switches = series["switches"].as_u64()?;
+    let rows = series["rows"].as_array()?;
+    if rows.len() != 6 || !(1..=7).contains(&models) {
+        return None;
+    }
+    let mut clean = Vec::new();
+    for row in rows {
+        let mut saved = memory(row)?;
+        if !positive(&row["us"]) {
+            return None;
+        }
+        saved["us"] = row["us"].clone();
+        clean.push(saved);
+    }
+    let start = memory(&series["start"])?;
+    Some(json!({"start":start,"models":models,"switches":switches,"rows":clean}))
+}
 fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
     let (flags, times): (&[&str], &[&str]) = match phase {
         "nav-owner" => (&["selection_published"], &["change_us"]),
@@ -192,6 +217,7 @@ fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
         }
     }
     if phase == "nav-reopen" {
+        output["source_reload"] = reload_series(&host["source_reload"])?;
         let wait = host["source_layout_ms"].as_u64()?;
         if wait != 0 && (!(1100..=2500).contains(&wait) || (wait - 1100) % 200 != 0) {
             return None;
@@ -334,6 +360,8 @@ mod tests {
             "stale_reset_refused":true,"selection_reloaded":true,"dirty_retained":true,"source_verified":true,
             "dirty_before_reload":true,"explicit_save_verified":true,"source_activation":"direct","source_activation_us":42,
             "source_rechecked":true,"recheck_us":143,"source_layout_ms":0,
+            "source_reload":{"models":7,"switches":6,"start":{"rss":100,"heap":51,"open":1},
+                "rows":vec![json!({"us":23,"rss":111,"heap":62,"open":3,"unpublished":"data"});6]},
             "draft_restore":"direct","autosave_off":true,"focus_before_edit":true,"focus_retained":true,
             "peer_activation":"direct","peer_activation_us":10,
             "stale_save_us":12,"stale_reset_us":23,"reload_us":22,"change_us":11,"private":"unpublished"}),
@@ -386,6 +414,29 @@ mod tests {
         ] {
             assert_eq!(reason_label(&value), "unknown");
         }
+    }
+    #[test]
+    fn six_reloads_require_time_memory_and_models_without_leaking_other_fields() {
+        let (host, owner) = input("nav-reopen");
+        let series = &host["source_reload"];
+        let clean = project("nav-reopen", &host, &owner).unwrap();
+        assert!(clean["source_reload"]["rows"][0]
+            .get("unpublished")
+            .is_none());
+        for path in [
+            "/rows/5/us",
+            "/rows/0/open",
+            "/rows/4/heap",
+            "/start/rss",
+            "/models",
+        ] {
+            let mut bad = series.clone();
+            *bad.pointer_mut(path).unwrap() = json!(0);
+            assert!(reload_series(&bad).is_none());
+        }
+        let mut missing = series.clone();
+        missing["rows"].as_array_mut().unwrap().pop();
+        assert!(reload_series(&missing).is_none());
     }
     #[test]
     fn source_activation_is_a_closed_set_and_requires_a_verified_editor() {

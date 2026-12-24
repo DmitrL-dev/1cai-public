@@ -247,6 +247,35 @@ exports.run = async ({moduleRow,replace,problems}) => {
         assert.deepEqual(api.workbenchSnapshot().selection,restored);
         report.source_rechecked=true;
         report.source_verified=true;
+        // Observe the actual public command without retaining old models or
+        // closing tabs on the editor's behalf. This comes after the cold checks.
+        const models=new WeakSet([document]);
+        const sample=()=>{
+          const {rss,heapUsed}=process.memoryUsage();
+          return {rss,heap:heapUsed,open:vscode.workspace.textDocuments.filter(
+            d=>d.uri.scheme==='rentgen-view' && !d.isClosed).length};
+        };
+        const series={start:sample(),models:1,switches:0,rows:[]};
+        const listener=vscode.window.onDidChangeActiveTextEditor(editor=>{
+          if (editor?.document!==document) series.switches++;
+        });
+        try {
+          for (let i=0;i<6;i++) {
+            report.checkpoint='nav-source-reload';
+            const start=process.hrtime.bigint();
+            await vscode.commands.executeCommand('rentgen.reloadWorkbench');
+            const us=Number((process.hrtime.bigint()-start)/1000n);
+            const doc=vscode.window.activeTextEditor?.document;
+            assert.ok(doc && !doc.isClosed && !doc.isDirty);
+            assert.equal(doc.uri.scheme,'rentgen-view');
+            assert.deepEqual(api.revisionBinding(doc.uri),{ref:scenario.ref,receipt:null});
+            assert.deepEqual(api.workbenchSnapshot().selection,restored);
+            assert.equal(createHash('sha256').update(doc.getText()).digest('hex'),scenario.original_sha256);
+            if (!models.has(doc)) { models.add(doc);series.models++; }
+            series.rows.push({...sample(),us});
+          }
+        } finally { listener.dispose(); }
+        report.source_reload=series;
       }
     } else if (phase === 'resume') {
       const prior = await read('expected');

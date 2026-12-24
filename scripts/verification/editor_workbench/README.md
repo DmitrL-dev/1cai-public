@@ -357,6 +357,11 @@ selection. The peer must refuse both an obsolete save and an explicit reset.
 It reloads the saved selection with an active dirty file in the generated
 workspace. Check its text, focus and unchanged on-disk bytes before the
 fixture saves it. Require a fresh third process to verify the source.
+After the first verification, invoke `rentgen.reloadWorkbench` six times.
+Check the active binding and text on every return. Count distinct active
+document objects using weak references, departures from the initial model
+and open virtual documents. Record command time and point samples of host
+RSS and heap. The probe does not close tabs or force garbage collection.
 The supervisor still owns each editor tree and records peak job memory.
 Only the reduced results and artifact bindings under `navigation-*.json`
 are collected. These checks cover local disk and compatible host adapters.
