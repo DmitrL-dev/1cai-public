@@ -151,6 +151,8 @@ jobs:
       CONTROL: f73f274d98509ef25e152fe04df1ec26f4736d3a
       # Last measured reader with separate manifest, seen and metadata tables.
       PREVIOUS: 4731a2bb154bec13e4ea3aabce4bb49ba5434a0c
+      # Last reader with archive support but no two-snapshot review. Never timed.
+      LEGACY: 8b8015288ad246685d3255c616c3f07899d0c1ea
       PYTHONUTF8: '1'
       PYO3_BUILD_EXTENSION_MODULE: '1'
     steps:
@@ -168,10 +170,16 @@ jobs:
           path: previous
           ref: ${{ env.PREVIOUS }}
           persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: runner.os == 'Linux'
+        with:
+          path: legacy
+          ref: ${{ env.LEGACY }}
+          persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12.10'
-      - name: Verify all sources and build both native modules separately
+      - name: Verify the measured sources and build both native modules separately
         working-directory: current
         shell: bash
         env:
@@ -217,6 +225,20 @@ jobs:
           echo "RENTGEN_CHECKPOINT_PREVIOUS_ROOT=$GITHUB_WORKSPACE/previous" >> "$GITHUB_ENV"
           echo "RENTGEN_SEMANTIC_MODULE=$RUNNER_TEMP/_rentgen_semantic.so" >> "$GITHUB_ENV"
           echo "RENTGEN_CHECKPOINT_CONTROL_ROOT=$GITHUB_WORKSPACE/control" >> "$GITHUB_ENV"
+      - name: Build the pre-review module for Linux compatibility checks only
+        if: runner.os == 'Linux'
+        working-directory: legacy
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$LEGACY"
+          git diff --exit-code HEAD --
+          export PYO3_PYTHON="$(command -v python)"
+          "$RUNNER_TEMP/linux_build" "$RUNNER_TEMP/legacy-target"
+          module="$RUNNER_TEMP/legacy-target/_rentgen_semantic.so"
+          install -m 700 "$RUNNER_TEMP/legacy-target/release/lib_rentgen_semantic.so" "$module"
+          echo "RENTGEN_CHECKPOINT_LEGACY_MODULE=$module" >> "$GITHUB_ENV"
+          echo "LEGACY_SHA256=$(sha256sum "$module" | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
       - name: Build the owned Delivery fixture for internal Core calls
         if: runner.os == 'Linux'
         working-directory: current
@@ -268,6 +290,10 @@ jobs:
             def template:
               if $ENV.RUNNER_OS == "Linux" then
                 .files == 1024 and .binary == $ENV.DELIVERY_SHA256 and
+                .legacy_source == $ENV.LEGACY and .legacy_library == $ENV.LEGACY_SHA256 and
+                (.legacy_library | test("^[0-9a-f]{64}$")) and
+                ([$lib, $previous, .legacy_library] | unique | length) == 3 and
+                .previous_review == "SOURCE_REF_MISMATCH" and
                 .old_module == {"declaration_unchanged":true,"archive_unchanged":true,"review":"SEMANTIC_MODULE_UNAVAILABLE"} and
                 all((.snapshot,.binary,.payload,.manifest,.outputs.unpacked,.outputs.archive); test("^[0-9a-f]{64}$")) and
                 .outputs.unpacked != .outputs.archive and .archive_bytes > 0 and .archive_bytes <= 2097152 and

@@ -245,8 +245,8 @@ config = (Path(sys.argv[4]), sys.argv[5], None)
 manifest, archive, callsite, declaration = json.loads(sys.argv[6])
 options = {"template_pin": tuple(declaration), "callsite": tuple(callsite)}
 try:
-    if sys.argv[7] == "legacy_review":
-        # Capability refusal must precede interpretation of any supplied observation.
+    if sys.argv[7] == "duplicate_review":
+        # An unsupported operation must be refused before interpreting the pair.
         pin = (sys.argv[8], archive[1], archive[3])
         reply = runtime.owned_review(ctx, config, pin, pin, archive=archive[0], manifest_sha256=archive[2],
                                      profile="", changed=b"", identical=b"", **options)
@@ -255,7 +255,7 @@ try:
     else:
         reply = runtime.owned_component(ctx, sys.argv[8], config, *manifest, **options)
 except CoreError as error:
-    if sys.argv[7] != "legacy_review" or error.code != "SEMANTIC_MODULE_UNAVAILABLE":
+    if sys.argv[7] != "duplicate_review":
         raise
     reply = {"refused": error.code}
 print(json.dumps({"result": reply}))
@@ -311,12 +311,21 @@ def template_pairs(tmp_path, apps, roots, monkeypatch, make_generation):
                         assert "archive" not in reply and reply["manifest"] == "base/" + MANIFEST
                     assert reply == outputs.setdefault("archive" if packed else "unpacked", reply)
                     rows.append(dict(trial=trial+1, name=name, library=flags[3], **cost))
-        # New host with the pinned old module. Keep these compatibility
-        # checks outside the timed series and never silently drop the pin.
+        # The timing baseline supports review. An identical pair must reach
+        # reference validation. A pre-review module must fail earlier.
         with staged_module(root, module, roots["after"], apps["previous"][1]) as flags:
             assert invoke(flags, "after")[1] == outputs["unpacked"]
             assert invoke(flags, "archive")[1] == outputs["archive"]
-            legacy = invoke(flags, "legacy_review")[1]
+            previous = invoke(flags, "duplicate_review")[1]
+            assert previous == {"refused": "SOURCE_REF_MISMATCH"}
+        old_path = Path(os.environ["RENTGEN_CHECKPOINT_LEGACY_MODULE"]).resolve(strict=True)
+        old_digest = sha256(old_path.read_bytes()).hexdigest()
+        assert old_digest not in {apps[name][1][3] for name in ("previous", "after")}
+        old_flags = ["--semantic-module", old_path, "--semantic-sha256", old_digest]
+        with staged_module(root, module, roots["after"], old_flags) as flags:
+            assert invoke(flags, "after")[1] == outputs["unpacked"]
+            assert invoke(flags, "archive")[1] == outputs["archive"]
+            legacy = invoke(flags, "duplicate_review")[1]
             assert legacy == {"refused": "SEMANTIC_MODULE_UNAVAILABLE"}
     assert runtime.head(g.principal, PROJECT) == head
     for field in ("selected", "callsite"):
@@ -324,6 +333,7 @@ def template_pairs(tmp_path, apps, roots, monkeypatch, make_generation):
     assert outputs["archive"]["selected"]["manifest_sha256"] == digest(SINGLE)
     return dict(files=len(g.contents), snapshot=snapshot, binary=digest(binary), samples=rows,
                 payload=digest(payload), manifest=digest(SINGLE), archive_bytes=len(payload),
+                legacy_source=os.environ["LEGACY"], legacy_library=old_digest, previous_review=previous["refused"],
                 old_module=dict(declaration_unchanged=True, archive_unchanged=True, review=legacy["refused"]),
                 outputs={k: stable_hash(v) for k, v in outputs.items()})
 
