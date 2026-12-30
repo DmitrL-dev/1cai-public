@@ -1,0 +1,136 @@
+{
+  "schema": 1,
+  "source": "4bba4a4bdad9b5ae6fdf1a1b9c271dec905d7b9e",
+  "tree": "98f309b3778bd6299616a7f8793b7accdbed99d5",
+  "run": 52742818386,
+  "artifact": {
+    "id": 18238021644,
+    "name": "semantic-corpus-measurements",
+    "bytes": 88483,
+    "sha256": "ac0b6e7834371e129ec97c1c32d8ac41aaac7559fece6125c5c06b7d04d69137"
+  },
+  "scope": "Linux. Lexical coverage only on the corpus. Separate timed operation for a synthetic three-way merge, peak RSS includes process startup.",
+  "baseline": "1e8e3d849c1c4ee5f56466944c070958512447d3",
+  "pins": {
+    "python": "90b067199bd24c86047a61c1daad205186499b04a067048a427cf13368a66aa2",
+    "rust": "2be6cc1185d43719f4642e99847c5b43fdecdfa317f2f332969cdd1d768fc9b7"
+  },
+  "coverage": {
+    "blocks": 27422,
+    "modules": 2109,
+    "multiple_bodies": 1522,
+    "outcomes": {
+      "BSL_UPDATE_FORMAT": 1,
+      "BSL_UPDATE_LAYOUT": 214,
+      "BSL_UPDATE_LIMIT": 2,
+      "layout_only": 1892
+    }
+  },
+  "fixture": {
+    "bytes": 199470,
+    "expected_sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6",
+    "inputs": [
+      199465,
+      199468,
+      199467
+    ]
+  },
+  "observations": [
+    {
+      "trial": 0,
+      "side": "before",
+      "rss_kib": 34140,
+      "operation_ms": 10.043203,
+      "sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6",
+      "python": "3.12.3"
+    },
+    {
+      "trial": 0,
+      "side": "after",
+      "rss_kib": 4488,
+      "operation_ms": 6.630851,
+      "plan_id": "9fb1854c87d6b266883b79c8f9389718d3ed66662027ab5b60bd86e07773f0a9",
+      "sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6"
+    },
+    {
+      "trial": 1,
+      "side": "after",
+      "rss_kib": 4484,
+      "operation_ms": 6.611254,
+      "plan_id": "9fb1854c87d6b266883b79c8f9389718d3ed66662027ab5b60bd86e07773f0a9",
+      "sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6"
+    },
+    {
+      "trial": 1,
+      "side": "before",
+      "rss_kib": 33952,
+      "operation_ms": 9.960347,
+      "sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6",
+      "python": "3.12.3"
+    },
+    {
+      "trial": 2,
+      "side": "before",
+      "rss_kib": 34256,
+      "operation_ms": 10.626242,
+      "sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6",
+      "python": "3.12.3"
+    },
+    {
+      "trial": 2,
+      "side": "after",
+      "rss_kib": 4524,
+      "operation_ms": 6.6567099999999995,
+      "plan_id": "9fb1854c87d6b266883b79c8f9389718d3ed66662027ab5b60bd86e07773f0a9",
+      "sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6"
+    },
+    {
+      "trial": 3,
+      "side": "after",
+      "rss_kib": 4452,
+      "operation_ms": 6.659274,
+      "plan_id": "9fb1854c87d6b266883b79c8f9389718d3ed66662027ab5b60bd86e07773f0a9",
+      "sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6"
+    },
+    {
+      "trial": 3,
+      "side": "before",
+      "rss_kib": 34128,
+      "operation_ms": 9.9637,
+      "sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6",
+      "python": "3.12.3"
+    },
+    {
+      "trial": 4,
+      "side": "before",
+      "rss_kib": 34152,
+      "operation_ms": 10.098152,
+      "sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6",
+      "python": "3.12.3"
+    },
+    {
+      "trial": 4,
+      "side": "after",
+      "rss_kib": 4628,
+      "operation_ms": 6.754764,
+      "plan_id": "9fb1854c87d6b266883b79c8f9389718d3ed66662027ab5b60bd86e07773f0a9",
+      "sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6"
+    },
+    {
+      "trial": 5,
+      "side": "after",
+      "rss_kib": 4428,
+      "operation_ms": 6.5543379999999996,
+      "plan_id": "9fb1854c87d6b266883b79c8f9389718d3ed66662027ab5b60bd86e07773f0a9",
+      "sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6"
+    },
+    {
+      "trial": 5,
+      "side": "before",
+      "rss_kib": 34128,
+      "operation_ms": 9.926801,
+      "sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6",
+      "python": "3.12.3"
+    }
+  ]
+}

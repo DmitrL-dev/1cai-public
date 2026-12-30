@@ -1,0 +1,88 @@
+{
+  "schema": 1,
+  "source": "4bba4a4bdad9b5ae6fdf1a1b9c271dec905d7b9e",
+  "tree": "98f309b3778bd6299616a7f8793b7accdbed99d5",
+  "run": 52742818567,
+  "artifact": {
+    "id": 18240481196,
+    "name": "owned-linux-cli-mcp-py311-x86_64-v1",
+    "bytes": 12727226,
+    "sha256": "4fc4bc537044182fad44f405f6f75cbb106aa6b0a8f2df33902c0e567c9eef0a"
+  },
+  "scope": "Owned Linux x86_64 CPython 3.11 installed development candidate on synthetic inputs. No native environment, publication or platform qualification.",
+  "archive": {
+    "sha256": "415d4b2c4511fa53d078a9da8e75ef424faf0d255a104c93461ba631927391c2",
+    "size_bytes": 12608211
+  },
+  "manifest": {
+    "sha256": "6f4724c25f6039ce41bd00f8f67a6ffc675819ff23cef26d1560e64ff99cd8ed",
+    "size_bytes": 45006
+  },
+  "acceptance_sha256": "a569e9064d6796311e98575a55d85c25a85c978ecdf7b81433f435d88661cc8b",
+  "files_checked": 210,
+  "wheel": {
+    "asset": "rentgen_core-0.1.0.dev20-py3-none-any.whl",
+    "sha256": "883630f3783b6768d428b644039973a5dfc5009485a5381861bc642f24d77865",
+    "size_bytes": 656078
+  },
+  "candidate": true,
+  "release_authority": false,
+  "offline": {
+    "binary_only": true,
+    "bootstrap_and_core_unchanged": true,
+    "no_index": true,
+    "pip_check": true,
+    "require_hashes": true
+  },
+  "inventory": {
+    "baseline_files": 2197,
+    "distributions": 30,
+    "original_payload_files": 1089,
+    "verified_inventory_sha256": "0cc19e3933107413299216245674608e6c6d778a406c0521daff980c917f117f"
+  },
+  "runtime": {
+    "architecture": "x86_64",
+    "glibc": "2.39",
+    "implementation": "cpython",
+    "kernel_release": "7.0.0-1020-azure",
+    "python": "3.11.15",
+    "soabi": "cpython-311-x86_64-linux-gnu"
+  },
+  "cancellation": {
+    "exact_request_id": true,
+    "no_publication": true,
+    "pidfd_owned_barrier": true,
+    "real_notification": true,
+    "scanner_reaped": true,
+    "scope": "deliberately paused pre-CAS child; late cancellation can lose to commit",
+    "worker_drained": true
+  },
+  "history": {
+    "first_snapshot_sha256": "572f8752d36681e6b6833fe940e95f74efee92a98b23b6d12a95fd023460c27e",
+    "graph_resolve": true,
+    "historical_bytes": true,
+    "nontrivial_impact": true,
+    "read_access": {
+      "denied": [
+        "rentgen_source_read",
+        "rentgen_graph_resolve",
+        "rentgen_impact"
+      ],
+      "regrant": true,
+      "same_session": true,
+      "scope": "two-local-profiles-one-uid"
+    },
+    "replay_without_live_source_or_configured_scanner": true,
+    "second_snapshot_sha256": "e04fa6b24d016637341b38c2ef87e220fe0e17958b35d2197bfe9f26993b9b44",
+    "two_captures": true
+  },
+  "generations": {
+    "current_verified": true,
+    "damaged_refused": true,
+    "historical_verified": true,
+    "live_source_absent": true,
+    "retained_bytes_restored": true,
+    "state_unchanged": true,
+    "unreferenced_refused": true
+  }
+}

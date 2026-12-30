@@ -1,0 +1,154 @@
+{
+  "schema": 1,
+  "source": "4bba4a4bdad9b5ae6fdf1a1b9c271dec905d7b9e",
+  "tree": "98f309b3778bd6299616a7f8793b7accdbed99d5",
+  "run": 52742818567,
+  "scope": "Synthetic offline CPython 3.11 Linux candidate with a separate development module. No publication.",
+  "artifacts": [
+    {
+      "id": 18239351570,
+      "name": "experimental-linux-python-3.12",
+      "bytes": 7330355,
+      "sha256": "4da3cae0ad516719a0c6087a22eb7bb994c22f4fcb2c5ef295945d06e57c82f6"
+    },
+    {
+      "id": 18240637202,
+      "name": "experimental-linux-python-3.11",
+      "bytes": 7333447,
+      "sha256": "eb33696259c616c0a32de3e8e3dcf0df08192f7b460440443d43d9706b2228f9"
+    },
+    {
+      "id": 18240496754,
+      "name": "semantic-development-linux-py311-x86_64",
+      "bytes": 1524415,
+      "sha256": "a880459edc51b1efa07683ece3d0c180fe7be30480b6d5a4b516c877e6d1fd92"
+    },
+    {
+      "id": 18240481196,
+      "name": "owned-linux-cli-mcp-py311-x86_64-v1",
+      "bytes": 12727226,
+      "sha256": "4fc4bc537044182fad44f405f6f75cbb106aa6b0a8f2df33902c0e567c9eef0a"
+    }
+  ],
+  "manifest": {
+    "abi": 1,
+    "acceptance_sha256": "a569e9064d6796311e98575a55d85c25a85c978ecdf7b81433f435d88661cc8b",
+    "archive_sha256": "415d4b2c4511fa53d078a9da8e75ef424faf0d255a104c93461ba631927391c2",
+    "development_only": true,
+    "files": {
+      "Cargo.lock": {
+        "sha256": "fa3422f6da79f9cbedff8d1f82392cfe930c725eac69a45ae33d685bef75ec16",
+        "size_bytes": 13667
+      },
+      "NOTICES.txt": {
+        "sha256": "3b0f88e3041c7202e63aefce525557f2a19088c19a1224f586319bb861948a63",
+        "size_bytes": 78931
+      },
+      "_rentgen_semantic.so": {
+        "sha256": "934fafede55877f1e79142c3b5ba67713d7ccb102d18806b10b439f76c791aab",
+        "size_bytes": 3720088
+      }
+    },
+    "installed_inventory": "0cc19e3933107413299216245674608e6c6d778a406c0521daff980c917f117f",
+    "kind": "rentgen-semantic-development-linux-v1",
+    "manifest_sha256": "6f4724c25f6039ce41bd00f8f67a6ffc675819ff23cef26d1560e64ff99cd8ed",
+    "mcp": "1.30.0",
+    "probe_inputs_sha256": "dacb79ab2da489b9fa45929fdf0774531637fa2af31a616207df00fc185d8010",
+    "profile": "owned-linux-cli-mcp-py311-x86_64-v1",
+    "pyo3": "0.29.0",
+    "python": "3.11.15",
+    "python_abi": "abi3-py311",
+    "release_authority": false,
+    "scenario_sha256": "7e91607e0f79a8a99ed9e0b162905c07f99f84c78bbfd88c5e109cebd357fe3e",
+    "schema": 1,
+    "source_commit": "4bba4a4bdad9b5ae6fdf1a1b9c271dec905d7b9e",
+    "source_probe_sha256": "73d6413fdf7cd08bf1947547a3c0831f9f88815565c89a018dbc98013ee36d15",
+    "source_tree": "98f309b3778bd6299616a7f8793b7accdbed99d5",
+    "target": "x86_64-unknown-linux-gnu",
+    "verifier_sha256": "dae109c099d077f7d7577134ba4781b830220c600afc56c7207957abab9bc7fd",
+    "wheel_sha256": "883630f3783b6768d428b644039973a5dfc5009485a5381861bc642f24d77865"
+  },
+  "result": {
+    "schema": 1,
+    "source_commit": "4bba4a4bdad9b5ae6fdf1a1b9c271dec905d7b9e",
+    "source_tree": "98f309b3778bd6299616a7f8793b7accdbed99d5",
+    "module_sha256": "934fafede55877f1e79142c3b5ba67713d7ccb102d18806b10b439f76c791aab",
+    "bundle_sha256": "6eb799119f3473336e493b7c2d988340ab8a4e9b1062a239b6c1ccaf3564e694",
+    "release_authority": false,
+    "notices_sha256": "3b0f88e3041c7202e63aefce525557f2a19088c19a1224f586319bb861948a63",
+    "cargo_lock_sha256": "fa3422f6da79f9cbedff8d1f82392cfe930c725eac69a45ae33d685bef75ec16",
+    "manifest_sha256": "6f4724c25f6039ce41bd00f8f67a6ffc675819ff23cef26d1560e64ff99cd8ed",
+    "acceptance_sha256": "a569e9064d6796311e98575a55d85c25a85c978ecdf7b81433f435d88661cc8b",
+    "wheel_sha256": "883630f3783b6768d428b644039973a5dfc5009485a5381861bc642f24d77865",
+    "archive_sha256": "415d4b2c4511fa53d078a9da8e75ef424faf0d255a104c93461ba631927391c2",
+    "installed_inventory": "0cc19e3933107413299216245674608e6c6d778a406c0521daff980c917f117f",
+    "mcp": "1.30.0",
+    "development_only": true,
+    "observations": [
+      {
+        "channel": "sdk-first",
+        "snapshot": "38e459f86a8eefbb4ee08538fc11f753e81e6a2875c7cb3608f4fe10c16037c8",
+        "scanned": 2,
+        "reused": 0,
+        "line": 2
+      },
+      {
+        "channel": "cli-restart",
+        "snapshot": "38e459f86a8eefbb4ee08538fc11f753e81e6a2875c7cb3608f4fe10c16037c8",
+        "scanned": 0,
+        "reused": 2,
+        "line": 2
+      },
+      {
+        "channel": "sdk-restart",
+        "snapshot": "38e459f86a8eefbb4ee08538fc11f753e81e6a2875c7cb3608f4fe10c16037c8",
+        "scanned": 0,
+        "reused": 2,
+        "line": 2
+      },
+      {
+        "channel": "sdk-update",
+        "snapshot": "c90eaa50e43402cb4668608b5e1c4b8c968a600749537f94cf92477f8795c4ed",
+        "scanned": 1,
+        "reused": 1,
+        "line": 3
+      },
+      {
+        "channel": "sdk-regrant",
+        "snapshot": "c90eaa50e43402cb4668608b5e1c4b8c968a600749537f94cf92477f8795c4ed",
+        "scanned": 0,
+        "reused": 2,
+        "line": 3
+      },
+      {
+        "channel": "cli-update",
+        "snapshot": "c90eaa50e43402cb4668608b5e1c4b8c968a600749537f94cf92477f8795c4ed",
+        "scanned": 0,
+        "reused": 2,
+        "line": 3
+      }
+    ],
+    "reauthorized": [
+      "rentgen_source_list",
+      "rentgen_source_read",
+      "rentgen_source_batch",
+      "rentgen_semantic_query"
+    ],
+    "refused_cursor": "INVALID_SOURCE_CURSOR",
+    "refused_pair": "SOURCE_REF_MISMATCH",
+    "source_absent": true,
+    "head_unchanged": true,
+    "recovery": {
+      "cli_refused": "SEMANTIC_MODULE_UNAVAILABLE",
+      "sdk_refused": "SEMANTIC_MODULE_UNAVAILABLE",
+      "cache_unchanged": true,
+      "head_unchanged": true,
+      "changed_bytes": 1,
+      "fresh_directory": true,
+      "restored_sha256": "934fafede55877f1e79142c3b5ba67713d7ccb102d18806b10b439f76c791aab"
+    },
+    "scanner_enabled_during_reads": false,
+    "output_scope_private": true,
+    "paired_modules": 2
+  }
+}

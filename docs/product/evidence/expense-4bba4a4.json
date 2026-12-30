@@ -1,0 +1,623 @@
+{
+  "schema": 2,
+  "source": "4bba4a4bdad9b5ae6fdf1a1b9c271dec905d7b9e",
+  "tree": "98f309b3778bd6299616a7f8793b7accdbed99d5",
+  "run": 52742818303,
+  "attempt": 1,
+  "artifacts": {
+    "expense-offline": {
+      "id": 18236329832,
+      "name": "expense-offline",
+      "bytes": 1215026,
+      "sha256": "cd8342e73fb244d98cd3e91ea57ecb0fed967039928e60b451384a61f2c72921"
+    },
+    "expense-Windows-chromium": {
+      "id": 18237686678,
+      "name": "expense-Windows-chromium",
+      "bytes": 903,
+      "sha256": "53280d0201478743f3eb955151af149264b90d98a11137f42f8b759a59cc5158"
+    },
+    "expense-cli-windows": {
+      "id": 18237217334,
+      "name": "expense-cli-windows",
+      "bytes": 236417,
+      "sha256": "9086e911b73955383eddcff30d398fec5d8c1a2a0c27bd9e93f8e4b1ebd11cdc"
+    },
+    "expense-Linux-firefox": {
+      "id": 18238031648,
+      "name": "expense-Linux-firefox",
+      "bytes": 897,
+      "sha256": "87db319301b0c39492a029177df537c208cb2b8a9ffcabd5fee724dfa209f2a6"
+    }
+  },
+  "native_session": false,
+  "release_authority": false,
+  "scope": "Synthetic stock example. HTML reconstructed from the precise web sources, WASM and CSP hashes. Workbook source reconstructed from literals. No client session, database or native application qualification.",
+  "local": {
+    "schema": 1,
+    "source": "4bba4a4bdad9b5ae6fdf1a1b9c271dec905d7b9e",
+    "run": "52742818303",
+    "attempt": "1",
+    "scope": "expense-local-replay",
+    "native_session": false,
+    "html": "c93c0f02a828716157472dbc58e02039d1da45a996ce686d2d6afef17b5dc488",
+    "wasm": "1ffaee7d830555394ce741c28621209286b5ceec49b6043ede2da92c82b9c2dc",
+    "cli": "08b4d973d86c2d33c409ab0999658acccc5374c888fb21cb634e847e644a33c2",
+    "workbook": "a227246db5878b1a12de4b5193eed83c9904347d8bb8278c8e970ed9eabe881f",
+    "client_module": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496",
+    "notices": "18179f0a19081e9e45b5ec469da0beeba60cd1e02ab9af1d6eda456e64585e3c",
+    "explanation": "1ef7f60ff73472d5c1612cce631dfb1ba98dbab7a32567dee9dcef430f832b2c",
+    "debug": "b06d4f28843b12a07071559a9d13cbdb7bcbbefcff39fa3aa6eb7a0cd08e62c8",
+    "register": "fc6d1195baa8ac352544dc52b27dad4e73d83db42fa535f9a9c448a36651a374",
+    "application": "587bb1fb1454ce1738b5c279beaaeb99a9eeaa4ed6e64ccba0dddf58220a7146",
+    "replay_receipt": "d42862997c706a8d771a50a4d90fa9afc542f3e223008cf75252cc1e3c5af2ed",
+    "scenario": "6e4673b617382830fa758cb5a41acf015cde778c9324f0db97740af505081abc",
+    "expected": "d1bec48b2d8dd60df1ef38c8549e3e733ae7b7a5acff8324a37fc5be498f73a8",
+    "reports": [
+      {
+        "name": "desktop",
+        "width": 1440,
+        "height": 950,
+        "browser": "141.0.7390.37",
+        "offline": true,
+        "requests": [],
+        "steps": 3,
+        "saved": "8f50d34d92534ceeeda4c6a135eca04ba59896ade8296dfba5640d78d1399e76",
+        "invalid_input_preserved": true,
+        "compare": [
+          "equal",
+          "different",
+          "invalid"
+        ]
+      },
+      {
+        "name": "phone",
+        "width": 390,
+        "height": 844,
+        "browser": "141.0.7390.37",
+        "offline": true,
+        "requests": [],
+        "reopened": "8f50d34d92534ceeeda4c6a135eca04ba59896ade8296dfba5640d78d1399e76",
+        "steps": 5,
+        "exact_milli": 119999
+      },
+      {
+        "name": "fixture",
+        "width": 1024,
+        "height": 820,
+        "browser": "141.0.7390.37",
+        "offline": true,
+        "requests": [],
+        "steps": 10,
+        "cli_matched": true,
+        "manual_report_matched": true,
+        "decisions": [
+          112,
+          68,
+          73,
+          75,
+          83,
+          93,
+          112,
+          112,
+          112,
+          112
+        ]
+      },
+      {
+        "name": "workbook-html",
+        "width": 1280,
+        "height": 970,
+        "browser": "141.0.7390.37",
+        "offline": true,
+        "requests": [],
+        "steps": 10,
+        "text_transfer": true,
+        "native_session": false,
+        "html": "c93c0f02a828716157472dbc58e02039d1da45a996ce686d2d6afef17b5dc488",
+        "sandbox": "allow-scripts",
+        "focus_checked": [
+          "replace",
+          "inspect",
+          "register",
+          "compare"
+        ],
+        "local_actions": [
+          "new-key",
+          "post-key",
+          "new-click",
+          "post-click"
+        ]
+      },
+      {
+        "name": "narrow",
+        "width": 360,
+        "height": 800,
+        "browser": "141.0.7390.37",
+        "offline": true,
+        "requests": [],
+        "steps": 2,
+        "restored_milli": 999999999999,
+        "code_length": 32
+      },
+      {
+        "name": "no-js",
+        "width": 390,
+        "height": 844,
+        "browser": "141.0.7390.37",
+        "offline": true,
+        "requests": [],
+        "steps": 0,
+        "warning_visible": true,
+        "actions_hidden": true
+      },
+      {
+        "name": "no-wasm",
+        "width": 390,
+        "height": 844,
+        "browser": "141.0.7390.37",
+        "offline": true,
+        "requests": [],
+        "steps": 0,
+        "warning_visible": true,
+        "actions_hidden": true
+      }
+    ]
+  },
+  "syntax": {
+    "schema": "rentgen.expense.syntax/1",
+    "server": "bsl-language-server-1.0.5",
+    "jar_sha256": "de97f571e6474c5c151cf859294f589ee01152de3b4826b43e1a80b69ee2602a",
+    "parser": "bsl-parser-0.37.2",
+    "atn_version": 3,
+    "modules": [
+      {
+        "name": "Check",
+        "sha256": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496",
+        "tokens": 2560,
+        "procedures": 5,
+        "functions": 9,
+        "errors": 0
+      },
+      {
+        "name": "Workbook",
+        "sha256": "a227246db5878b1a12de4b5193eed83c9904347d8bb8278c8e970ed9eabe881f",
+        "tokens": 48592,
+        "procedures": 58,
+        "functions": 0,
+        "errors": 0
+      }
+    ],
+    "rejected": [
+      "missing_paren",
+      "unknown_token",
+      "incomplete_access"
+    ],
+    "native_session": false
+  },
+  "register": {
+    "schema": "rentgen.expense.register/1",
+    "warehouse": "SKLAD-01",
+    "after": 0,
+    "through": 10,
+    "opening_count": 4,
+    "posted": 3,
+    "cancelled": 2,
+    "rejected": 5,
+    "balances": [
+      {
+        "sku": "CABLE",
+        "opening_milli": 120000,
+        "issued_milli": 22500,
+        "returned_milli": 20000,
+        "closing_milli": 117500
+      },
+      {
+        "sku": "SOCKET",
+        "opening_milli": 40000,
+        "issued_milli": 10000,
+        "returned_milli": 4000,
+        "closing_milli": 34000
+      },
+      {
+        "sku": "SWITCH",
+        "opening_milli": 24000,
+        "issued_milli": 3000,
+        "returned_milli": 3000,
+        "closing_milli": 24000
+      },
+      {
+        "sku": "DUCT",
+        "opening_milli": 75000,
+        "issued_milli": 15000,
+        "returned_milli": 15000,
+        "closing_milli": 75000
+      }
+    ],
+    "movements": [
+      {
+        "step": 1,
+        "document": "RN-001",
+        "revision": 1,
+        "op": "post",
+        "sku": "CABLE",
+        "delta_milli": -12500,
+        "reverses_step": null
+      },
+      {
+        "step": 1,
+        "document": "RN-001",
+        "revision": 1,
+        "op": "post",
+        "sku": "SOCKET",
+        "delta_milli": -4000,
+        "reverses_step": null
+      },
+      {
+        "step": 7,
+        "document": "RN-002",
+        "revision": 1,
+        "op": "post",
+        "sku": "CABLE",
+        "delta_milli": -7500,
+        "reverses_step": null
+      },
+      {
+        "step": 7,
+        "document": "RN-002",
+        "revision": 1,
+        "op": "post",
+        "sku": "SWITCH",
+        "delta_milli": -3000,
+        "reverses_step": null
+      },
+      {
+        "step": 7,
+        "document": "RN-002",
+        "revision": 1,
+        "op": "post",
+        "sku": "DUCT",
+        "delta_milli": -15000,
+        "reverses_step": null
+      },
+      {
+        "step": 8,
+        "document": "RN-001",
+        "revision": 2,
+        "op": "cancel",
+        "sku": "CABLE",
+        "delta_milli": 12500,
+        "reverses_step": 1
+      },
+      {
+        "step": 8,
+        "document": "RN-001",
+        "revision": 2,
+        "op": "cancel",
+        "sku": "SOCKET",
+        "delta_milli": 4000,
+        "reverses_step": 1
+      },
+      {
+        "step": 9,
+        "document": "RN-001",
+        "revision": 3,
+        "op": "post",
+        "sku": "CABLE",
+        "delta_milli": -2500,
+        "reverses_step": null
+      },
+      {
+        "step": 9,
+        "document": "RN-001",
+        "revision": 3,
+        "op": "post",
+        "sku": "SOCKET",
+        "delta_milli": -6000,
+        "reverses_step": null
+      },
+      {
+        "step": 10,
+        "document": "RN-002",
+        "revision": 2,
+        "op": "cancel",
+        "sku": "CABLE",
+        "delta_milli": 7500,
+        "reverses_step": 7
+      },
+      {
+        "step": 10,
+        "document": "RN-002",
+        "revision": 2,
+        "op": "cancel",
+        "sku": "SWITCH",
+        "delta_milli": 3000,
+        "reverses_step": 7
+      },
+      {
+        "step": 10,
+        "document": "RN-002",
+        "revision": 2,
+        "op": "cancel",
+        "sku": "DUCT",
+        "delta_milli": 15000,
+        "reverses_step": 7
+      }
+    ]
+  },
+  "receipt": {
+    "schema": "rentgen.expense.replay-receipt/1",
+    "application": {
+      "schema": "rentgen.expense.application/1",
+      "model": {
+        "schema": "rentgen.expense.model/1",
+        "scenario_schema": "rentgen.expense/1",
+        "trace_schema": "rentgen.expense.trace/1",
+        "document": "РасходнаяНакладная",
+        "types": {
+          "code": {
+            "kind": "string",
+            "alphabet": "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-",
+            "min_length": 1,
+            "max_length": 32
+          },
+          "quantity": {
+            "kind": "i64",
+            "milli_per_unit": 1000,
+            "min_opening_milli": 0,
+            "min_line_milli": 1,
+            "max_milli": 999999999999
+          },
+          "revision": {
+            "kind": "u32",
+            "min": 0,
+            "max": 64
+          }
+        },
+        "references": [
+          {
+            "field": "warehouse",
+            "target": "Склад",
+            "key_type": "code"
+          },
+          {
+            "field": "opening[].sku",
+            "target": "Номенклатура",
+            "key_type": "code"
+          },
+          {
+            "field": "commands[].document",
+            "target": "РасходнаяНакладная",
+            "key_type": "code"
+          },
+          {
+            "field": "commands[].lines[].sku",
+            "target": "opening[].sku",
+            "key_type": "code"
+          }
+        ],
+        "operations": [
+          {
+            "op": "post",
+            "min_lines": 1,
+            "max_lines": 32
+          },
+          {
+            "op": "cancel",
+            "min_lines": 0,
+            "max_lines": 0
+          }
+        ],
+        "limits": {
+          "max_scenario_bytes": 262144,
+          "min_opening": 1,
+          "max_opening": 32,
+          "unique_opening_sku": true,
+          "max_commands": 64
+        },
+        "register": {
+          "schema": "rentgen.expense.register/1",
+          "name": "ОстаткиТоваров",
+          "dimensions": [
+            "warehouse",
+            "sku"
+          ],
+          "resource": "delta_milli",
+          "recorder": "РасходнаяНакладная"
+        }
+      },
+      "model_sha256": "44b772916f6a9c09aeec921c47e4a470a80c726d01af703226ae6809d73736ae",
+      "source_sha256": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496"
+    },
+    "scenario_sha256": "db78c80254b57a84810c23f11b125a6d89d4ea2336988654f9ab73767c48ecbe",
+    "report_sha256": "22233e60ecd2afa2e9e25d868964ccf72bcd50334047ecf0a6d5ed5900232ab2",
+    "register_sha256": "86c0ca894aee1bc9c7c9026f5e88ca289d9823f1cf1a052a6809ec209ab8a0d6",
+    "decisions": [
+      112,
+      68,
+      73,
+      75,
+      83,
+      93,
+      112,
+      112,
+      112,
+      112
+    ]
+  },
+  "debug": {
+    "step": 6,
+    "decision": 93,
+    "events": 25,
+    "stack": [
+      {
+        "function": "ПрименитьКоманду",
+        "line": 93
+      },
+      {
+        "function": "РассчитатьШаги",
+        "line": 48
+      }
+    ],
+    "before_return": {
+      "Движения.Количество()": 0,
+      "Действие.document": "RN-002",
+      "Действие.expected_revision": 0,
+      "Действие.lines.Количество()": 3,
+      "Действие.op": "post",
+      "НачальныеОстатки.Количество()": 4,
+      "Остатки.Количество()": 4,
+      "Остатки[Пара.Ключ]": 107500,
+      "Остатки[Позиция.sku]": 107500,
+      "Пара.Значение": 110000,
+      "Пара.Ключ": "CABLE",
+      "Позиция.milli": 50000,
+      "Позиция.sku": "CABLE",
+      "Проведение": true,
+      "Состояние.Проведен": false,
+      "Состояние.Ревизия": 0,
+      "Состояние.Списание": null,
+      "Списание.Количество()": 2,
+      "Сумма": 60000
+    }
+  },
+  "journal": {
+    "schema": 1,
+    "source": "4bba4a4bdad9b5ae6fdf1a1b9c271dec905d7b9e",
+    "run": "52742818303",
+    "attempt": "1",
+    "cli": "08b4d973d86c2d33c409ab0999658acccc5374c888fb21cb634e847e644a33c2",
+    "scope": "synthetic-local-linux",
+    "native_session": false,
+    "initializations": 4,
+    "created": 1,
+    "steps": 10,
+    "retried": 10,
+    "register_sha256": "fc6d1195baa8ac352544dc52b27dad4e73d83db42fa535f9a9c448a36651a374",
+    "recovery": {
+      "backup": {
+        "sha256": "c1b31b829e535b1a81ba18d7e4d0e0169a0ec0afb74e68b20379d41369506251",
+        "bytes": 2099,
+        "warehouse": "SKLAD-01",
+        "entries": 10
+      },
+      "restored_history": "0f0787183e2dd7c9fba9f6e2b4060958ab24ee41286cc8e483aba9fde6769d08",
+      "identical_retries": 10,
+      "wrong_pin_refused": true,
+      "no_replacement": true,
+      "embedded_bsl_matched": true
+    },
+    "unchanged_history": "0f0787183e2dd7c9fba9f6e2b4060958ab24ee41286cc8e483aba9fde6769d08",
+    "trials": 6,
+    "attempts_per_trial": 8,
+    "postings_per_trial": 1,
+    "refusals_per_trial": 1
+  },
+  "windows_cli": {
+    "schema": 1,
+    "source": "4bba4a4bdad9b5ae6fdf1a1b9c271dec905d7b9e",
+    "run": "52742818303",
+    "attempt": "1",
+    "platform": "windows-x64",
+    "cli": "4ded56e6127ca2183a99bed01ef3d6c07bde1e7c406159546608b391fbd2e921",
+    "report": "e91c3f0e3e74213e71b18bd003826706ea55de691dbca8590d2854371c94b100",
+    "explanation": "1ef7f60ff73472d5c1612cce631dfb1ba98dbab7a32567dee9dcef430f832b2c",
+    "notices": "18179f0a19081e9e45b5ec469da0beeba60cd1e02ab9af1d6eda456e64585e3c",
+    "debug": "b06d4f28843b12a07071559a9d13cbdb7bcbbefcff39fa3aa6eb7a0cd08e62c8",
+    "register": "fc6d1195baa8ac352544dc52b27dad4e73d83db42fa535f9a9c448a36651a374",
+    "replay_receipt": "d42862997c706a8d771a50a4d90fa9afc542f3e223008cf75252cc1e3c5af2ed",
+    "application": "587bb1fb1454ce1738b5c279beaaeb99a9eeaa4ed6e64ccba0dddf58220a7146",
+    "identical": true,
+    "journal_refused": true,
+    "native_session": false
+  },
+  "portable": {
+    "expense-Windows-chromium": {
+      "schema": 1,
+      "scope": "expense-portable",
+      "source": "4bba4a4bdad9b5ae6fdf1a1b9c271dec905d7b9e",
+      "run": "52742818303",
+      "attempt": "1",
+      "platform": "win32",
+      "engine": "chromium",
+      "browser": "141.0.7390.37",
+      "html": "c93c0f02a828716157472dbc58e02039d1da45a996ce686d2d6afef17b5dc488",
+      "wasm": "1ffaee7d830555394ce741c28621209286b5ceec49b6043ede2da92c82b9c2dc",
+      "client_module": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496",
+      "explanation": "1ef7f60ff73472d5c1612cce631dfb1ba98dbab7a32567dee9dcef430f832b2c",
+      "debug": "b06d4f28843b12a07071559a9d13cbdb7bcbbefcff39fa3aa6eb7a0cd08e62c8",
+      "register": "fc6d1195baa8ac352544dc52b27dad4e73d83db42fa535f9a9c448a36651a374",
+      "saved": "8f50d34d92534ceeeda4c6a135eca04ba59896ade8296dfba5640d78d1399e76",
+      "application": "587bb1fb1454ce1738b5c279beaaeb99a9eeaa4ed6e64ccba0dddf58220a7146",
+      "replay_receipt": "d42862997c706a8d771a50a4d90fa9afc542f3e223008cf75252cc1e3c5af2ed",
+      "native_session": false,
+      "offline": true,
+      "requests": [],
+      "page_errors": [],
+      "checks": {
+        "text_steps": 10,
+        "rejection_step": 6,
+        "rejection_line": 93,
+        "full_fragment": true,
+        "latest_step": 10,
+        "trace_matched": true,
+        "reopened_steps": 3,
+        "receipt_verified": true,
+        "changed_decision_refused": true,
+        "replayed": true,
+        "posted_revision": 3,
+        "cable_milli": 119999
+      }
+    },
+    "expense-Linux-firefox": {
+      "schema": 1,
+      "scope": "expense-portable",
+      "source": "4bba4a4bdad9b5ae6fdf1a1b9c271dec905d7b9e",
+      "run": "52742818303",
+      "attempt": "1",
+      "platform": "linux",
+      "engine": "firefox",
+      "browser": "142.0.1",
+      "html": "c93c0f02a828716157472dbc58e02039d1da45a996ce686d2d6afef17b5dc488",
+      "wasm": "1ffaee7d830555394ce741c28621209286b5ceec49b6043ede2da92c82b9c2dc",
+      "client_module": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496",
+      "explanation": "1ef7f60ff73472d5c1612cce631dfb1ba98dbab7a32567dee9dcef430f832b2c",
+      "debug": "b06d4f28843b12a07071559a9d13cbdb7bcbbefcff39fa3aa6eb7a0cd08e62c8",
+      "register": "fc6d1195baa8ac352544dc52b27dad4e73d83db42fa535f9a9c448a36651a374",
+      "saved": "8f50d34d92534ceeeda4c6a135eca04ba59896ade8296dfba5640d78d1399e76",
+      "application": "587bb1fb1454ce1738b5c279beaaeb99a9eeaa4ed6e64ccba0dddf58220a7146",
+      "replay_receipt": "d42862997c706a8d771a50a4d90fa9afc542f3e223008cf75252cc1e3c5af2ed",
+      "native_session": false,
+      "offline": true,
+      "requests": [],
+      "page_errors": [],
+      "checks": {
+        "text_steps": 10,
+        "rejection_step": 6,
+        "rejection_line": 93,
+        "full_fragment": true,
+        "latest_step": 10,
+        "trace_matched": true,
+        "reopened_steps": 3,
+        "receipt_verified": true,
+        "changed_decision_refused": true,
+        "replayed": true,
+        "posted_revision": 3,
+        "cable_milli": 119999
+      }
+    }
+  },
+  "workflow_passed": false,
+  "unresolved": [
+    {
+      "job": 163240945753,
+      "system": "Linux Chromium",
+      "error": "debug-panel clientWidth=1076 scrollWidth=1085"
+    },
+    {
+      "job": 163240945858,
+      "system": "Linux WebKit",
+      "error": "page.goto: WebKit encountered an internal error"
+    }
+  ]
+}
