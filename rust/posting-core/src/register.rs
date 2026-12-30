@@ -4,6 +4,7 @@ use crate::{replay, MAX_REPORT};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
+pub(crate) const SCHEMA: &str = "rentgen.expense.register/1";
 const MISMATCH: &str = "REGISTER_MISMATCH";
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]
@@ -178,7 +179,7 @@ pub fn query(input: &[u8], after: usize, through: usize) -> Result<Register, &'s
         return Err(MISMATCH);
     }
     let mut result = Register {
-        schema: "rentgen.expense.register/1".into(),
+        schema: SCHEMA.into(),
         warehouse: scenario.warehouse.clone(),
         after,
         through,

@@ -46,6 +46,34 @@ fn parse(bytes: &[u8]) -> Value {
 }
 
 #[test]
+fn cli_checks_the_receipt_with_separate_scenario_and_never_accepts_two_stdin_inputs() {
+    let description = parse(&cli(&["describe"], b"", 0, ""));
+    let raw = cli(&["attest", "-"], INPUT, 0, "");
+    assert_eq!(raw, cli(&["attest", INPUT_FILE], b"", 0, ""));
+    let mut receipt = parse(&raw);
+    assert_eq!(receipt["application"], description);
+    let verify = ["verify-receipt", INPUT_FILE, "-"];
+    assert_eq!(parse(&cli(&verify, &raw, 0, "")), json!({"matched":true}));
+    let reordered = serde_json::to_vec_pretty(&receipt).unwrap();
+    assert_eq!(cli(&verify, &reordered, 0, ""), b"{\"matched\":true}\n");
+    receipt["decisions"][5] = json!(92);
+    rejected(&verify, receipt.to_string().as_bytes(), "RECEIPT_MISMATCH");
+    receipt["schema"] = json!("rentgen.expense.receipt/1");
+    rejected(
+        &verify,
+        receipt.to_string().as_bytes(),
+        "UNSUPPORTED_RECEIPT",
+    );
+    rejected(&verify, REPORT, "INVALID_RECEIPT");
+    rejected(&["attest", "-"], REPORT, "INVALID_SCENARIO");
+    rejected(
+        &["verify-receipt", "-", "-"],
+        b"",
+        "USAGE: rentgen-expense --help",
+    );
+}
+
+#[test]
 fn cli_executes_the_client_source_and_exposes_only_the_embedded_fragment() {
     let bsl = cli(&["run-bsl", INPUT_FILE], b"", 0, "");
     assert_eq!(bsl, cli(&["run-bsl", "-"], INPUT, 0, ""));

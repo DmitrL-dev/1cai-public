@@ -1,6 +1,7 @@
 //! Deterministic, local replay of one warehouse's expense documents.
 //! The supplied trace is only compared. It never supplies a starting balance.
 
+pub mod application;
 pub mod bsl;
 pub mod history;
 pub mod ledger;

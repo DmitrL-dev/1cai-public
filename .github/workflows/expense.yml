@@ -12,6 +12,7 @@ on:
       - tests/gui/browser/expense-portable.mjs
       - tests/gui/browser/expense-debug.mjs
       - tests/gui/browser/expense-register.mjs
+      - tests/gui/browser/expense-receipt.mjs
       - scripts/verification/expense_journal.py
       - tests/gui/browser/package*.json
   pull_request:
@@ -23,6 +24,7 @@ on:
       - tests/gui/browser/expense-portable.mjs
       - tests/gui/browser/expense-debug.mjs
       - tests/gui/browser/expense-register.mjs
+      - tests/gui/browser/expense-receipt.mjs
       - scripts/verification/expense_journal.py
       - tests/gui/browser/package*.json
 
@@ -81,6 +83,10 @@ jobs:
             all(.events[]; .stack == [{function:"ПрименитьКоманду",line:.line},{function:"РассчитатьШаги",line:48}])
           ' output/expense/debug.json
           output/expense/rentgen-expense register rust/posting-core/fixtures/expense.json 0 10 > output/expense/register.json
+          output/expense/rentgen-expense describe > output/expense/application.json
+          output/expense/rentgen-expense attest rust/posting-core/fixtures/expense.json > output/expense/replay-receipt.json
+          output/expense/rentgen-expense verify-receipt rust/posting-core/fixtures/expense.json output/expense/replay-receipt.json \
+            | jq -e '. == {matched:true}'
           jq -e --slurpfile expected rust/posting-core/fixtures/expected.json '
             .schema == "rentgen.expense.register/1" and .warehouse == $expected[0].scenario.warehouse and
             .after == 0 and .through == 10 and .opening_count == 4 and
@@ -241,6 +247,9 @@ jobs:
       - name: Reconcile turnover, reversals and the visible warehouse ledger
         if: ${{ !cancelled() && matrix.engine == 'chromium' && runner.os == 'Linux' }}
         run: node tests/gui/browser/expense-register.mjs
+      - name: Recalculate the typed receipt and reject a changed decision or model
+        if: ${{ !cancelled() && matrix.engine == 'chromium' && runner.os == 'Linux' }}
+        run: node tests/gui/browser/expense-receipt.mjs
       - if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
@@ -249,6 +258,7 @@ jobs:
             output/portable-failure.png
             output/expense/debug-failure.png
             output/expense/register-failure.png
+            output/expense/receipt-failure.png
           if-no-files-found: ignore
       - name: Retain the browser observation
         if: matrix.engine != 'cli'
@@ -267,6 +277,8 @@ jobs:
             output/expense/debug-browser.json
             output/expense/register.png
             output/expense/register-browser.json
+            output/expense/receipt.png
+            output/expense/receipt-browser.json
           if-no-files-found: error
       - name: Reproduce the ledger and each BSL decision in the Windows CLI
         if: matrix.engine == 'cli'
@@ -300,6 +312,10 @@ jobs:
           assert run("explain-bsl") == (golden / "explanation.json").read_bytes()
           assert run("debug-bsl", "6") == (golden / "debug.json").read_bytes()
           assert run("register", "0", "10") == (golden / "register.json").read_bytes()
+          app = subprocess.run([exe, "describe"], capture_output=True, check=True, timeout=20)
+          assert app.stdout == (golden / "application.json").read_bytes() and not app.stderr
+          assert run("attest") == (golden / "replay-receipt.json").read_bytes()
+          assert json.loads(run("verify-receipt", golden / "replay-receipt.json")) == {"matched": True}
           assert (out / "NOTICES.txt").read_bytes() == (golden / "NOTICES.txt").read_bytes()
           result = subprocess.run([exe, "journal", "report", "unused"], capture_output=True, timeout=10)
           assert result.returncode == 2 and result.stdout == b"" and result.stderr == b"LINUX_JOURNAL_REQUIRED\n"
@@ -308,6 +324,7 @@ jobs:
                      attempt=os.environ["GITHUB_RUN_ATTEMPT"], platform="windows-x64",
                      cli=sha(exe), report=sha(golden/"actual.json"), explanation=sha(golden/"explanation.json"),
                      notices=sha(out/"NOTICES.txt"), debug=sha(golden/"debug.json"), register=sha(golden/"register.json"),
+                     replay_receipt=sha(golden/"replay-receipt.json"), application=sha(golden/"application.json"),
                      identical=True, journal_refused=True, native_session=False)
           with (out/"windows-cli.json").open("x", encoding="utf-8") as stream:
               json.dump(doc, stream)

@@ -14,6 +14,7 @@
     <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
     <symbol id="copy-icon" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M5 16H4V3h12v2"/></symbol>
     <symbol id="compare-icon" viewBox="0 0 24 24"><path d="M4 8h16l-4-4m4 12H4l4 4"/></symbol>
+    <symbol id="receipt-icon" viewBox="0 0 24 24"><path d="M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21zM9 7h6m-6 5 2 2 4-4"/></symbol>
     <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
     <symbol id="undo" viewBox="0 0 24 24"><path d="m8 4-5 5 5 5M3 9h12a5 5 0 0 1 0 10H9"/></symbol>
     <symbol id="repeat" viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8.2 8.2 0 1 1 .6 6"/></symbol>
@@ -41,6 +42,7 @@
       <div class="tools">
         <button id="copy-open" aria-haspopup="dialog" title="Скопировать или вставить сценарий JSON"><svg aria-hidden="true"><use href="#copy-icon"></use></svg>JSON для BSL</button>
         <button id="compare-open"><svg aria-hidden="true"><use href="#compare-icon"></use></svg>Сверка с BSL</button>
+        <button type="button" id="receipt-open" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#receipt-icon"></use></svg>Квитанция</button>
       </div>
     </div>
     <p id="notice" role="status" data-tone="error">Расчёт недоступен. Откройте собранный HTML-файл в браузере с включёнными JavaScript и WebAssembly.</p>
@@ -163,14 +165,56 @@
     <h2 id="replace-title">Заменить текущий сценарий?</h2>
     <p id="replace-info">При открытии сценария текущая история и черновики будут потеряны.</p>
     <div class="actions">
-      <button id="replace-cancel" data-close autofocus>Отмена</button>
+      <button id="replace-cancel" data-close>Отмена</button>
       <button id="replace-confirm" class="primary">Заменить</button>
     </div>
+  </dialog>
+  <dialog id="receipt-dialog" aria-labelledby="receipt-title" aria-describedby="receipt-note receipt-result">
+    <div class="receipt-heading">
+      <h2 id="receipt-title" tabindex="-1">Квитанция расчёта</h2>
+      <button type="button" id="receipt-close" data-close>Закрыть</button>
+    </div>
+    <p id="receipt-note">Рентген повторяет все шаги от начальных остатков, включая отказы. Черновики не учитываются. Квитанция не подписана и не подтверждает запуск во внешней среде.</p>
+    <div id="receipt-content" hidden>
+      <dl class="receipt-overview">
+        <div><dt>Документ</dt><dd><code id="receipt-document"></code></dd></div>
+        <div><dt>Регистр</dt><dd><code id="receipt-register"></code></dd></div>
+        <div><dt>Версия модели</dt><dd><code id="receipt-model"></code></dd></div>
+      </dl>
+      <details id="receipt-history">
+        <summary>Склад <code id="receipt-warehouse"></code> · <span id="receipt-counts"></span></summary>
+        <div class="receipt-records" role="region" tabindex="0" aria-label="Начальные остатки и шаги расчёта">
+          <p>Начальные остатки · <span id="receipt-opening"></span></p>
+          <p id="receipt-empty" hidden>Шагов пока нет. В расчёт вошли только начальные остатки.</p>
+          <ol id="receipt-steps" aria-label="Шаги и строки возврата BSL"></ol>
+        </div>
+      </details>
+      <details id="receipt-details">
+        <summary>Ограничения модели и контрольные суммы SHA-256</summary>
+        <p id="receipt-limits"></p>
+        <dl id="receipt-hashes"></dl>
+      </details>
+      <p>В JSON квитанции входят модель, контрольные суммы и номера строк возврата BSL. Для повторного расчёта сохраните сам сценарий отдельно.</p>
+      <div class="receipt-exchange">
+        <div>
+          <label for="receipt-json">Квитанция текущего сценария</label>
+          <textarea id="receipt-json" readonly spellcheck="false" aria-describedby="receipt-copy-hint"></textarea>
+          <span class="sr-only" id="receipt-copy-hint">Выделите текст и скопируйте его вручную.</span>
+          <button type="button" id="receipt-select">Выделить JSON</button>
+        </div>
+        <div>
+          <label for="receipt-input">Квитанция для сверки · до 64 КиБ</label>
+          <textarea id="receipt-input" placeholder="Вставьте JSON квитанции" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+          <button type="button" class="primary" id="receipt-verify">Сверить с расчётом</button>
+        </div>
+      </div>
+    </div>
+    <p id="receipt-result" role="status"></p>
   </dialog>
   <dialog id="register-dialog" aria-labelledby="register-title" aria-describedby="register-hint">
     <div class="register-heading">
       <div>
-        <h2 id="register-title" tabindex="-1" autofocus>Обороты склада</h2>
+        <h2 id="register-title" tabindex="-1">Обороты склада</h2>
         <code id="register-warehouse"></code>
       </div>
       <button type="button" id="register-close" data-close>Закрыть</button>
@@ -218,7 +262,7 @@
     </div>
   </dialog>
   <dialog id="inspect-dialog" aria-labelledby="inspect-title" aria-describedby="inspect-context inspect-info">
-    <h2 id="inspect-title" tabindex="-1" autofocus>Разбор шага</h2>
+    <h2 id="inspect-title" tabindex="-1">Разбор шага</h2>
     <p id="inspect-context"></p>
     <p id="inspect-info">Встроенный исполнитель «Рентгена» выполняет две функции BSL без запуска платформы. Для внешнего отчёта есть отдельная кнопка «Сверка с BSL».</p>
     <p id="inspect-error" role="alert" data-tone="error" hidden></p>
@@ -274,7 +318,7 @@
   <dialog id="compare-dialog" aria-labelledby="compare-title">
     <h2 id="compare-title">Сверка с BSL</h2>
     <p id="compare-info">Вставьте полный отчёт BSL в JSON с полями <code>scenario</code> и <code>trace</code>. Сверка охватит все шаги текущего сценария.</p>
-    <textarea id="bsl" aria-label="Результат BSL" aria-describedby="compare-info" spellcheck="false" autocomplete="off" autofocus></textarea>
+    <textarea id="bsl" aria-label="Результат BSL" aria-describedby="compare-info" spellcheck="false" autocomplete="off"></textarea>
     <p id="comparison" role="status"></p>
     <div class="actions">
       <button id="compare-close" data-close>Закрыть</button>

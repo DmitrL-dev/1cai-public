@@ -35,6 +35,24 @@ const explanation = JSON.parse(readFileSync(resolve(output, "explanation.json"),
 const recording = JSON.parse(readFileSync(resolve(output, "debug.json"), "utf8"));
 const register = JSON.parse(readFileSync(resolve(output, "register.json"), "utf8"));
 const clientModule = readFileSync(resolve("integrations/expense-bsl/ExpenseDemo/Forms/Check/Ext/Form/Module.bsl"));
+const appBytes = readFileSync(resolve(output, "application.json"));
+const replayBytes = readFileSync(resolve(output, "replay-receipt.json"));
+const descriptor = JSON.parse(appBytes);
+const replayReceipt = JSON.parse(replayBytes);
+// Independently hash each typed CLI object in its emitted field order.
+// The order of properties in a browser object is not part of the contract.
+const typed = JSON.parse(readFileSync(resolve(output, "actual.json")));
+const digestTyped = value => hash(JSON.stringify(value));
+assert.deepEqual(typed, expected);
+assert.equal(descriptor.schema, "rentgen.expense.application/1");
+assert.equal(descriptor.model.schema, "rentgen.expense.model/1");
+assert.equal(descriptor.model_sha256, digestTyped(descriptor.model));
+assert.equal(descriptor.source_sha256, hash(clientModule));
+assert.deepEqual(replayReceipt, {
+  schema: "rentgen.expense.replay-receipt/1", application: descriptor,
+  scenario_sha256: digestTyped(typed.scenario), report_sha256: digestTyped(typed),
+  register_sha256: digestTyped(register), decisions: explanation.decisions,
+});
 const moduleLines = clientModule.toString("utf8").split(/\r?\n/);
 const start = moduleLines.indexOf("// rentgen.expense.logic.begin") + 1;
 const end = moduleLines.indexOf("// rentgen.expense.logic.end");
@@ -165,6 +183,7 @@ async function inspectStep(page, index, status, expectedLine) {
   const dialog = page.locator("#inspect-dialog");
   await expect(dialog).toBeVisible();
   await expect(page.locator("#inspect-title")).toHaveText("Разбор шага " + (index + 1));
+  await expect(page.locator("#inspect-title")).toBeFocused();
   await expect(page.locator("#inspect-status")).toHaveAttribute("data-status", status);
   await expect(page.locator("#inspect-match")).toHaveAttribute("data-matched", "true");
   await expect(page.locator("#inspect-sha256")).toHaveText(hash(clientModule));
@@ -323,7 +342,7 @@ await openOffline("workbook-html", 1280, 970, async page => {
   const frame = page.frameLocator("iframe");
   await expect(page.locator("iframe")).toHaveAttribute("sandbox", "allow-scripts");
   await expect(frame.locator("#lines tr")).toHaveCount(2);
-  await expect(frame.locator("form, [type=submit]")).toHaveCount(0);
+  await expect(frame.locator("form, [type=submit], [autofocus]")).toHaveCount(0);
   await frame.locator("#new").click();
   await frame.locator("#new-warehouse").fill("TEST-ENTER");
   await frame.locator("#new-warehouse").press("Enter");
@@ -346,7 +365,10 @@ await openOffline("workbook-html", 1280, 970, async page => {
   await expect(frame.locator("#paste-result")).toContainText("INVALID_SCENARIO");
   await frame.locator("#paste-json").fill(scenario);
   await frame.locator("#paste-open").click();
-  await frame.locator("#replace-cancel").click();
+  await expect(frame.locator("#replace-cancel")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(frame.locator("#replace-dialog")).toBeHidden();
+  await expect(frame.locator("#paste-open")).toBeFocused();
   await expect(frame.locator("#paste-json")).toHaveValue(scenario);
   await frame.locator("#export-mode").click();
   await expect(frame.locator("#scenario-json")).toHaveValue(current);
@@ -355,6 +377,14 @@ await openOffline("workbook-html", 1280, 970, async page => {
   await frame.locator("#replace-confirm").click();
   await expect(frame.locator("#copy-dialog")).not.toBeVisible();
   await expect(frame.locator("#history button")).toHaveCount(10);
+  for (const name of ["inspect", "register"]) {
+    const open = frame.locator("#" + name + "-open");
+    await open.press("Enter");
+    await expect(frame.locator("#" + name + "-title")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(frame.locator("#" + name + "-dialog")).toBeHidden();
+    await expect(open).toBeFocused();
+  }
   await frame.locator("#history button[data-step='1']").click();
   await expect(frame.locator("#history-note")).toContainText("RN-002");
   await frame.locator("#latest").click();
@@ -362,11 +392,12 @@ await openOffline("workbook-html", 1280, 970, async page => {
   assert.deepEqual(JSON.parse(await frame.locator("#scenario-json").inputValue()), expected.scenario);
   await frame.locator("#copy-close").click();
   await frame.locator("#compare-open").click();
+  await expect(frame.locator("#bsl")).toBeFocused();
   await frame.locator("#bsl").fill(JSON.stringify(expected));
   await frame.locator("#compare").click();
   await expect(frame.locator("#comparison")).toHaveAttribute("data-matched", "true");
   return {steps: 10, text_transfer: true, native_session: false, html: hash(unpacked),
-    sandbox: "allow-scripts", local_actions: ["new-key", "post-key", "new-click", "post-click"]};
+    sandbox: "allow-scripts", focus_checked: ["replace", "inspect", "register", "compare"], local_actions: ["new-key", "post-key", "new-click", "post-click"]};
 });
 
 await openOffline("narrow", 360, 800, async (page, fits) => {
@@ -410,6 +441,7 @@ const receipt = {
   explanation: hash(readFileSync(resolve(output, "explanation.json"))),
   debug: hash(readFileSync(resolve(output, "debug.json"))),
   register: hash(readFileSync(resolve(output, "register.json"))),
+  application: hash(appBytes), replay_receipt: hash(replayBytes),
   scenario: hash(scenario), expected: hash(readFileSync(resolve(fixtures, "expected.json"))),
   reports,
 };

@@ -38,6 +38,12 @@ assert.equal(hash(Buffer.from(embedded[1], "base64")), receipt.wasm);
 const explanation = JSON.parse(verified(artifact("explanation.json"), receipt.explanation));
 const recording = JSON.parse(verified(artifact("debug.json"), receipt.debug));
 const register = JSON.parse(verified(artifact("register.json"), receipt.register));
+const model = JSON.parse(verified(artifact("application.json"), receipt.application));
+const attestation = verified(artifact("replay-receipt.json"), receipt.replay_receipt);
+const proof = JSON.parse(attestation);
+assert.deepEqual(proof.application, model);
+assert.equal(model.source_sha256, receipt.client_module);
+assert.deepEqual(proof.decisions, explanation.decisions);
 const scenario = verified(fixture("expense.json"), receipt.scenario);
 const expected = JSON.parse(verified(fixture("expected.json"), receipt.expected));
 const actual = readFileSync(artifact("actual.json"), "utf8");
@@ -95,6 +101,22 @@ async function exercise(page) {
     [expected.scenario, rejection]), {ok: true, ...recording});
   assert.deepEqual(await page.evaluate(data => window.expenseRegister(data, 0, 10), expected.scenario),
     {ok: true, register});
+  await page.click("#receipt-open");
+  await expect(page.locator("#receipt-title")).toBeFocused();
+  assert.deepEqual(JSON.parse(await page.inputValue("#receipt-json")), proof);
+  const result = page.locator("#receipt-result");
+  const verify = async (text, success) => {
+    await page.fill("#receipt-input", text);
+    assert.equal(await result.getAttribute("data-matched"), null);
+    await page.click("#receipt-verify");
+    await expect(result).toHaveAttribute("data-matched", String(success));
+  };
+  await verify(attestation, true);
+  const changed = {...proof, decisions: [...proof.decisions]};
+  changed.decisions[5]++;
+  await verify(JSON.stringify(changed), false);
+  await expect(result).toHaveAttribute("data-error", "RECEIPT_MISMATCH");
+  await page.click("#receipt-close");
   for (const [i, step] of steps.entries()) {
     const row = entry(i + 1);
     await row.click();
@@ -159,6 +181,7 @@ async function exercise(page) {
   return {
     text_steps: steps.length, rejection_step: rejection, rejection_line: decision, full_fragment: true,
     latest_step: steps.length, trace_matched: true, reopened_steps: saved.commands.length,
+    receipt_verified: true, changed_decision_refused: true,
     replayed: true, posted_revision: 3, cable_milli: 119999,
   };
 }
@@ -188,6 +211,7 @@ try {
     engine, browser: browser.version(), html: receipt.html, wasm: receipt.wasm,
     client_module: receipt.client_module, explanation: receipt.explanation, debug: receipt.debug,
     register: receipt.register, saved: savedHash,
+    application: receipt.application, replay_receipt: receipt.replay_receipt,
     native_session: false, offline: true, requests, page_errors: pageErrors, checks,
   };
   writeFileSync(resolve(output, "portable.json"), JSON.stringify(report, null, 2) + "\n", {flag: "wx"});

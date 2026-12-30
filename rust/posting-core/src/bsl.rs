@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 
 pub use debugger::{debug, DebugEvent, DebugFrame, DebugReport, MAX_DEBUG_BYTES};
 
-const MODULE: &str =
+pub(crate) const MODULE: &str =
     include_str!("../../../integrations/expense-bsl/ExpenseDemo/Forms/Check/Ext/Form/Module.bsl");
 const START: &str = "// rentgen.expense.logic.begin";
 const END: &str = "// rentgen.expense.logic.end";

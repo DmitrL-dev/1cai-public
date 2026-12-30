@@ -21,12 +21,15 @@
     if (scenario.length > 262144) return {ok: false, error: "INVALID_SCENARIO"};
     if (action === 1 && (typeof observed !== "string" || observed.length > 1048576))
       return {ok: false, error: "INVALID_REPORT"};
+    if (action === 6 && (typeof observed !== "string" || observed.length > 65536))
+      return {ok: false, error: "INVALID_RECEIPT"};
     if (action === 3 && (!Number.isInteger(observed) || observed < 1 || observed > 64))
       return {ok: false, error: "INVALID_STEP"};
     if (action === 4 && (!observed.every(n => Number.isInteger(n) && n >= 0 && n <= 64)
         || observed[0] > observed[1])) return {ok: false, error: "INVALID_RANGE"};
     let report = new Uint8Array();
-    if (action === 1) report = encode.encode(observed);
+    if (action === 1 || action === 6) report = encode.encode(observed);
+    if (action === 6 && report.length > 65536) return {ok: false, error: "INVALID_RECEIPT"};
     if (action === 3) report = Uint8Array.of(observed);
     if (action === 4) report = Uint8Array.from(observed);
     if (report.length > 1048576) return {ok: false, error: "INVALID_REPORT"};
@@ -47,6 +50,8 @@
   window.expenseInspect = scenario => call(JSON.stringify(scenario), null, 2);
   window.expenseDebug = (scenario, step) => call(JSON.stringify(scenario), step, 3);
   window.expenseRegister = (scenario, after, through) => call(JSON.stringify(scenario), [after, through], 4);
+  window.expenseAttest = scenario => call(JSON.stringify(scenario), null, 5);
+  window.expenseVerifyReceipt = (scenario, raw) => call(JSON.stringify(scenario), raw, 6);
   window.expenseCompare = (scenario, observed) => typeof observed === "string"
     ? call(JSON.stringify(scenario), observed, 1)
     : {ok: false, error: "INVALID_REPORT"};

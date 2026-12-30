@@ -253,6 +253,7 @@
   function showHistory() {
     clearComparison();
     clearRegister();
+    clearReceipt();
     const steps = report.trace.steps;
     byId("step-count").textContent = steps.length + " / 64";
     byId("empty").hidden = steps.length > 0;
@@ -281,6 +282,143 @@
   }
 
   byId("latest").addEventListener("click", () => inspect(report.trace.steps.length - 1));
+
+  // A sandboxed client cannot request focus while the markup is parsed.
+  // Move it only when the user actually opens this dialog.
+  function openDialog(dialog, initial) {
+    dialog.showModal();
+    byId(initial).focus({ preventScroll: true });
+    dialog.scrollTop = 0;
+  }
+
+  const receiptDialog = byId("receipt-dialog");
+  const receiptJSON = byId("receipt-json");
+  const receiptInput = byId("receipt-input");
+  const receiptResult = byId("receipt-result");
+  const receiptErrors = new Map([
+    ["INVALID_RECEIPT", "Проверьте формат квитанции. Нужен полный JSON без лишних и повторяющихся полей."],
+    ["UNSUPPORTED_RECEIPT", "Эта версия квитанции или модели не поддерживается. Проверьте версию расчёта."],
+    ["RECEIPT_MISMATCH", "Квитанция не совпадает с повторным расчётом. Проверьте сценарий, порядок шагов и версию модели."],
+    ["BSL_MISMATCH", "Результат встроенного исполнителя BSL расходится с расчётом склада. Сверка невозможна."],
+    ["BSL_LIMIT", "Превышен лимит встроенного исполнителя BSL. Сократите сценарий и повторите расчёт."],
+  ]);
+
+  function clearReceiptResult() {
+    receiptResult.textContent = "";
+    delete receiptResult.dataset.matched;
+    delete receiptResult.dataset.error;
+    delete receiptResult.dataset.tone;
+  }
+
+  function clearReceipt() {
+    clearReceiptResult();
+    byId("receipt-content").hidden = true;
+    byId("receipt-history").open = byId("receipt-details").open = false;
+    byId("receipt-steps").replaceChildren();
+    byId("receipt-hashes").replaceChildren();
+    receiptJSON.value = "";
+  }
+
+  function receiptError(code, message) {
+    receiptResult.dataset.matched = "false";
+    receiptResult.dataset.tone = "error";
+    receiptResult.dataset.error = receiptErrors.has(code) ? code : "CALCULATION_FAILED";
+    receiptResult.textContent = message || receiptErrors.get(code) || "Не удалось повторить расчёт. Сверка недоступна.";
+  }
+
+  function receiptStep(command, index, line) {
+    const { status } = report.trace.steps[index];
+    const row = document.createElement("li");
+    row.dataset.step = index + 1;
+    row.dataset.status = status;
+    row.dataset.line = line;
+    const action = command.op === "post" ? "Проведение" : "Отмена";
+    const details = element("div", action + " · ожидаемая ревизия " + command.expected_revision);
+    if (command.lines.length) details.append(element("span", receiptItems(command.lines), "sku"));
+    row.append(element("span", "Шаг " + (index + 1)), element("code", command.document), details,
+      element("span", status === "OK" ? "Выполнено" : reasons[status] || "Отказ", status === "OK" ? "ok" : "error"),
+      element("span", "BSL · стр. " + line));
+    return row;
+  }
+
+  function receiptItems(items) {
+    return items.map(({ sku, milli }) => sku + " × " + quantity(milli)).join(" · ");
+  }
+
+  function displayReceipt(receipt) {
+    const { application, decisions } = receipt;
+    const { model } = application;
+    const { limits, types } = model;
+    const { warehouse, opening, commands } = report.scenario;
+    if (receipt.schema !== "rentgen.expense.replay-receipt/1" || model.scenario_schema !== report.scenario.schema ||
+        model.trace_schema !== report.trace.schema || decisions.length !== commands.length ||
+        !decisions.every(line => Number.isInteger(line) && line > 0)) return receiptError();
+    byId("receipt-document").textContent = model.document;
+    byId("receipt-register").textContent = model.register.name;
+    byId("receipt-model").textContent = model.schema;
+    byId("receipt-warehouse").textContent = warehouse;
+    const rejected = report.trace.steps.filter(step => step.status !== "OK").length;
+    byId("receipt-counts").textContent = "Позиций на начало " + opening.length + " / " + limits.max_opening +
+      " · Шагов " + commands.length + " / " + limits.max_commands + " · Отказов " + rejected;
+    byId("receipt-opening").textContent = receiptItems(opening);
+    byId("receipt-empty").hidden = commands.length > 0;
+    byId("receipt-steps").replaceChildren(...commands.map((cmd, index) => receiptStep(cmd, index, decisions[index])));
+    const post = model.operations.find(operation => operation.op === "post");
+    byId("receipt-limits").textContent = "Сценарий до " + limits.max_scenario_bytes / 1024 + " КиБ. " +
+      "Коды от " + types.code.min_length + " до " + types.code.max_length + " символов (A–Z, 0–9, дефис и подчёркивание). " +
+      "Для проведения нужно от " + post.min_lines + " до " + post.max_lines + " строк. Для отмены строки не нужны. " +
+      "Количество в строке от " + quantity(types.quantity.min_line_milli) + " до " + quantity(types.quantity.max_milli) + ".";
+    const hashes = [
+      ["Модель", application.model_sha256], ["Модуль BSL", application.source_sha256],
+      ["Сценарий", receipt.scenario_sha256], ["Отчёт", receipt.report_sha256], ["Весь регистр", receipt.register_sha256],
+    ];
+    byId("receipt-hashes").replaceChildren(...hashes.flatMap(([label, digest]) =>
+      [element("dt", label), element("dd", digest)]));
+    receiptJSON.value = JSON.stringify(receipt, null, 2);
+    byId("receipt-content").hidden = false;
+  }
+
+  byId("receipt-open").addEventListener("click", () => {
+    clearReceipt();
+    try {
+      const result = window.expenseAttest(report.scenario);
+      if (result?.ok === true) displayReceipt(result.receipt);
+      else receiptError(result?.error);
+    } catch {
+      receiptError();
+    }
+    openDialog(receiptDialog, "receipt-title");
+  });
+  receiptDialog.addEventListener("close", () => {
+    if (!receiptDialog.open) clearReceipt();
+  });
+  byId("receipt-select").addEventListener("click", () => {
+    receiptJSON.focus();
+    receiptJSON.select();
+  });
+  receiptInput.addEventListener("input", clearReceiptResult);
+  byId("receipt-verify").addEventListener("click", () => {
+    clearReceiptResult();
+    const raw = receiptInput.value;
+    if (!raw.length) receiptError("INVALID_RECEIPT", "Вставьте квитанцию в формате JSON.");
+    else if (raw.length > 65536 || new TextEncoder().encode(raw).length > 65536) {
+      receiptError("INVALID_RECEIPT", "Размер квитанции превышает 64 КиБ.");
+    } else {
+      // Preserve duplicate keys. Only the local engine parses the supplied receipt.
+      let result;
+      try {
+        result = window.expenseVerifyReceipt(report.scenario, raw);
+      } catch {
+        result = null;
+      }
+      if (result?.ok === true && result.matched === true) {
+        receiptResult.dataset.matched = "true";
+        receiptResult.dataset.tone = "success";
+        receiptResult.textContent = "Квитанция совпадает с повторным расчётом всей истории.";
+      } else receiptError(result?.error);
+    }
+    receiptResult.scrollIntoView({ block: "nearest" });
+  });
 
   const registerDialog = byId("register-dialog");
   const afterStep = byId("register-after");
@@ -435,8 +573,7 @@
       throughStep.value = String(length);
     }
     updateRegister();
-    registerDialog.showModal();
-    registerDialog.scrollTop = 0;
+    openDialog(registerDialog, "register-title");
   });
   afterStep.addEventListener("change", updateRegister);
   throughStep.addEventListener("change", updateRegister);
@@ -496,7 +633,7 @@
       error.hidden = false;
       error.textContent = message;
     }
-    inspection.showModal();
+    openDialog(inspection, "inspect-title");
     let result;
     try {
       result = window.expenseInspect(report.scenario);
@@ -728,6 +865,7 @@
     byId("command").open = false;
     byId("warehouse").textContent = report.scenario.warehouse;
     byId("bsl").value = "";
+    receiptInput.value = "";
     byId("scenario-json").value = "";
     byId("paste-json").value = "";
     byId("paste-result").textContent = "";
@@ -794,7 +932,7 @@
     }
     if (!changed) return openValidated(result);
     replacement = result;
-    replaceDialog.showModal();
+    openDialog(replaceDialog, "replace-cancel");
   }
 
   replaceDialog.addEventListener("close", () => {
@@ -896,7 +1034,7 @@
   }
   byId("compare-open").addEventListener("click", () => {
     clearComparison();
-    byId("compare-dialog").showModal();
+    openDialog(byId("compare-dialog"), "bsl");
   });
   byId("bsl").addEventListener("input", clearComparison);
   byId("compare").addEventListener("click", () => {

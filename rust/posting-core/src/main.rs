@@ -1,4 +1,4 @@
-use rentgen_posting_core::{bsl, compare, replay, MAX_REPORT, MAX_SCENARIO};
+use rentgen_posting_core::{application, bsl, compare, replay, MAX_REPORT, MAX_SCENARIO};
 use std::ffi::OsStr;
 use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
@@ -76,6 +76,24 @@ fn execute() -> Result<bool, &'static str> {
                 Err("LINUX_JOURNAL_REQUIRED")
             }
         }
+        [action] if action == "describe" => {
+            print(application::describe()?)?;
+            Ok(true)
+        }
+        [action, path] if action == "attest" => {
+            let input = read(path, MAX_SCENARIO, "INVALID_SCENARIO")?;
+            print(application::attest(&input)?)?;
+            Ok(true)
+        }
+        [action, path, receipt]
+            if action == "verify-receipt" && !(path == "-" && receipt == "-") =>
+        {
+            let input = read(path, MAX_SCENARIO, "INVALID_SCENARIO")?;
+            let raw = read(receipt, application::MAX_RECEIPT, "INVALID_RECEIPT")?;
+            application::verify(&input, &raw)?;
+            print(serde_json::json!({"matched":true}))?;
+            Ok(true)
+        }
         [action, path] if action == "run" => {
             print(replay(&read(path, MAX_SCENARIO, "INVALID_SCENARIO")?)?)?;
             Ok(true)
@@ -113,6 +131,7 @@ fn execute() -> Result<bool, &'static str> {
             Ok(result.matched)
         }
         [arg] if arg == "--help" || arg == "-h" => {
+            println!("rentgen-expense describe\nrentgen-expense attest <scenario.json|->\nrentgen-expense verify-receipt <scenario.json|-> <receipt.json|->");
             println!("rentgen-expense run <scenario.json|->\nrentgen-expense run-bsl <scenario.json|->\nrentgen-expense explain-bsl <scenario.json|->\nrentgen-expense debug-bsl <scenario.json|-> STEP\nrentgen-expense register <scenario.json|-> AFTER THROUGH\nrentgen-expense compare <scenario.json|-> <report.json|->");
             #[cfg(target_os = "linux")]
             println!("rentgen-expense journal init DIR <opening.json|->\nrentgen-expense journal apply DIR <operation.json|->\nrentgen-expense journal report DIR\nrentgen-expense journal export DIR\nrentgen-expense journal register DIR AFTER THROUGH\nrentgen-expense journal backup DIR FILE\nrentgen-expense journal restore NEW_DIR FILE TRUSTED_SHA256");

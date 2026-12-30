@@ -1,24 +1,32 @@
 use crate::model::{Balance, Command, Movement, Scenario, Step, Trace};
 use std::collections::BTreeMap;
 
-const MAX_MILLI: i64 = 999_999_999_999;
-const MAX_ITEMS: usize = 32;
+pub(crate) const SCENARIO_SCHEMA: &str = "rentgen.expense/1";
+pub(crate) const TRACE_SCHEMA: &str = "rentgen.expense.trace/1";
+pub(crate) const CODE_ALPHABET: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
+pub(crate) const MIN_CODE_LEN: usize = 1;
+pub(crate) const MAX_CODE_LEN: usize = 32;
+pub(crate) const MIN_OPENING_MILLI: i64 = 0;
+pub(crate) const MIN_LINE_MILLI: i64 = 1;
+pub(crate) const MAX_MILLI: i64 = 999_999_999_999;
+pub(crate) const MIN_ITEMS: usize = 1;
+pub(crate) const MAX_ITEMS: usize = 32;
 pub(crate) const MAX_COMMANDS: usize = 64;
+pub(crate) const POST: &str = "post";
+pub(crate) const CANCEL: &str = "cancel";
 const INVALID: &str = "INVALID_SCENARIO";
 
 type Positions<'a> = BTreeMap<&'a str, usize>;
 
 pub(crate) fn valid_code(code: &str) -> bool {
-    (1..=32).contains(&code.len())
-        && code
-            .bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+    (MIN_CODE_LEN..=MAX_CODE_LEN).contains(&code.len())
+        && code.bytes().all(|b| CODE_ALPHABET.as_bytes().contains(&b))
 }
 
 pub(crate) fn validate(scenario: &Scenario) -> Result<Positions<'_>, &'static str> {
-    if scenario.schema != "rentgen.expense/1"
+    if scenario.schema != SCENARIO_SCHEMA
         || !valid_code(&scenario.warehouse)
-        || !(1..=MAX_ITEMS).contains(&scenario.opening.len())
+        || !(MIN_ITEMS..=MAX_ITEMS).contains(&scenario.opening.len())
         || scenario.commands.len() > MAX_COMMANDS
     {
         return Err(INVALID);
@@ -26,7 +34,7 @@ pub(crate) fn validate(scenario: &Scenario) -> Result<Positions<'_>, &'static st
     let mut positions = Positions::new();
     for (i, item) in scenario.opening.iter().enumerate() {
         if !valid_code(&item.sku)
-            || !(0..=MAX_MILLI).contains(&item.milli)
+            || !(MIN_OPENING_MILLI..=MAX_MILLI).contains(&item.milli)
             || positions.insert(item.sku.as_str(), i).is_some()
         {
             return Err(INVALID);
@@ -37,14 +45,15 @@ pub(crate) fn validate(scenario: &Scenario) -> Result<Positions<'_>, &'static st
             return Err(INVALID);
         }
         match cmd.op.as_str() {
-            "post" if (1..=MAX_ITEMS).contains(&cmd.lines.len()) => {
+            POST if (MIN_ITEMS..=MAX_ITEMS).contains(&cmd.lines.len()) => {
                 for line in &cmd.lines {
-                    if !valid_code(&line.sku) || !(1..=MAX_MILLI).contains(&line.milli) {
+                    if !valid_code(&line.sku) || !(MIN_LINE_MILLI..=MAX_MILLI).contains(&line.milli)
+                    {
                         return Err(INVALID);
                     }
                 }
             }
-            "cancel" if cmd.lines.is_empty() => {}
+            CANCEL if cmd.lines.is_empty() => {}
             _ => return Err(INVALID),
         }
     }
@@ -67,7 +76,7 @@ fn quantities(
     if cmd.expected_revision != doc.revision {
         return Err("STALE_REVISION");
     }
-    if cmd.op == "cancel" {
+    if cmd.op == CANCEL {
         return doc.issued.clone().ok_or("NOT_POSTED");
     }
     if doc.issued.is_some() {
@@ -101,7 +110,7 @@ pub fn run(scenario: &Scenario) -> Result<Trace, &'static str> {
         let status = match quantities(cmd, doc, &balances, &positions) {
             Err(reason) => reason,
             Ok(totals) => {
-                let posted = cmd.op == "post";
+                let posted = cmd.op == POST;
                 for (item, &q) in balances.iter_mut().zip(&totals) {
                     if q == 0 {
                         continue;
@@ -133,7 +142,7 @@ pub fn run(scenario: &Scenario) -> Result<Trace, &'static str> {
         });
     }
     Ok(Trace {
-        schema: "rentgen.expense.trace/1".to_owned(),
+        schema: TRACE_SCHEMA.to_owned(),
         warehouse: scenario.warehouse.clone(),
         steps,
     })
