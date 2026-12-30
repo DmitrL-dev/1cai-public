@@ -3,18 +3,18 @@
 `provenance: synthetic`; `scope: read_only_contract`.
 
 This corpus was authored for Python reader tests. No file was exported or
-validated by EDT or 1C. `native_execution`, `live_acceptance` and
+validated by EDT or the native platform. `native_execution`, `live_acceptance` and
 `cf_cfe_acceptance` are all false in the manifest. There is no user
 configuration data and no claim of platform compatibility.
 
 `base/` contains nine minimal MDO descriptors with 17 expected identities:
 nine roots, seven direct embedded declaration kinds, and one nested tabular
 section attribute. They omit properties required by a real platform project.
-The five additional assets are deliberately opaque text placeholders. In
-particular, `configuration.cf` and `extension.cfe` are **not 1C containers**;
-`.form` and the schema XML are not valid XML, and BSL is not a program. Their
-purpose is to prove that the identity inventory counts paths without opening
-or certifying asset bytes.
+The five additional assets are deliberately opaque text placeholders.
+`configuration.cf` and `extension.cfe` contain plain text. **Do not load them
+into a native client.** The `.form` file and schema XML are invalid XML.
+The BSL file contains placeholder text. These fixtures verify that the
+inventory counts paths without opening or certifying the contents.
 
 `negative/` contains six separate inputs: malformed XML, a foreign namespace,
 an invalid UUID, a missing name, an unknown identity-bearing extension shape,

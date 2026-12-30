@@ -10,17 +10,19 @@ SURFACES = (
     "README.md", "ROADMAP.md", "GETTING_STARTED.md", "docs/README.md",
     "integrations/vscode-rentgen/README.md", "integrations/open-editor/README.md",
     "integrations/expense-bsl/README.md", "rust/posting-core/README.md",
-    "pyproject.toml", "packaging/core/README.md", "scripts/verification/export_core_kit.py",
+    "pyproject.toml", "packaging/core/README.md", "packaging/fixtures/*/README.md",
+    "scripts/release/README.md", "scripts/verification/export_core_kit.py",
     "scripts/release/prepare_experimental_linux.py", "scripts/release/prepare_owned_linux.py",
     "scripts/release/EXPERIMENTAL-LINUX.md", "scripts/release/OWNED-LINUX-KIT.md",
     "scripts/release/RELEASE-PLAN-CONTRACT.md",
     "docs/assets/*.svg", "site/*.html", "site/site.js", "site/assets/*.svg",
     "rentgen_core/**/*.py", "rentgen_graph/**/*.py", "rentgen_diagnostics/**/*.py",
-    "go/internal/scanner/scanner.go", "scripts/verification/verify_native_platform.py",
+    "go/**/*.go", "scripts/verification/verify_native_platform.py",
     "rentgen_core/gui_assets/*.html", "rentgen_core/gui_assets/*.js",
     "integrations/vscode-rentgen/package.json", "integrations/vscode-rentgen/build.py",
     "integrations/vscode-rentgen/extension.cjs", "integrations/vscode-rentgen/lib/*.cjs",
     "integrations/open-editor/prepare.py", "integrations/open-editor/repair_model.py",
+    "integrations/open-editor/run_repair.py", "integrations/open-editor/repair_workflow.py",
     "rust/posting-core/Cargo.toml", "rust/posting-core/src/**/*.rs",
     "ARCHITECTURE.md", "CONTRIBUTING.md", "docs/CAPABILITIES.md", "docs/USER_GUIDE.md",
     "docs/START_HERE.md", "docs/product/PRODUCT.md", "docs/product/FULL-FINAL-PLAN.md",
@@ -36,11 +38,14 @@ SURFACES = (
     "docs/product/INDEPENDENT-RUNTIME.md", "docs/product/PLATFORM-ACCEPTANCE.md",
     "docs/product/READINESS.md", "docs/product/DIAGNOSTIC-KERNEL.md",
     "rust/diagnostic-core/*.md", ".github/pull_request_template.md", "requirements-rentgen.txt",
-    "rust/posting-core/web/*.html", "rust/posting-core/web/*.js",
+    "rust/posting-core/web/*.html", "rust/posting-core/web/*.js", "rust/posting-core/web/*.css",
+    "rust/posting-core/examples/*.rs",
     "integrations/expense-bsl/ExpenseDemo/**/*.xml", "integrations/expense-bsl/ExpenseDemo/**/*.bsl",
 )
 LINK = re.compile(r"""https?://[^\s<>"']+|\b(?:href|src|srcset)\s*=\s*(?:"[^"]*"|'[^']*')""", re.I)
-PLATFORM = re.compile(r"\b1[C\u0421]\b", re.I)  # Latin and Cyrillic C.
+PLATFORM = re.compile(r"\b1[C\u0421](?:ai|аи)?\b", re.I)
+# Keep the existing GitHub repository name and module import paths resolvable.
+TECHNICAL_NAME = re.compile(r"\b1cai(?:-public\b|/bsl-scan(?=/|\b))")
 LOCAL_TARGET = re.compile(r"\]\((?:[\w.-]+/)*[\w.-]+\.md#[\w-]+\)")
 # Exact producer and consumer values in existing machine-readable receipts.
 DIFF_LIMIT = '"Actual synthetic fixture only; no minimum-platform, native 1C/EDT or model qualification.",'
@@ -54,7 +59,7 @@ WIRE_VALUES = {
 
 def _has_platform_name(line):
     visible = LOCAL_TARGET.sub("]", unescape(line))
-    return PLATFORM.search(LINK.sub(" ", visible)) is not None
+    return PLATFORM.search(TECHNICAL_NAME.sub(" ", LINK.sub(" ", visible))) is not None
 
 
 def test_product_name_boundaries():
@@ -62,6 +67,10 @@ def test_product_name_boundaries():
     assert _has_platform_name('content="1C:Enterprise"')
     assert _has_platform_name('<a href="/1c/">1&#x421;</a>')
     assert _has_platform_name('[1С](GUIDE.md#native-1c)')
+    assert _has_platform_name("fast parallel BSL code scanner for 1cAI.")
+    assert _has_platform_name('content: "1СAI"')
+    assert _has_platform_name("пакет 1САИ")
+    assert not _has_platform_name('import "1cai/bsl-scan/internal/scanner"')
     assert not _has_platform_name('[Платформа](GUIDE.md#native-1c)')
     assert not _has_platform_name('1cv8.exe /1cai-public/ href="/1c/" xmlns="http://v8.1c.ru/8.3/MDClasses"')
 

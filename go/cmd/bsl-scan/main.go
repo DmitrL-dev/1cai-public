@@ -1,4 +1,4 @@
-// bsl-scan — fast parallel BSL code scanner for 1cAI.
+// bsl-scan scans BSL source files in parallel.
 //
 // Two modes:
 //

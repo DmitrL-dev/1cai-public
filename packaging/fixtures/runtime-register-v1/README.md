@@ -2,8 +2,8 @@
 
 `owner-indicators.json` — синтетический retained export одного регистра
 `InformationRegister.OwnerIndicators` для проверки offline runtime producer.
-Файл не получен из рабочей базы 1С; 42 заказа и 1250.5 RUB иллюстрируют контракт,
-а project/snapshot/commit служат тестовыми идентичностями.
+В примере вымышленные данные о 42 заказах на сумму 1250.5 RUB.
+Идентификаторы проекта, снимка и коммита заданы для теста.
 
 Trusted pins в `tests/unit/test_runtime_producer.py` заданы независимо от JSON:
 
@@ -22,4 +22,5 @@ python -m pytest tests/unit/test_runtime_producer.py -q
 receipt store и проверяют публичную цепочку producer → source loader → owner
 report → immutable receipt. Для отказов изменяются только временные копии.
 Требуются те же no-follow retained handles и fixed local volume, что у source
-adapter. Процессы 1С, SQL, подключения к сети и секреты не используются.
+adapter. Проверка выполняется локально без запуска клиента платформы,
+запросов SQL, подключения к сети и секретов.
