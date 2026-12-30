@@ -12,7 +12,7 @@ from threading import Event, Timer
 
 
 MODULE = Path("integrations/expense-bsl/ExpenseDemo/Forms/Check/Ext/Form/Module.bsl")
-SOURCE = {"name": "Module.bsl", "sourceReference": 1}
+SOURCE = {"name": "Module.bsl", "path": "Module.bsl", "sourceReference": 1}
 LINES = (89, 92, 93)
 MAX_BODY = 64 * 1024
 MAX_BYTES = 1024 * 1024
@@ -75,9 +75,10 @@ def integer(message, key):
 
 
 class Client:
-    def __init__(self, process, out):
+    def __init__(self, process, out, *, source_sha256):
         self.stdin = process.stdin
         self.stdout = out
+        self.source = dict(SOURCE, checksums=[{"algorithm": "SHA256", "checksum": source_sha256}])
         self.sent = self.received = 0
         self.remaining = MAX_BYTES
         self.frames = set()
@@ -122,6 +123,21 @@ class Client:
         assert event["type"] == "event" and event["event"] == name, name
         return event.get("body")
 
+    def check_source(self, actual):
+        # The path is a fixed virtual label even on Windows. Never normalize it.
+        assert integer(actual, "sourceReference") == 1 and actual == self.source, "unexpected DAP source"
+
+    def check_module(self, module):
+        sources = self.call("loadedSources")["sources"]
+        assert len(sources) == 1
+        self.check_source(sources[0])
+        virtual = self.call("source", sourceReference=1)
+        assert virtual["content"].encode("utf-8") == module
+        assert virtual["mimeType"] == "text/x-rentgen-expense-bsl"
+        assert self.call("source", sourceReference=1, source=sources[0]) == virtual
+        locations = self.call("breakpointLocations", source=sources[0], line=89, endLine=93)
+        assert [integer(item, "line") for item in locations["breakpoints"]] == [89, 91, 92, 93]
+
     def launch(self, stop_on_entry, **pins):
         capabilities = self.call("initialize", adapterID="rentgen-expense",
                                  linesStartAt1=True, columnsStartAt1=True, pathFormat="path")
@@ -136,16 +152,22 @@ class Client:
         if not stop_on_entry:
             points = [{"line": line} for line in LINES]
             points.extend([{"line": 1}, {"line": 82, "condition": "Истина"}])
-            result = self.call("setBreakpoints", source=SOURCE, breakpoints=points)["breakpoints"]
+            result = self.call("setBreakpoints", source=self.source, breakpoints=points)["breakpoints"]
             assert len(result) == len(points)
             for index, point in enumerate(result):
                 assert point["verified"] is (index < len(LINES))
+                if point["verified"] or "source" in point:
+                    self.check_source(point["source"])
                 if point["verified"]:
                     assert integer(point, "line") == points[index]["line"]
                     self.breakpoints[point["line"]] = integer(point, "id")
             assert len(set(self.breakpoints.values())) == len(LINES)
-            self.call("setBreakpoints", source=dict(SOURCE, path="other.bsl"), breakpoints=[],
-                      error="DAP_STALE_REFERENCE")
+            for path in ("other.bsl", "module.bsl", "dir/Module.bsl", r"dir\Module.bsl"):
+                foreign = dict(self.source, path=path)
+                for command, args in (("setBreakpoints", {"breakpoints": []}),
+                                      ("breakpointLocations", {"line": 89}),
+                                      ("source", {"sourceReference": 1})):
+                    assert self.call(command, source=foreign, error="DAP_STALE_REFERENCE", **args) is None
         self.call("configurationDone")
         self.response("launch", launch)
 
@@ -164,7 +186,8 @@ class Client:
         assert len(frames) == 2
         for actual, recorded in zip(frames, expected["stack"], strict=True):
             assert actual["name"] == recorded["function"] and integer(actual, "line") == recorded["line"]
-            assert integer(actual, "column") == 1 and integer(actual["source"], "sourceReference") == 1
+            assert integer(actual, "column") == 1
+            self.check_source(actual["source"])
             assert integer(actual, "id") not in self.frames
             self.frames.add(actual["id"])
         top, caller = (item["id"] for item in frames)
@@ -245,16 +268,10 @@ def recording(argv, module):
 
 def exercise(argv, module, events, hits, pins):
     with child(argv) as streams:
-        client = Client(*streams)
+        client = Client(*streams, source_sha256=pins["sourceSha256"])
         client.launch(False)
         client.stop(hits[0], "breakpoint")
-        sources = client.call("loadedSources")["sources"]
-        assert len(sources) == 1 and sources[0]["name"] == SOURCE["name"]
-        assert integer(sources[0], "sourceReference") == 1
-        assert sources[0]["checksums"] == [{"algorithm": "SHA256", "checksum": pins["sourceSha256"]}]
-        virtual = client.call("source", sourceReference=1)
-        assert virtual["content"].encode("utf-8") == module
-        assert virtual["mimeType"] == "text/x-rentgen-expense-bsl"
+        client.check_module(module)
         client.check_read_only()
         for hit in hits[1:]:
             client.stop(hit, "breakpoint", "continue")
@@ -267,9 +284,10 @@ def exercise(argv, module, events, hits, pins):
         client.finish()
 
     with child(argv) as streams:
-        client = Client(*streams)
+        client = Client(*streams, source_sha256=pins["sourceSha256"])
         client.launch(True, **pins)
         client.stop(events[0], "entry")
+        client.check_module(module)
         for event in events[1:]:
             client.stop(event, "step", "next")
         client.stop(events[-2], "step", "stepBack")

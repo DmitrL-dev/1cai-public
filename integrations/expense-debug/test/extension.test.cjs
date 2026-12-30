@@ -38,6 +38,8 @@ async function fixture(t, options = {}) {
   const f = {root, cli, input, manifest, pins, requests:[], adapters:[], messages:[], stopped:[]};
   const workspace = {isTrusted:true, onDidChangeWorkspaceFolders(fn) { f.changed = fn; return registration(); }};
   const debug = {
+    onDidChangeActiveStackItem(fn) { f.frameChanged = fn; return registration(); },
+    onDidChangeActiveDebugSession(fn) { f.focusChanged = fn; return registration(); },
     onDidStartDebugSession(fn) { f.started = fn; return registration(); },
     onDidTerminateDebugSession(fn) { f.ended = fn; return registration(); },
     stopDebugging(session) { f.stopped.push(session); },
@@ -298,6 +300,146 @@ test('a changed launch or changed files fail at the descriptor boundary', async 
     assert.equal(await f.run(), false);
     assert.equal(f.requests.length, 1);
     assert.equal(f.adapters.length, 0);
+  }
+});
+
+const entryText = 'Процедура Пример()\n    Возврат;\nКонецПроцедуры\n';
+
+function entry(f, session, bom = false) {
+  const source = {name:'Module.bsl', path:'Module.bsl', sourceReference:1,
+    checksums:[{algorithm:'SHA256', checksum:f.pins.source_sha256}]};
+  const frame = {id:53, source, line:2, column:5};
+  const uri = {scheme:'debug', path:'Module.bsl', query:'session=' + session.id + '&ref=1'};
+  const doc = {uri, isClosed:false, isDirty:false, languageId:'rentgen-expense-bsl',
+    getText:() => (bom ? '\uFEFF' : '') + entryText, lineCount:4,
+    lineAt:index => ({text:entryText.split('\n')[index]})};
+  const requests = [], opened = [], shown = [];
+  session.customRequest = async (cmd, args) => {
+    requests.push([cmd,args]);
+    return {stackFrames:[frame],totalFrames:2};
+  };
+  f.debug.asDebugSourceUri = (value, owner) => {
+    assert.equal(owner, session);
+    assert.equal(value, source);
+    return uri;
+  };
+  f.debug.activeStackItem = {session,threadId:1,frameId:frame.id};
+  f.workspace.openTextDocument = async item => { opened.push(item); return doc; };
+  f.api.Range = class { constructor(...args) { this.args = args; } };
+  f.api.window.showTextDocument = async (value, opts) => { shown.push([value,opts]); };
+  return {source,frame,uri,doc,requests,opened,shown};
+}
+
+const entryFixture = t => fixture(t, {pins:{source_sha256:sha('\uFEFF' + entryText)}});
+
+for (const early of [true,false]) test('reveal the verified debug URI once at the requested coordinates, early = ' + early, async t => {
+  const f = await entryFixture(t);
+  let state;
+  if (early) f.afterDescriptor = session => {
+    state = entry(f, session, true);
+    f.frameChanged();
+  };
+  assert.equal(await f.run(), true);
+  if (!early) {
+    state = entry(f, f.session);
+    await f.frameChanged();
+  } else {
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.deepEqual(state.requests, [['stackTrace',{threadId:1,startFrame:0,levels:1}]]);
+  assert.deepEqual(state.opened, [state.uri]);
+  assert.equal(state.shown.length, 1);
+  const [doc, opts] = state.shown[0];
+  assert.equal(doc, state.doc);
+  assert.deepEqual(opts.selection.args, [1,4,1,4]);
+  assert.equal(opts.preserveFocus, false);
+  await f.focusChanged();
+  f.debug.activeStackItem.frameId += 4;
+  await f.frameChanged();
+  assert.equal(state.requests.length, 1);
+  assert.equal(state.shown.length, 1);
+  assert.deepEqual(f.messages, []);
+});
+
+test('reject a foreign source, wrong URI, unverified text and invalid coordinates', async t => {
+  for (const [opened, change] of [
+    [0,s => { s.source.path = '/tmp/Module.bsl'; }],
+    [0,s => { s.source.sourceReference = 2; }],
+    [0,s => { s.source.checksums[0].checksum = sha(entryText); }],
+    [0,s => { s.uri.scheme = 'file'; }],
+    [0,s => { s.uri.query = 'session=someone-else&ref=1'; }],
+    [1,s => { s.doc.uri = {...s.uri, path:'other.bsl'}; }],
+    [1,s => { s.doc.isDirty = true; }],
+    [1,s => { s.doc.languageId = 'plaintext'; }],
+    [1,s => { s.doc.getText = () => entryText.trimEnd(); }],
+    [1,s => { s.frame.line = 5; }],
+    [1,s => { s.frame.column = 900; }]
+  ]) {
+    const f = await entryFixture(t);
+    assert.equal(await f.run(), true);
+    const state = entry(f, f.session);
+    change(state);
+    await f.frameChanged();
+    assert.equal(state.opened.length, opened);
+    assert.equal(state.shown.length, 0);
+    assert.equal(f.messages.length, 1);
+  }
+});
+
+test('show an offscreen active line and reduce multiple selections to the adapter location', async t => {
+  for (const [visible, count] of [[false,1],[true,2]]) {
+    const f = await entryFixture(t);
+    assert.equal(await f.run(), true);
+    const state = entry(f, f.session);
+    f.api.window.activeTextEditor = {document:state.doc, selection:{active:{line:1}},
+      selections:Array(count).fill({}), visibleRanges:[{contains:() => visible}]};
+    await f.frameChanged();
+    assert.equal(state.shown.length, 1);
+    assert.deepEqual(state.shown[0][1].selection.args, [1,4,1,4]);
+  }
+});
+
+test('a changed active frame or a terminated launch cannot open a stale document', async t => {
+  for (const change of [f => f.ended(f.session), f => { f.debug.activeStackItem.frameId++; }]) {
+    const f = await entryFixture(t);
+    assert.equal(await f.run(), true);
+    const state = entry(f, f.session);
+    const request = f.session.customRequest;
+    f.session.customRequest = async (...args) => {
+      change(f);
+      return request(...args);
+    };
+    await f.frameChanged();
+    assert.equal(state.requests.length, 1);
+    assert.deepEqual(state.opened, []);
+    assert.deepEqual(state.shown, []);
+    assert.deepEqual(f.messages, []);
+  }
+});
+
+test('never displace another editor, a native reveal, or a different session during entry', async t => {
+  for (const change of [
+    f => f.ended(f.session),
+    f => { f.debug.activeStackItem.frameId++; },
+    f => { f.debug.activeDebugSession = {id:'elsewhere'}; },
+    f => { f.workspace.isTrusted = false; },
+    f => { f.changed(); },
+    f => { f.api.window.activeTextEditor = {document:{}}; },
+    (f,s) => { f.api.window.activeTextEditor = {document:s.doc, selection:{active:{line:1}},
+      selections:[{}], visibleRanges:[{contains:() => true}]}; }
+  ]) {
+    const f = await entryFixture(t);
+    assert.equal(await f.run(), true);
+    const state = entry(f, f.session);
+    const open = f.workspace.openTextDocument;
+    f.workspace.openTextDocument = async uri => {
+      change(f,state);
+      return open(uri);
+    };
+    await f.frameChanged();
+    assert.deepEqual(state.opened, [state.uri]);
+    assert.deepEqual(state.shown, []);
+    assert.deepEqual(f.messages, []);
   }
 });
 

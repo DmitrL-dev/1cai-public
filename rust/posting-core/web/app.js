@@ -243,6 +243,10 @@
   }
 
   function inspect(index) {
+    if (printDialog.open) {
+      clearPrint();
+      printDialog.close();
+    }
     if (inspected !== index) resetDebug();
     inspected = index;
     showHistoryNote();
@@ -270,6 +274,7 @@
     byId("movements").closest("table").hidden = !movements.length;
     byId("step-tools").hidden = !step;
     byId("inspect-open").hidden = !step;
+    printOpen.hidden = !step;
     byId("command").hidden = !step;
     if (step) {
       const command = report.scenario.commands[index];
@@ -326,6 +331,119 @@
     byId(initial).focus({ preventScroll: true });
     dialog.scrollTop = 0;
   }
+
+  const printOpen = byId("print-open");
+  const printDialog = byId("print-dialog");
+  const printSheet = byId("print-sheet");
+  const printPage = byId("print-page");
+  const printSubmit = byId("print-submit");
+  const printError = byId("print-error");
+  const printFields = {
+    document: "print-document", warehouse: "print-warehouse", revision: "print-revision",
+    issued_at: "print-issued-at", verified_through: "print-verified-through", scenario_sha256: "print-sha256",
+  };
+
+  function setPrintable(ready) {
+    printSheet.hidden = byId("print-note").hidden = !ready;
+    printSubmit.disabled = printSubmit.hidden = !ready;
+    printDialog.setAttribute("aria-describedby", ready ? "print-note" : "print-error");
+  }
+
+  function clearPrint() {
+    setPrintable(false);
+    printPage.replaceChildren();
+    byId("print-lines").replaceChildren();
+    byId("print-totals").replaceChildren();
+    for (const id of Object.values(printFields)) byId(id).textContent = "";
+    printError.hidden = true;
+    printError.textContent = "";
+    delete printError.dataset.error;
+  }
+
+  function printFailure(code) {
+    clearPrint();
+    const rejected = report.trace.steps[inspected]?.status !== "OK";
+    const errors = new Map([
+      ["INVALID_STEP", "Такого шага нет в истории. Выберите проведение накладной."],
+      ["NOT_POSTED", rejected ? "На этом шаге получен отказ. Выберите действующее проведение в истории." :
+        "На этом шаге записана отмена. Для печати выберите действующее проведение в истории."],
+      ["POSTING_REVERSED", "Это проведение уже отменено. Для печати выберите действующее проведение в истории."],
+      ["PRINT_UNAVAILABLE", "Браузер не смог открыть окно печати. Откройте учебный HTML-файл в отдельной вкладке."],
+    ]);
+    printError.dataset.error = errors.has(code) ? code : "CALCULATION_FAILED";
+    printError.textContent = errors.get(code) || "Не удалось сверить накладную с историей. Печать недоступна.";
+    printError.hidden = false;
+  }
+
+  // Match the engine's original rows and grouped quantities to the recorded
+  // command and its stock movements. The editable invoice may be unrelated.
+  function validPrintForm(form) {
+    const step = report.trace.steps[inspected];
+    const command = report.scenario.commands[inspected];
+    const current = step && lastStep(step.document);
+    return form?.schema === "rentgen.expense.print-form/1" && step?.op === "post" && step.status === "OK" &&
+      current.posted && current.revision === step.revision && form.revision === step.revision &&
+      form.warehouse === report.scenario.warehouse && form.document === step.document &&
+      form.issued_at === inspected + 1 && form.verified_through === report.scenario.commands.length &&
+      typeof form.scenario_sha256 === "string" && /^[0-9a-f]{64}$/.test(form.scenario_sha256) &&
+      Array.isArray(form.lines) && form.lines.length === command.lines.length &&
+      form.lines.every((item, i) => item?.sku === command.lines[i].sku && item.milli === command.lines[i].milli) &&
+      Array.isArray(form.totals) && form.totals.length === step.movements.length &&
+      form.totals.every(({ sku, milli }, i) => (!i || form.totals[i - 1].sku < sku) &&
+        step.movements.some(move => move.sku === sku && milli === -move.delta_milli));
+  }
+
+  function printRow({ sku, milli }, index) {
+    const row = document.createElement("tr");
+    row.dataset.sku = sku;
+    if (index !== undefined) row.append(element("td", index + 1));
+    const { name, unit } = product(sku);
+    const label = element("th", name);
+    label.scope = "row";
+    if (name !== sku) label.append(" ", element("code", sku));
+    const amount = element("td", quantity(milli));
+    amount.dataset.milli = milli;
+    row.append(label, amount, element("td", unit, "unit"));
+    return row;
+  }
+
+  function showPrintForm(form) {
+    for (const [field, id] of Object.entries(printFields)) byId(id).textContent = form[field];
+    byId("print-lines").replaceChildren(...form.lines.map(printRow));
+    byId("print-totals").replaceChildren(...form.totals.map(item => printRow(item)));
+    // A modal has its own scroll box. Print the verified sheet in normal
+    // document flow so the browser can paginate every row, even below the fold.
+    const copy = printSheet.cloneNode(true);
+    copy.querySelectorAll("[id]").forEach(node => node.removeAttribute("id"));
+    printPage.replaceChildren(...copy.children);
+    setPrintable(true);
+  }
+
+  printOpen.addEventListener("click", () => {
+    clearPrint();
+    try {
+      const result = window.expensePrintForm(report.scenario, inspected + 1);
+      if (result?.ok === true && validPrintForm(result.print_form)) showPrintForm(result.print_form);
+      else printFailure(result?.error);
+    } catch {
+      printFailure();
+    }
+    openDialog(printDialog, "print-title");
+  });
+  printSubmit.addEventListener("click", () => {
+    if (!printDialog.open || printSubmit.disabled || printSheet.hidden) return;
+    try {
+      window.print();
+    } catch {
+      printFailure("PRINT_UNAVAILABLE");
+      byId("print-close").focus();
+    }
+  });
+  printDialog.addEventListener("close", () => {
+    if (printDialog.open) return;
+    clearPrint();
+    if (!printOpen.hidden && !document.querySelector("dialog[open]")) printOpen.focus({ preventScroll: true });
+  });
 
   const receiptDialog = byId("receipt-dialog");
   const receiptJSON = byId("receipt-json");

@@ -50,6 +50,35 @@ fn pin_inputs_before_launch_and_reject_replacement() {
 }
 
 #[test]
+fn entry_frames_identify_the_same_virtual_module_before_any_source_request() {
+    let mut s = configure(false);
+    send(&mut s, "configurationDone", json!({})).unwrap();
+    let stack = send(&mut s, "stackTrace", json!({"threadId":1})).unwrap();
+    let frames = stack[0]["body"]["stackFrames"].as_array().unwrap();
+    assert_eq!(frames.len(), 2);
+    assert_eq!(frames[0]["line"], 67);
+    assert_eq!(frames[1]["line"], 48);
+    let source = &frames[0]["source"];
+    let module = bsl::embedded_module();
+    assert_eq!(
+        *source,
+        json!({"name":"Module.bsl","path":"Module.bsl","sourceReference":1,
+            "checksums":[{"algorithm":"SHA256","checksum":format!("{:x}", Sha256::digest(module.as_bytes()))}]})
+    );
+    assert_eq!(&frames[1]["source"], source);
+    let reply = send(
+        &mut s,
+        "source",
+        json!({"sourceReference":1,"source":source}),
+    )
+    .unwrap();
+    assert_eq!(
+        reply[0]["body"],
+        json!({"content":module,"mimeType":"text/x-rentgen-expense-bsl"})
+    );
+}
+
+#[test]
 fn respects_client_coordinates_and_passive_source_identity() {
     let mut s = configure(true);
     let reply = send(&mut s, "loadedSources", json!({})).unwrap();
@@ -57,6 +86,7 @@ fn respects_client_coordinates_and_passive_source_identity() {
     assert_eq!(sources.len(), 1);
     let source = sources[0].clone();
     assert_eq!(source["name"], "Module.bsl");
+    assert_eq!(source["path"], "Module.bsl");
     assert_eq!(source["sourceReference"], 1);
     assert_eq!(
         source["checksums"][0]["checksum"],
@@ -66,6 +96,10 @@ fn respects_client_coordinates_and_passive_source_identity() {
     changed["checksums"][0]["checksum"] = json!("stale");
     for invalid in [
         json!({"path":"outside.bsl"}),
+        json!({"name":"Module.bsl","path":"../Module.bsl","sourceReference":1}),
+        json!({"path":"/tmp/Module.bsl","sourceReference":1}),
+        json!({"path":r"C:\src\Module.bsl","sourceReference":1}),
+        json!({"path":"file:///Module.bsl","sourceReference":1}),
         json!({"sourceReference":2}),
         changed,
     ] {
@@ -74,6 +108,14 @@ fn respects_client_coordinates_and_passive_source_identity() {
                 &mut s,
                 "setBreakpoints",
                 json!({"source":invalid,"breakpoints":[]})
+            ),
+            Err(STALE)
+        );
+        assert_eq!(
+            send(
+                &mut s,
+                "breakpointLocations",
+                json!({"source":invalid,"line":92})
             ),
             Err(STALE)
         );
@@ -109,6 +151,7 @@ fn respects_client_coordinates_and_passive_source_identity() {
     .unwrap();
     let points = &result[0]["body"]["breakpoints"];
     assert_eq!(points[0]["line"], 92);
+    assert_eq!(points[0]["source"], source);
     assert_eq!(points[0]["verified"], true);
     assert_eq!(points[1]["verified"], false);
     assert_eq!(points[2]["verified"], false);
@@ -125,6 +168,7 @@ fn respects_client_coordinates_and_passive_source_identity() {
     let body = &stack[0]["body"];
     assert_eq!(body["totalFrames"], 2);
     assert_eq!(body["stackFrames"].as_array().unwrap().len(), 1);
+    assert_eq!(body["stackFrames"][0]["source"], source);
     assert_eq!(body["stackFrames"][0]["line"], 92);
     assert_eq!(body["stackFrames"][0]["column"], 0);
     let id = &body["stackFrames"][0]["id"];

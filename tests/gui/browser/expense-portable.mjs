@@ -10,19 +10,21 @@ import {pathToFileURL} from "node:url";
 const engine = process.argv[2];
 const engines = new Map([["chromium", chromium], ["firefox", firefox], ["webkit", webkit]]);
 assert.ok(process.argv.length === 3 && engines.has(engine), "Expected chromium, firefox or webkit");
-// This profile exercises only the standalone HTML on a hosted Apple Silicon runner.
+// Both Mac profiles exercise the same Linux-built HTML in hosted Chromium.
+const macHosts = new Map([
+  ["macos-15", ["ARM64", "arm64", "arm64"]],
+  ["macos-15-intel", ["X64", "x64", "x86_64"]],
+]);
 const macProfile = process.platform === "darwin" || process.env.RUNNER_OS === "macOS" ||
-  process.env.HOST_LABEL === "macos-15";
+  macHosts.has(process.env.HOST_LABEL);
 if (macProfile) {
   assert.equal(engine, "chromium");
   assert.equal(process.env.GITHUB_ACTIONS, "true");
   assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
-  assert.equal(process.env.HOST_LABEL, "macos-15");
+  assert.ok(macHosts.has(process.env.HOST_LABEL));
   assert.equal(process.env.RUNNER_OS, "macOS");
-  assert.equal(process.env.RUNNER_ARCH, "ARM64");
   assert.equal(process.platform, "darwin");
-  assert.equal(process.arch, "arm64");
-  assert.equal(machine(), "arm64");
+  assert.deepEqual([process.env.RUNNER_ARCH, process.arch, machine()], macHosts.get(process.env.HOST_LABEL));
 }
 const output = resolve("output");
 const artifact = name => resolve(output, "expense", name);
@@ -61,6 +63,9 @@ assert.deepEqual(query.rows, [["CABLE", 107500, 7500, 12500, 112500]]);
 const model = JSON.parse(verified(artifact("application.json"), receipt.application));
 const attestation = verified(artifact("replay-receipt.json"), receipt.replay_receipt);
 const proof = JSON.parse(attestation);
+const printForm = JSON.parse(verified(artifact("print-form.json"), receipt.print_form));
+assert.equal(printForm.scenario_sha256, proof.scenario_sha256);
+assert.deepEqual([printForm.issued_at, printForm.verified_through, printForm.revision], [9, 10, 3]);
 assert.deepEqual(proof.application, model);
 assert.equal(model.source_sha256, receipt.client_module);
 assert.deepEqual(proof.decisions, explanation.decisions);
@@ -110,6 +115,51 @@ async function checkLedger(page, step) {
       [row.dataset.sku, Number(row.querySelector("[data-milli]").dataset.milli)]));
     assert.deepEqual(rows, step[table].map(item => [item.sku, item.delta_milli ?? item.milli]));
   }
+}
+
+async function checkPrintPreview(page, entry) {
+  const open = page.locator("#print-open");
+  const dialog = page.locator("#print-dialog");
+  const sheet = page.locator("#print-sheet");
+  const submit = page.locator("#print-submit");
+  const error = page.locator("#print-error");
+  // Two revisions of the same invoice. Only the selected active posting can be shown.
+  for (const step of [9, 1]) {
+    const row = entry(step);
+    await row.click();
+    await expect(row.locator("code")).toHaveText(printForm.document);
+    await open.click();
+    await expect(dialog).toBeVisible();
+    await expect(page.locator("#print-title")).toBeFocused();
+    if (step === 9) {
+      await expect(sheet).toBeVisible();
+      await expect(error).toBeHidden();
+      await expect(submit).toBeEnabled();
+      for (const [id, value] of [
+        ["document", printForm.document], ["warehouse", printForm.warehouse], ["revision", printForm.revision],
+        ["issued-at", printForm.issued_at], ["verified-through", printForm.verified_through],
+        ["sha256", printForm.scenario_sha256],
+      ]) await expect(sheet.locator("#print-" + id)).toHaveText(String(value));
+      for (const key of ["lines", "totals"]) {
+        const rows = sheet.locator("#print-" + key + " tr");
+        await expect(rows.locator("th code")).toHaveText(printForm[key].map(item => item.sku));
+        await expect(rows.locator("td[data-milli]")).toHaveText(printForm[key].map(item =>
+          String(item.milli / 1000).replace(".", ",")));
+      }
+    } else {
+      await expect(error).toBeVisible();
+      await expect(error).toHaveAttribute("data-error", "POSTING_REVERSED");
+      await expect(sheet).toBeHidden();
+      await expect(submit).toBeDisabled();
+      await expect(page.locator("#print-lines tr, #print-totals tr, #print-page *")).toHaveCount(0);
+    }
+    await page.click("#print-close");
+    await expect(dialog).toBeHidden();
+    await expect(open).toBeFocused();
+    await expect(row).toHaveAttribute("aria-current", "step");
+  }
+  await expect(page.locator("#history button")).toHaveCount(steps.length);
+  return {print_preview_matched: true, print_reversed_refused: true, print_focus_restored: true};
 }
 
 async function checkQuery(page, target) {
@@ -253,6 +303,7 @@ async function exercise(page) {
   await verify(JSON.stringify(changed), false);
   await expect(result).toHaveAttribute("data-error", "RECEIPT_MISMATCH");
   await page.click("#receipt-close");
+  const printChecks = await checkPrintPreview(page, entry);
   const queryChecks = await checkQuery(page, entry(8));
   for (const [i, step] of steps.entries()) {
     const row = entry(i + 1);
@@ -344,7 +395,7 @@ async function exercise(page) {
     text_steps: steps.length, rejection_step: rejection, rejection_line: decision, full_fragment: true,
     latest_step: steps.length, trace_matched: true, reopened_steps: saved.commands.length,
     receipt_verified: true, changed_decision_refused: true,
-    ...queryChecks,
+    ...printChecks, ...queryChecks,
     correction_matched: true, correction_refused: true, invalid_utf8_preserved: true, file_reopens: fileReopens,
     replayed: true, posted_revision: 3, cable_milli: 119999,
   };
@@ -414,7 +465,7 @@ try {
     engine, browser: browser.version(), html: receipt.html, wasm: receipt.wasm,
     client_module: receipt.client_module, explanation: receipt.explanation, debug: receipt.debug,
     register: receipt.register, saved: savedHash,
-    query_input: receipt.query_input, query: receipt.query,
+    query_input: receipt.query_input, query: receipt.query, print_form: receipt.print_form,
     application: receipt.application, replay_receipt: receipt.replay_receipt,
     corrected: receipt.corrected, correction_journal: receipt.correction_journal,
     native_session: false, offline: true, requests, page_errors: pageErrors, checks,

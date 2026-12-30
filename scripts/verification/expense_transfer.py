@@ -373,6 +373,67 @@ def backup(path, dest, history):
     return pin
 
 
+def active_form(live, scenario):
+    # The original line order differs from the SKU order of the printed totals.
+    form = line(dict(schema="rentgen.expense.print-form/1", warehouse=scenario["warehouse"],
+                     document="RN-001", revision=3, issued_at=9, verified_through=10,
+                     scenario_sha256=digest(compact(scenario)), lines=scenario["commands"][8]["lines"],
+                     totals=[dict(sku="CABLE", milli=2500), dict(sku="SOCKET", milli=6000)]))
+    assert capture([CLI, "print-form", SCENARIO, "9"]) == [form]
+    assert capture([CLI, "journal", "print-form", live, "9"]) == [form]
+    return form
+
+
+def delta_recovery(root, live, base_backup, final_backup, report, history, operations, query, latest):
+    base, base_pin = base_backup
+    final, final_pin = final_backup
+    path = root / "delta.json"
+    run("journal", "backup-delta", live, final, final_pin, path, error="DELTA_EMPTY")
+    assert not os.path.lexists(path)
+    create = ["journal", "backup-delta", live, base, base_pin, path]
+    receipt = run(*create)
+    raw = read(path, private=True)
+    pin = digest(raw)
+    warehouse = history["initial"]["warehouse"]
+    expected = dict(schema="rentgen.expense.delta/1", base_sha256=base_pin, final_sha256=final_pin,
+                    warehouse=warehouse, base_entries=10, history_schema=history["schema"],
+                    tail=[history["entries"][10]])
+    assert raw == line(expected)
+    assert receipt == dict(schema="rentgen.expense.delta-receipt/1", sha256=pin, bytes=len(raw),
+                           base_sha256=base_pin, final_sha256=final_pin, warehouse=warehouse,
+                           base_entries=10, added_entries=1, entries=11)
+    run(*create, error="ALREADY_EXISTS")
+
+    # A valid later full backup is not the base. A valid outer digest alone
+    # cannot authorize a delta that reconstructs the wrong final backup.
+    restored = root / "recovered-delta"
+    damaged = line(dict(expected, final_sha256=base_pin))
+    wrong = write(root / "wrong-final.json", damaged)
+    for first, trusted, suffix, checksum, error in [
+        (final, final_pin, path, pin, "BASE_MISMATCH"),
+        (base, base_pin, path, digest(raw[:-1]), "DELTA_MISMATCH"),
+        (base, base_pin, wrong, digest(damaged), "CORRUPT_DELTA"),
+    ]:
+        run("journal", "restore-delta", restored, first, trusted, suffix, checksum, error=error)
+        assert not os.path.lexists(restored)
+    restore = ["journal", "restore-delta", restored, base, base_pin, path, pin]
+    assert run(*restore) == report
+    run(*restore, error="ALREADY_EXISTS")
+    run("journal", "print-form", restored, "9", error="POSTING_REVERSED")
+    assert verify_journal(restored, report, history, operations, query) == latest
+    reproduced = root / "from-delta.json"
+    assert backup(restored, reproduced, history) == final_pin
+    checked = read(reproduced, private=True)
+    assert checked == read(final, private=True) and digest(checked) == final_pin
+    assert digest(read(base, private=True)) == base_pin and read(path, private=True) == raw
+    rejected = sum(step["status"] != "OK" for step in report["trace"]["steps"])
+    assert len(operations) == 11 and rejected == 5
+    return dict(base_entries=10, added_entries=1, entries=11, retries=len(operations), rejected_retries=rejected,
+                sha256=pin, bytes=len(raw), base_sha256=base_pin, final_sha256=final_pin,
+                full_backup_identical=True, empty_refused=True, wrong_base_refused=True,
+                wrong_pin_refused=True, corrupt_refused=True, replacement_refused=True)
+
+
 def recovery(root, live, pin, plan, expected, history, query):
     operations = [write(root / f"request-{i}.json", line(op)) for i, op in enumerate(history["entries"], 1)]
     original = verify_journal(live, expected, history, operations, query)
@@ -385,6 +446,7 @@ def recovery(root, live, pin, plan, expected, history, query):
     # Cancel the posting from step nine. The stock must return to the original
     # quantities, but the eleventh receipt and revision must survive recovery.
     scenario = expected["scenario"]
+    form = active_form(live, scenario)
     command = dict(op="cancel", document="RN-001", expected_revision=3, lines=[])
     step = dict(document="RN-001", op="cancel", revision=4, posted=False, status="OK",
                 movements=[dict(sku="CABLE", delta_milli=2500), dict(sku="SOCKET", delta_milli=6000)],
@@ -396,6 +458,9 @@ def recovery(root, live, pin, plan, expected, history, query):
                    trace=dict(expected["trace"], steps=[*expected["trace"]["steps"], step]))
     assert run("journal", "apply", live, extra) == dict(
         schema="rentgen.expense.receipt/1", request_id=op["request_id"], position=11, step=step)
+    after = write(root / "after-cancel.json", line(updated["scenario"]))
+    run("print-form", after, "9", error="POSTING_REVERSED")
+    run("journal", "print-form", live, "9", error="POSTING_REVERSED")
     register = run("journal", "register", live, "10", "11")
     assert [(move["step"], move["reverses_step"]) for move in register["movements"]] == [(11, 9), (11, 9)]
     latest = verify_journal(live, updated, current, [*operations, extra], query)
@@ -416,15 +481,25 @@ def recovery(root, live, pin, plan, expected, history, query):
         assert not os.path.lexists(restored)
         assert run("journal", "restore", restored, path, trusted) == report
         run("journal", "restore", restored, path, trusted, error="ALREADY_EXISTS")
+        if path == first:
+            assert capture([CLI, "journal", "print-form", restored, "9"]) == [form]
+        else:
+            run("journal", "print-form", restored, "9", error="POSTING_REVERSED")
         # A restored journal, even with identical requests, is not a transfer destination.
         run(*transfer(restored, pin, 10), error="TRANSFER_CONFLICT")
         assert verify_journal(restored, report, entries, files, query) == frozen
         assert digest(read(path, private=True)) == trusted
+    delta = delta_recovery(root, live, (first, first_pin), (second, second_pin), updated, current,
+                           [*operations, extra], query, latest)
     assert digest(read(live / "history.json", private=True)) == latest
-    return dict(backup_sha256=first_pin, updated_backup_sha256=second_pin,
-                history_file_sha256=original, updated_history_file_sha256=latest,
-                restored_entries=[10, 11], restored_retries=[10, 11], latest_reversal=[11, 9],
-                wrong_pin_refused=True, replacement_refused=True, changed_transfer_refused=True)
+    recovered = dict(backup_sha256=first_pin, updated_backup_sha256=second_pin,
+                     history_file_sha256=original, updated_history_file_sha256=latest,
+                     restored_entries=[10, 11], restored_retries=[10, 11], latest_reversal=[11, 9],
+                     wrong_pin_refused=True, replacement_refused=True, changed_transfer_refused=True)
+    printed = dict(issued_at=9, verified_through=10, sha256=digest(form), journal_matched=True,
+                   first_restore_matched=True, reversed_at=11, reversed_print_refused=True,
+                   print_refused_after_full_restore=True, print_refused_after_delta_restore=True)
+    return recovered, delta, printed
 
 
 def main():
@@ -451,7 +526,7 @@ def main():
         root = private_dir(Path(tmp))
         reject_edited_prefix(root, pin, history)
         live = publish(root, pin, history, expected)
-        recovered = recovery(root, live, pin, plan, expected, history, query)
+        recovered, delta, printed = recovery(root, live, pin, plan, expected, history, query)
     assert digest(read(CLI, limit=64 * MAX_BYTES)) == cli and digest(read(PLAN)) == pin
     record = dict(
         schema=1, scope="synthetic-expense-transfer-linux", source=source, run=run_id, attempt=attempt,
@@ -470,7 +545,7 @@ def main():
                     moved_journal_refused=True, foreign_journal_no_stage=True,
                     exact_publish_retry=True, report_matched=True, export_matched=True, query_matched=True,
                     retries=10, rejected_retries=5, request_conflict_refused=True, no_access_policy=True),
-        recovery=recovered,
+        recovery=recovered, delta=delta, print_form=printed,
     )
     write(RESULT, json.dumps(record, indent=2).encode() + b"\n")
 

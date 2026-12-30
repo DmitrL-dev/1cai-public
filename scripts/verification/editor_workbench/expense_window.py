@@ -19,11 +19,12 @@ DIRECTORY = f"{IDENTITY}-{VERSION}"
 STAGES = {
     "PROFILE", "ENV", "EXTENSION", "BUSY", "SESSION",
     "WORKSPACE", "START", "STEP_OVER", "BREAKPOINT", "BREAKPOINT_RETURN", "CONTINUE", "BACK", "STALE",
+    "SOURCE_REQUEST_67", "SOURCE_REPLY_67",
     "STALE_SCOPES", "STALE_VARIABLES", "END", "ADAPTER_ERROR", "DAP_PROTOCOL",
     *("DAP_" + cmd for cmd in ("SOURCE", "STACKTRACE", "LAUNCH", "STOPPED", "TERMINATED",
                                "NEXT", "CONTINUE", "STEPBACK", "STEPOUT", "SETBREAKPOINTS",
                                "SCOPES", "VARIABLES", "DISCONNECT")),
-    *(f"{kind}_{line}" for kind in ("STACK", "FOCUS", "URI", "SOURCE", "SELECTION", "TEXT", "LOCALS")
+    *(f"{kind}_{line}" for kind in ("STACK", "FOCUS", "URI", "SELECTION", "TEXT", "LOCALS")
       for line in (67, 71, 93, 92)),
 }
 

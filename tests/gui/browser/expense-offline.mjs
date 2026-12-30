@@ -37,6 +37,8 @@ const register = JSON.parse(readFileSync(resolve(output, "register.json"), "utf8
 const queryInput = readFileSync(resolve(fixtures, "query.json"));
 const queryBytes = readFileSync(resolve(output, "query.json"));
 const query = JSON.parse(queryBytes);
+const printBytes = readFileSync(resolve(output, "print-form.json"));
+const printForm = JSON.parse(printBytes);
 assert.deepEqual(execFileSync(cli, ["query", resolve(fixtures, "expense.json"), "-"],
   {input: queryInput, timeout: 10000}), queryBytes);
 // The cancellation at step 8 restores the original issue from step 1.
@@ -342,6 +344,10 @@ await openOffline("fixture", 1024, 820, async page => {
   assert.deepEqual(await page.evaluate(data => window.expenseInspect(data), expected.scenario), {ok: true, ...explanation});
   assert.deepEqual(await page.evaluate(data => window.expenseDebug(data, 6), expected.scenario), {ok: true, ...recording});
   assert.deepEqual(await page.evaluate(data => window.expenseRegister(data, 0, 10), expected.scenario), {ok: true, register});
+  const printStep = step => page.evaluate(([data, n]) => window.expensePrintForm(data, n), [expected.scenario, step]);
+  assert.deepEqual(await printStep(9), {ok: true, print_form: printForm});
+  assert.deepEqual(await printStep(1), {ok: false, error: "POSTING_REVERSED"});
+  for (const step of [6, 8]) assert.deepEqual(await printStep(step), {ok: false, error: "NOT_POSTED"});
   const ask = raw => page.evaluate(([data, text]) => window.expenseQuery(data, text), [expected.scenario, raw]);
   const request = JSON.parse(queryInput);
   const replace = fields => JSON.stringify({...request, ...fields});
@@ -356,6 +362,7 @@ await openOffline("fixture", 1024, 820, async page => {
       {ok: false, error: "INVALID_RANGE"});
   }
   for (const bad of [null, 0, 1.5, "1", 11, 65, 262]) {
+    assert.deepEqual(await printStep(bad), {ok: false, error: "INVALID_STEP"});
     assert.deepEqual(await page.evaluate(([data, step]) => window.expenseDebug(data, step), [expected.scenario, bad]),
       {ok: false, error: "INVALID_STEP"});
   }
@@ -367,6 +374,7 @@ await openOffline("fixture", 1024, 820, async page => {
   await expect(page.locator("#comparison")).toHaveAttribute("data-matched", "true");
   await page.click("#compare-close");
   return {steps: 10, cli_matched: true, manual_report_matched: true, decisions: explanation.decisions,
+    print_matched: true, print_reversed_refused: true, print_unposted_refused: true,
     query_matched: true, query_parameter_refused: true, query_table_refused: true, query_empty_distinct: true};
 });
 
@@ -483,7 +491,7 @@ const receipt = {
   explanation: hash(readFileSync(resolve(output, "explanation.json"))),
   debug: hash(readFileSync(resolve(output, "debug.json"))),
   register: hash(readFileSync(resolve(output, "register.json"))),
-  query_input: hash(queryInput), query: hash(queryBytes),
+  query_input: hash(queryInput), query: hash(queryBytes), print_form: hash(printBytes),
   application: hash(appBytes), replay_receipt: hash(replayBytes),
   correction_journal: hash(correctionBytes), prefix: hash(prefix), change: hash(change), corrected: hash(corrected),
   scenario: hash(scenario), expected: hash(readFileSync(resolve(fixtures, "expected.json"))),

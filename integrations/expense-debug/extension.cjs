@@ -161,6 +161,62 @@ exports.activate = async context => {
     void Promise.resolve(debug.stopDebugging(start.session)).catch(() => refused(FAILED));
   }
 
+  // Only the first active frame of our launch may open the virtual module.
+  // The adapter owns its coordinates. Subsequent navigation belongs to the IDE.
+  async function showEntry(start, frameId, current) {
+    const session = start.session;
+    const stack = await session.customRequest('stackTrace', {threadId:1, startFrame:0, levels:1});
+    if (!current()) return;
+    const frame = stack?.stackFrames?.[0];
+    if (frame && frame.id !== frameId) return; // The user selected the caller.
+    const source = frame?.source;
+    check(Array.isArray(stack?.stackFrames) && stack.stackFrames.length === 1 && source?.name === 'Module.bsl' && source.path === source.name &&
+      source.sourceReference === 1 && Array.isArray(source.checksums) && source.checksums.length === 1 &&
+      source.checksums[0]?.algorithm === 'SHA256' && source.checksums[0].checksum === pins.source_sha256 &&
+      Number.isSafeInteger(frame.line) && frame.line > 0 &&
+      Number.isSafeInteger(frame.column) && frame.column > 0);
+    const uri = debug.asDebugSourceUri(source, session);
+    const same = value => value?.scheme === 'debug' && !value.authority && !value.fragment &&
+      (value.path === source.name || value.path === '/' + source.name) &&
+      value.query === 'session=' + session.id + '&ref=1';
+    check(same(uri));
+    const doc = await workspace.openTextDocument(uri);
+    if (!current()) return;
+    check(same(doc.uri) && !doc.isClosed && !doc.isDirty && doc.languageId === 'rentgen-expense-bsl');
+    // The text model can strip the single UTF-8 signature from the wire text.
+    const text = doc.getText();
+    check(sha(text.startsWith('\uFEFF') ? text : '\uFEFF' + text) === pins.source_sha256);
+    const line = frame.line - 1, column = frame.column - 1;
+    check(line < doc.lineCount && column <= doc.lineAt(line).text.length);
+    const editor = vscode.window.activeTextEditor;
+    if (editor?.document === doc && editor.selections.length === 1 &&
+        editor.selection.active.line === line && editor.visibleRanges.some(r => r.contains(editor.selection.active)))
+      return;
+    if (editor && editor !== start.previousEditor && editor.document !== doc) return;
+    await vscode.window.showTextDocument(doc, {
+      preview:true, preserveFocus:false, selection:new vscode.Range(line, column, line, column)
+    });
+  }
+
+  function revealEntry() {
+    const start = running;
+    const frameId = debug.activeStackItem?.frameId;
+    if (!start || start.entrySeen || !Number.isSafeInteger(frameId)) return;
+    const current = () => {
+      const item = debug.activeStackItem;
+      return running === start && !start.stopping && !blocked(start.id) &&
+        debug.activeDebugSession?.id === start.id && item?.session.id === start.id &&
+        item.threadId === 1 && item.frameId === frameId;
+    };
+    if (!current()) return;
+    start.entrySeen = true;
+    return showEntry(start, frameId, current).catch(() => {
+      if (current()) refused('Не удалось открыть проверенный исходник учебной накладной.');
+    }).finally(() => { delete start.previousEditor; });
+  }
+  add(debug.onDidChangeActiveStackItem(revealEntry));
+  add(debug.onDidChangeActiveDebugSession(revealEntry));
+
   add(debug.onDidStartDebugSession(session => {
     sessions.add(session.id);
     if (pending) {
@@ -223,7 +279,7 @@ exports.activate = async context => {
     if (pending || running) return refused(BUSY);
     const reason = blocked();
     if (reason) return refused(reason);
-    const start = pending = {ticket:randomUUID(), config:{
+    const start = pending = {ticket:randomUUID(), previousEditor:vscode.window.activeTextEditor, config:{
       type:TYPE, request:'launch', name:'Расходная накладная · шаг 6', stopOnEntry:true,
       scenarioSha256:pins.scenario_sha256, sourceSha256:pins.source_sha256
     }};
@@ -236,6 +292,7 @@ exports.activate = async context => {
       if (ok && start.resolved && !start.session && !start.cancelled) await waitForDescriptor(start);
       if (!ok || !start.session || start.cancelled || blocked(start.id)) return refused(FAILED);
       running = start;
+      void revealEntry(); // A stop can reach the host before the launch reply.
       return true;
     } catch {
       return refused(start.resolved || start.armed ? FAILED : INVALID);

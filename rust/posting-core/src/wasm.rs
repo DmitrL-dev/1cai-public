@@ -67,6 +67,11 @@ pub extern "C" fn expense_execute(kind: u32, split: usize) -> usize {
             6 => application::verify(scenario, report).map(|()| json!({"ok":true, "matched":true})),
             7 => crate::correct(scenario, report).map(|r| json!({"ok":true, "report":r})),
             8 => crate::query::execute(scenario, report).map(|r| json!({"ok":true, "result":r})),
+            9 => match report {
+                [step] => crate::print_form::issue(scenario, usize::from(*step))
+                    .map(|form| json!({"ok":true, "print_form":form})),
+                _ => Err("INVALID_STEP"),
+            },
             _ => Err("INVALID_SCENARIO"),
         }
     } else {

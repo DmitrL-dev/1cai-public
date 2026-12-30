@@ -213,6 +213,7 @@ tr > :last-child { padding-right: var(--pad); }
 #command summary { width: fit-content; cursor: pointer; color: var(--blue); padding-block: 9px; }
 #command[open] summary { max-width: calc(100% - 126px); }
 #inspect-open { grid-area: 1 / 2; }
+#print-open { grid-column: 1 / -1; margin-bottom: 4px; }
 #command-lines { margin-top: 4px; padding-left: 24px; }
 #step-tools + .section-head { border-top: 1px solid var(--line); }
 
@@ -256,6 +257,83 @@ dialog .actions { justify-content: flex-end; padding: 18px 0 0; border: 0; }
 #opening label { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 10px; }
 #opening input { width: 145px; flex-shrink: 0; }
 #comparison, #paste-result { padding: 12px; overflow-wrap: anywhere; border-radius: 8px; }
+
+#print-dialog {
+  width: min(840px, 96vw);
+  max-height: 94vh;
+  padding: 0;
+  background: var(--bg);
+  overflow: auto;
+}
+.print-toolbar {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  background: white;
+  border-bottom: 1px solid var(--line);
+  padding: 15px var(--pad);
+}
+.print-toolbar h2 { margin-right: auto; }
+#print-note { margin: 14px var(--pad); }
+#print-error { margin: var(--pad); padding: 14px; border-radius: 8px; }
+#print-sheet {
+  margin: 0 var(--pad) var(--pad);
+  padding: clamp(18px, 4vw, 46px);
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 5px #1929210a;
+}
+.print-sheet { background: white; overflow-wrap: anywhere; line-height: 1.35; }
+.print-sample { font-size: .85em; font-weight: 600; letter-spacing: .04em; }
+.print-sheet h3 { margin: .35em 0 .85em; font-size: 1.65em; line-height: 1.2; letter-spacing: -.025em; }
+.print-sheet h3 span { display: inline-block; max-width: 100%; }
+.print-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(3, auto);
+  gap: 12px 24px;
+  margin: 0;
+  padding-top: 1em;
+  border-top: 2px solid;
+}
+.print-facts dt, .print-sheet thead th, .print-sheet code { font-size: .86em; color: var(--muted); }
+.print-facts dd { margin: .15em 0 0; font-weight: 600; }
+.print-sheet table { margin-top: 1.6em; border-bottom: 1px solid #a1aaa4; }
+.print-sheet caption { text-align: left; font-size: 1.08em; font-weight: 650; padding-bottom: .45em; }
+.print-sheet tr > * { padding: .5em .4em; vertical-align: top; }
+.print-sheet tr > :nth-last-child(4) { width: 2.5em; }
+.print-sheet tr > :first-child { padding-left: 0; }
+.print-sheet tr > :last-child { width: 3em; padding-right: 0; }
+.print-sheet tr > :nth-last-child(2) { width: 9.2em; text-align: right; white-space: nowrap; padding-right: 1em; }
+.print-sheet thead { border-block: 1px solid #a1aaa4; }
+.print-sheet thead th { background: transparent; }
+.print-totals tbody [data-milli] { font-weight: 650; }
+.print-hash { margin-top: 2em; font-size: .9em; break-inside: avoid; }
+.print-hash code { display: block; margin-top: .3em; }
+#print-page { display: none; }
+@media screen and (max-width: 650px) {
+  .print-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #print-sheet { margin-inline: 8px; padding: 16px 12px; font-size: 14px; }
+  .print-sheet h3 { font-size: 1.35em; }
+  .print-sheet tr > :nth-last-child(4) { width: 1.8em; }
+  .print-sheet tr > :nth-last-child(2) { width: 7.9em; padding-right: .6em; }
+  .print-sheet tbody code { display: block; margin-top: .15em; }
+}
+@media screen and (max-width: 480px) {
+  .print-toolbar { gap: 6px; padding-block: 10px; }
+  .print-toolbar h2 { flex-basis: 100%; font-size: 19px; }
+}
+@media print {
+  @page { size: A4 portrait; margin: 14mm 15mm; }
+  body > :not(#print-page), dialog::backdrop { display: none !important; }
+  body { background: white; color: black; --muted: #343434; }
+  #print-dialog[open] + #print-page:not(:empty) { display: block; font-size: 10.5pt; }
+  .print-sheet caption, .print-sheet thead { break-after: avoid; }
+  .print-sheet tr { break-inside: avoid; }
+  .print-sheet tr + tr { border-color: #c5c5c5; }
+  .print-sheet tr > * { padding-block: .32em; }
+}
 
 #receipt-dialog { width: min(820px, 95vw); overflow-wrap: anywhere; }
 .receipt-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }

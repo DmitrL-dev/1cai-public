@@ -2,6 +2,7 @@
 // Guard tests only. The hosted VSCodium run owns all debug UI assertions.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const {createHash} = require('node:crypto');
 const {readFileSync} = require('node:fs');
 const fs = require('node:fs/promises');
 const os = require('node:os');
@@ -9,7 +10,7 @@ const path = require('node:path');
 const {compileFunction} = require('node:vm');
 const filename = path.join(__dirname, 'expense-window.cjs');
 const load = compileFunction(readFileSync(filename, 'utf8') +
-  '\nreturn {layout, privateRoot, installed, wait, request, sameFile, observe};',
+  '\nreturn {layout, privateRoot, installed, wait, request, sameFile, observe, moduleSource, moduleUri, tracker};',
   ['exports','require','__dirname','process'], {filename});
 
 function fixture(temp, platform = process.platform, options = {}) {
@@ -35,6 +36,69 @@ function fixture(temp, platform = process.platform, options = {}) {
       getuid:windows ? undefined : process.getuid});
   return {base, observer, profile, user, extension, context, product, api, ...guards};
 }
+
+const content = '\uFEFFМодуль\n';
+const checksum = createHash('sha256').update(content).digest('hex');
+
+function sourceProbe() {
+  const f = fixture('D:\\Runner', 'win32', {env:{RENTGEN_EXPENSE_SOURCE_SHA256:checksum}});
+  const state = {stops:[]};
+  const probe = f.tracker(state);
+  return {f, state,
+    send(seq, ref = 1) {
+      probe.onWillReceiveMessage({type:'request', seq, command:'source', arguments:{sourceReference:ref}});
+    },
+    reply(seq, change = {}) {
+      probe.onDidSendMessage({type:'response', command:'source', request_seq:seq, success:true,
+        body:{mimeType:'text/x-rentgen-expense-bsl', content, ...change}});
+    }};
+}
+
+test('the virtual module uses one exact DAP label and a debug URI', () => {
+  const {f} = sourceProbe();
+  const value = {name:'Module.bsl', path:'Module.bsl', sourceReference:1, checksums:[{algorithm:'SHA256', checksum}]};
+  assert.equal(f.moduleSource(value), true);
+  for (const change of [{name:'Other.bsl'}, {path:undefined}, {path:'/Module.bsl'}, {path:'../Module.bsl'},
+    {sourceReference:2}, {checksums:[]}, {checksums:[{algorithm:'SHA256', checksum:'0'.repeat(64)}]}]) {
+    assert.equal(f.moduleSource({...value, ...change}), false);
+  }
+  const uri = {scheme:'debug', path:'Module.bsl', query:'session=one&ref=1'};
+  assert.equal(f.moduleUri(uri), true);
+  assert.equal(f.moduleUri({...uri, path:'/Module.bsl'}), true);
+  for (const change of [{scheme:'file'}, {path:''}, {path:'/other/Module.bsl'}, {authority:'host'},
+    {query:''}, {fragment:'other'}]) assert.equal(f.moduleUri({...uri, ...change}), false);
+});
+
+test('only a matching reply completes the first observed source request', () => {
+  const {state, send, reply} = sourceProbe();
+  assert.equal(state.sourceRequest, undefined);
+  send(4);
+  send(5);
+  assert.equal(state.sourceRequest, 4);
+  reply(5);
+  assert.equal(state.content, undefined);
+  reply(4);
+  assert.equal(state.content, content);
+  assert.equal(state.failure, undefined);
+  reply(4);
+  assert.equal(state.failure, 'DAP_SOURCE');
+});
+
+test('reject unsolicited source, wrong reference, MIME, BOM and changed bytes', () => {
+  const missing = sourceProbe();
+  missing.reply(1);
+  assert.equal(missing.state.failure, 'DAP_SOURCE');
+  const wrong = sourceProbe();
+  wrong.send(1, 2);
+  assert.equal(wrong.state.failure, 'DAP_SOURCE');
+  for (const change of [{mimeType:'text/plain'}, {content:content.slice(1)}, {content:content + '\n'}]) {
+    const {state, send, reply} = sourceProbe();
+    send(1);
+    reply(1, change);
+    assert.equal(state.failure, 'DAP_SOURCE');
+    assert.equal(state.content, undefined);
+  }
+});
 
 test('Windows accepts a drive-case difference only inside the assigned runner directory', async () => {
   const temp = 'D:\\Runner temp';

@@ -52,6 +52,9 @@ def test_reject_false_or_unbound_dap_receipt(change):
 @pytest.mark.parametrize("label, code", [
     ("TIMEOUT_FOCUS_71", "TIMEOUT_FOCUS_71"), ("STACK_93", "STACK_93"),
     ("BREAKPOINT_RETURN", "BREAKPOINT_RETURN"), ("TIMEOUT_BREAKPOINT_RETURN", "TIMEOUT_BREAKPOINT_RETURN"),
+    ("SOURCE_REQUEST_67", "SOURCE_REQUEST_67"), ("SOURCE_REPLY_67", "SOURCE_REPLY_67"),
+    ("TIMEOUT_SOURCE_REPLY_67", "TIMEOUT_SOURCE_REPLY_67"), ("DAP_SOURCE", "DAP_SOURCE"),
+    ("SOURCE_REQUEST_93", "OBSERVER"), ("SOURCE_67", "OBSERVER"),
     ("STACK_93\n::error::unexpected", "OBSERVER"), ({"details": 1}, "OBSERVER"),
 ])
 def test_only_bounded_diagnostics(label, code):
@@ -120,7 +123,9 @@ def test_real_editor_uses_same_run_adapter_without_workspace_program():
     contribution, = json.loads(product.read_bytes())["contributes"]["debuggers"]
     assert set(contribution) == {"type", "label"} and contribution["type"] == "rentgen-expense"
     probe = (window.HERE / "expense-window.cjs").read_text("utf-8")
-    assert all(name not in probe for name in ("DebugAdapterExecutable", "startDebugging(", "registerDebugConfigurationProvider"))
+    assert all(name not in probe for name in ("DebugAdapterExecutable", "startDebugging(",
+                                               "registerDebugConfigurationProvider", "openTextDocument(",
+                                               "showTextDocument(", "request(state, 'source'"))
     assert "command(launchCommand)" in probe
     root = Path(__file__).resolve().parents[2]
     assert root == window.ROOT

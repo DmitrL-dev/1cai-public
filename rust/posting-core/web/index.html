@@ -15,6 +15,7 @@
     <symbol id="copy-icon" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M5 16H4V3h12v2"/></symbol>
     <symbol id="compare-icon" viewBox="0 0 24 24"><path d="M4 8h16l-4-4m4 12H4l4 4"/></symbol>
     <symbol id="receipt-icon" viewBox="0 0 24 24"><path d="M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21zM9 7h6m-6 5 2 2 4-4"/></symbol>
+    <symbol id="print-icon" viewBox="0 0 24 24"><path d="M6 8V3h12v5M6 17H3V8h18v9h-3M6 13h12v8H6zM17 10.5h1"/></symbol>
     <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
     <symbol id="edit" viewBox="0 0 24 24"><path d="m4 16 12-12 4 4L8 20H4zm9-9 4 4M13 20h7"/></symbol>
     <symbol id="undo" viewBox="0 0 24 24"><path d="m8 4-5 5 5 5M3 9h12a5 5 0 0 1 0 10H9"/></symbol>
@@ -98,6 +99,7 @@
             <ol id="command-lines"></ol>
           </details>
           <button id="inspect-open" class="link" aria-haspopup="dialog" hidden>Разобрать шаг</button>
+          <button type="button" id="print-open" aria-haspopup="dialog" hidden><svg aria-hidden="true"><use href="#print-icon"></use></svg>Печатная форма</button>
         </div>
         <div class="section-head balance-heading">
           <h2 id="balance-title">Остатки</h2>
@@ -176,6 +178,37 @@
       <button id="replace-confirm" class="primary">Заменить</button>
     </div>
   </dialog>
+  <dialog id="print-dialog" aria-labelledby="print-title">
+    <div class="print-toolbar">
+      <h2 id="print-title" tabindex="-1">Печатная форма</h2>
+      <button type="button" id="print-submit" class="primary" hidden disabled><svg aria-hidden="true"><use href="#print-icon"></use></svg>Печать</button>
+      <button type="button" id="print-close" data-close>Закрыть</button>
+    </div>
+    <p id="print-note" hidden>Данные взяты из проведения в истории. Изменения в черновике на печать не попадут. Чтобы убрать адрес файла и дату, отключите колонтитулы в окне печати.</p>
+    <p id="print-error" role="alert" data-tone="error" hidden></p>
+    <article id="print-sheet" class="print-sheet" hidden>
+      <div class="print-sample">Учебный образец</div>
+      <h3>Расходная накладная <span>№ <strong id="print-document"></strong></span></h3>
+      <dl class="print-facts">
+        <div><dt>Склад</dt><dd id="print-warehouse"></dd></div>
+        <div><dt>Ревизия</dt><dd id="print-revision"></dd></div>
+        <div><dt>Шаг проведения</dt><dd id="print-issued-at"></dd></div>
+        <div><dt>Проверено шагов</dt><dd id="print-verified-through"></dd></div>
+      </dl>
+      <table>
+        <caption>Строки накладной</caption>
+        <thead><tr><th scope="col">№</th><th scope="col">Товар</th><th scope="col">Количество</th><th scope="col">Ед.</th></tr></thead>
+        <tbody id="print-lines"></tbody>
+      </table>
+      <table class="print-totals">
+        <caption>Итого по товарам</caption>
+        <thead><tr><th scope="col">Товар</th><th scope="col">Количество</th><th scope="col">Ед.</th></tr></thead>
+        <tbody id="print-totals"></tbody>
+      </table>
+      <div class="print-hash">SHA-256 сценария <code id="print-sha256"></code></div>
+    </article>
+  </dialog>
+  <article id="print-page" class="print-sheet"></article>
   <dialog id="receipt-dialog" aria-labelledby="receipt-title" aria-describedby="receipt-note receipt-result">
     <div class="receipt-heading">
       <h2 id="receipt-title" tabindex="-1">Квитанция расчёта</h2>

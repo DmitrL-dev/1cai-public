@@ -201,46 +201,16 @@ fn target(path: &Path) -> Result<(File, &OsStr)> {
     let raw = path.as_os_str().as_bytes();
     if raw.ends_with(b"/")
         || raw.ends_with(b"/.")
-        || path.components().any(|part| {
-            let component = part.as_os_str().as_bytes();
-            component.starts_with(b".expense-transfer-")
-                || component.starts_with(b".expense-init-")
-                || component.starts_with(b".expense-backup-")
-                || component.starts_with(b".pending-")
-                || component == b".."
-        })
+        || path
+            .components()
+            .any(|part| staging_name(part.as_os_str()) || part.as_os_str() == "..")
     {
         return Err(UNSAFE);
     }
-    let (parent, name) = parent_and_name(path)?;
+    let (parent, name) = output_parent(path, STORAGE_FILES)?;
     let meta = parent.metadata().map_err(|_| STORAGE)?;
-    if !owner_only(&meta)
-        || meta.mode() & 0o7777 != 0o700
-        || meta.nlink() == 0
-        || matches!(
-            name.as_bytes(),
-            b"-" | b"history.json"
-                | b"access.json"
-                | b"transfer.json"
-                | b"checkpoint.json"
-                | b"publication.json"
-        )
-    {
+    if !owner_only(&meta) || meta.mode() & 0o7777 != 0o700 || meta.nlink() == 0 {
         return Err(UNSAFE);
-    }
-    let root = pinned(&parent);
-    for reserved in [
-        "history.json",
-        "access.json",
-        "transfer.json",
-        "checkpoint.json",
-        "publication.json",
-    ] {
-        match fs::symlink_metadata(root.join(reserved)) {
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Ok(_) => return Err(UNSAFE),
-            Err(_) => return Err(STORAGE),
-        }
     }
     Ok((parent, name))
 }

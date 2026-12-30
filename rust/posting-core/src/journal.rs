@@ -206,6 +206,56 @@ fn parent_and_name(path: &Path) -> Result<(File, &OsStr)> {
     Ok((parent, path.file_name().ok_or(UNSAFE)?))
 }
 
+const STORAGE_FILES: &[&str] = &[
+    "history.json",
+    "access.json",
+    "transfer.json",
+    "checkpoint.json",
+    "publication.json",
+];
+
+fn reserved_name(name: &OsStr) -> bool {
+    name == "-" || STORAGE_FILES.iter().any(|&file| name == file)
+}
+
+fn staging_name(name: &OsStr) -> bool {
+    let bytes = name.as_bytes();
+    bytes.starts_with(b".expense-transfer-")
+        || bytes.starts_with(b".expense-init-")
+        || bytes.starts_with(b".expense-backup-")
+        || bytes.starts_with(b".pending-")
+}
+
+fn reject_markers(parent: &File, names: &[&str]) -> Result<()> {
+    let root = pinned(parent);
+    for name in names {
+        match fs::symlink_metadata(root.join(name)) {
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Ok(_) => return Err(UNSAFE),
+            Err(_) => return Err(STORAGE),
+        }
+    }
+    Ok(())
+}
+
+fn output_parent<'a>(path: &'a Path, markers: &[&str]) -> Result<(File, &'a OsStr)> {
+    let (parent, name) = parent_and_name(path)?;
+    // Even a bare filename may target staging storage through the working
+    // directory or an ancestor alias. Inspect the open parent, never reopen it.
+    let actual = fs::read_link(pinned(&parent)).map_err(|_| UNSAFE)?;
+    if reserved_name(name)
+        || staging_name(name)
+        || !actual.is_absolute()
+        || actual
+            .components()
+            .any(|part| staging_name(part.as_os_str()))
+    {
+        return Err(UNSAFE);
+    }
+    reject_markers(&parent, markers)?;
+    Ok((parent, name))
+}
+
 fn ensure_absent(root: &Path, name: &OsStr) -> Result<()> {
     match fs::symlink_metadata(root.join(name)) {
         Ok(_) => Err("ALREADY_EXISTS"),
@@ -261,7 +311,9 @@ fn lock_new(path: &Path) -> Result<Locked> {
 }
 
 fn init(dir: &Path, initial: History) -> Result<()> {
-    let (parent, name) = parent_and_name(dir)?;
+    // An ordinary backup file can live in a journal, a second journal cannot.
+    let markers = ["history.json", "checkpoint.json", "publication.json"];
+    let (parent, name) = output_parent(dir, &markers)?;
     let (tmp, lock) = prepare_new(&parent, name, &initial)?;
     if let Err(error) = publish_new(&parent, &tmp, name) {
         // Only a newly created, unpublished copy is safe to discard.
@@ -390,13 +442,22 @@ pub(super) fn execute(args: &[OsString]) -> Result<()> {
             let scenario = snapshot(Path::new(dir))?;
             super::print(rentgen_posting_core::query::execute(&scenario, &request)?)
         }
+        [cmd, dir, step] if cmd == "print-form" => {
+            super::show_form(&snapshot(Path::new(dir))?, step)
+        }
+        [cmd, dir, base, pin, out] if cmd == "backup-delta" => {
+            super::print(backup::delta::create(Path::new(dir), Path::new(base), pin, Path::new(out))?)
+        }
+        [cmd, dir, base, pin, delta, delta_pin] if cmd == "restore-delta" => {
+            super::print(backup::delta::restore(Path::new(dir), Path::new(base), pin, Path::new(delta), delta_pin)?)
+        }
         [cmd, dir, file] if cmd == "backup" => {
             super::print(backup::create(Path::new(dir), Path::new(file))?)
         }
         [cmd, dir, file, sha256] if cmd == "restore" => {
             super::print(backup::restore(Path::new(dir), Path::new(file), sha256)?)
         }
-        _ => Err("USAGE: journal init DIR INPUT | apply DIR OPERATION | attest DIR | correct DIR REQUEST_ID SCENARIO_SHA256 INPUT | report DIR | export DIR | register DIR AFTER THROUGH | query DIR INPUT | transfer NEW_DIR SCENARIO REPORT RUN_ID TRUSTED_PLAN_SHA256 THROUGH | backup DIR FILE | restore NEW_DIR FILE TRUSTED_SHA256 | access DIR EXPECTED_REVISION INPUT | permissions DIR | serve DIR CHANNEL CONNECTIONS | call CHANNEL OWNER_UID INPUT"),
+        _ => Err("USAGE: journal init DIR INPUT | apply DIR OPERATION | attest DIR | correct DIR REQUEST_ID SCENARIO_SHA256 INPUT | report DIR | export DIR | register DIR AFTER THROUGH | query DIR INPUT | transfer NEW_DIR SCENARIO REPORT RUN_ID TRUSTED_PLAN_SHA256 THROUGH | print-form DIR STEP | backup DIR FILE | restore NEW_DIR FILE TRUSTED_SHA256 | backup-delta DIR BASE_FILE BASE_SHA256 DELTA_FILE | restore-delta NEW_DIR BASE_FILE BASE_SHA256 DELTA_FILE DELTA_SHA256 | access DIR EXPECTED_REVISION INPUT | permissions DIR | serve DIR CHANNEL CONNECTIONS | call CHANNEL OWNER_UID INPUT"),
     }
 }
 

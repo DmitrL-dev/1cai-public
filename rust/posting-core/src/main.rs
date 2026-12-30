@@ -56,6 +56,13 @@ fn position(value: &OsStr, min: usize, invalid: &'static str) -> Result<usize, &
         .ok_or(invalid)
 }
 
+fn show_form(input: &[u8], step: &OsStr) -> Result<(), &'static str> {
+    print(rentgen_posting_core::print_form::issue(
+        input,
+        position(step, 1, "INVALID_STEP")?,
+    )?)
+}
+
 fn show_register(input: &[u8], after: &OsStr, through: &OsStr) -> Result<(), &'static str> {
     print(rentgen_posting_core::register::query(
         input,
@@ -149,6 +156,10 @@ fn execute() -> Result<bool, &'static str> {
             )?;
             Ok(true)
         }
+        [action, path, step] if action == "print-form" => {
+            show_form(&read(path, MAX_SCENARIO, "INVALID_SCENARIO")?, step)?;
+            Ok(true)
+        }
         [action, path, query] if action == "query" && !(path == "-" && query == "-") => {
             print(rentgen_posting_core::query::execute(
                 &read(path, MAX_SCENARIO, "INVALID_SCENARIO")?,
@@ -176,6 +187,7 @@ fn execute() -> Result<bool, &'static str> {
         }
         [arg] if arg == "--help" || arg == "-h" => {
             println!("rentgen-expense dap <scenario.json> STEP");
+            println!("rentgen-expense print-form <scenario.json|-> STEP");
             println!("rentgen-expense query <scenario.json|-> <query.json|->");
             println!("rentgen-expense transfer-plan SCENARIO REPORT RUN_ID");
             #[cfg(target_os = "linux")]
@@ -184,7 +196,9 @@ fn execute() -> Result<bool, &'static str> {
             println!("rentgen-expense describe\nrentgen-expense attest <scenario.json|->\nrentgen-expense verify-receipt <scenario.json|-> <receipt.json|->");
             println!("rentgen-expense run <scenario.json|->\nrentgen-expense run-bsl <scenario.json|->\nrentgen-expense explain-bsl <scenario.json|->\nrentgen-expense debug-bsl <scenario.json|-> STEP\nrentgen-expense register <scenario.json|-> AFTER THROUGH\nrentgen-expense compare <scenario.json|-> <report.json|->");
             #[cfg(target_os = "linux")]
-            println!("rentgen-expense journal query DIR <query.json|->");
+            println!("rentgen-expense journal query DIR <query.json|->\nrentgen-expense journal print-form DIR STEP");
+            #[cfg(target_os = "linux")]
+            println!("rentgen-expense journal backup-delta DIR BASE_FILE BASE_SHA256 DELTA_FILE\nrentgen-expense journal restore-delta NEW_DIR BASE_FILE BASE_SHA256 DELTA_FILE DELTA_SHA256");
             #[cfg(target_os = "linux")]
             println!("rentgen-expense journal access DIR EXPECTED_REVISION <policy.json|->\nrentgen-expense journal permissions DIR\nrentgen-expense journal serve DIR CHANNEL CONNECTIONS\nrentgen-expense journal call CHANNEL OWNER_UID <request.json|->");
             #[cfg(target_os = "linux")]

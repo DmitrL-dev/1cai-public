@@ -20,7 +20,9 @@ fn page(args: &Value, start_key: &str, count_key: &str) -> Result<(usize, usize)
 
 impl Session {
     fn source(&self) -> Value {
-        json!({"name":MODULE,"sourceReference":SOURCE,"checksums":[
+        // The editor uses this label for its debug URI. Only sourceReference
+        // identifies the embedded bytes, and the label is never opened on disk.
+        json!({"name":MODULE,"path":MODULE,"sourceReference":SOURCE,"checksums":[
             {"algorithm":"SHA256","checksum":self.cursor.report().source.sha256}
         ]})
     }

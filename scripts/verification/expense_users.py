@@ -197,10 +197,10 @@ def exercise(container, peer_digest):
     access(0, {BOB: "read", ALICE: "post"})
     access(0, {BOB: "post"}, error="STALE_ACCESS")
     access(1, {BOB: "admin"}, error="INVALID_ACCESS")
-    access(1, {BOB: "post"}, uid=BOB, error="UNSAFE_JOURNAL")
     for uid in (ALICE, BOB):
         check_directories(container, uid, "710")
         refused(invoke(container, uid, "report", STOCK), "UNSAFE_JOURNAL")
+        access(1, {uid: "post"}, uid=uid, error="UNSAFE_JOURNAL")
     subprocess.run(command(container, OWNER, "chmod", "0700", PRIVATE),
                    stdin=subprocess.DEVNULL, check=True, timeout=TIMEOUT)
     check_directories(container, OWNER, "700")
@@ -298,11 +298,14 @@ def exercise(container, peer_digest):
         refused(call(ALICE, order))
         refused(call(ALICE, fix))
 
-    with serve(container, 4):
+    with serve(container, 8):
         assert success(call(ALICE, report)) == final
         refused(call(ALICE, requests[ALICE]))
         assert call(BOB, requests[BOB]) == replies[BOB]
         assert success(call(BOB, attest)) == owner("attest")
+        for uid in (ALICE, BOB):
+            for action in ("backup-delta", "restore-delta"):
+                refused(call(uid, dict(action=action)), "INVALID_REQUEST")
     assert owner("report") == final
     register = owner("register", "0", "5")
     assert (register["posted"], register["cancelled"], register["rejected"]) == (3, 1, 1)
@@ -336,7 +339,8 @@ def exercise(container, peer_digest):
     isolated = f"{PRIVATE}/disconnect"
     assert owner("init", "-", body=opening, stock=isolated) == initial
     access(0, {BOB: "read", ALICE: "post"}, stock=isolated)
-    empty = owner("backup", f"{PRIVATE}/empty.json", stock=isolated)
+    empty_file = f"{PRIVATE}/empty.json"
+    empty = owner("backup", empty_file, stock=isolated)
     assert empty["entries"] == 0
     with serve(container, 4, stock=isolated):
         # CUT means that the client has disabled replies and sent EOF.
@@ -359,6 +363,47 @@ def exercise(container, peer_digest):
         refused(call(ALICE, dict(action="apply", operation=cancel)))
         assert success(call(BOB, report)) == before
     assert owner("backup", f"{PRIVATE}/retried.json", stock=isolated) == committed
+
+    # The isolated opening is also the full v1 base of the shared v2 history.
+    # /box is traversable and writable by both peers. Only the delta is private.
+    delta_file, replica = "/box/warehouse.delta", "/box/replica"
+    delta = owner("backup-delta", empty_file, empty["sha256"], delta_file)
+    assert (delta["schema"], delta["warehouse"]) == ("rentgen.expense.delta-receipt/1", warehouse)
+    assert (delta["base_entries"], delta["added_entries"], delta["entries"]) == (0, 5, 5)
+    assert (delta["base_sha256"], delta["final_sha256"]) == (empty["sha256"], backup["sha256"])
+    for uid in (ALICE, BOB):
+        # Give the peer a valid, independently created base so that failure
+        # cannot be explained by the first file check of either command.
+        seed, local = f"/box/seed-{uid}", f"/box/base-{uid}.json"
+        assert success(invoke(container, uid, "init", seed, "-", body=opening)) == initial
+        assert success(invoke(container, uid, "backup", seed, local)) == empty
+        modes = subprocess.check_output(command(container, uid, "stat", "-c", "%u:%g:%a:%h:%s", local, delta_file),
+                                        stdin=subprocess.DEVNULL, timeout=TIMEOUT, text=True)
+        assert modes.splitlines() == [f"{uid}:{GROUP}:600:1:{empty['bytes']}",
+                                      f"{OWNER}:{GROUP}:600:1:{delta['bytes']}"]
+        refused(invoke(container, uid, "backup-delta", STOCK, local, empty["sha256"], replica), "UNSAFE_JOURNAL")
+        refused(invoke(container, uid, "restore-delta", replica, local, empty["sha256"], delta_file, delta["sha256"]),
+                "UNSAFE_BACKUP")
+    # A refused command must not have occupied this exact destination.
+    assert owner("restore-delta", empty_file, empty["sha256"], delta_file, delta["sha256"], stock=replica) == final
+    refused(invoke(container, OWNER, "permissions", replica), "NO_ACCESS_POLICY")
+    refused(invoke(container, OWNER, "serve", replica, LINK, "1"), "NO_ACCESS_POLICY")
+    for uid in (ALICE, BOB):
+        access(0, {uid: "post"}, uid=uid, stock=replica, error="UNSAFE_JOURNAL")
+    # Reverse the original roles. Replaying an existing request still needs
+    # post permission on this particular journal.
+    policy = access(0, {ALICE: "post", BOB: "read"}, stock=replica)
+    with serve(container, 6, stock=replica):
+        assert success(call(BOB, report)) == final
+        refused(call(BOB, requests[BOB]))
+        assert call(ALICE, order) == original
+        assert call(ALICE, fix) == fixed
+        assert call(ALICE, requests[ALICE]) == replies[ALICE]
+        access(1, {BOB: "post"}, stock=replica)
+        assert call(BOB, requests[BOB]) == replies[BOB]
+    assert owner("backup", f"{PRIVATE}/replica.json", stock=replica) == backup
+    assert owner("backup", f"{PRIVATE}/source.json") == backup
+    assert owner("permissions") == original_policy
     return dict(
         access_revisions=revisions, stale_access_refused=True, direct_access_refused=True,
         forged_uid_refused=True, read_only_enforced=True, live_revocation=True, read_regrant=True,
@@ -378,6 +423,12 @@ def exercise(container, peer_digest):
                       serve_without_policy_refused=True, new_policy_revision=new_policy["revision"],
                       both_uid_retries_identical=True, correction_retry_identical=True,
                       backup_digest_matched=True, original_policy_unchanged=True),
+        delta=dict(base_entries=delta["base_entries"], added_entries=delta["added_entries"],
+                   channel_actions_refused=True, peer_owned_base_matched=True, private_delta_mode=True,
+                   direct_backup_refused=True, direct_restore_refused=True, self_grant_refused=True,
+                   policy_absent=True, serve_without_policy_refused=True, new_policy_revision=policy["revision"],
+                   read_retry_refused=True, both_uid_retries_identical=True, correction_retry_identical=True,
+                   backup_digest_matched=True, source_unchanged=True),
     )
 
 

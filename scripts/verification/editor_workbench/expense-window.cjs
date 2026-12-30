@@ -8,6 +8,7 @@ const path = require('node:path');
 const {setTimeout: delay} = require('node:timers/promises');
 const {debug, window, workspace} = vscode;
 const type = 'rentgen-expense';
+const moduleName = 'Module.bsl';
 const windows = process.platform === 'win32';
 const root = process.env.RENTGEN_EXPENSE_PROFILE;
 const cli = process.env.RENTGEN_EXPENSE_CLI_SHA256;
@@ -145,8 +146,8 @@ function allowed(value) {
 }
 
 function moduleSource(value) {
-  return value?.name === 'Module.bsl' && value.sourceReference === 1 && value.path === undefined &&
-    value.checksums?.length === 1 && value.checksums[0].algorithm === 'SHA256' &&
+  return value?.name === moduleName && value.path === moduleName && value.sourceReference === 1 &&
+    Array.isArray(value.checksums) && value.checksums.length === 1 && value.checksums[0]?.algorithm === 'SHA256' &&
     value.checksums[0].checksum === source;
 }
 
@@ -189,10 +190,11 @@ function tracker(state) {
       check(success && state.terminated);
       state.disconnected = true;
     } else if (cmd === 'source') {
-      check(success && args.sourceReference === 1 && body.mimeType === 'text/x-rentgen-expense-bsl' &&
-        body.content.startsWith('\uFEFF') &&
+      check(success === true && args.sourceReference === 1 && body.mimeType === 'text/x-rentgen-expense-bsl' &&
+        typeof body.content === 'string' && body.content.startsWith('\uFEFF') &&
         hash(body.content) === source);
-      state.content = body.content;
+      // A second load cannot satisfy the first request's deadline.
+      if (seq === state.sourceRequest) state.content = body.content;
     } else if (cmd === 'stackTrace') {
       check(success && args.threadId === 1 && body.totalFrames === 2);
       body.stackFrames.forEach((frame, i) => {
@@ -212,8 +214,20 @@ function tracker(state) {
   }
   return {
     onWillReceiveMessage(message) {
-      if (message.type === 'request') pending.set(message.seq, {cmd:message.command,
-        args:message.arguments ?? {}, stop:state.stops.at(-1)});
+      if (message.type !== 'request') return;
+      const {seq, command:cmd, arguments:args = {}} = message;
+      if (!Number.isSafeInteger(seq) || seq < 1 || pending.has(seq)) {
+        state.failure ??= 'DAP_PROTOCOL';
+        return;
+      }
+      if (cmd === 'source') {
+        if (args?.sourceReference !== 1) {
+          state.failure ??= 'DAP_SOURCE';
+          return;
+        }
+        state.sourceRequest ??= seq;
+      }
+      pending.set(seq, {cmd, args, stop:state.stops.at(-1)});
     },
     onDidSendMessage(message) {
       try { receive(message); } catch {
@@ -260,13 +274,16 @@ function active(state, frame) {
     item.threadId === 1 && item.frameId === frame.id;
 }
 
+function moduleUri(uri) {
+  // URI paths can have a leading slash. The DAP label itself never does.
+  return uri?.scheme === 'debug' && !uri.authority && !uri.fragment && !!uri.query &&
+    (uri.path === moduleName || uri.path === '/' + moduleName);
+}
+
 function visible(uri, line) {
   const editor = window.activeTextEditor;
   const actual = editor?.document.uri;
-  // A reference-only source may use its display name as the editor path.
-  // The session and source reference in the debug URI must still match.
-  return actual?.scheme === 'debug' && !actual.authority && !actual.fragment &&
-    actual.query === uri.query && [uri.path, 'Module.bsl', '/Module.bsl'].includes(actual.path) &&
+  return moduleUri(actual) && actual.query === uri.query &&
     window.visibleTextEditors.includes(editor) &&
     editor.selections.length === 1 && editor.selection.active.line + 1 === line &&
     editor.visibleRanges.some(range => range.contains(editor.selection.active)) && editor.document;
@@ -285,9 +302,15 @@ async function inspect(state, index, line, reason) {
   await wait(state, () => active(state, top));
   stage = 'URI_' + line;
   const uri = debug.asDebugSourceUri(top.source, state.session);
-  check(uri.scheme === 'debug' && uri.query);
-  stage = 'SOURCE_' + line;
-  await wait(state, () => state.content);
+  check(moduleUri(uri));
+  if (index === 0) {
+    // The installed extension or workbench opens the source. Never request it
+    // here. Later stops must retain this same unchanged document.
+    stage = 'SOURCE_REQUEST_67';
+    await wait(state, () => state.sourceRequest);
+    stage = 'SOURCE_REPLY_67';
+    await wait(state, () => state.content);
+  }
   stage = 'SELECTION_' + line;
   const doc = await wait(state, () => visible(uri, line));
   stage = 'TEXT_' + line;

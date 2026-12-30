@@ -16,6 +16,7 @@ on:
       - tests/gui/browser/expense-debug.mjs
       - tests/gui/browser/expense-register.mjs
       - tests/gui/browser/expense-query.mjs
+      - tests/gui/browser/expense-print.mjs
       - tests/gui/browser/expense-receipt.mjs
       - tests/gui/browser/expense-correction.mjs
       - scripts/verification/expense_journal.py
@@ -53,6 +54,7 @@ on:
       - tests/gui/browser/expense-debug.mjs
       - tests/gui/browser/expense-register.mjs
       - tests/gui/browser/expense-query.mjs
+      - tests/gui/browser/expense-print.mjs
       - tests/gui/browser/expense-receipt.mjs
       - tests/gui/browser/expense-correction.mjs
       - scripts/verification/expense_journal.py
@@ -148,6 +150,14 @@ jobs:
             .rows == [["CABLE",107500,7500,12500,112500]]
           ' output/expense/query.json
           output/expense/rentgen-expense attest rust/posting-core/fixtures/expense.json > output/expense/replay-receipt.json
+          output/expense/rentgen-expense print-form rust/posting-core/fixtures/expense.json 9 > output/expense/print-form.json
+          jq -e --slurpfile attestation output/expense/replay-receipt.json '
+            .schema == "rentgen.expense.print-form/1" and .warehouse == "SKLAD-01" and
+            .document == "RN-001" and .revision == 3 and .issued_at == 9 and .verified_through == 10 and
+            .scenario_sha256 == $attestation[0].scenario_sha256 and
+            .lines == [{"sku":"SOCKET","milli":6000},{"sku":"CABLE","milli":2500}] and
+            .totals == (.lines | reverse)
+          ' output/expense/print-form.json
           output/expense/rentgen-expense transfer-plan rust/posting-core/fixtures/expense.json \
             rust/posting-core/fixtures/expected.json SYNTH > output/expense/transfer-plan.json
           jq -e --slurpfile attestation output/expense/replay-receipt.json '
@@ -329,7 +339,7 @@ jobs:
           node-version: '24.15.0'
       - name: Verify the observer binds its own fresh profile
         if: matrix.check == 'window'
-        run: node --test scripts/verification/editor_workbench/expense-window.test.cjs
+        run: node --test integrations/expense-debug/test/extension.test.cjs scripts/verification/editor_workbench/expense-window.test.cjs
       - name: Build the Linux debugger from the exact CLI and dependency notices
         if: matrix.check == 'window'
         run: |
@@ -367,6 +377,8 @@ jobs:
           - os: windows-2022
             engine: chromium
           - os: macos-15
+            engine: chromium
+          - os: macos-15-intel
             engine: chromium
           - os: ubuntu-22.04
             engine: firefox
@@ -415,7 +427,12 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$RUNNER_OS" == macOS ]]; then
-            [[ "$HOST_LABEL" == macos-15 && "$(sw_vers -productVersion)" == 15.* && "$(uname -m)" == arm64 ]]
+            [[ "$(sw_vers -productVersion)" == 15.* ]]
+            case "$HOST_LABEL" in
+              macos-15)       [[ "$RUNNER_ARCH" == ARM64 && "$(uname -m)" == arm64 ]] ;;
+              macos-15-intel) [[ "$RUNNER_ARCH" == X64 && "$(uname -m)" == x86_64 ]] ;;
+              *) exit 1 ;;
+            esac
           fi
           if [[ "$ENGINE" == webkit ]]; then
             unshare --user --map-current-user --net -- node tests/gui/browser/expense-portable.mjs "$ENGINE"
@@ -431,6 +448,9 @@ jobs:
       - name: Project and sort register rows, reopen a posting outside the interval
         if: ${{ !cancelled() && matrix.engine == 'chromium' && runner.os == 'Linux' }}
         run: node tests/gui/browser/expense-query.mjs
+      - name: Verify the active posting and the isolated A4 page with the same Chromium
+        if: ${{ !cancelled() && matrix.engine == 'chromium' && runner.os == 'Linux' }}
+        run: node tests/gui/browser/expense-print.mjs
       - name: Recalculate the typed receipt and reject a changed decision or model
         if: ${{ !cancelled() && matrix.engine == 'chromium' && runner.os == 'Linux' }}
         run: node tests/gui/browser/expense-receipt.mjs
@@ -440,12 +460,13 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: expense-${{ runner.os }}-${{ matrix.engine }}-diagnostics
+          name: expense-${{ runner.os }}-${{ matrix.engine }}${{ matrix.os == 'macos-15-intel' && '-intel' || '' }}-diagnostics
           path: |
             output/portable-failure.png
             output/expense/debug-failure.png
             output/expense/register-failure.png
             output/expense/query-failure.png
+            output/expense/print-failure.png
             output/expense/receipt-failure.png
             output/expense/correction-failure.png
           if-no-files-found: ignore
@@ -453,7 +474,7 @@ jobs:
         if: ${{ !cancelled() && steps.portable.outcome == 'success' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: expense-${{ runner.os }}-${{ matrix.engine }}
+          name: expense-${{ runner.os }}-${{ matrix.engine }}${{ matrix.os == 'macos-15-intel' && '-intel' || '' }}
           path: output/portable.json
           if-no-files-found: error
       - name: Retain the variable inspection and screenshot
@@ -468,6 +489,8 @@ jobs:
             output/expense/register-browser.json
             output/expense/query.png
             output/expense/query-browser.json
+            output/expense/print.png
+            output/expense/print-browser.json
             output/expense/receipt.png
             output/expense/receipt-browser.json
             output/expense/correction.png
@@ -515,6 +538,7 @@ jobs:
           app = subprocess.run([exe, "describe"], capture_output=True, check=True, timeout=20)
           assert app.stdout == (golden / "application.json").read_bytes() and not app.stderr
           assert run("attest") == (golden / "replay-receipt.json").read_bytes()
+          assert run("print-form", "9") == (golden / "print-form.json").read_bytes()
           assert json.loads(run("verify-receipt", golden / "replay-receipt.json")) == {"matched": True}
           change = Path("fixtures/correction.json")
           before = golden / "before-correction.json"
@@ -534,7 +558,7 @@ jobs:
                      cli=sha(exe), report=sha(golden/"actual.json"), explanation=sha(golden/"explanation.json"),
                      notices=sha(out/"NOTICES.txt"), debug=sha(golden/"debug.json"), register=sha(golden/"register.json"),
                      query_input=sha(query_input), query=sha(golden/"query.json"),
-                     transfer_plan=sha(golden/"transfer-plan.json"),
+                     transfer_plan=sha(golden/"transfer-plan.json"), print_form=sha(golden/"print-form.json"),
                      replay_receipt=sha(golden/"replay-receipt.json"), application=sha(golden/"application.json"),
                      change_sha256=sha(change), prefix_sha256=sha(before),
                      corrected_sha256=sha(golden/"corrected.json"), correction_refused=True,
@@ -583,7 +607,7 @@ jobs:
           if-no-files-found: error
       - name: Verify the Windows observer and private profile guards
         if: matrix.engine == 'cli'
-        run: node --test scripts/verification/editor_workbench/expense-window.test.cjs
+        run: node --test integrations/expense-debug/test/extension.test.cjs scripts/verification/editor_workbench/expense-window.test.cjs
       - name: Install the Windows VSIX and inspect the session in pinned VSCodium
         if: matrix.engine == 'cli'
         run: python -I -B scripts/verification/editor_workbench/expense_windows.py
