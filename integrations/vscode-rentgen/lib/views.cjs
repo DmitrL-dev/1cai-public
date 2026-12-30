@@ -34,7 +34,19 @@ async function confirmRestore(subscribe, lookup, current, code, timeoutCode=code
   }
 }
 
-function createViews(vscode, client, context, {workbench = null, rustIndex = null, trusted = () => true, projectId = null, editRevision = null} = {}) {
+// The installed trial can replay these exact WASM inputs and answers.
+// Tab groups may be unavailable even when text editors are observable.
+function layoutRound(win,frame,wait_ms) {
+  let tabs=null;
+  try {
+    const groups=win.tabGroups?.all;
+    if (Array.isArray(groups) && groups.every(group=>Array.isArray(group.tabs)))
+      tabs=groups.reduce((n,group)=>n+group.tabs.length,0);
+  } catch { /* Optional host API. Its absence says nothing about the layout. */ }
+  return Object.freeze({frame:Object.freeze(frame),wait_ms,visible:win.visibleTextEditors?.length ?? null,tabs});
+}
+
+function createViews(vscode, client, context, {workbench = null, rustIndex = null, trusted = () => true, projectId = null, editRevision = null, layoutTrial} = {}) {
   const modules = rustIndex || new ModuleIndex();
   const sources = new Page(), drafts = new Page(1000);
   const sourceHandles = new Handles(), draftHandles = new Handles();
@@ -304,7 +316,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
         if (e.document===active() && e.contentChanges.length) interrupt();
       }));
   }
-  function observeLayout(listeners, interrupt) {
+  function observeLayout(listeners, interrupt, trace) {
     const win=vscode.window;
     if (!rustIndex?.layoutOverlap || !rustIndex.beforeShow || vscode.env?.appName!=='Theia IDE' ||
         !win.onDidChangeActiveTextEditor || !win.onDidChangeVisibleTextEditors || !win.onDidChangeWindowState)
@@ -322,15 +334,18 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
       if (next) prior=next;
     }));
     listeners.push(win.onDidChangeVisibleTextEditors(()=>{changed=true;}));
-    return (read_us,interrupted)=>rustIndex.layoutOverlap({
-      initial:true,theia:true,read_us,focused_before,focused_after:win.state?.focused===true,
-      visible_editor:visibleBefore && visible(),
-      changed:changed || first!==win.activeTextEditor,interrupted
-    });
+    return (read_us,interrupted)=>{
+      const state={initial:true,theia:true,read_us,focused_before,focused_after:win.state?.focused===true,
+        visible_editor:visibleBefore && visible(),
+        changed:changed || first!==win.activeTextEditor,interrupted};
+      const overlap=rustIndex.layoutOverlap(state);
+      if (trace) trace.read=Object.freeze(state);
+      return overlap;
+    };
   }
   // Theia starts extension hosts while its own tabs are still being restored.
   // Observe the first editor and layout events before the only initial show.
-  async function waitForLayout(current,initial,theia,draft=false,overlap=0) {
+  async function waitForLayout(current,initial,theia,draft=false,overlap=0,trace) {
     const win=vscode.window, listeners=[];
     let prior=win.activeTextEditor?.document,changed=false,interrupted=false,delay=0;
     const observe=editor=>{
@@ -354,6 +369,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
         const frame={initial,theia,round,changed,interrupted,focused:win.state?.focused===true};
         if (!draft && rustIndex.layoutOverlap) frame.empty=!win.activeTextEditor;
         const ms=decide(frame);
+        if (trace) trace.rounds.push(layoutRound(win,frame,ms));
         if (ms===null && draft) return null;
         if (!ms) return delay;
         delay+=ms;
@@ -368,12 +384,12 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
       throw new Error('WORKBENCH_FOCUS_UNAVAILABLE');
     } finally { for (const listener of listeners) listener.dispose(); }
   }
-  async function showRestored(document, options, sameUri, current, initial, overlap) {
+  async function showRestored(document, options, sameUri, current, initial, overlap, trace) {
     const win=vscode.window, started=process.hrtime.bigint();
     const invalid='WORKBENCH_SHOW_UNCONFIRMED';
     const theia=vscode.env?.appName==='Theia IDE';
     const layout_ms=initial && rustIndex?.beforeShow && theia ?
-      await waitForLayout(current,initial,theia,false,overlap) : 0;
+      await waitForLayout(current,initial,theia,false,overlap,trace) : 0;
     const prior=win.activeTextEditor;
     let activity=false, requested=false, path='direct';
     const watches=[];
@@ -513,13 +529,15 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
           // Hand off to the layout/focus observers without an intervening await.
           const overlap=startup?.overlap() ?? 0;
           startup?.finishInput();
-          await showRestored(document,options,sameUri,current,initial,overlap);
+          const trace=startup?.trace;
+          await showRestored(document,options,sameUri,current,initial,overlap,trace);
           check();
           boundDocument(document.uri);
           if (!current() || vscode.window.activeTextEditor?.document!==document || document.isClosed || document.isDirty)
             throw new Error('WORKBENCH_SHOW_UNCONFIRMED');
+          if (trace) Object.freeze(trace.rounds);
           if (prepared) lastSourceRestore=Object.freeze({...lastSourceRestore,initial_read_us:prepared.read_us,
-            layout_overlap_ms:overlap});
+            layout_overlap_ms:overlap,...(trace && {layout_trace:Object.freeze(trace)})});
         } else await vscode.window.showTextDocument(document, options);
         displayed = true;
         check();
@@ -780,7 +798,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     const generation = ++selectionGeneration;
     const watches=[];
     const finishInput=()=>{for (const watch of watches.splice(0)) watch.dispose();};
-    let prepared, layout, interrupted=false;
+    let prepared, layout, trace, interrupted=false;
     try {
       if (!explicit && rustIndex?.initialSource)
         observeInput(watches,()=>vscode.window.activeTextEditor?.document,()=>{interrupted=true;});
@@ -803,7 +821,10 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
           rustIndex?.initialSource?.({snapshot:saved.snapshot,query:saved.query,source:saved.selection.ref})) {
         // Authorize the historical file before publishing any selection. Pass the
         // checked text once to the private provider, never to a command argument.
-        layout=observeLayout(watches,()=>{interrupted=true;});
+        if (/^reload-(?:[0-9]|1[01])$/.test(layoutTrial) && vscode.env?.appName==='Theia IDE' &&
+            vscode.extensions?.getExtension?.('rentgen-verification.editor-workbench-acceptance'))
+          trace={rounds:[]};
+        layout=observeLayout(watches,()=>{interrupted=true;},trace);
         const ref=saved.selection.ref, stamp=contextGeneration, start=process.hrtime.bigint();
         prepared={ref,text:await client.source(ref),read_us:Math.max(1,Number((process.hrtime.bigint()-start)/1000n))};
         check();
@@ -831,7 +852,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
           const token = row('source', {ref:selection.ref}, sourceHandles).token;
           const live=prepared ? ()=>current() && !interrupted : current;
           const overlap=()=>layout?.(prepared.read_us,interrupted);
-          await openSelection(token, live, true, !explicit, prepared ? {prepared,finishInput,overlap} : undefined);
+          await openSelection(token, live, true, !explicit, prepared ? {prepared,finishInput,overlap,trace} : undefined);
         }
       } else if (selection?.kind === 'draft') {
         const savedDraft = await client.draft(selection.draft_id, selection.revision); check();

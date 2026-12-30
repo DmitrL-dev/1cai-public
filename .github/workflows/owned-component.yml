@@ -2,6 +2,20 @@ name: Owned component comparison
 
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      require_editor:
+        type: boolean
+        required: true
+      editor_pin:
+        type: string
+        required: true
+      archive_id:
+        type: string
+        required: true
+      archive_digest:
+        type: string
+        required: true
   push:
     branches: [main]
     paths:
@@ -17,6 +31,8 @@ on:
       - rentgen_core/local.py
       - tests/unit/test_native_owned_component.py
       - tests/unit/test_native_owned_review.py
+      - tests/unit/test_owned_editor_binding.py
+      - scripts/verification/owned_editor_binding.py
       - scripts/verification/owned_review_host.cjs
       - integrations/vscode-rentgen/lib/core.cjs
       - integrations/vscode-rentgen/lib/rust-index.cjs
@@ -248,19 +264,50 @@ jobs:
              probe_sha256:$c.probe_sha256,zword:$c.zword,selection:$p,comparison:$c.comparison,
              samples:map({trial,elapsed_ns,probe_rss_bytes,child_peak_rss_bytes})}
           ' "$rows.archive" > owned-archive-binding.json
+      - name: Require the producer from this exact push and attempt
+        if: inputs.require_editor
+        id: editor_input
+        working-directory: current
+        env:
+          OWNED_EDITOR_PIN: ${{ inputs.editor_pin }}
+          ARCHIVE_ID: ${{ inputs.archive_id }}
+          ARCHIVE_DIGEST: ${{ inputs.archive_digest }}
+        run: python -I -B scripts/verification/owned_editor_binding.py expect
+      - name: Fetch the pinned Windows payload from this run
+        if: inputs.require_editor
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          artifact-ids: ${{ steps.editor_input.outputs.archive_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/owned-editor-input
+      - name: Check archive bytes before parsing and bind both builds to the installed VSIX
+        id: verified_editor
+        if: inputs.require_editor
+        working-directory: current
+        env:
+          OWNED_EDITOR_PIN: ${{ inputs.editor_pin }}
+          ARCHIVE_ID: ${{ inputs.archive_id }}
+          ARCHIVE_DIGEST: ${{ inputs.archive_digest }}
+        run: python -I -B scripts/verification/owned_editor_binding.py verify
       - name: Reauthorize both generations and return to the BSL call through Companion under Node
+        env:
+          REQUIRE_EDITOR: ${{ inputs.require_editor && '1' || '0' }}
+          RENTGEN_EDITOR_BINDING: ${{ steps.verified_editor.outputs.binding }}
         shell: bash
         run: |
           set -euo pipefail
           export RENTGEN_SEMANTIC_MODULE="$RUNNER_TEMP/_rentgen_semantic.so"
           export RENTGEN_OWNED_PAIR="$RUNNER_TEMP/case"
           export RENTGEN_OWNED_DELIVERY="$RENTGEN_OWNED_PAIR/old/delivery.so"
+          if [[ "$REQUIRE_EDITOR" == 1 ]]; then test -n "$RENTGEN_EDITOR_BINDING"; fi
           test "$(wc -c < "$RUNNER_TEMP/review-input.json")" -le 1048576
           (
             cd current
-            python -B -m pytest -q --tb=short tests/unit/test_native_owned_review.py::test_readback_from_isolated_comparison
+            python -B -m pytest -q --tb=short tests/unit/test_owned_editor_binding.py \
+              tests/unit/test_native_owned_review.py::test_readback_from_isolated_comparison
           )
           jq -e --slurpfile binding owned-archive-binding.json \
+            --argjson editor "${RENTGEN_EDITOR_BINDING:-null}" \
             --arg wasm "$RENTGEN_REVIEW_WASM_SHA256" \
             --arg engine "$(sha256sum "$RUNNER_TEMP/engine/zword" | cut -d ' ' -f 1)" \
             --arg probe "$(sha256sum "$RENTGEN_OWNED_PAIR/probe" | cut -d ' ' -f 1)" '
@@ -277,6 +324,14 @@ jobs:
                 old_snapshot:.sides.old.snapshot,new_snapshot:.sides.new.snapshot,call_line:9,attachment_line:2,
                 candidates:2,limitations:2,partial:true,selection_restored:true,
                 revoked:{review:"PROJECT_FORBIDDEN",source:"PROJECT_FORBIDDEN"}} and
+              (if $editor == null then (has("editor")|not) else
+                .editor.binding==$editor and $editor.context.source==$b.source and
+                $editor.context.tree==$b.tree and $editor.context.run==$b.run and
+                $editor.linux_wasm_sha256==$wasm and
+                (.editor.linux_projection_sha256|type=="string" and test("^[a-f0-9]{64}$")) and
+                .editor.linux_projection_sha256==.editor.windows_projection_sha256 and
+                .editor.companion==(.companion+{wasm_sha256:$editor.windows_wasm_sha256})
+              end) and
               ([.reopen_samples[]|[.trial,.mode]] == [range(1;7) as $i |
                 (if $i%2==1 then "explain","reopen" else "reopen","explain" end) | [$i,.]]) and
               all(.reopen_samples[]; .ns>0 and .rss_bytes>0) and
@@ -298,7 +353,11 @@ jobs:
              runtime_observed,analyzer_started,call_to_export_confirmed,
              review_id,companion,tool_mismatch,reopen_samples:[.reopen_samples[]|{trial,mode,ns,rss_bytes}],
              explanation:(.explanation|{schema,partial,location,changed,identical,limitations,unconfirmed}),
-             samples:[.samples[]|{trial,mode,ns,rss_bytes}]}
+             samples:[.samples[]|{trial,mode,ns,rss_bytes}]} +
+             (if $editor == null then {} else
+                {editor:{binding:$editor,linux_projection_sha256:.editor.linux_projection_sha256,
+                  windows_projection_sha256:.editor.windows_projection_sha256,companion:.editor.companion}}
+              end)
           ' "$RUNNER_TEMP/review-result.json" > owned-review.json
           {
             printf '### Delivery · Linux x64\n\n'
@@ -307,6 +366,9 @@ jobs:
             jq -r '.explanation | .location, "", .changed, "", .identical, "",
               (.limitations[] | "- " + .), "", .unconfirmed' owned-review.json
             printf '\nCompanion под Node и WASM сверили вызов и восстановили выделение. После отзыва прав Core закрыл оба чтения. Графический редактор не запускался.\n'
+            if [[ "$REQUIRE_EDITOR" == 1 ]]; then
+              printf '\nНа Linux совпали результаты двух модулей WASM. Один собран здесь, второй проверен в установленном редакторе Windows того же запуска.\n'
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:

@@ -1,6 +1,7 @@
 //! Compare installed Companion versions, keeping this job's Core, WASM,
 //! editors, captured data and durable selection fixed. Windows CI only.
 use super::{digest, file_hashes, inventory, project, read, reason_label, visible};
+use rentgen_workbench_runtime::persistence::{before_show, layout_overlap};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs;
@@ -19,6 +20,72 @@ pub(super) fn before(mode: &str) -> Option<bool> {
     let n = raw.parse::<usize>().ok()?;
     (matches!(prefix, "reload" | "visible") && n < SAMPLES && raw == n.to_string())
         .then_some(matches!(n % 4, 0 | 3))
+}
+
+// Only the ordinary Theia candidate records this trace. Reuse the exact
+// runtime decisions, including their strict input schemas. Both empty and
+// visible_editor have compatibility defaults, but are mandatory here.
+fn layout_receipt(mode: &str, theia: bool, host: &Value, mut result: Value) -> Option<Value> {
+    let key = "source_layout_trace";
+    if !theia || !mode.starts_with("reload-") || before(mode) != Some(false) {
+        return host.get(key).is_none().then_some(result);
+    }
+    let trace = &host[key];
+    let read = &trace["read"];
+    let rounds = trace["rounds"].as_array()?;
+    let overlap = layout_overlap(&serde_json::to_vec(read).ok()?).ok()?;
+    if trace.as_object()?.len() != 2
+        || !(2..=9).contains(&rounds.len())
+        || read["read_us"] != result["companion"]["initial_read_us"]
+        || read["interrupted"] != false
+        || result["source_overlap_ms"] != overlap
+        || read["focused_after"] != rounds[0]["frame"]["focused"]
+        || (read["visible_editor"].as_bool()?
+            && (rounds[0]["frame"]["empty"] != false || rounds[0]["visible"].as_u64()? == 0))
+    {
+        return None;
+    }
+    let mut checked = Vec::with_capacity(rounds.len());
+    let mut total = 0_u64;
+    for (i, step) in rounds.iter().enumerate() {
+        let frame = &step["frame"];
+        let wait = before_show(&serde_json::to_vec(frame).ok()?).ok()?;
+        if step.as_object()?.len() != 4
+            || frame["round"] != i
+            || !frame["empty"].is_boolean()
+            || step["wait_ms"] != wait
+            || (wait == 0) != (i + 1 == rounds.len())
+        {
+            return None;
+        }
+        for field in ["visible", "tabs"] {
+            let count = step.get(field)?;
+            if !count.is_null() {
+                u16::try_from(count.as_u64()?).ok()?;
+            }
+        }
+        total += u64::from(wait);
+        let mut row = step.clone();
+        if i > 0 && wait > 0 {
+            let mut reasons = Vec::new();
+            if i == 1 && frame["empty"] == true {
+                reasons.push("empty_guard");
+            }
+            if frame["changed"] == true {
+                reasons.push("layout_changed");
+            }
+            if frame["focused"] == false {
+                reasons.push("unfocused");
+            }
+            row["extended_for"] = json!(reasons);
+        }
+        checked.push(row);
+    }
+    if result["source_layout_ms"] != total {
+        return None;
+    }
+    result[key] = json!({"read":read,"rounds":checked});
+    Some(result)
 }
 
 fn save(path: &Path, data: &Value) {
@@ -181,7 +248,9 @@ impl Runner<'_> {
         save(&profile.join(format!("{mode}.json")), launch);
         let owner = self.supervise(base, mode, launch);
         let host = read(&profile.join(format!("result-{mode}.json")));
-        let mut reduced = project(mode, &host, &owner).unwrap_or_else(|| {
+        let checked = project(mode, &host, &owner)
+            .and_then(|result| layout_receipt(mode, theia, &host, result));
+        let mut reduced = checked.unwrap_or_else(|| {
             let stage = host["checkpoint"]
                 .as_str()
                 .filter(|s| s.len() < 64 && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'));
@@ -229,6 +298,101 @@ impl Runner<'_> {
         reduced["side"] = json!(side);
         reduced
     }
+}
+
+#[test]
+fn only_the_ordinary_theia_candidate_supplies_an_exact_layout_trace() {
+    let frame = |round: u8, wait_ms: u16| {
+        json!({"frame":{"initial":true,"theia":true,"round":round,"empty":true,
+            "changed":false,"focused":true,"interrupted":false},
+            "wait_ms":wait_ms,"visible":0,"tabs":null})
+    };
+    let key = "source_layout_trace";
+    let trace = json!({"read":{"initial":true,"theia":true,"read_us":350_999,
+        "focused_before":true,"focused_after":true,"visible_editor":false,
+        "changed":false,"interrupted":false},"rounds":[frame(0,1100),frame(1,200),frame(2,0)]});
+    let result = json!({"source_layout_ms":1300,"source_overlap_ms":0,
+        "companion":{"initial_read_us":350_999}});
+    let host = json!({key:trace});
+    let verify =
+        |trace: &Value| layout_receipt("reload-1", true, &json!({key:trace}), result.clone());
+    let output = verify(&trace).unwrap();
+    assert_eq!(
+        output[key]["rounds"][1]["extended_for"],
+        json!(["empty_guard"])
+    );
+    assert!(layout_receipt("reload-1", true, &json!({}), result.clone()).is_none());
+    for (mode, theia) in [("reload-0", true), ("reload-1", false), ("visible-1", true)] {
+        assert!(layout_receipt(mode, theia, &host, result.clone()).is_none());
+        assert!(layout_receipt(mode, theia, &json!({}), result.clone()).is_some());
+    }
+    let mut late = trace.clone();
+    for i in [1, 2] {
+        late["rounds"][i]["frame"]["empty"] = json!(false);
+        late["rounds"][i]["visible"] = json!(1);
+        late["rounds"][i]["tabs"] = json!(1);
+    }
+    late["rounds"][1]["frame"]["changed"] = json!(true);
+    assert_eq!(
+        verify(&late).unwrap()[key]["rounds"][1]["extended_for"],
+        json!(["layout_changed"])
+    );
+    late["rounds"][1]["frame"]["focused"] = json!(false);
+    assert_eq!(
+        verify(&late).unwrap()[key]["rounds"][1]["extended_for"],
+        json!(["layout_changed", "unfocused"])
+    );
+    for (path, bad) in [
+        ("/read/read_us", json!(350_998)),
+        ("/read/focused_after", json!(false)),
+        ("/read/interrupted", json!(true)),
+        ("/read/visible_editor", json!(true)),
+        ("/rounds/0/wait_ms", json!(900)),
+        ("/rounds/1/wait_ms", json!(400)),
+        ("/rounds/1/frame/round", json!(2)),
+        ("/rounds/1/frame/empty", json!(false)),
+        ("/rounds/1/frame/interrupted", json!(true)),
+        ("/rounds/1/tabs", json!(65536)),
+        ("/rounds/1/visible", json!("private")),
+        ("/rounds/2/frame/changed", json!(true)),
+        ("/rounds/2/wait_ms", json!(200)),
+    ] {
+        let mut altered = trace.clone();
+        *altered.pointer_mut(path).unwrap() = bad;
+        assert!(verify(&altered).is_none(), "{path}");
+    }
+    for path in ["", "/read", "/rounds/1", "/rounds/2/frame"] {
+        let mut altered = trace.clone();
+        altered.pointer_mut(path).unwrap()["private"] = json!("unpublished");
+        assert!(verify(&altered).is_none(), "{path}");
+    }
+    for (path, name) in [("/read", "visible_editor"), ("/rounds/2/frame", "empty")] {
+        let mut altered = trace.clone();
+        altered
+            .pointer_mut(path)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove(name);
+        assert!(verify(&altered).is_none(), "{path}");
+    }
+    let mut short = trace.clone();
+    short["rounds"].as_array_mut().unwrap().pop();
+    assert!(verify(&short).is_none());
+    short["read"]["visible_editor"] = json!(true);
+    for step in short["rounds"].as_array_mut().unwrap() {
+        step["visible"] = json!(1);
+        step["frame"]["empty"] = json!(false);
+    }
+    short["rounds"][1]["wait_ms"] = json!(0);
+    let settled = json!({key:short});
+    let mut credit = result.clone();
+    credit["source_overlap_ms"] = json!(350);
+    assert!(layout_receipt("reload-1", true, &settled, credit.clone()).is_none());
+    credit["source_layout_ms"] = json!(1100);
+    assert!(layout_receipt("reload-1", true, &settled, credit.clone()).is_some());
+    credit["source_overlap_ms"] = json!(0);
+    assert!(layout_receipt("reload-1", true, &settled, credit).is_none());
 }
 
 #[test]

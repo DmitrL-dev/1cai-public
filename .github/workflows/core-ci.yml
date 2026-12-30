@@ -84,6 +84,10 @@ jobs:
   windows-artifacts:
     runs-on: windows-latest
     timeout-minutes: 60
+    outputs:
+      owned_kit: ${{ steps.owned_kit.outputs.pin }}
+      verified_kit_id: ${{ steps.verified_kit.outputs.artifact-id }}
+      verified_kit_digest: ${{ steps.verified_kit.outputs.artifact-digest }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -153,7 +157,12 @@ jobs:
         run: python scripts/verification/verify_snapshot_diff_delivery.py --python output/core-kit/offline-install/environment/Scripts/python.exe --scanner "output/core-kit/$env:CORE_KIT_NAME/bsl-scan.exe" --output output/verification
       - name: Verify installed observer across processes
         run: python scripts/verification/verify_observer_delivery.py --python output/core-kit/offline-install/environment/Scripts/python.exe --scanner "output/core-kit/$env:CORE_KIT_NAME/bsl-scan.exe" --output output/observer-verification
+      - name: Pin the original VSIX producer for the owned editor check
+        id: owned_kit
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[owned-editor]')
+        run: python -I -B scripts/verification/owned_editor_binding.py kit
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        id: verified_kit
         with:
           name: verified-core-development
           path: |
@@ -340,6 +349,10 @@ jobs:
   native-editor-workbench:
     needs: windows-artifacts
     runs-on: windows-latest
+    outputs:
+      owned_editor: ${{ steps.owned_editor.outputs.pin }}
+      owned_archive_id: ${{ steps.owned_archive.outputs.artifact-id }}
+      owned_archive_digest: ${{ steps.owned_archive.outputs.artifact-digest }}
     timeout-minutes: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[editor-pairs]') && 65 || 40 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -385,8 +398,15 @@ jobs:
           RENTGEN_TEST_EDITOR_GIT: rust/workbench-runtime/target/release/examples/editor_git.exe
         run: python -m pytest -q --tb=short tests/integration/test_editor_workbench_archive.py tests/integration/test_editor_workbench_inputs.py
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main' || !contains(github.event.head_commit.message, '[owned-editor]')
         with:
           name: verified-core-development
+          path: output/editor-input
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        if: needs.windows-artifacts.outputs.owned_kit != '' && needs.windows-artifacts.outputs.verified_kit_id != ''
+        with:
+          artifact-ids: ${{ needs.windows-artifacts.outputs.verified_kit_id }}
+          merge-multiple: true
           path: output/editor-input
       - name: Prepare owned editor workbench attempt
         id: editor_paths
@@ -448,6 +468,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Keep the exact verified development module and notices
+        id: verified_wasm
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: verified-workbench-wasm-development
@@ -455,6 +476,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Upload reduced real editor workbench evidence
+        id: editor_evidence
         if: always() && steps.editor_paths.outputs.work != ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
@@ -466,6 +488,28 @@ jobs:
             ${{ steps.editor_paths.outputs.work }}/evidence/wasm-build.json
             ${{ steps.editor_paths.outputs.work }}/evidence/supervisor-*.json
           if-no-files-found: warn
+          retention-days: 14
+      - name: Bind the accepted module and public receipts to this producer attempt
+        id: owned_editor
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[owned-editor]')
+        env:
+          EDITOR_WORKDIR: ${{ steps.editor_paths.outputs.work }}
+          OWNED_KIT: ${{ needs.windows-artifacts.outputs.owned_kit }}
+          KIT_ID: ${{ needs.windows-artifacts.outputs.verified_kit_id }}
+          KIT_DIGEST: ${{ needs.windows-artifacts.outputs.verified_kit_digest }}
+          MODULE_ID: ${{ steps.verified_wasm.outputs.artifact-id }}
+          MODULE_DIGEST: ${{ steps.verified_wasm.outputs.artifact-digest }}
+          EVIDENCE_ID: ${{ steps.editor_evidence.outputs.artifact-id }}
+          EVIDENCE_DIGEST: ${{ steps.editor_evidence.outputs.artifact-digest }}
+        run: python -I -B scripts/verification/owned_editor_binding.py seal
+      - name: Transfer only the verified module, notices and two public receipts
+        id: owned_archive
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[owned-editor]')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: owned-editor-input
+          path: ${{ steps.editor_paths.outputs.work }}/owned-editor.zip
+          if-no-files-found: error
           retention-days: 14
       - name: Compare installed VSCodium and Theia on the same synthetic task
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -517,6 +561,16 @@ jobs:
           path: ${{ steps.editor_paths.outputs.work }}/evidence/reload-pairs-*.json
           if-no-files-found: error
           retention-days: 14
+
+  owned-editor:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[owned-editor]')
+    needs: native-editor-workbench
+    uses: ./.github/workflows/owned-component.yml
+    with:
+      require_editor: true
+      editor_pin: ${{ needs.native-editor-workbench.outputs.owned_editor }}
+      archive_id: ${{ needs.native-editor-workbench.outputs.owned_archive_id }}
+      archive_digest: ${{ needs.native-editor-workbench.outputs.owned_archive_digest }}
 
   semantic-corpus:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

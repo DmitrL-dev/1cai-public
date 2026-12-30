@@ -298,13 +298,19 @@ print(json.dumps({"result": data}))
 
 
 async def _companion_readback(source, runtime, ctx, config, pins, bound, reopen):
-    """One Linux Node host. Each step waits for its request before reading Core."""
+    """Use independent Linux Node processes and withdraw access once for every open host."""
     import asyncio
     from dataclasses import asdict
 
     root = Path(os.environ["RENTGEN_OWNED_PAIR"]).parent / "owned-wasm"
     wasm = os.environ["RENTGEN_REVIEW_WASM_SHA256"]
     assert sys.platform == "linux" and own.digest((root / "workbench.wasm").read_bytes()) == wasm
+    modules = [(root, wasm)]
+    binding = json.loads(os.environ.get("RENTGEN_EDITOR_BINDING") or "null")
+    assert (binding is not None) == (os.environ.get("REQUIRE_EDITOR", "0") == "1")
+    if binding is not None:
+        assert binding["editor_launched"] is False and binding["linux_wasm_sha256"] == wasm
+        modules.append((root.parent / "owned-editor-wasm", binding["windows_wasm_sha256"]))
     head = runtime.head(ctx.principal, PROJECT).snapshot
     assert head.snapshot_id == pins[1][0]
     ref = dict(snapshot=asdict(head), layer_id="base", relative_path=own.CALLER, raw_sha256=own.digest(own.BSL))
@@ -323,8 +329,6 @@ async def _companion_readback(source, runtime, ctx, config, pins, bound, reopen)
         return fresh
 
     def withdrawn():
-        with ctx.state.transaction(Principal("owner", "local_os"), write=True) as tx:
-            revoke_membership(tx, ctx.principal)
         errors = {}
         for key, call in (("review", compare), ("source", read)):
             with pytest.raises(CoreError) as failure:
@@ -333,37 +337,55 @@ async def _companion_readback(source, runtime, ctx, config, pins, bound, reopen)
             errors[key] = failure.value.code
         return errors
 
-    host = await asyncio.create_subprocess_exec(
-        "node", source / "scripts/verification/owned_review_host.cjs", root, wasm,
-        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=4096)
-
-    async def respond(operation, make_frame):
-        assert await host.stdout.readline() == (operation + "\n").encode()
-        frame = json.dumps(make_frame(), ensure_ascii=False, separators=(",", ":")).encode()
+    async def send(host, value):
+        frame = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
         assert len(frame) <= 65536
         host.stdin.write(frame + b"\n")
         await host.stdin.drain()
 
+    async def respond(host, operation, make_frame):
+        assert await host.stdout.readline() == (operation + "\n").encode()
+        await send(host, make_frame())
+
+    def back():
+        row = read()
+        compare()  # Recheck both inputs and the head before releasing the source.
+        return dict(source=row)
+
+    hosts, replies, projections = [], [], []
     try:
         async with asyncio.timeout(60):
-            await respond("source", lambda: dict(ref=ref, source=read(), pins=expected))
-            await respond("compare", lambda: dict(source=read(), report=compare()))
-
-            def back():
-                row = read()
-                compare()  # Recheck both inputs and the head before releasing the source.
-                return dict(source=row)
-
-            await respond("return", back)
-            await respond("reopen", withdrawn)
-            host.stdin.close()
-            result = json.loads(await host.stdout.readline())
-            assert await host.stdout.read(1) == b"" and await host.wait() == 0
-            return result
+            for folder, sha in modules:
+                host = await asyncio.create_subprocess_exec(
+                    "node", source / "scripts/verification/owned_review_host.cjs", folder, sha,
+                    stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=4096)
+                hosts.append(host)
+                await respond(host, "source", lambda: dict(ref=ref, source=read(), pins=expected))
+                await respond(host, "compare", lambda: dict(source=read(), report=compare()))
+                await respond(host, "return", back)
+                assert await host.stdout.readline() == b"reopen\n"
+            with ctx.state.transaction(Principal("owner", "local_os"), write=True) as tx:
+                revoke_membership(tx, ctx.principal)
+            for host, (_, sha) in zip(hosts, modules, strict=True):
+                await send(host, withdrawn())
+                host.stdin.close()
+                result = json.loads(await host.stdout.readline())
+                assert await host.stdout.read(1) == b"" and await host.wait() == 0
+                assert result["wasm_sha256"] == sha
+                projections.append(result.pop("projection_sha256"))
+                replies.append(result)
+            if binding is None:
+                return dict(companion=replies[0])
+            assert replies[1] == {**replies[0], "wasm_sha256": binding["windows_wasm_sha256"]}
+            assert projections[0] == projections[1]
+            return dict(companion=replies[0], editor=dict(
+                binding=binding, companion=replies[1], linux_projection_sha256=projections[0],
+                windows_projection_sha256=projections[1]))
     finally:
-        if host.returncode is None:
-            host.kill()
-            await host.wait()
+        for host in hosts:
+            if host.returncode is None:
+                host.kill()
+                await host.wait()
 
 
 @pytest.mark.skipif(not os.getenv("RENTGEN_OWNED_PAIR"), reason="Private isolated Zword replies required")
@@ -454,14 +476,14 @@ def test_readback_from_isolated_comparison(tmp_path):
             runtime.owned_review(ctx, config, *pins, **options, cancelled=lambda: True, **extra)
         assert cancelled.value.code == "OPERATION_INTERRUPTED"
     # Keep the host, fresh reads and withdrawal outside every measured pair.
-    companion = asyncio.run(_companion_readback(source, runtime, ctx, config, pins, bound, {**options, **reopen}))
+    readback = asyncio.run(_companion_readback(source, runtime, ctx, config, pins, bound, {**options, **reopen}))
     for extra in variants:
         with pytest.raises(CoreError) as revoked:
             runtime.owned_review(ctx, config, *pins, **options, **extra)
         assert revoked.value.code == "PROJECT_FORBIDDEN"
     with (root / "review-result.json").open("x", encoding="ascii") as stream:
         json.dump(dict(schema=1, sides=proof["sides"], comparison=review["comparison"], explanation=note,
-                       engine_sha256=tools[0], probe_sha256=tools[1], review_id=review_id, companion=companion,
+                       engine_sha256=tools[0], probe_sha256=tools[1], review_id=review_id, **readback,
                        tool_mismatch=stale.value.code, reopen_samples=paired,
                        semantic_sha256=proof["semantic_sha256"], zword=PROFILE,
                        cancelled=cancelled.value.code, revoked=revoked.value.code,

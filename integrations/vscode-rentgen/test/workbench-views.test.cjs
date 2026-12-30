@@ -11,7 +11,7 @@ const ref = selected => ({snapshot:selected,layer_id:'base',relative_path:'Commo
 const receipt = revision => ({project_id:project,draft_id:'00000000-0000-4000-8000-000000000002',revision,
   source_ref:ref(snapshot('a')),title:'Manual',proposal_content_id:'d'.repeat(64)});
 function memory() {let value;return {get:()=>value,update:async(_,next)=>{value=next;},value:()=>value};}
-function fixture(storage=memory(),rustIndex=null,editRevision=null) {
+function fixture(storage=memory(),rustIndex=null,editRevision=null,layoutTrial) {
   const commands=new Map(),shown=[],comparisons=[],panels=new Map(),context={subscriptions:[]};
   const state={head:snapshot('a'),headReads:0,sourceReads:[],draftReads:[],denied:null};
   let provider,closed;
@@ -39,7 +39,7 @@ function fixture(storage=memory(),rustIndex=null,editRevision=null) {
       },showErrorMessage(){},showInputBox:async()=>undefined,showQuickPick:async()=>undefined}};
   let trusted=true;
   const workbench=createWorkbenchState(storage,config);
-  const views=createViews(vscode,client,context,{workbench,projectId:project,trusted:()=>trusted,rustIndex,editRevision});
+  const views=createViews(vscode,client,context,{workbench,projectId:project,trusted:()=>trusted,rustIndex,editRevision,layoutTrial});
   return {views,client,state,vscode,commands,shown,comparisons,storage,context,panels,workbench,
     read:uri=>provider.provideTextDocumentContent(uri),close:uri=>closed({uri}),
     reject:(name,code='PROJECT_FORBIDDEN')=>failures.fire([name,code]),
@@ -360,13 +360,13 @@ test('restored source is re-read by its exact reference and keeps the saved modu
   assert.equal(second.views.workbenchSnapshot().query,'Первый');assert.equal(second.shown.length,1);
   assert.equal(second.shown[0].text,'a'.repeat(64));assert.equal(second.state.headReads,0);
 });
-async function sourceRestore(engine=null) {
+async function sourceRestore(engine=null,layoutTrial) {
   const storage=memory(),first=fixture(storage);
   await first.views.initialize();
   const selected=(await first.views.sources())[0];
   await first.commands.get('rentgen.openSelection')(selected.token);
   first.dispose();
-  const f=fixture(storage,engine);
+  const f=fixture(storage,engine,null,layoutTrial);
   f.state.head=snapshot('b');
   const opened=new f.vscode.EventEmitter(),active=new f.vscode.EventEmitter();
   Object.assign(f.vscode.workspace,{textDocuments:[],onDidOpenTextDocument:opened.event});
@@ -1012,6 +1012,63 @@ test('empty Theia cannot spend a read as settled layout before a late file appea
       }
       assert.deepEqual(f.calls,[ref(snapshot('a'))]);
       for (const event of [visible,focus,selection,f.active]) assert.equal(event.listeners.size,0);
+      f.dispose();
+    }
+  });
+test('only the ordinary installed Theia trial observes the exact layout calls and tab counts',
+  {skip:!process.env.RENTGEN_TEST_WORKBENCH_WASM},async t=>{
+    const engine=await focusEngine(t);
+    t.mock.timers.enable({apis:['setTimeout']});
+    const flush=()=>new Promise(resolve=>setImmediate(resolve));
+    for (const [phase,probe,record] of [[undefined,true,false],['reload-1',false,false],
+        ['reload-01',true,false],['visible-1',true,false],['nav-reopen',true,false],['reload-1',true,true]]) {
+      const calls=[];
+      let read,tabReads=0;
+      const f=await sourceRestore({...engine,
+        layoutOverlap(state) {read=structuredClone(state);return engine.layoutOverlap(state);},
+        beforeShow(frame) {
+          const wait_ms=engine.beforeShow(frame);
+          calls.push({frame:structuredClone(frame),wait_ms});
+          return wait_ms;
+        }},phase);
+      const win=f.vscode.window, visible=new f.vscode.EventEmitter(),focus=new f.vscode.EventEmitter();
+      f.vscode.env={appName:'Theia IDE'};
+      f.vscode.extensions={getExtension:id=>probe && id==='rentgen-verification.editor-workbench-acceptance'?{}:undefined};
+      win.state={focused:true};
+      win.visibleTextEditors=[];
+      win.onDidChangeVisibleTextEditors=visible.event;
+      win.onDidChangeWindowState=focus.event;
+      Object.defineProperty(win,'tabGroups',{get(){
+        tabReads++;
+        if (tabReads===1) throw new Error('unavailable');
+        return {all:[{tabs:win.visibleTextEditors.map(()=>({label:'private'}))}]};
+      }});
+      const done=f.views.initialize();
+      await flush();
+      t.mock.timers.tick(1100);await flush();
+      assert.equal(f.shown.length,0);
+      const file={document:{uri:{scheme:'file',path:'private'},isDirty:false,isClosed:false}};
+      win.activeTextEditor=file;win.visibleTextEditors=[file];
+      f.active.fire(file);visible.fire([file]);
+      t.mock.timers.tick(200);await flush();
+      assert.equal(f.shown.length,0);
+      t.mock.timers.tick(200);await done;
+      const status=f.views.sourceRestoreStatus();
+      assert.equal(status.layout_ms,1500);
+      assert.equal(f.shown.length,1);
+      assert.equal(tabReads,record?4:0);
+      assert.equal(Object.hasOwn(status,'layout_trace'),record);
+      if (record) {
+        const trace=status.layout_trace;
+        assert.deepEqual(trace,{read,rounds:calls.map((call,i)=>({...call,
+          visible:i<2?0:1,tabs:i===0?null:i===1?0:1}))});
+        assert.deepEqual(calls.map(c=>c.wait_ms),[1100,200,200,0]);
+        assert.deepEqual(calls.map(c=>c.frame.changed),[false,false,true,false]);
+        assert.ok([trace,trace.read,trace.rounds,...trace.rounds,...trace.rounds.map(r=>r.frame)].every(Object.isFrozen));
+        assert.ok(!JSON.stringify(trace).includes('private'));
+        await f.commands.get('rentgen.reloadWorkbench')();
+        assert.ok(!Object.hasOwn(f.views.sourceRestoreStatus(),'layout_trace'));
+      }
       f.dispose();
     }
   });

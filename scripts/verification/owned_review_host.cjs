@@ -120,6 +120,7 @@ async function run() {
   assert((await frames.next()).done);
   process.stdout.write(JSON.stringify({
     schema:1,scope:'owned-delivery-companion-wasm-linux-x86_64',wasm_sha256,
+    projection_sha256:reportDigest({answer,restored}),
     review_id:answer.review_id,source_sha256:ref.raw_sha256,
     old_snapshot:report.old.snapshot,new_snapshot:report.new.snapshot,
     call_line:restored.active.line+1,attachment_line:target.line+1,

@@ -103,6 +103,7 @@ exports.activate = async context => {
     const workbench = createWorkbenchState(storage, config);
     let revisionUI;
     const views = createViews(vscode, client, context, {workbench, rustIndex, trusted:()=>vscode.workspace.isTrusted,
+      layoutTrial:config.workbench_navigation==='durable-v1' && process.env.RENTGEN_SHELL_TRIAL,
       projectId:config.project_id,editRevision:()=>revisionUI?.editRevision()});
     const [metadataProbe,testProbe]=await Promise.allSettled([
       client.navigationCapability(),client.testQualifyCapability()

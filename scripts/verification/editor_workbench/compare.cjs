@@ -20,6 +20,35 @@ function focusSnapshot(attempt) {
       x=>x.document?.uri?.scheme==='rentgen-view')};
 }
 
+// Only bounded primitive observations may enter the private host result.
+// The native receipt verifier replays the decisions with this job's Rust code.
+function layoutTrace(focus) {
+  const trace=focus.layout_trace;
+  const exact=(value,keys)=>assert.deepEqual(Object.keys(value).sort(),keys.sort());
+  const flags=(value,keys)=>keys.forEach(key=>assert.equal(typeof value[key],'boolean'));
+  const count=n=>n===null || (Number.isSafeInteger(n) && n>=0 && n<=65535);
+  exact(trace,['read','rounds']);
+  const {read,rounds}=trace;
+  const readKeys=['initial','theia','focused_before','focused_after','visible_editor','changed','interrupted'];
+  exact(read,[...readKeys,'read_us']);
+  flags(read,readKeys);
+  assert.equal(read.read_us,focus.initial_read_us);
+  assert.ok(Array.isArray(rounds) && rounds.length>=2 && rounds.length<=9);
+  let total=0;
+  for (const [i,step] of rounds.entries()) {
+    exact(step,['frame','wait_ms','visible','tabs']);
+    const keys=['initial','theia','empty','changed','focused','interrupted'];
+    exact(step.frame,[...keys,'round']);
+    flags(step.frame,keys);
+    assert.equal(step.frame.round,i);
+    assert.ok(count(step.visible) && count(step.tabs));
+    assert.ok(Number.isSafeInteger(step.wait_ms) && step.wait_ms>=0 && step.wait_ms<=2500);
+    total+=step.wait_ms;
+  }
+  assert.equal(total,focus.layout_ms);
+  return trace;
+}
+
 // Never show the editor again. Displacement after confirmation invalidates the run.
 function observePeer(doc) {
   let timer,listener,confirmed=false,lost=false;
@@ -311,6 +340,9 @@ exports.run = async ({moduleRow,replace,problems}) => {
         }
         assert.ok(Number.isSafeInteger(focus.layout_ms));
         assert.ok(trial.shell==='theia' ? focus.layout_ms>=1100 && focus.layout_ms<=2500 : focus.layout_ms===0);
+        if (!baseline && phase.startsWith('reload-') && trial.shell==='theia')
+          report.source_layout_trace=layoutTrace(focus);
+        else assert.ok(!Object.hasOwn(focus,'layout_trace'));
         // Require the same active model across a real fresh Core read.
         // Do not open any document or change selection in this check.
         const checked=await mark('recheck',()=>api.revisionStatus());
@@ -369,6 +401,7 @@ exports.run = async ({moduleRow,replace,problems}) => {
             assert.equal(doc,document);
             const status=api.sourceRestoreStatus();
             assert.equal(status?.path,'retained');
+            assert.ok(!Object.hasOwn(status,'layout_trace'));
             const direct_read=status.direct===true;
             assert.equal(direct_read,true);
             assert.equal(doc.uri.scheme,'rentgen-view');
