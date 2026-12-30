@@ -1,0 +1,1298 @@
+{
+  "schema": 2,
+  "source": "732e9f7f4165d3c3a3a0808af267f07a45f6f619",
+  "tree": "18ae1940dfa7904bc8751c5905f71f9646a7c5a5",
+  "run": 52759898565,
+  "attempt": 1,
+  "artifacts": {
+    "expense-dap-windows": {
+      "id": 18245605892,
+      "name": "expense-dap-windows",
+      "bytes": 662,
+      "sha256": "53da3a7a6390d2e7b5791b43393e1381baff04d3acd37c45d06a4e1a0f3bf77d"
+    },
+    "expense-debug-linux": {
+      "id": 18245600273,
+      "name": "expense-debug-linux",
+      "bytes": 421445,
+      "sha256": "3fd1fc187394102af171a54ba25cfd387d62bd41b663f748f5b8c8e24f5d4af5"
+    },
+    "expense-debugger-linux-x64": {
+      "id": 18245486005,
+      "name": "expense-debugger-linux-x64",
+      "bytes": 450827,
+      "sha256": "cc422264882f29105e99abe7fc41ba1a8462434ea7985e1d4194540f62a02e84"
+    },
+    "expense-debugger-win32-x64": {
+      "id": 18245456359,
+      "name": "expense-debugger-win32-x64",
+      "bytes": 287615,
+      "sha256": "ae95a5cb868aadbd14a151db02fd5f0544fcf914209b26a2aade7eedfc595861"
+    },
+    "expense-offline": {
+      "id": 18245320388,
+      "name": "expense-offline",
+      "bytes": 1319868,
+      "sha256": "27cea3e0fc5e4a26d71f57e9bd0b8d250ae2a0b661d4d346b5e6006deb666b69"
+    },
+    "expense-Linux-webkit": {
+      "id": 18245260848,
+      "name": "expense-Linux-webkit",
+      "bytes": 1043,
+      "sha256": "7353e2fb689c1086f3dffabcd3aab702340f5d1bc7306451cd783f5dd45ad78e"
+    },
+    "expense-Windows-chromium": {
+      "id": 18244763529,
+      "name": "expense-Windows-chromium",
+      "bytes": 1054,
+      "sha256": "26e256c031988b3b2b5110f695bae5e7b052b34342cf48ff64bf37ecef6c4f44"
+    },
+    "expense-users-linux": {
+      "id": 18244442448,
+      "name": "expense-users-linux",
+      "bytes": 795,
+      "sha256": "2f2928fa0261d43d9384f08a506b4a25e5b5b23898f36c7ac50f40101c22a0ad"
+    },
+    "expense-dap-linux": {
+      "id": 18244317456,
+      "name": "expense-dap-linux",
+      "bytes": 657,
+      "sha256": "42e91f4adadb8d086220e8d844279700ff3c7b8e4abaff64c2e6c74476a20439"
+    },
+    "expense-cli-windows": {
+      "id": 18244033729,
+      "name": "expense-cli-windows",
+      "bytes": 278500,
+      "sha256": "b976c5eeb5fc5bc17848a53580c789c5aa61ed7bd7490ab6819c67a64ae0dca4"
+    },
+    "expense-Linux-chromium": {
+      "id": 18243814143,
+      "name": "expense-Linux-chromium",
+      "bytes": 1055,
+      "sha256": "4c7f8b40fba9dc6fc70119ac08f5f56fa5a3335e091415fd6923fd260d8c3394"
+    },
+    "expense-Linux-firefox": {
+      "id": 18243698595,
+      "name": "expense-Linux-firefox",
+      "bytes": 1048,
+      "sha256": "4176b160d9ff82254bdabb17be774f66fe293cc971e53647fbc38c021edd9155"
+    }
+  },
+  "native_session": false,
+  "release_authority": false,
+  "scope": "Synthetic stock example. HTML reconstructed from the precise web sources, WASM and CSP hashes. Workbook source reconstructed from literals. No client session, database or native application qualification.",
+  "local": {
+    "schema": 1,
+    "source": "732e9f7f4165d3c3a3a0808af267f07a45f6f619",
+    "run": "52759898565",
+    "attempt": "1",
+    "scope": "expense-local-replay",
+    "native_session": false,
+    "html": "edf618c10b57a9f525255f13a3b7638cf17e54eacdd0e945034d41c73d86a76b",
+    "wasm": "9ade837e7c48716fdaa16e738e4c42852d72d22f291b7cb6071eb4d49112b84f",
+    "cli": "526990826af355ab777d8839357e6a2d9cddcddf45096e873c7244e94341b351",
+    "workbook": "af0de84dd2db4281e1756f3f9dbbdfc925deccb8ff275e8b6139198158316592",
+    "client_module": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496",
+    "notices": "18179f0a19081e9e45b5ec469da0beeba60cd1e02ab9af1d6eda456e64585e3c",
+    "explanation": "1ef7f60ff73472d5c1612cce631dfb1ba98dbab7a32567dee9dcef430f832b2c",
+    "debug": "b06d4f28843b12a07071559a9d13cbdb7bcbbefcff39fa3aa6eb7a0cd08e62c8",
+    "register": "fc6d1195baa8ac352544dc52b27dad4e73d83db42fa535f9a9c448a36651a374",
+    "application": "587bb1fb1454ce1738b5c279beaaeb99a9eeaa4ed6e64ccba0dddf58220a7146",
+    "replay_receipt": "d42862997c706a8d771a50a4d90fa9afc542f3e223008cf75252cc1e3c5af2ed",
+    "correction_journal": "ab0929a2065c84c575f160cc518c3fc336743bbeaea3eb357a30c24442779b98",
+    "prefix": "da5e3863540ebd4ae7edafed9311de3bfef67fb74f6791348410a60dd1edac1f",
+    "change": "0876ae54bd414e4029e425e4f13c7934de2e4d5d2956e850823d2fc7beea879c",
+    "corrected": "17e97552c19f6a79efb46de478e6bbe471f326e57c24e9aa57d37a3000316971",
+    "scenario": "6e4673b617382830fa758cb5a41acf015cde778c9324f0db97740af505081abc",
+    "expected": "d1bec48b2d8dd60df1ef38c8549e3e733ae7b7a5acff8324a37fc5be498f73a8",
+    "reports": [
+      {
+        "name": "desktop",
+        "width": 1440,
+        "height": 950,
+        "browser": "141.0.7390.37",
+        "offline": true,
+        "requests": [],
+        "steps": 3,
+        "saved": "8f50d34d92534ceeeda4c6a135eca04ba59896ade8296dfba5640d78d1399e76",
+        "invalid_input_preserved": true,
+        "compare": [
+          "equal",
+          "different",
+          "invalid"
+        ]
+      },
+      {
+        "name": "phone",
+        "width": 390,
+        "height": 844,
+        "browser": "141.0.7390.37",
+        "offline": true,
+        "requests": [],
+        "reopened": "8f50d34d92534ceeeda4c6a135eca04ba59896ade8296dfba5640d78d1399e76",
+        "steps": 5,
+        "exact_milli": 119999
+      },
+      {
+        "name": "fixture",
+        "width": 1024,
+        "height": 820,
+        "browser": "141.0.7390.37",
+        "offline": true,
+        "requests": [],
+        "steps": 10,
+        "cli_matched": true,
+        "manual_report_matched": true,
+        "decisions": [
+          112,
+          68,
+          73,
+          75,
+          83,
+          93,
+          112,
+          112,
+          112,
+          112
+        ]
+      },
+      {
+        "name": "workbook-html",
+        "width": 1280,
+        "height": 970,
+        "browser": "141.0.7390.37",
+        "offline": true,
+        "requests": [],
+        "steps": 10,
+        "text_transfer": true,
+        "native_session": false,
+        "html": "edf618c10b57a9f525255f13a3b7638cf17e54eacdd0e945034d41c73d86a76b",
+        "sandbox": "allow-scripts",
+        "focus_checked": [
+          "replace",
+          "inspect",
+          "register",
+          "compare"
+        ],
+        "local_actions": [
+          "new-key",
+          "post-key",
+          "new-click",
+          "post-click"
+        ]
+      },
+      {
+        "name": "narrow",
+        "width": 360,
+        "height": 800,
+        "browser": "141.0.7390.37",
+        "offline": true,
+        "requests": [],
+        "steps": 2,
+        "restored_milli": 999999999999,
+        "code_length": 32
+      },
+      {
+        "name": "no-js",
+        "width": 390,
+        "height": 844,
+        "browser": "141.0.7390.37",
+        "offline": true,
+        "requests": [],
+        "steps": 0,
+        "warning_visible": true,
+        "actions_hidden": true
+      },
+      {
+        "name": "no-wasm",
+        "width": 390,
+        "height": 844,
+        "browser": "141.0.7390.37",
+        "offline": true,
+        "requests": [],
+        "steps": 0,
+        "warning_visible": true,
+        "actions_hidden": true
+      }
+    ]
+  },
+  "syntax": {
+    "schema": "rentgen.expense.syntax/1",
+    "server": "bsl-language-server-1.0.5",
+    "jar_sha256": "de97f571e6474c5c151cf859294f589ee01152de3b4826b43e1a80b69ee2602a",
+    "parser": "bsl-parser-0.37.2",
+    "atn_version": 3,
+    "modules": [
+      {
+        "name": "Check",
+        "sha256": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496",
+        "tokens": 2560,
+        "procedures": 5,
+        "functions": 9,
+        "errors": 0
+      },
+      {
+        "name": "Workbook",
+        "sha256": "af0de84dd2db4281e1756f3f9dbbdfc925deccb8ff275e8b6139198158316592",
+        "tokens": 51674,
+        "procedures": 62,
+        "functions": 0,
+        "errors": 0
+      }
+    ],
+    "rejected": [
+      "missing_paren",
+      "unknown_token",
+      "incomplete_access"
+    ],
+    "native_session": false
+  },
+  "register": {
+    "schema": "rentgen.expense.register/1",
+    "warehouse": "SKLAD-01",
+    "after": 0,
+    "through": 10,
+    "opening_count": 4,
+    "posted": 3,
+    "cancelled": 2,
+    "rejected": 5,
+    "balances": [
+      {
+        "sku": "CABLE",
+        "opening_milli": 120000,
+        "issued_milli": 22500,
+        "returned_milli": 20000,
+        "closing_milli": 117500
+      },
+      {
+        "sku": "SOCKET",
+        "opening_milli": 40000,
+        "issued_milli": 10000,
+        "returned_milli": 4000,
+        "closing_milli": 34000
+      },
+      {
+        "sku": "SWITCH",
+        "opening_milli": 24000,
+        "issued_milli": 3000,
+        "returned_milli": 3000,
+        "closing_milli": 24000
+      },
+      {
+        "sku": "DUCT",
+        "opening_milli": 75000,
+        "issued_milli": 15000,
+        "returned_milli": 15000,
+        "closing_milli": 75000
+      }
+    ],
+    "movements": [
+      {
+        "step": 1,
+        "document": "RN-001",
+        "revision": 1,
+        "op": "post",
+        "sku": "CABLE",
+        "delta_milli": -12500,
+        "reverses_step": null
+      },
+      {
+        "step": 1,
+        "document": "RN-001",
+        "revision": 1,
+        "op": "post",
+        "sku": "SOCKET",
+        "delta_milli": -4000,
+        "reverses_step": null
+      },
+      {
+        "step": 7,
+        "document": "RN-002",
+        "revision": 1,
+        "op": "post",
+        "sku": "CABLE",
+        "delta_milli": -7500,
+        "reverses_step": null
+      },
+      {
+        "step": 7,
+        "document": "RN-002",
+        "revision": 1,
+        "op": "post",
+        "sku": "SWITCH",
+        "delta_milli": -3000,
+        "reverses_step": null
+      },
+      {
+        "step": 7,
+        "document": "RN-002",
+        "revision": 1,
+        "op": "post",
+        "sku": "DUCT",
+        "delta_milli": -15000,
+        "reverses_step": null
+      },
+      {
+        "step": 8,
+        "document": "RN-001",
+        "revision": 2,
+        "op": "cancel",
+        "sku": "CABLE",
+        "delta_milli": 12500,
+        "reverses_step": 1
+      },
+      {
+        "step": 8,
+        "document": "RN-001",
+        "revision": 2,
+        "op": "cancel",
+        "sku": "SOCKET",
+        "delta_milli": 4000,
+        "reverses_step": 1
+      },
+      {
+        "step": 9,
+        "document": "RN-001",
+        "revision": 3,
+        "op": "post",
+        "sku": "CABLE",
+        "delta_milli": -2500,
+        "reverses_step": null
+      },
+      {
+        "step": 9,
+        "document": "RN-001",
+        "revision": 3,
+        "op": "post",
+        "sku": "SOCKET",
+        "delta_milli": -6000,
+        "reverses_step": null
+      },
+      {
+        "step": 10,
+        "document": "RN-002",
+        "revision": 2,
+        "op": "cancel",
+        "sku": "CABLE",
+        "delta_milli": 7500,
+        "reverses_step": 7
+      },
+      {
+        "step": 10,
+        "document": "RN-002",
+        "revision": 2,
+        "op": "cancel",
+        "sku": "SWITCH",
+        "delta_milli": 3000,
+        "reverses_step": 7
+      },
+      {
+        "step": 10,
+        "document": "RN-002",
+        "revision": 2,
+        "op": "cancel",
+        "sku": "DUCT",
+        "delta_milli": 15000,
+        "reverses_step": 7
+      }
+    ]
+  },
+  "receipt": {
+    "schema": "rentgen.expense.replay-receipt/1",
+    "application": {
+      "schema": "rentgen.expense.application/1",
+      "model": {
+        "schema": "rentgen.expense.model/1",
+        "scenario_schema": "rentgen.expense/1",
+        "trace_schema": "rentgen.expense.trace/1",
+        "document": "РасходнаяНакладная",
+        "types": {
+          "code": {
+            "kind": "string",
+            "alphabet": "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-",
+            "min_length": 1,
+            "max_length": 32
+          },
+          "quantity": {
+            "kind": "i64",
+            "milli_per_unit": 1000,
+            "min_opening_milli": 0,
+            "min_line_milli": 1,
+            "max_milli": 999999999999
+          },
+          "revision": {
+            "kind": "u32",
+            "min": 0,
+            "max": 64
+          }
+        },
+        "references": [
+          {
+            "field": "warehouse",
+            "target": "Склад",
+            "key_type": "code"
+          },
+          {
+            "field": "opening[].sku",
+            "target": "Номенклатура",
+            "key_type": "code"
+          },
+          {
+            "field": "commands[].document",
+            "target": "РасходнаяНакладная",
+            "key_type": "code"
+          },
+          {
+            "field": "commands[].lines[].sku",
+            "target": "opening[].sku",
+            "key_type": "code"
+          }
+        ],
+        "operations": [
+          {
+            "op": "post",
+            "min_lines": 1,
+            "max_lines": 32
+          },
+          {
+            "op": "cancel",
+            "min_lines": 0,
+            "max_lines": 0
+          }
+        ],
+        "limits": {
+          "max_scenario_bytes": 262144,
+          "min_opening": 1,
+          "max_opening": 32,
+          "unique_opening_sku": true,
+          "max_commands": 64
+        },
+        "register": {
+          "schema": "rentgen.expense.register/1",
+          "name": "ОстаткиТоваров",
+          "dimensions": [
+            "warehouse",
+            "sku"
+          ],
+          "resource": "delta_milli",
+          "recorder": "РасходнаяНакладная"
+        }
+      },
+      "model_sha256": "44b772916f6a9c09aeec921c47e4a470a80c726d01af703226ae6809d73736ae",
+      "source_sha256": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496"
+    },
+    "scenario_sha256": "db78c80254b57a84810c23f11b125a6d89d4ea2336988654f9ab73767c48ecbe",
+    "report_sha256": "22233e60ecd2afa2e9e25d868964ccf72bcd50334047ecf0a6d5ed5900232ab2",
+    "register_sha256": "86c0ca894aee1bc9c7c9026f5e88ca289d9823f1cf1a052a6809ec209ab8a0d6",
+    "decisions": [
+      112,
+      68,
+      73,
+      75,
+      83,
+      93,
+      112,
+      112,
+      112,
+      112
+    ]
+  },
+  "debug": {
+    "step": 6,
+    "decision": 93,
+    "events": 25,
+    "stack": [
+      {
+        "function": "ПрименитьКоманду",
+        "line": 93
+      },
+      {
+        "function": "РассчитатьШаги",
+        "line": 48
+      }
+    ],
+    "before_return": {
+      "Движения.Количество()": 0,
+      "Действие.document": "RN-002",
+      "Действие.expected_revision": 0,
+      "Действие.lines.Количество()": 3,
+      "Действие.op": "post",
+      "НачальныеОстатки.Количество()": 4,
+      "Остатки.Количество()": 4,
+      "Остатки[Пара.Ключ]": 107500,
+      "Остатки[Позиция.sku]": 107500,
+      "Пара.Значение": 110000,
+      "Пара.Ключ": "CABLE",
+      "Позиция.milli": 50000,
+      "Позиция.sku": "CABLE",
+      "Проведение": true,
+      "Состояние.Проведен": false,
+      "Состояние.Ревизия": 0,
+      "Состояние.Списание": null,
+      "Списание.Количество()": 2,
+      "Сумма": 60000
+    }
+  },
+  "journal": {
+    "schema": 1,
+    "source": "732e9f7f4165d3c3a3a0808af267f07a45f6f619",
+    "run": "52759898565",
+    "attempt": "1",
+    "cli": "526990826af355ab777d8839357e6a2d9cddcddf45096e873c7244e94341b351",
+    "scope": "synthetic-local-linux",
+    "native_session": false,
+    "initializations": 4,
+    "created": 1,
+    "steps": 10,
+    "retried": 10,
+    "register_sha256": "fc6d1195baa8ac352544dc52b27dad4e73d83db42fa535f9a9c448a36651a374",
+    "recovery": {
+      "backup": {
+        "sha256": "c1b31b829e535b1a81ba18d7e4d0e0169a0ec0afb74e68b20379d41369506251",
+        "bytes": 2099,
+        "warehouse": "SKLAD-01",
+        "entries": 10
+      },
+      "restored_history": "0f0787183e2dd7c9fba9f6e2b4060958ab24ee41286cc8e483aba9fde6769d08",
+      "identical_retries": 10,
+      "wrong_pin_refused": true,
+      "no_replacement": true,
+      "embedded_bsl_matched": true
+    },
+    "unchanged_history": "0f0787183e2dd7c9fba9f6e2b4060958ab24ee41286cc8e483aba9fde6769d08",
+    "trials": 6,
+    "attempts_per_trial": 8,
+    "postings_per_trial": 1,
+    "refusals_per_trial": 1
+  },
+  "windows_cli": {
+    "schema": 1,
+    "source": "732e9f7f4165d3c3a3a0808af267f07a45f6f619",
+    "run": "52759898565",
+    "attempt": "1",
+    "platform": "windows-x64",
+    "cli": "c6cd735ad8a746d65f4728f3997ef60f770d0ba5667a09157b73875bc6a60b57",
+    "report": "e91c3f0e3e74213e71b18bd003826706ea55de691dbca8590d2854371c94b100",
+    "explanation": "1ef7f60ff73472d5c1612cce631dfb1ba98dbab7a32567dee9dcef430f832b2c",
+    "notices": "18179f0a19081e9e45b5ec469da0beeba60cd1e02ab9af1d6eda456e64585e3c",
+    "debug": "b06d4f28843b12a07071559a9d13cbdb7bcbbefcff39fa3aa6eb7a0cd08e62c8",
+    "register": "fc6d1195baa8ac352544dc52b27dad4e73d83db42fa535f9a9c448a36651a374",
+    "replay_receipt": "d42862997c706a8d771a50a4d90fa9afc542f3e223008cf75252cc1e3c5af2ed",
+    "application": "587bb1fb1454ce1738b5c279beaaeb99a9eeaa4ed6e64ccba0dddf58220a7146",
+    "change_sha256": "0876ae54bd414e4029e425e4f13c7934de2e4d5d2956e850823d2fc7beea879c",
+    "prefix_sha256": "da5e3863540ebd4ae7edafed9311de3bfef67fb74f6791348410a60dd1edac1f",
+    "corrected_sha256": "17e97552c19f6a79efb46de478e6bbe471f326e57c24e9aa57d37a3000316971",
+    "correction_refused": true,
+    "identical": true,
+    "journal_refused": true,
+    "native_session": false
+  },
+  "portable": {
+    "expense-Linux-webkit": {
+      "schema": 1,
+      "scope": "expense-portable",
+      "source": "732e9f7f4165d3c3a3a0808af267f07a45f6f619",
+      "run": "52759898565",
+      "attempt": "1",
+      "platform": "linux",
+      "isolation": "linux-netns",
+      "engine": "webkit",
+      "browser": "26.0",
+      "html": "edf618c10b57a9f525255f13a3b7638cf17e54eacdd0e945034d41c73d86a76b",
+      "wasm": "9ade837e7c48716fdaa16e738e4c42852d72d22f291b7cb6071eb4d49112b84f",
+      "client_module": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496",
+      "explanation": "1ef7f60ff73472d5c1612cce631dfb1ba98dbab7a32567dee9dcef430f832b2c",
+      "debug": "b06d4f28843b12a07071559a9d13cbdb7bcbbefcff39fa3aa6eb7a0cd08e62c8",
+      "register": "fc6d1195baa8ac352544dc52b27dad4e73d83db42fa535f9a9c448a36651a374",
+      "saved": "8f50d34d92534ceeeda4c6a135eca04ba59896ade8296dfba5640d78d1399e76",
+      "application": "587bb1fb1454ce1738b5c279beaaeb99a9eeaa4ed6e64ccba0dddf58220a7146",
+      "replay_receipt": "d42862997c706a8d771a50a4d90fa9afc542f3e223008cf75252cc1e3c5af2ed",
+      "corrected": "17e97552c19f6a79efb46de478e6bbe471f326e57c24e9aa57d37a3000316971",
+      "correction_journal": "ab0929a2065c84c575f160cc518c3fc336743bbeaea3eb357a30c24442779b98",
+      "native_session": false,
+      "offline": true,
+      "requests": [],
+      "page_errors": [],
+      "checks": {
+        "text_steps": 10,
+        "rejection_step": 6,
+        "rejection_line": 93,
+        "full_fragment": true,
+        "latest_step": 10,
+        "trace_matched": true,
+        "reopened_steps": 3,
+        "receipt_verified": true,
+        "changed_decision_refused": true,
+        "correction_matched": true,
+        "correction_refused": true,
+        "invalid_utf8_preserved": true,
+        "file_reopens": 2,
+        "replayed": true,
+        "posted_revision": 3,
+        "cable_milli": 119999
+      }
+    },
+    "expense-Windows-chromium": {
+      "schema": 1,
+      "scope": "expense-portable",
+      "source": "732e9f7f4165d3c3a3a0808af267f07a45f6f619",
+      "run": "52759898565",
+      "attempt": "1",
+      "platform": "win32",
+      "isolation": "browser-offline",
+      "engine": "chromium",
+      "browser": "141.0.7390.37",
+      "html": "edf618c10b57a9f525255f13a3b7638cf17e54eacdd0e945034d41c73d86a76b",
+      "wasm": "9ade837e7c48716fdaa16e738e4c42852d72d22f291b7cb6071eb4d49112b84f",
+      "client_module": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496",
+      "explanation": "1ef7f60ff73472d5c1612cce631dfb1ba98dbab7a32567dee9dcef430f832b2c",
+      "debug": "b06d4f28843b12a07071559a9d13cbdb7bcbbefcff39fa3aa6eb7a0cd08e62c8",
+      "register": "fc6d1195baa8ac352544dc52b27dad4e73d83db42fa535f9a9c448a36651a374",
+      "saved": "8f50d34d92534ceeeda4c6a135eca04ba59896ade8296dfba5640d78d1399e76",
+      "application": "587bb1fb1454ce1738b5c279beaaeb99a9eeaa4ed6e64ccba0dddf58220a7146",
+      "replay_receipt": "d42862997c706a8d771a50a4d90fa9afc542f3e223008cf75252cc1e3c5af2ed",
+      "corrected": "17e97552c19f6a79efb46de478e6bbe471f326e57c24e9aa57d37a3000316971",
+      "correction_journal": "ab0929a2065c84c575f160cc518c3fc336743bbeaea3eb357a30c24442779b98",
+      "native_session": false,
+      "offline": true,
+      "requests": [],
+      "page_errors": [],
+      "checks": {
+        "text_steps": 10,
+        "rejection_step": 6,
+        "rejection_line": 93,
+        "full_fragment": true,
+        "latest_step": 10,
+        "trace_matched": true,
+        "reopened_steps": 3,
+        "receipt_verified": true,
+        "changed_decision_refused": true,
+        "correction_matched": true,
+        "correction_refused": true,
+        "invalid_utf8_preserved": true,
+        "file_reopens": 2,
+        "replayed": true,
+        "posted_revision": 3,
+        "cable_milli": 119999
+      }
+    },
+    "expense-Linux-chromium": {
+      "schema": 1,
+      "scope": "expense-portable",
+      "source": "732e9f7f4165d3c3a3a0808af267f07a45f6f619",
+      "run": "52759898565",
+      "attempt": "1",
+      "platform": "linux",
+      "isolation": "browser-offline",
+      "engine": "chromium",
+      "browser": "141.0.7390.37",
+      "html": "edf618c10b57a9f525255f13a3b7638cf17e54eacdd0e945034d41c73d86a76b",
+      "wasm": "9ade837e7c48716fdaa16e738e4c42852d72d22f291b7cb6071eb4d49112b84f",
+      "client_module": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496",
+      "explanation": "1ef7f60ff73472d5c1612cce631dfb1ba98dbab7a32567dee9dcef430f832b2c",
+      "debug": "b06d4f28843b12a07071559a9d13cbdb7bcbbefcff39fa3aa6eb7a0cd08e62c8",
+      "register": "fc6d1195baa8ac352544dc52b27dad4e73d83db42fa535f9a9c448a36651a374",
+      "saved": "8f50d34d92534ceeeda4c6a135eca04ba59896ade8296dfba5640d78d1399e76",
+      "application": "587bb1fb1454ce1738b5c279beaaeb99a9eeaa4ed6e64ccba0dddf58220a7146",
+      "replay_receipt": "d42862997c706a8d771a50a4d90fa9afc542f3e223008cf75252cc1e3c5af2ed",
+      "corrected": "17e97552c19f6a79efb46de478e6bbe471f326e57c24e9aa57d37a3000316971",
+      "correction_journal": "ab0929a2065c84c575f160cc518c3fc336743bbeaea3eb357a30c24442779b98",
+      "native_session": false,
+      "offline": true,
+      "requests": [],
+      "page_errors": [],
+      "checks": {
+        "text_steps": 10,
+        "rejection_step": 6,
+        "rejection_line": 93,
+        "full_fragment": true,
+        "latest_step": 10,
+        "trace_matched": true,
+        "reopened_steps": 3,
+        "receipt_verified": true,
+        "changed_decision_refused": true,
+        "correction_matched": true,
+        "correction_refused": true,
+        "invalid_utf8_preserved": true,
+        "file_reopens": 2,
+        "replayed": true,
+        "posted_revision": 3,
+        "cable_milli": 119999
+      }
+    },
+    "expense-Linux-firefox": {
+      "schema": 1,
+      "scope": "expense-portable",
+      "source": "732e9f7f4165d3c3a3a0808af267f07a45f6f619",
+      "run": "52759898565",
+      "attempt": "1",
+      "platform": "linux",
+      "isolation": "browser-offline",
+      "engine": "firefox",
+      "browser": "142.0.1",
+      "html": "edf618c10b57a9f525255f13a3b7638cf17e54eacdd0e945034d41c73d86a76b",
+      "wasm": "9ade837e7c48716fdaa16e738e4c42852d72d22f291b7cb6071eb4d49112b84f",
+      "client_module": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496",
+      "explanation": "1ef7f60ff73472d5c1612cce631dfb1ba98dbab7a32567dee9dcef430f832b2c",
+      "debug": "b06d4f28843b12a07071559a9d13cbdb7bcbbefcff39fa3aa6eb7a0cd08e62c8",
+      "register": "fc6d1195baa8ac352544dc52b27dad4e73d83db42fa535f9a9c448a36651a374",
+      "saved": "8f50d34d92534ceeeda4c6a135eca04ba59896ade8296dfba5640d78d1399e76",
+      "application": "587bb1fb1454ce1738b5c279beaaeb99a9eeaa4ed6e64ccba0dddf58220a7146",
+      "replay_receipt": "d42862997c706a8d771a50a4d90fa9afc542f3e223008cf75252cc1e3c5af2ed",
+      "corrected": "17e97552c19f6a79efb46de478e6bbe471f326e57c24e9aa57d37a3000316971",
+      "correction_journal": "ab0929a2065c84c575f160cc518c3fc336743bbeaea3eb357a30c24442779b98",
+      "native_session": false,
+      "offline": true,
+      "requests": [],
+      "page_errors": [],
+      "checks": {
+        "text_steps": 10,
+        "rejection_step": 6,
+        "rejection_line": 93,
+        "full_fragment": true,
+        "latest_step": 10,
+        "trace_matched": true,
+        "reopened_steps": 3,
+        "receipt_verified": true,
+        "changed_decision_refused": true,
+        "correction_matched": true,
+        "correction_refused": true,
+        "invalid_utf8_preserved": true,
+        "file_reopens": 2,
+        "replayed": true,
+        "posted_revision": 3,
+        "cable_milli": 119999
+      }
+    }
+  },
+  "correction": {
+    "schema": 1,
+    "source": "732e9f7f4165d3c3a3a0808af267f07a45f6f619",
+    "run": "52759898565",
+    "attempt": "1",
+    "cli": "526990826af355ab777d8839357e6a2d9cddcddf45096e873c7244e94341b351",
+    "scope": "synthetic-linux-atomic-correction",
+    "native_session": false,
+    "attempts": 8,
+    "duplicate_successes": 3,
+    "stale": 4,
+    "rejected_unchanged": true,
+    "restored_retry": true,
+    "register": {
+      "schema": "rentgen.expense.register/1",
+      "warehouse": "SKLAD-01",
+      "after": 1,
+      "through": 3,
+      "opening_count": 4,
+      "posted": 1,
+      "cancelled": 1,
+      "rejected": 0,
+      "balances": [
+        {
+          "sku": "CABLE",
+          "opening_milli": 107500,
+          "issued_milli": 115000,
+          "returned_milli": 12500,
+          "closing_milli": 5000
+        },
+        {
+          "sku": "SOCKET",
+          "opening_milli": 36000,
+          "issued_milli": 4000,
+          "returned_milli": 4000,
+          "closing_milli": 36000
+        },
+        {
+          "sku": "SWITCH",
+          "opening_milli": 24000,
+          "issued_milli": 0,
+          "returned_milli": 0,
+          "closing_milli": 24000
+        },
+        {
+          "sku": "DUCT",
+          "opening_milli": 75000,
+          "issued_milli": 0,
+          "returned_milli": 0,
+          "closing_milli": 75000
+        }
+      ],
+      "movements": [
+        {
+          "step": 2,
+          "document": "RN-001",
+          "revision": 2,
+          "op": "cancel",
+          "sku": "CABLE",
+          "delta_milli": 12500,
+          "reverses_step": 1
+        },
+        {
+          "step": 2,
+          "document": "RN-001",
+          "revision": 2,
+          "op": "cancel",
+          "sku": "SOCKET",
+          "delta_milli": 4000,
+          "reverses_step": 1
+        },
+        {
+          "step": 3,
+          "document": "RN-001",
+          "revision": 3,
+          "op": "post",
+          "sku": "CABLE",
+          "delta_milli": -115000,
+          "reverses_step": null
+        },
+        {
+          "step": 3,
+          "document": "RN-001",
+          "revision": 3,
+          "op": "post",
+          "sku": "SOCKET",
+          "delta_milli": -4000,
+          "reverses_step": null
+        }
+      ]
+    },
+    "receipt": {
+      "schema": "rentgen.expense.correction/1",
+      "request_id": "FIX",
+      "base_sha256": "975c3ab8daa26ce37bbae614486f2429992387795f9d13e0bfad8568c75a4cb0",
+      "scenario_sha256": "b90dd48f517650a16ee6ba9ff4ea4500116d456c968d4d59af1f2f3440913aae",
+      "cancel": {
+        "schema": "rentgen.expense.receipt/1",
+        "request_id": "FIX-C",
+        "position": 2,
+        "step": {
+          "document": "RN-001",
+          "op": "cancel",
+          "revision": 2,
+          "posted": false,
+          "status": "OK",
+          "movements": [
+            {
+              "sku": "CABLE",
+              "delta_milli": 12500
+            },
+            {
+              "sku": "SOCKET",
+              "delta_milli": 4000
+            }
+          ],
+          "balances": [
+            {
+              "sku": "CABLE",
+              "milli": 120000
+            },
+            {
+              "sku": "SOCKET",
+              "milli": 40000
+            },
+            {
+              "sku": "SWITCH",
+              "milli": 24000
+            },
+            {
+              "sku": "DUCT",
+              "milli": 75000
+            }
+          ]
+        }
+      },
+      "post": {
+        "schema": "rentgen.expense.receipt/1",
+        "request_id": "FIX-P",
+        "position": 3,
+        "step": {
+          "document": "RN-001",
+          "op": "post",
+          "revision": 3,
+          "posted": true,
+          "status": "OK",
+          "movements": [
+            {
+              "sku": "CABLE",
+              "delta_milli": -115000
+            },
+            {
+              "sku": "SOCKET",
+              "delta_milli": -4000
+            }
+          ],
+          "balances": [
+            {
+              "sku": "CABLE",
+              "milli": 5000
+            },
+            {
+              "sku": "SOCKET",
+              "milli": 36000
+            },
+            {
+              "sku": "SWITCH",
+              "milli": 24000
+            },
+            {
+              "sku": "DUCT",
+              "milli": 75000
+            }
+          ]
+        }
+      }
+    },
+    "corrected_sha256": "17e97552c19f6a79efb46de478e6bbe471f326e57c24e9aa57d37a3000316971",
+    "prefix_sha256": "da5e3863540ebd4ae7edafed9311de3bfef67fb74f6791348410a60dd1edac1f",
+    "change_sha256": "0876ae54bd414e4029e425e4f13c7934de2e4d5d2956e850823d2fc7beea879c"
+  },
+  "browser_details": {
+    "debug": {
+      "schema": 1,
+      "scope": "expense-browser-debug",
+      "source": "732e9f7f4165d3c3a3a0808af267f07a45f6f619",
+      "run": "52759898565",
+      "attempt": "1",
+      "html": "edf618c10b57a9f525255f13a3b7638cf17e54eacdd0e945034d41c73d86a76b",
+      "client_module": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496",
+      "scenario": "6e4673b617382830fa758cb5a41acf015cde778c9324f0db97740af505081abc",
+      "screenshot": "df2ef30f1693384cd50827aae047b935ddc86922b04968789ec0873b7b6b554b",
+      "browser": "141.0.7390.37",
+      "widths": [
+        1280,
+        360
+      ],
+      "offline": true,
+      "requests": [],
+      "native_session": false,
+      "step": 6,
+      "events": 25,
+      "visits_at_89": [
+        12,
+        17,
+        21
+      ],
+      "decision": 93,
+      "stack_depth": 2,
+      "scenario_unchanged": true
+    },
+    "register": {
+      "schema": 1,
+      "scope": "expense-browser-register",
+      "source": "732e9f7f4165d3c3a3a0808af267f07a45f6f619",
+      "run": "52759898565",
+      "attempt": "1",
+      "html": "edf618c10b57a9f525255f13a3b7638cf17e54eacdd0e945034d41c73d86a76b",
+      "scenario": "6e4673b617382830fa758cb5a41acf015cde778c9324f0db97740af505081abc",
+      "register": "fc6d1195baa8ac352544dc52b27dad4e73d83db42fa535f9a9c448a36651a374",
+      "screenshot": "fc23c38179c3b8f4617f963a9295eb180e8ca667be93a83e72d1dbec72181357",
+      "browser": "141.0.7390.37",
+      "widths": [
+        1280,
+        360
+      ],
+      "offline": true,
+      "requests": [],
+      "native_session": false,
+      "intervals": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          10
+        ],
+        [
+          6,
+          8
+        ],
+        [
+          8,
+          8
+        ],
+        [
+          1,
+          6
+        ]
+      ],
+      "reversal": [
+        8,
+        1
+      ],
+      "scenario_unchanged": true,
+      "draft_unchanged": true
+    },
+    "receipt": {
+      "schema": 1,
+      "scope": "expense-browser-receipt",
+      "source": "732e9f7f4165d3c3a3a0808af267f07a45f6f619",
+      "run": "52759898565",
+      "attempt": "1",
+      "html": "edf618c10b57a9f525255f13a3b7638cf17e54eacdd0e945034d41c73d86a76b",
+      "client_module": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496",
+      "scenario": "6e4673b617382830fa758cb5a41acf015cde778c9324f0db97740af505081abc",
+      "replay_receipt": "d42862997c706a8d771a50a4d90fa9afc542f3e223008cf75252cc1e3c5af2ed",
+      "screenshot": "4e5d685d7fa681d63dbdbf8da555a1249d17ed0d08c89954ea1597625596449c",
+      "browser": "141.0.7390.37",
+      "widths": [
+        1280,
+        360
+      ],
+      "offline": true,
+      "requests": [],
+      "native_session": false,
+      "steps": 10,
+      "rejection_step": 6,
+      "decision": 93,
+      "empty_history": true,
+      "draft_preserved": true,
+      "changed_model_rejected": true,
+      "changed_decision_rejected": true,
+      "duplicate_rejected": true,
+      "limit_bytes": 65536,
+      "changed_history_rejected": true,
+      "corrected_receipt_matched": true
+    },
+    "correction": {
+      "schema": 1,
+      "scope": "expense-browser-correction",
+      "source": "732e9f7f4165d3c3a3a0808af267f07a45f6f619",
+      "run": "52759898565",
+      "attempt": "1",
+      "html": "edf618c10b57a9f525255f13a3b7638cf17e54eacdd0e945034d41c73d86a76b",
+      "client_module": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496",
+      "scenario": "6e4673b617382830fa758cb5a41acf015cde778c9324f0db97740af505081abc",
+      "screenshot": "ceb631ba56093e7f3f18331f6cb52d78ad98522ef20fb2e897029eda4ad989d6",
+      "browser": "141.0.7390.37",
+      "widths": [
+        1280,
+        360
+      ],
+      "offline": true,
+      "requests": [],
+      "errors": [],
+      "native_session": false,
+      "rejected_milli": 121000,
+      "preserved_revision": 1,
+      "preserved_balance_milli": 107500,
+      "corrected_milli": 115000,
+      "corrected_revision": 3,
+      "closing_milli": 5000,
+      "commands": [
+        {
+          "document": "RN-001",
+          "expected_revision": 0,
+          "lines": [
+            {
+              "milli": 12500,
+              "sku": "CABLE"
+            },
+            {
+              "milli": 4000,
+              "sku": "SOCKET"
+            }
+          ],
+          "op": "post"
+        },
+        {
+          "document": "RN-001",
+          "expected_revision": 1,
+          "lines": [],
+          "op": "cancel"
+        },
+        {
+          "document": "RN-001",
+          "expected_revision": 2,
+          "lines": [
+            {
+              "milli": 115000,
+              "sku": "CABLE"
+            },
+            {
+              "milli": 4000,
+              "sku": "SOCKET"
+            }
+          ],
+          "op": "post"
+        }
+      ],
+      "turnover_checked": true,
+      "reopened": true,
+      "draft_preserved": true,
+      "discard_preserved": true,
+      "duplicate_lines_preserved": true,
+      "history_limits": [
+        62,
+        63,
+        64
+      ]
+    }
+  },
+  "debuggers": {
+    "linux": {
+      "dap": {
+        "schema": 1,
+        "scope": "expense-dap",
+        "source": "732e9f7f4165d3c3a3a0808af267f07a45f6f619",
+        "run": "52759898565",
+        "attempt": "1",
+        "platform": "linux",
+        "native_session": false,
+        "cli": "526990826af355ab777d8839357e6a2d9cddcddf45096e873c7244e94341b351",
+        "scenario": "6e4673b617382830fa758cb5a41acf015cde778c9324f0db97740af505081abc",
+        "module": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496",
+        "recording": "b06d4f28843b12a07071559a9d13cbdb7bcbbefcff39fa3aa6eb7a0cd08e62c8",
+        "step": 6,
+        "events": 25,
+        "breakpoint_lines": [
+          89,
+          89,
+          89,
+          92,
+          92,
+          93
+        ],
+        "checks": [
+          "source_bytes",
+          "input_pins",
+          "program_and_path_refused",
+          "stack",
+          "locals",
+          "paging",
+          "stale_references",
+          "hover",
+          "watch",
+          "read_only",
+          "breakpoints",
+          "stopOnEntry",
+          "next",
+          "stepBack",
+          "reverseContinue",
+          "terminated",
+          "disconnect",
+          "invalid_frame",
+          "duplicate_field"
+        ]
+      },
+      "vsix_sha256": "f5b11b83b866730666212ead7151a9dfb090f3a01d455026e208dffbb3619808",
+      "bytes": 1113635,
+      "members": 10,
+      "package_version": "0.0.1"
+    },
+    "windows": {
+      "dap": {
+        "schema": 1,
+        "scope": "expense-dap",
+        "source": "732e9f7f4165d3c3a3a0808af267f07a45f6f619",
+        "run": "52759898565",
+        "attempt": "1",
+        "platform": "win32",
+        "native_session": false,
+        "cli": "c6cd735ad8a746d65f4728f3997ef60f770d0ba5667a09157b73875bc6a60b57",
+        "scenario": "6e4673b617382830fa758cb5a41acf015cde778c9324f0db97740af505081abc",
+        "module": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496",
+        "recording": "b06d4f28843b12a07071559a9d13cbdb7bcbbefcff39fa3aa6eb7a0cd08e62c8",
+        "step": 6,
+        "events": 25,
+        "breakpoint_lines": [
+          89,
+          89,
+          89,
+          92,
+          92,
+          93
+        ],
+        "checks": [
+          "source_bytes",
+          "input_pins",
+          "program_and_path_refused",
+          "stack",
+          "locals",
+          "paging",
+          "stale_references",
+          "hover",
+          "watch",
+          "read_only",
+          "breakpoints",
+          "stopOnEntry",
+          "next",
+          "stepBack",
+          "reverseContinue",
+          "terminated",
+          "disconnect",
+          "invalid_frame",
+          "duplicate_field"
+        ]
+      },
+      "vsix_sha256": "4a9fd89df7b91001eea80635197bbb10e2d1500a48efe2b889e0673d453abbee",
+      "bytes": 765407,
+      "members": 10,
+      "package_version": "0.0.1"
+    }
+  },
+  "warehouse": {
+    "schema": 1,
+    "source": "732e9f7f4165d3c3a3a0808af267f07a45f6f619",
+    "run": "52759898565",
+    "attempt": "1",
+    "cli": "526990826af355ab777d8839357e6a2d9cddcddf45096e873c7244e94341b351",
+    "image": "ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09",
+    "scope": "synthetic-linux-warehouse-users",
+    "controls": {
+      "access_revisions": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "stale_access_refused": true,
+      "direct_access_refused": true,
+      "forged_uid_refused": true,
+      "read_only_enforced": true,
+      "live_revocation": true,
+      "read_regrant": true,
+      "correction": {
+        "rejected_milli": 121000,
+        "posted_milli": 115000,
+        "revision": 3
+      },
+      "contention": [
+        {
+          "request_id": "U22102:LAST",
+          "position": 4,
+          "status": "OK"
+        },
+        {
+          "request_id": "U22103:LAST",
+          "position": 5,
+          "status": "INSUFFICIENT_STOCK"
+        }
+      ],
+      "closing_cable_milli": 0,
+      "retries_identical": true,
+      "reopened": true,
+      "owner_steps": 5,
+      "recovery": {
+        "entries": 5,
+        "restored": true,
+        "policy_absent": true,
+        "serve_without_policy_refused": true,
+        "new_policy_revision": 1,
+        "both_uid_retries_identical": true,
+        "correction_retry_identical": true,
+        "backup_digest_matched": true,
+        "original_policy_unchanged": true
+      }
+    },
+    "native_session": false
+  },
+  "workflow_passed": false,
+  "unresolved": [
+    {
+      "job": 163298468583,
+      "system": "Linux VSCodium",
+      "error": "Installed extension verification failed at expense_window.py line 172 before the observer started. Local VSIX verification expected a directory with a platform suffix."
+    }
+  ]
+}

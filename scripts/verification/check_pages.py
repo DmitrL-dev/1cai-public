@@ -108,7 +108,8 @@ def validate() -> None:
             assert 'Новая среда ещё не входит' in markup
             assert 'id="expense"' in markup and 'СНИМОК РАБОТАЮЩЕЙ ФОРМЫ' in markup
             assert 'Форма не входит в опубликованные пакеты' in markup
-            assert 'runs/52750176887' in markup and 'WebKit' in markup and 'Сверка с запуском' in markup
+            assert 'runs/52759898565' in markup and 'WebKit' in markup and 'Сверка с запуском' in markup
+            assert 'Проверки и ограничения 732e9f7' in markup
             assert 'INDEPENDENT-RUNTIME.md' in markup and 'rust/posting-core/README.md' in markup
             images = [attrs for tag, attrs in doc.els if tag == 'img' and attrs.get('src', '').endswith('.png')]
             assert [attrs['src'] for attrs in images] == list(PNG_SIZES), 'Expected the actual form before both IDE concepts'

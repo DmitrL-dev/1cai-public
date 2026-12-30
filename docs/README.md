@@ -29,6 +29,8 @@
 
 [Зачем переносить исполнение](product/INDEPENDENT-RUNTIME.md)
 · [Как открыть и исправить накладную](../rust/posting-core/README.md)
+· [Как отобрать движения по документу](../rust/posting-core/README.md#запрос-к-регистру)
+· [Как перенести учебный склад на Linux](../rust/posting-core/TRANSFER.md)
 · [Как разобрать отказ в отладчике](../integrations/expense-debug/README.md)
 · [Два пользователя склада](../rust/posting-core/README.md#два-пользователя-одного-склада)
 · [Формы для сверки в привычной среде](../integrations/expense-bsl/README.md)
