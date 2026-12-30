@@ -401,8 +401,8 @@ bounded delays and booleans. Never copy a path, tab title or document text.
 
 ### Two archived components in one Windows window
 
-On `fb8fb41` the installed [Windows editor](../../../docs/product/evidence/editor-windows-fb8fb41.json)
-displayed the same eight comparison lines as the [Linux editor](../../../docs/product/evidence/editor-review-fb8fb41.json).
+On `c57655e` the installed [Windows editor](../../../docs/product/evidence/editor-windows-c57655e.json)
+displayed the same eight comparison lines as the [Linux editor](../../../docs/product/evidence/editor-review-c57655e.json).
 Windows used a fresh local project and two independently authorized snapshots.
 Both windows returned to the original selection, hid both views on revocation,
 and refused the next request. A separate Windows read succeeded after access

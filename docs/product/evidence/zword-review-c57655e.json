@@ -1,0 +1,300 @@
+{
+  "artifact": {
+    "id": 18268976087,
+    "name": "owned-review-linux-x64",
+    "bytes": 2384,
+    "sha256": "658f046b533f41fb3a7f99042d0d240ceabc051f9a0a67ec1d0a6da3660b0a98"
+  },
+  "inputs": [
+    {
+      "id": 18268586957,
+      "name": "owned-component-linux-x64",
+      "bytes": 1786,
+      "sha256": "d70023a4d48defb640d9ab1b4c6f89ee6f73a72ba9d973b2e1e01a4d9f0dda35"
+    },
+    {
+      "id": 18268976089,
+      "name": "owned-archive-binding-linux-x64",
+      "bytes": 1313,
+      "sha256": "ecd2fd43459be5d3c3247c3904c5b2bde4d1299eb3352f42c549cab22fdb1d09"
+    }
+  ],
+  "report": {
+    "schema": 1,
+    "source": "c57655ef9cf52f2bcd96b84159988e5c1849696b",
+    "tree": "1eedce2a25b8b27249a1e5505998c9497ad2f9fc",
+    "run": "52816281132/1",
+    "engine_sha256": "6aa471eeaa5c5360d027aae854c7f071a660aa04ac307c4283f06170ce67f2a8",
+    "probe_sha256": "feece2ed4bc9818c170211ac8f6c47ef7eabfb114177e38b6086670bedc6fd9f",
+    "zword": "9c1c018516588125ae42fa8869b19bb490ae880b",
+    "semantic_sha256": "e47fc4a6f5745d737cbce122729707e5bdeb37f69e85986cde18d2b0658eb017",
+    "sides": {
+      "old": {
+        "snapshot": "bac65a7b87d75d8e55fe74eeac67f23274b76f84838c128687774fcc56d848d8",
+        "archive_sha256": "f6ee9a79d4b589356cb961da664126a11faaaf7fc4f162ded5330a4c4c57721e",
+        "selected": {
+          "bytes": 2480,
+          "manifest_sha256": "0f87f8a0dbf400f41000fbcbd858c1cd897b08e15db10d9221a0d132f4df2ac7",
+          "sha256": "2c9366352eea347ffd6a1a2d76ed77b110ff22a7bf6046277856cd8af27dee28"
+        }
+      },
+      "new": {
+        "snapshot": "5791e99bc48df3b172dfaefab3672d7885e7428f5db87763d0c62b06d342a634",
+        "archive_sha256": "8fe6e045a6b98f3ee9b5ce47a09a2dde4ba610b5c5eca4d8a950eb89f730cacd",
+        "selected": {
+          "bytes": 2480,
+          "manifest_sha256": "0f87f8a0dbf400f41000fbcbd858c1cd897b08e15db10d9221a0d132f4df2ac7",
+          "sha256": "ef2f6858bf06050e7c83570ebd307c3843546e36bcfda63952e10c21095e38b4"
+        }
+      }
+    },
+    "comparison": [
+      {
+        "diff_id": "3149b2faf0df52bcca46da3ca1103ec7b3ac92b15aa942b0653a945fcd2b4c75",
+        "inferred": [
+          "rentgen_delivery_days"
+        ],
+        "partial_causes": 2,
+        "partial_codes": [
+          "old_function_index_partial",
+          "new_function_index_partial"
+        ],
+        "view": "changed"
+      },
+      {
+        "diff_id": "3149b2faf0df52bcca46da3ca1103ec7b3ac92b15aa942b0653a945fcd2b4c75",
+        "inferred": [
+          "rentgen_delivery_fee"
+        ],
+        "partial_causes": 2,
+        "partial_codes": [
+          "old_function_index_partial",
+          "new_function_index_partial"
+        ],
+        "view": "identical"
+      }
+    ],
+    "cancelled": "OPERATION_INTERRUPTED",
+    "revoked": "PROJECT_FORBIDDEN",
+    "runtime_observed": false,
+    "analyzer_started": false,
+    "call_to_export_confirmed": false,
+    "review_id": "cf94d119b26a5e2a7e8186c5b747abb89af1e83287362aba114bfd4b36c035c5",
+    "companion": {
+      "schema": 1,
+      "scope": "owned-delivery-companion-wasm-linux-x86_64",
+      "wasm_sha256": "dbaa28b43917a13d4aa8ff3e8c0713b09fe694eed1811e6f255aca9bb42ae2a1",
+      "review_id": "cf94d119b26a5e2a7e8186c5b747abb89af1e83287362aba114bfd4b36c035c5",
+      "source_sha256": "dce01a94772589fd05fa57ade1768d5eb3f47e94384ee43e097d4a1c5c76c420",
+      "old_snapshot": "bac65a7b87d75d8e55fe74eeac67f23274b76f84838c128687774fcc56d848d8",
+      "new_snapshot": "5791e99bc48df3b172dfaefab3672d7885e7428f5db87763d0c62b06d342a634",
+      "call_line": 9,
+      "attachment_line": 2,
+      "candidates": 2,
+      "limitations": 2,
+      "partial": true,
+      "selection_restored": true,
+      "revoked": {
+        "review": "PROJECT_FORBIDDEN",
+        "source": "PROJECT_FORBIDDEN"
+      }
+    },
+    "tool_mismatch": "SOURCE_REF_MISMATCH",
+    "reopen_samples": [
+      {
+        "trial": 1,
+        "mode": "explain",
+        "ns": 358621297,
+        "rss_bytes": 38576128
+      },
+      {
+        "trial": 1,
+        "mode": "reopen",
+        "ns": 357152785,
+        "rss_bytes": 38731776
+      },
+      {
+        "trial": 2,
+        "mode": "reopen",
+        "ns": 357153386,
+        "rss_bytes": 38559744
+      },
+      {
+        "trial": 2,
+        "mode": "explain",
+        "ns": 354829654,
+        "rss_bytes": 38735872
+      },
+      {
+        "trial": 3,
+        "mode": "explain",
+        "ns": 364769062,
+        "rss_bytes": 38711296
+      },
+      {
+        "trial": 3,
+        "mode": "reopen",
+        "ns": 360209059,
+        "rss_bytes": 38514688
+      },
+      {
+        "trial": 4,
+        "mode": "reopen",
+        "ns": 357120116,
+        "rss_bytes": 38555648
+      },
+      {
+        "trial": 4,
+        "mode": "explain",
+        "ns": 360098083,
+        "rss_bytes": 38559744
+      },
+      {
+        "trial": 5,
+        "mode": "explain",
+        "ns": 357313687,
+        "rss_bytes": 38592512
+      },
+      {
+        "trial": 5,
+        "mode": "reopen",
+        "ns": 358341958,
+        "rss_bytes": 38727680
+      },
+      {
+        "trial": 6,
+        "mode": "reopen",
+        "ns": 358560611,
+        "rss_bytes": 38641664
+      },
+      {
+        "trial": 6,
+        "mode": "explain",
+        "ns": 364484770,
+        "rss_bytes": 38739968
+      }
+    ],
+    "explanation": {
+      "schema": 1,
+      "partial": true,
+      "location": "BSL, строка 9. Подключение общего макета Delivery на строке 2. Вариантов типа по исходнику — 2.",
+      "changed": "Изменения по данным Zword — rentgen_delivery_days.",
+      "identical": "Совпадения по данным Zword — rentgen_delivery_fee.",
+      "limitations": [
+        "Индекс функций старой библиотеки неполный.",
+        "Индекс функций новой библиотеки неполный."
+      ],
+      "unconfirmed": "Функции сопоставлены по имени. Какой тип создан и какой экспорт вызван, неизвестно. Для проверки нужен сеанс платформы с подтверждённой версией библиотеки."
+    },
+    "samples": [
+      {
+        "trial": 1,
+        "mode": "separate",
+        "ns": 354563318,
+        "rss_bytes": 38801408
+      },
+      {
+        "trial": 1,
+        "mode": "review",
+        "ns": 360671498,
+        "rss_bytes": 38694912
+      },
+      {
+        "trial": 1,
+        "mode": "explain",
+        "ns": 356948132,
+        "rss_bytes": 38838272
+      },
+      {
+        "trial": 2,
+        "mode": "separate",
+        "ns": 359320898,
+        "rss_bytes": 38850560
+      },
+      {
+        "trial": 2,
+        "mode": "explain",
+        "ns": 361434294,
+        "rss_bytes": 38707200
+      },
+      {
+        "trial": 2,
+        "mode": "review",
+        "ns": 358518853,
+        "rss_bytes": 38887424
+      },
+      {
+        "trial": 3,
+        "mode": "review",
+        "ns": 355346084,
+        "rss_bytes": 38809600
+      },
+      {
+        "trial": 3,
+        "mode": "separate",
+        "ns": 365999765,
+        "rss_bytes": 38866944
+      },
+      {
+        "trial": 3,
+        "mode": "explain",
+        "ns": 359592045,
+        "rss_bytes": 38846464
+      },
+      {
+        "trial": 4,
+        "mode": "review",
+        "ns": 362037210,
+        "rss_bytes": 38711296
+      },
+      {
+        "trial": 4,
+        "mode": "explain",
+        "ns": 408350654,
+        "rss_bytes": 38707200
+      },
+      {
+        "trial": 4,
+        "mode": "separate",
+        "ns": 353181227,
+        "rss_bytes": 38858752
+      },
+      {
+        "trial": 5,
+        "mode": "explain",
+        "ns": 359110348,
+        "rss_bytes": 38727680
+      },
+      {
+        "trial": 5,
+        "mode": "separate",
+        "ns": 354043432,
+        "rss_bytes": 38825984
+      },
+      {
+        "trial": 5,
+        "mode": "review",
+        "ns": 373074265,
+        "rss_bytes": 38805504
+      },
+      {
+        "trial": 6,
+        "mode": "explain",
+        "ns": 364272616,
+        "rss_bytes": 38694912
+      },
+      {
+        "trial": 6,
+        "mode": "review",
+        "ns": 365113460,
+        "rss_bytes": 38842368
+      },
+      {
+        "trial": 6,
+        "mode": "separate",
+        "ns": 357199866,
+        "rss_bytes": 38699008
+      }
+    ]
+  }
+}

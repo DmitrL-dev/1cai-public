@@ -111,16 +111,16 @@ def validate() -> None:
             assert 'id="expense"' in markup and 'СНИМОК РАБОТАЮЩЕЙ ФОРМЫ' in markup
             expense = markup.split('id="expense"', 1)[1].split('</section>', 1)[0].replace('\xa0', ' ')
             assert re.findall(r'Снимок сборки ([a-f0-9]{7})\.', expense) == ['a3a0226', 'ada1959', 'ada1959', '3fefeef']
-            evidence = 'docs/product/evidence/expense-fb8fb41.json'
+            evidence = 'docs/product/evidence/expense-c57655e.json'
             receipt = json.loads((ROOT / evidence).read_text(encoding='utf-8'))
-            assert receipt['source'] == 'fb8fb4132b10bf5d191af803559473aed2564e1b'
-            assert receipt['tree'] == '8e51d833b1047fa062f12d6e4cf0733bdf4ecda3'
-            assert (receipt['schema'], receipt['run'], receipt['attempt']) == (2, 52807597498, 1)
+            assert receipt['source'] == 'c57655ef9cf52f2bcd96b84159988e5c1849696b'
+            assert receipt['tree'] == '1eedce2a25b8b27249a1e5505998c9497ad2f9fc'
+            assert (receipt['schema'], receipt['run'], receipt['attempt']) == (2, 52816280871, 1)
             assert receipt['workflow_passed'] is False and receipt['release_authority'] is False
             assert receipt['native_session'] is False
             replay = receipt['local']
-            assert replay['html'] == '172c52a8db154bea2540b21b803c2f0f3dfea4744cfae0d3d83f2e68c553a7b9'
-            assert replay['wasm'] == '0317f9162e78e246d3ebb0f2e256572c85a16898ff894ea86ec56032fda89470'
+            assert replay['html'] == 'c599ef7d3156b3846206cf4f22be8f8fd38a7c724e0247d3ae51031e4964d9e6'
+            assert replay['wasm'] == '024d7e31695ec0800ce2868987b4cf55ad91634776134a74b75ed305ce238b19'
             preview = receipt['browser_details']['print']
             pdf, transfer, warehouse = receipt['print_pdf'], receipt['transfer'], receipt['warehouse']
             portable = receipt['portable']
@@ -164,17 +164,29 @@ def validate() -> None:
                     cancel['reposted_revision'], cancel['returns']) == ('RN-001', 1, 2, 3, 1)
             assert all(cancel[key] is True for key in ('pregrant_denied', 'other_denied', 'exact_receipt',
                                                        'retry_identical', 'revoked_retry_denied', 'repost_protected'))
-            assert len(portable) == 5 and {(p['platform'], p['engine']) for p in portable.values()} == {
+            quantity = controls['quantity']
+            assert (quantity['document'], quantity['granted_revision'], quantity['line'],
+                    quantity['previous_milli'], quantity['new_milli'], quantity['revision']) == ('RN-001', 1, 3, 5000, 107500, 3)
+            assert quantity['closing_milli']['CABLE'] == 5000 and quantity['rejected_milli'] == 113500
+            assert all(quantity[key] is True for key in ('scope_enforced', 'rejected_unchanged',
+                                                         'duplicate_sku_preserved', 'exact_receipt', 'history_v3_pair'))
+            assert len(portable) == 6 and {(p['platform'], p['engine']) for p in portable.values()} == {
                 ('linux', 'chromium'), ('linux', 'firefox'), ('linux', 'webkit'), ('darwin', 'chromium'), ('win32', 'chromium')}
-            assert portable['expense-macOS-chromium-intel']['runner_label'] == 'macos-15-intel'
+            for name, label, arch, version in (
+                ('expense-macOS-chromium', 'macos-26', 'arm64', '26.7.3'),
+                ('expense-macOS-chromium-intel', 'macos-15-intel', 'x64', '15.8.3'),
+            ):
+                mac = portable[name]
+                assert (mac['platform'], mac['engine'], mac['runner_label']) == ('darwin', 'chromium', label)
+                assert (mac['arch'], mac['product_version']) == (arch, version)
+                assert mac['sandbox_flags_checked'] is True
             for profile in portable.values():
                 assert profile['offline'] is True and profile['requests'] == profile['page_errors'] == []
                 assert all(profile[key] == replay[key] for key in ('html', 'wasm', 'query', 'print_form'))
                 assert profile['checks']['print_preview_matched'] is True and profile['checks']['query_matched'] is True
             assert receipt['unresolved'] == [
-                {'job': 163462020768, 'error': 'EXPENSE_WINDOW_NO_EDITOR_TAB_67'},
-                {'job': 163462020762, 'error': 'EXPENSE_WINDOWS_NO_EDITOR_TAB_67'},
-                {'job': 163462020954, 'platform': 'macos-26 Chromium', 'status': 'cancelled'},
+                {'job': 163491698308, 'error': 'EXPENSE_WINDOW_TAB_EXACT_G1T1_SHOW_REJECTED_67'},
+                {'job': 163491698569, 'error': 'EXPENSE_WINDOWS_TAB_EXACT_G1T1_SHOW_REJECTED_67'},
             ]
             for expected in (
                 'Наша цель — полностью заменить исходную платформу в работе предприятия',
@@ -198,16 +210,17 @@ def validate() -> None:
                 'Остаток составил 0 м', 'После перезапуска каждый получил прежний ответ на повторный запрос',
                 'отменить только ревизию 1 накладной RN-001', 'Повтор отмены вернул ту же квитанцию',
                 'Товар вернулся на склад один раз', 'прежнее право не позволило отменить ревизию 3',
-                'В сборке fb8fb41', 'actions/runs/52807597498">прошли 10 из 13 заданий</a>',
-                'Chromium под Linux, Windows и macOS 15 (Intel)', 'Firefox и WebKit под Linux',
-                'Проверку Chromium под macOS 26 (ARM64)',
-                'runs/52807597498/job/163462020954">отменили в очереди</a>',
-                'В VSCodium на', 'runs/52807597498/job/163462020768">Linux</a>',
-                'runs/52807597498/job/163462020762">Windows</a> проверка нашла вкладку и сверила текст модуля',
-                'При последнем опросе в обоих окнах не было активного редактора',
-                'Показ строки 67 не подтверждён (<code>NO_EDITOR_TAB_67</code>)',
+                'В проверке на Linux сотруднику разрешили изменить количество в третьей строке RN-001 с 5 до 107,5 м',
+                'Попытку изменить вторую строку отклонили', 'В ней осталось 7,5 м того же кабеля',
+                'Всего выдали 115 м, на складе осталось 5 м',
+                'В сборке c57655e', 'actions/runs/52816280871">прошли 11 из 13 заданий</a>',
+                'Автономную накладную проверили без сети в Chromium на macOS 26 (Apple Silicon), macOS 15 (Intel)',
+                'Linux и Windows, а также в Firefox и WebKit под Linux',
+                'Обе проверки отладки в VSCodium на', 'runs/52816280871/job/163491698308">Linux</a>',
+                'runs/52816280871/job/163491698569">Windows</a> завершились ошибкой',
+                'В обоих окнах вкладка модуля была активна', 'Показ строки 67 не подтверждён',
                 'Клиент исходной платформы не запускали',
-                f'blob/main/{evidence}">Проверки и ограничения fb8fb41</a>',
+                f'blob/main/{evidence}">Проверки и ограничения c57655e</a>',
                 'INDEPENDENT-RUNTIME.md', 'rust/posting-core/README.md',
             ):
                 assert expected in expense, f'Missing expense example or qualification: {expected}'

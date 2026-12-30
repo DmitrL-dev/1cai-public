@@ -1,0 +1,176 @@
+{
+  "schema": 1,
+  "source": "c57655ef9cf52f2bcd96b84159988e5c1849696b",
+  "tree": "1eedce2a25b8b27249a1e5505998c9497ad2f9fc",
+  "run": 52816280883,
+  "scope": "Synthetic installed Linux captures on CPython 3.11 and 3.12.",
+  "by_version": {
+    "3.11": {
+      "artifact": {
+        "id": 18268734490,
+        "name": "experimental-linux-python-3.11",
+        "bytes": 7358815,
+        "sha256": "d94d402093919738b602d4d86ff4b8198c5d520902922701940488dbd82398d9"
+      },
+      "semantic": {
+        "absent_live_and_scanner": true,
+        "batches": [
+          {
+            "files": 4,
+            "snapshot_id": "8ab75d807d2a24dd0a14628c65316dd167914d40f10ff85e7c1be8ba2d05a612",
+            "total_bytes": 314
+          },
+          {
+            "files": 2,
+            "snapshot_id": "3483700c72dc844e9df35a647e4cddacd5c67d54f9b929abd12f930709ff859f",
+            "total_bytes": 127
+          }
+        ],
+        "module_sha256": "e47fc4a6f5745d737cbce122729707e5bdeb37f69e85986cde18d2b0658eb017",
+        "pages": [
+          {
+            "line": 2,
+            "reused": 0,
+            "scanned": 2,
+            "snapshot_id": "8ab75d807d2a24dd0a14628c65316dd167914d40f10ff85e7c1be8ba2d05a612",
+            "text_hits": 2,
+            "text_read_modules": 2
+          },
+          {
+            "line": 2,
+            "reused": 2,
+            "scanned": 0,
+            "snapshot_id": "8ab75d807d2a24dd0a14628c65316dd167914d40f10ff85e7c1be8ba2d05a612",
+            "text_hits": 2,
+            "text_read_modules": 2
+          },
+          {
+            "line": 3,
+            "reused": 1,
+            "scanned": 1,
+            "snapshot_id": "3483700c72dc844e9df35a647e4cddacd5c67d54f9b929abd12f930709ff859f",
+            "text_hits": 2,
+            "text_read_modules": 2
+          },
+          {
+            "line": 3,
+            "reused": 2,
+            "scanned": 0,
+            "snapshot_id": "3483700c72dc844e9df35a647e4cddacd5c67d54f9b929abd12f930709ff859f",
+            "text_hits": 2,
+            "text_read_modules": 2
+          }
+        ],
+        "refused_mixed_snapshots": true,
+        "refused_unverified_module_identity": true,
+        "refused_unverified_module_source": true,
+        "refused_wrong_pin": true,
+        "schema": 1,
+        "source_commit": "c57655ef9cf52f2bcd96b84159988e5c1849696b",
+        "wheel_sha256": "c8c5a00718eab8b7a330039d05529a49578293d4c734bb812c102e461e2d6dc4"
+      },
+      "diagnostic": {
+        "passed": 6156,
+        "skipped": 1121,
+        "extra": 96
+      },
+      "focused": {
+        "passed": 326,
+        "skipped": 1,
+        "extra": 0
+      },
+      "profiles": {
+        "accounts": 2,
+        "distinct_namespaces": true,
+        "existing_init_refused": 2,
+        "foreign_init_refused": 2,
+        "foreign_read_refused": 2,
+        "fresh_container_per_call": true,
+        "image": "ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09",
+        "missing_refused": 2,
+        "project_access_tested": false,
+        "reopened_unchanged": 2,
+        "schema": 1,
+        "scope": "linux-installed-cli-private-profiles-v1",
+        "source_commit": "c57655ef9cf52f2bcd96b84159988e5c1849696b",
+        "wheel_sha256": "c8c5a00718eab8b7a330039d05529a49578293d4c734bb812c102e461e2d6dc4"
+      }
+    },
+    "3.12": {
+      "artifact": {
+        "id": 18269522564,
+        "name": "experimental-linux-python-3.12",
+        "bytes": 7353701,
+        "sha256": "9c8146f5e2f059f417aeadf0724b4015a74d8375946712a26e573d2ce9f1ea39"
+      },
+      "semantic": {
+        "absent_live_and_scanner": true,
+        "batches": [
+          {
+            "files": 4,
+            "snapshot_id": "5d91ff7ccd3f555de9246cb43f539d1a46f780f35e7556c51840541077a57151",
+            "total_bytes": 314
+          },
+          {
+            "files": 2,
+            "snapshot_id": "e08d8a62e04645b6d582af38dd75e924834f6faf799b162e6667c114030d1eb4",
+            "total_bytes": 127
+          }
+        ],
+        "module_sha256": "e47fc4a6f5745d737cbce122729707e5bdeb37f69e85986cde18d2b0658eb017",
+        "pages": [
+          {
+            "line": 2,
+            "reused": 0,
+            "scanned": 2,
+            "snapshot_id": "5d91ff7ccd3f555de9246cb43f539d1a46f780f35e7556c51840541077a57151",
+            "text_hits": 2,
+            "text_read_modules": 2
+          },
+          {
+            "line": 2,
+            "reused": 2,
+            "scanned": 0,
+            "snapshot_id": "5d91ff7ccd3f555de9246cb43f539d1a46f780f35e7556c51840541077a57151",
+            "text_hits": 2,
+            "text_read_modules": 2
+          },
+          {
+            "line": 3,
+            "reused": 1,
+            "scanned": 1,
+            "snapshot_id": "e08d8a62e04645b6d582af38dd75e924834f6faf799b162e6667c114030d1eb4",
+            "text_hits": 2,
+            "text_read_modules": 2
+          },
+          {
+            "line": 3,
+            "reused": 2,
+            "scanned": 0,
+            "snapshot_id": "e08d8a62e04645b6d582af38dd75e924834f6faf799b162e6667c114030d1eb4",
+            "text_hits": 2,
+            "text_read_modules": 2
+          }
+        ],
+        "refused_mixed_snapshots": true,
+        "refused_unverified_module_identity": true,
+        "refused_unverified_module_source": true,
+        "refused_wrong_pin": true,
+        "schema": 1,
+        "source_commit": "c57655ef9cf52f2bcd96b84159988e5c1849696b",
+        "wheel_sha256": "c8c5a00718eab8b7a330039d05529a49578293d4c734bb812c102e461e2d6dc4"
+      },
+      "diagnostic": {
+        "passed": 6155,
+        "skipped": 1122,
+        "extra": 96
+      },
+      "focused": {
+        "passed": 326,
+        "skipped": 1,
+        "extra": 0
+      },
+      "profiles": null
+    }
+  }
+}

@@ -153,9 +153,9 @@ SHA-256 самого архива и обоих файлов, имя, ОС, ар
 
 ### Сравнение в двух группах редактора
 
-На `fb8fb41` получили квитанции двух установленных окон VSCodium.
-В [Linux](../../docs/product/evidence/editor-review-fb8fb41.json) и
-[Windows](../../docs/product/evidence/editor-windows-fb8fb41.json) совпали
+На `c57655e` получили квитанции двух установленных окон VSCodium.
+В [Linux](../../docs/product/evidence/editor-review-c57655e.json) и
+[Windows](../../docs/product/evidence/editor-windows-c57655e.json) совпали
 восемь строк сравнения и исходник. В Windows использовали собственную пару
 снимков и отдельно проверили выдачу и отзыв прав. Двоичный анализ
 выполнялся только на Linux.
