@@ -739,22 +739,39 @@ pub struct MemberComparison {
 /// Independent boundary walks over the same bounded, immutable token stream.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn inspect_member_candidate(bytes: &[u8]) -> MemberComparison {
+    compare_members(bytes).0
+}
+
+/// Only the native in-memory experiment can use the newly admitted layout.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct MemberLayout<'a> {
+    pub layout: Layout<'a>,
+    pub member_body: usize,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn compare_members(bytes: &[u8]) -> (MemberComparison, Option<MemberLayout<'_>>) {
     let input = match checked_source(bytes, crate::bsl_update::MAX_SOURCE).and_then(tokenize_module)
     {
         Ok(input) => input,
         Err(e) => {
-            return MemberComparison {
+            let comparison = MemberComparison {
                 strict: Err((e.code, e.reason, None)),
                 candidate: Err((e.code, e.reason)),
                 skipped: 0,
-            }
+            };
+            return (comparison, None);
         }
     };
     let original = strict(&input);
     let mut skipped = 0;
+    let mut first_body_line = None;
     let candidate = boundaries(&input, |i, start, depth| {
         let found = member(&input.tokens, i, start, depth);
-        skipped += usize::from(found);
+        if found {
+            first_body_line.get_or_insert(start);
+            skipped += 1;
+        }
         found
     });
     match (&original, &candidate) {
@@ -778,13 +795,29 @@ pub fn inspect_member_candidate(bytes: &[u8]) -> MemberComparison {
             assert!(skipped > 0 && matches!(a.reason, "declaration_depth" | "declaration_nested"));
         }
     }
-    MemberComparison {
+    let comparison = MemberComparison {
         strict: original
             .map(|layout| layout.bodies.len())
             .map_err(|e| (e.code, e.reason, e.site.map(|site| *site))),
         candidate: candidate
+            .as_ref()
             .map(|layout| layout.bodies.len())
             .map_err(|e| (e.code, e.reason)),
         skipped,
-    }
+    };
+    let gained = match (candidate, first_body_line) {
+        (Ok(layout), Some(start)) => {
+            let member_body = layout
+                .bodies
+                .iter()
+                .position(|body| body.lines[0] == start)
+                .expect("member trial lost the containing body");
+            Some(MemberLayout {
+                layout,
+                member_body,
+            })
+        }
+        _ => None,
+    };
+    (comparison, gained)
 }

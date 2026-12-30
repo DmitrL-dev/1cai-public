@@ -1,10 +1,8 @@
 //! Offline benchmark. Only the generated inputs use synthetic source bindings.
-//! The corpus pass measures lexical eligibility alone, without inventing identities.
-#[cfg(not(target_arch = "wasm32"))]
-use rentgen_workbench_runtime::bsl_update::{
-    inspect_member_candidate, DeclarationSite, MemberComparison,
-};
+//! The corpus pass checks lexical eligibility and in-memory edits without identities.
 use rentgen_workbench_runtime::bsl_update::{preview, resolve};
+#[cfg(not(target_arch = "wasm32"))]
+use rentgen_workbench_runtime::bsl_update::{DeclarationSite, MemberComparison, MemberTransfer};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 #[cfg(not(target_arch = "wasm32"))]
@@ -117,12 +115,14 @@ struct Coverage {
     multiple_bodies: usize,
     rejected_by_reason: BTreeMap<&'static str, BTreeMap<&'static str, usize>>,
     declaration_sites: BTreeMap<&'static str, Vec<SiteCount>>,
+    #[serde(skip)]
+    transfer: MemberTransfer,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Coverage {
     fn observe(&mut self, bytes: &[u8]) -> MemberComparison {
-        let comparison = inspect_member_candidate(bytes);
+        let comparison = self.transfer.observe(bytes);
         self.modules += 1;
         let status = match comparison.strict {
             Ok(n) => {
@@ -214,6 +214,7 @@ fn corpus(dir: &Path) {
     }
     let mut report = json!(coverage);
     report["member_candidate"] = json!(members);
+    report["member_transfer"] = json!(coverage.transfer);
     println!("{report}");
 }
 

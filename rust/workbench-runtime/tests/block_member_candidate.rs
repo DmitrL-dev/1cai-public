@@ -1,8 +1,10 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use rentgen_workbench_runtime::bsl_update::{
-    inspect_layout, inspect_layout_site, inspect_member_candidate, MemberComparison, MAX_SOURCE,
+    inspect_layout, inspect_layout_site, inspect_member_candidate, MemberComparison,
+    MemberTransfer, MAX_SOURCE,
 };
+use serde_json::json;
 
 fn compare(bytes: &[u8]) -> MemberComparison {
     let trial = inspect_member_candidate(bytes);
@@ -157,4 +159,69 @@ fn old_envelopes_and_shared_input_checks_are_unchanged() {
         assert_eq!(trial.candidate.unwrap_err().1, reason);
         assert_eq!(trial.skipped, 0);
     }
+}
+
+#[test]
+fn transfer_checks_both_directions_and_rejects_edits_in_one_body() {
+    let mut transfer = MemberTransfer::default();
+    for input in [
+        "\u{feff}#Region Active\r\n&AtClient\r\nПроцедура Первая()\r\n\
+         #If Client Then\r\nСвойства.Процедура = \"Private/Path\";\r\n\
+         #EndIf\r\nКонецПроцедуры\r\n#EndRegion\r\n\
+         Function Untouched()\r\nReturn 5;\r\nEndFunction\r\n\
+         Procedure Empty()\r\nEndProcedure",
+        "Procedure First()\nEndProcedure\nFunction Last()\nReturn Call(X.Procedure);\nEndFunction\n",
+        "Procedure A()\nEndProcedure\nFunction Middle()\nReturn X.Function;\nEndFunction\n\
+         Procedure C()\nEndProcedure",
+    ] {
+        let before = compare(input.as_bytes());
+        let observed = transfer.observe(input.as_bytes());
+        assert_eq!(observed.strict, before.strict);
+        assert_eq!(observed.candidate, before.candidate);
+        assert_eq!(observed.skipped, before.skipped);
+        assert_eq!(inspect_layout(input.as_bytes()), Err("BSL_UPDATE_LAYOUT"));
+    }
+    assert_eq!(
+        json!(transfer),
+        json!({
+            "modules":3,"single_body":0,"limited":0,
+            "limited_by_reason":{"source_bytes":0,"lines":0},
+            "applications":6,"bytes_verified":6,"order_verified":6,"strict_refused":6,
+            "same_body_conflicts":3,"same_body_refused":3
+        })
+    );
+}
+
+#[test]
+fn transfer_counts_only_new_layouts_and_never_credits_an_incomplete_pair() {
+    let mut transfer = MemberTransfer::default();
+    for input in [
+        "Procedure A()\nEndProcedure\nProcedure B()\nEndProcedure",
+        "Procedure A()\nCall(X.Procedure());\nEndProcedure",
+        "Procedure A()\nX.Procedure = 1;\nEndProcedure\nProcedure B();\nEndProcedure",
+    ] {
+        transfer.observe(input.as_bytes());
+    }
+    let single = transfer.observe(b"Procedure A()\nX.Function = X.Function;\nEndProcedure");
+    assert_eq!(single.candidate, Ok(1));
+    assert_eq!(single.skipped, 2);
+
+    // Each single edit fits. Only the two combined cross the corresponding cap.
+    let base = "Procedure A()\nX.Procedure = 1;\nEndProcedure\nFunction B()\nEndFunction\n";
+    let mut size = format!("{base}//");
+    size.push_str(&"x".repeat(MAX_SOURCE - 9 - size.len()));
+    let lines = format!("{base}{}", "\n".repeat(199_999 - base.lines().count()));
+    for input in [size, lines] {
+        let trial = transfer.observe(input.as_bytes());
+        assert_eq!(trial.candidate, Ok(2));
+    }
+    assert_eq!(
+        json!(transfer),
+        json!({
+            "modules":3,"single_body":1,"limited":2,
+            "limited_by_reason":{"source_bytes":1,"lines":1},
+            "applications":0,"bytes_verified":0,"order_verified":0,"strict_refused":0,
+            "same_body_conflicts":0,"same_body_refused":0
+        })
+    );
 }

@@ -261,18 +261,24 @@ fn assemble(docs: &[Layout<'_>; 3], actions: &[Action]) -> Result<String> {
     Ok(candidate)
 }
 
-fn plan(inputs: &Inputs, docs: &[Layout<'_>; 3], resolution: Option<&Resolution>) -> Result<Value> {
+fn decide_all(docs: &[Layout<'_>; 3]) -> Result<(Vec<Action>, usize)> {
     let [base, current, upstream] = docs;
     if !base.same_envelope(current) || !base.same_envelope(upstream) {
         return Err(LAYOUT);
     }
-    let mut actions: Vec<_> = (0..base.bodies.len())
+    let actions: Vec<_> = (0..base.bodies.len())
         .map(|i| decide(base.body(i), current.body(i), upstream.body(i)))
         .collect();
     let changed = actions.iter().filter(|a| **a != Action::Unchanged).count();
     if changed > MAX_EDITS {
         return Err(LIMIT);
     }
+    Ok((actions, changed))
+}
+
+fn plan(inputs: &Inputs, docs: &[Layout<'_>; 3], resolution: Option<&Resolution>) -> Result<Value> {
+    let [base, current, upstream] = docs;
+    let (mut actions, changed) = decide_all(docs)?;
     let evidence = |i: usize, action: Action| {
         json!({"action":action,"name":base.bodies[i].name,
         "base":span(base,i),"current":span(current,i),"upstream":span(upstream,i)})
@@ -384,6 +390,156 @@ pub fn inspect_layout_diagnostic(
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
 pub use blocks::{inspect_member_candidate, DeclarationSite, MemberComparison};
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default, Serialize)]
+struct TransferLimits {
+    source_bytes: usize,
+    lines: usize,
+}
+
+/// Native corpus experiment on newly admitted layouts only. No identities,
+/// plans or module text leave the experiment. All edits are in memory.
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+#[derive(Default, Serialize)]
+pub struct MemberTransfer {
+    modules: usize,
+    single_body: usize,
+    limited: usize,
+    limited_by_reason: TransferLimits,
+    applications: usize,
+    bytes_verified: usize,
+    order_verified: usize,
+    strict_refused: usize,
+    same_body_conflicts: usize,
+    same_body_refused: usize,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl MemberTransfer {
+    pub fn observe(&mut self, bytes: &[u8]) -> MemberComparison {
+        let (comparison, gained) = blocks::compare_members(bytes);
+        if let Some(trial) = gained {
+            self.modules += 1;
+            if trial.layout.bodies.len() == 1 {
+                self.single_body += 1;
+            } else if let Err(reason) = self.exercise(trial, &comparison) {
+                match reason {
+                    "source_bytes" => self.limited_by_reason.source_bytes += 1,
+                    "lines" => self.limited_by_reason.lines += 1,
+                    _ => panic!("unexpected member transfer limit"),
+                }
+                self.limited = self.limited_by_reason.source_bytes + self.limited_by_reason.lines;
+            }
+        }
+        comparison
+    }
+
+    fn reopen<'a>(
+        bytes: &'a [u8],
+        original: &MemberComparison,
+        member: usize,
+    ) -> Result<Layout<'a>> {
+        let (comparison, gained) = blocks::compare_members(bytes);
+        if let Err((LIMIT, reason)) = comparison.candidate {
+            return Err(reason);
+        }
+        let trial = gained.expect("member transfer lost a trial layout");
+        assert!(
+            comparison.strict == original.strict
+                && comparison.candidate == original.candidate
+                && comparison.skipped == original.skipped
+                && trial.member_body == member,
+            "member transfer changed the lexical verdict"
+        );
+        Ok(trial.layout)
+    }
+
+    fn exercise(
+        &mut self,
+        trial: blocks::MemberLayout<'_>,
+        original: &MemberComparison,
+    ) -> Result<()> {
+        let base = trial.layout;
+        let member = trial.member_body;
+        let n = base.bodies.len();
+        let other = if member < n / 2 { n - 1 } else { 0 };
+        let [start, end] = base.bodies[member].bytes;
+        let peer = base.bodies[other].bytes[0];
+        let (a, b) = if base.text.contains('\r') {
+            ("// A\r\n", "// ББ\r\n")
+        } else {
+            ("// A\n", "// ББ\n")
+        };
+        let edit = |at, marker| {
+            let mut text = base.text.to_owned();
+            text.insert_str(at, marker);
+            text
+        };
+        let current = edit(start, a);
+        let upstream = edit(peer, b);
+        let collision = edit(end, b);
+        // Independent byte oracle. Insert from right to left in the original,
+        // without using gaps, decisions or the production assembler.
+        let mut expected = base.text.as_bytes().to_vec();
+        let mut inserts = [(start, a), (peer, b)];
+        inserts.sort_by_key(|&(at, _)| at);
+        for (at, marker) in inserts.into_iter().rev() {
+            expected.splice(at..at, marker.bytes());
+        }
+        let mut docs = [
+            base,
+            Self::reopen(current.as_bytes(), original, member)?,
+            Self::reopen(upstream.as_bytes(), original, member)?,
+        ];
+        let collision = Self::reopen(collision.as_bytes(), original, member)?;
+        for (keep, take) in [(member, other), (other, member)] {
+            let (actions, changed) = decide_all(&docs).expect("member transfer decision failed");
+            assert!(
+                changed == 2
+                    && actions[keep] == Action::KeepCurrent
+                    && actions[take] == Action::TakeUpstream
+            );
+            let candidate = match assemble(&docs, &actions) {
+                Ok(candidate) => candidate,
+                Err(LIMIT) if expected.len() > MAX_SOURCE => return Err("source_bytes"),
+                _ => panic!("member transfer assembly failed"),
+            };
+            assert!(
+                candidate.as_bytes() == expected.as_slice(),
+                "member transfer byte mismatch"
+            );
+            let result = Self::reopen(candidate.as_bytes(), original, member)?;
+            self.applications += 1;
+            self.bytes_verified += 1;
+            self.strict_refused += 1;
+            assert!(docs[0].same_envelope(&result));
+            let (mut bytes, mut lines) = (0, 0);
+            for (i, before) in docs[0].bodies.iter().enumerate() {
+                let after = &result.bodies[i];
+                assert!(after.bytes[0] == before.bytes[0] + bytes);
+                assert!(after.lines[0] == before.lines[0] + lines);
+                if i == member || i == other {
+                    bytes += if i == member { a.len() } else { b.len() };
+                    lines += 1;
+                }
+                assert!(after.bytes[1] == before.bytes[1] + bytes);
+                assert!(after.lines[1] == before.lines[1] + lines);
+            }
+            self.order_verified += 1;
+            docs.swap(1, 2);
+        }
+        // Even disjoint edits at opposite ends of one body must conflict.
+        docs[2] = collision;
+        let (actions, changed) = decide_all(&docs).expect("member conflict decision failed");
+        assert!(changed == 1 && actions[member] == Action::Conflict);
+        self.same_body_conflicts += 1;
+        assert!(matches!(assemble(&docs, &actions), Err(INVALID)));
+        self.same_body_refused += 1;
+        Ok(())
+    }
+}
 
 /// Return the same first rejection with optional, fixed-label context from
 /// the very same parse. No positions or fragments of input leave the parser.
