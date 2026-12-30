@@ -2,10 +2,10 @@
 
 `Observer.verify_git_snapshot(observation) -> GitSnapshotEvidence | None` binds a
 published snapshot to an observed local Git commit through the registered source
-configuration. It reads no business metrics and does not run an analyzer, 1C or
-EDT. The immutable value contains project ID, the exact repository/commit/ref
-observation, snapshot ID, source digest and `tree_binding`. Constructing this value alone is not
-verification.
+configuration. It reads no business metrics and does not run an analyzer,
+the native platform or EDT. The immutable value contains project ID, the exact
+repository/commit/ref observation, snapshot ID, source digest and `tree_binding`.
+Constructing this value alone is not verification.
 
 Verification requires the observation repository to equal the resolved registered
 source root. A clean tracked Git observation must equal the supplied observation
@@ -87,4 +87,4 @@ Tests use real local Git repositories, real published snapshots and the existing
 confined source probe. They cover no snapshot, digest mismatch, repository and
 HEAD races, changed tracked sources during analysis, persistence/historical
 replay, legacy migration, corrupt evidence/schema, capacity rollback and owner
-report provenance. No native 1C, EDT or Spectorn execution is needed.
+report provenance. The tests run without the native platform, EDT or Spectorn.

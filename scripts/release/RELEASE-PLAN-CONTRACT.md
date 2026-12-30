@@ -77,8 +77,9 @@ Linux x86_64 Core CPython 3.11 CLI/GUI. Для каждой tuple обязате
 **Полная цель шире этих пяти tuples.** Отдельно обязательны Windows/Linux/macOS
 IDE client и executor, каждый со своей архитектурой, toolchain и topology.
 Их полная qualification пока не реализована; все шесть `final-target/*` видны
-как unqualified. Linux subset не удаляет macOS из цели. Все 127 полных критериев,
-включая native 1С/EDT, model и human evidence, остаются отдельными gates.
+как unqualified. Linux subset не удаляет macOS из цели. Для каждого из 127 критериев
+нужно отдельное подтверждение. Сюда входят испытания на исходной платформе
+и в EDT, проверка моделей и результаты ручных проверок.
 
 Статусы — `passed`, `failed`, `missing`, `not-applicable`. Для missing receipt
 строго `null`; passed/failed требуют bytes. В текущем каталоге **нет** approved

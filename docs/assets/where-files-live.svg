@@ -18,8 +18,8 @@
     <path d="M89 253H116L127 265H175V311H89ZM89 265H175M106 284H156M106 298H147"/>
   </g>
   <g font-family="Segoe UI,Arial,sans-serif">
-    <text x="232" y="231" fill="#5a3215" font-size="37" font-weight="800">Выгрузка 1С</text>
-    <text x="234" y="280" fill="#67462a" font-size="31">Исходники конфигурации 1С.</text>
+    <text x="232" y="231" fill="#5a3215" font-size="37" font-weight="800">Выгрузка</text>
+    <text x="234" y="280" fill="#67462a" font-size="31">Исходники конфигурации.</text>
     <text x="234" y="321" fill="#67462a" font-size="29">Из этой папки создаётся снимок.</text>
   </g>
   <text x="234" y="359" fill="#67462a" font-family="Consolas,Courier New,monospace" font-size="26">C:\MyConfiguration</text>
@@ -70,5 +70,5 @@
     <path d="M641 1017H683"/>
   </g>
   <rect x="44" y="1112" width="912" height="66" rx="19" fill="#17314c"/>
-  <text x="500" y="1155" text-anchor="middle" fill="#ffffff" font-family="Segoe UI,Arial,sans-serif" font-size="27" font-weight="700">История не заменяет резервную копию базы 1С.</text>
+  <text x="500" y="1155" text-anchor="middle" fill="#ffffff" font-family="Segoe UI,Arial,sans-serif" font-size="27" font-weight="700">История не заменяет резервную копию базы.</text>
 </svg>

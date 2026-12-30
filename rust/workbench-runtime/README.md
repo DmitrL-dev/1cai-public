@@ -377,4 +377,4 @@ Eight paired samples alternate execution order. Timings include hashing,
 scanning and binding. File loading, XML projection, index destruction and
 the comparison of every module and binding are outside the timed updates.
 RSS for the process includes both indices and the input. This is a source
-benchmark. It neither runs 1C nor increases installed product limits.
+benchmark. It does not run the native platform or raise installed product limits.

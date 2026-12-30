@@ -2,9 +2,9 @@
 
 `rentgen_core.plan_edt_attribute_three_way(base, current, upstream)` compares
 direct attributes of explicitly selected EDT Catalog descriptors. It accepts
-three mappings of repository-relative paths to immutable `bytes`, performs no
-filesystem or 1C/EDT operations, and returns evidence only. It never returns a
-candidate, merges XML, or authorizes apply.
+three mappings of repository-relative paths to immutable `bytes` and returns
+evidence only. It does not access the filesystem or invoke the native platform
+or EDT. It never returns a candidate, merges XML, or authorizes apply.
 
 The input subset contains only `Catalogs/<name>/<name>.mdo` entries. Callers
 must select this subset explicitly; a complete EDT tree or an unknown path is
@@ -173,7 +173,7 @@ public export. Existing Designer planner, materializer and native apply
 behavior are unchanged. Tests use the selected Catalog from the existing
 `packaging/fixtures/edt-inventory-v1` synthetic corpus and derived negative and
 three-way cases. This does not establish compatibility with a typical
-configuration, live 1C, native EDT, forms, СКД or extensions.
+configuration, a running platform instance, EDT, forms, СКД or extensions.
 
 ```powershell
 py -3.11 -m pytest -q tests/unit/test_edt_attribute_three_way.py tests/unit/test_edt_inventory_fixture.py tests/unit/test_edt_inventory_metadata.py tests/unit/test_metadata_three_way.py tests/unit/test_metadata_three_way_semantics.py tests/unit/test_metadata_three_way_materialize.py tests/unit/test_metadata_three_way_bsl.py

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="590" viewBox="0 0 1280 590" role="img" aria-labelledby="title desc">
-  <title id="title">Рентген — понять код 1С, проверить правку, решить самому</title>
+  <title id="title">Рентген — понять код на BSL, проверить правку, решить самому</title>
   <desc id="desc">Локальное открытое ядро раннего доступа. Снимок, отдельный черновик, результат выбранной версии. Схема, не снимок интерфейса.</desc>
   <rect width="1280" height="590" rx="28" fill="#0c1524" />
   <g font-family="DejaVu Sans,Segoe UI,Arial,sans-serif">
@@ -15,10 +15,10 @@
       <path d="M65 73H81" />
     </g>
     <text x="128" y="71" font-size="29" fill="#f4f7fc" font-weight="800">РЕНТГЕН</text>
-    <text x="128" y="97" font-size="15" fill="#a8b9d3" font-weight="600">ИСХОДНИКИ 1С · MIT</text>
+    <text x="128" y="97" font-size="15" fill="#a8b9d3" font-weight="600">РАЗРАБОТКА НА BSL · MIT</text>
     <rect x="1010" y="49" width="222" height="44" rx="22" fill="#253128" stroke="#62714c" stroke-width="1.5" />
     <text x="1121" y="78" font-size="16" fill="#d9efad" font-weight="700" text-anchor="middle">РАННИЙ ДОСТУП</text>
-    <text x="44" y="202" font-size="57" fill="#f4f7fc" font-weight="800">Понять код 1С.</text>
+    <text x="44" y="202" font-size="57" fill="#f4f7fc" font-weight="800">Понять код.</text>
     <text x="44" y="278" font-size="52" fill="#f4f7fc" font-weight="800">Проверить правку.</text>
     <text x="44" y="352" font-size="57" fill="#90f4d6" font-weight="800">Решить самому.</text>
     <text x="48" y="420" font-size="24" fill="#b8c7dd" font-weight="400">Снимки. Отдельные черновики.</text>

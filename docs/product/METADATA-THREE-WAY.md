@@ -30,10 +30,11 @@ conservative and does not synthesize XML. Objects with missing or ambiguous
 properties use `not_available`.
 
 The planner emits only hashes, sizes and names. It never writes a tree, resolves
-a conflict automatically or invokes 1С/EDT. BSL, forms, СКД and XML files that
-do not expose a supported UUID remain listed in `unsupported_files`, which
-describes files outside the original object view. Binary and non-UTF-8
-resources such as `Ext/Template.bin` or pictures are also listed there: there is
+a conflict automatically or invokes the native platform or EDT. BSL, forms,
+СКД and XML files that do not expose a supported UUID remain listed in
+`unsupported_files`, which describes files outside the original object view.
+Binary and non-UTF-8 resources such as `Ext/Template.bin` or pictures also
+appear in this list. There is
 no MXL or picture model, so the materializer keeps unchanged bytes with the same
 SHA-256, takes a one-sided change whole and refuses divergent changes with
 `THREE_WAY_CONFLICT`; such bytes are never decoded or merged. Recognized
@@ -64,7 +65,7 @@ before parsing; it is not a live apply authority.
 `dict[str, bytes]` candidate in memory. The planner and materializer capture each
 input mapping once and use those validated snapshots for all hashes, UUID
 bindings, planning and byte selection. Neither function writes files or invokes
-1C/EDT.
+the native platform or EDT.
 
 An object conflict is resolved only when `property_mergeability` is
 `disjoint_changes`, its unscoped content is unchanged, its UUID-bound path action

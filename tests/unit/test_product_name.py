@@ -6,11 +6,15 @@ from unittest import skipUnless
 
 
 ROOT = Path(__file__).resolve().parents[2]
-HEADINGS = ("README.md", "integrations/vscode-rentgen/README.md", "integrations/open-editor/README.md")
 SURFACES = (
-    *HEADINGS,
+    "README.md", "ROADMAP.md", "GETTING_STARTED.md", "docs/README.md",
+    "integrations/vscode-rentgen/README.md", "integrations/open-editor/README.md",
+    "integrations/expense-bsl/README.md", "rust/posting-core/README.md",
     "pyproject.toml", "packaging/core/README.md", "scripts/verification/export_core_kit.py",
-    "docs/assets/cover*.svg", "site/*.html", "site/site.js", "site/assets/*.svg",
+    "scripts/release/prepare_experimental_linux.py", "scripts/release/prepare_owned_linux.py",
+    "scripts/release/EXPERIMENTAL-LINUX.md", "scripts/release/OWNED-LINUX-KIT.md",
+    "scripts/release/RELEASE-PLAN-CONTRACT.md",
+    "docs/assets/*.svg", "site/*.html", "site/site.js", "site/assets/*.svg",
     "rentgen_core/gui.py", "rentgen_core/gui_report.py",
     "rentgen_core/gui_assets/*.html", "rentgen_core/gui_assets/*.js",
     "integrations/vscode-rentgen/package.json", "integrations/vscode-rentgen/build.py",
@@ -43,8 +47,6 @@ def test_active_product_labels():
         assert files, pattern
         for path in files:
             for number, line in enumerate(path.read_text("utf-8").splitlines(), 1):
-                if pattern in HEADINGS and not line.lstrip().startswith(("# ", "<img ")):
-                    continue
                 if _has_platform_name(line):
                     violations.append(f"{path.relative_to(ROOT)}:{number}")
     assert not violations, violations

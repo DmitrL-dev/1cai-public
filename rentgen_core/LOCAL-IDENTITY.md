@@ -45,5 +45,5 @@ no capture, retained-session, live-apply, remote-authentication or macOS product
 capability. Real Darwin descriptor/ACL tests exercise private implementation
 primitives only. Actual Linux bootstrap/CLI history and scoped installed CLI
 were separately qualified at [PR #102, HEAD `366db69`](../docs/product/evidence/development-ci-366db69-20261016.json).
-Local tests remain distinct from CI; this does not qualify native 1C/EDT, the
-future offline installed SDK or later source/bytes.
+Local tests remain distinct from CI. The native platform, EDT, the future
+offline SDK installation and later builds still need separate qualification.

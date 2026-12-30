@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="360" height="4504" viewBox="0 0 360 4504" role="img" aria-labelledby="workflow-narrow-title workflow-narrow-desc">
   <title id="workflow-narrow-title">Рентген: путь одной правки — вертикальная схема</title>
-  <desc id="workflow-narrow-desc">Шесть шагов сверху вниз. Подготовленная выгрузка 1С становится сохранённым снимком. Первый результат — снимок и список модулей; модель и установленная 1С для него не нужны, если выгрузка уже есть. Найдите и прочитайте модуль снимка. Первый ручной черновик создают командами ядра через CLI; затем существующий черновик можно дорабатывать в редакторе. Другой маршрут создаёт черновик с AI: пользователь изучает предложение модели. Сравните и проверьте выбранную сохранённую ревизию. При замечаниях вернитесь к черновику, создайте новую ревизию и проверьте её; прежняя проверка относится к прежнему тексту. Человек решает доработать, оставить предложение в истории или отдельно применить поддержанную правку с проверкой условий отдельной операции. Сохранение и успешный отчёт не применяют правку. Запись в выгрузку и обновление базы 1С — самостоятельные операции.</desc>
+  <desc id="workflow-narrow-desc">Шесть шагов сверху вниз. Сохраните снимок выгрузки конфигурации и получите список модулей. Если выгрузка уже есть, для этого не нужны модель и установленная платформа. Найдите и прочитайте модуль снимка. Первый ручной черновик создают командами ядра через CLI; затем существующий черновик можно дорабатывать в редакторе. Другой маршрут создаёт черновик с AI: пользователь изучает предложение модели. Сравните и проверьте выбранную сохранённую ревизию. При замечаниях вернитесь к черновику, создайте новую ревизию и проверьте её; прежняя проверка относится к прежнему тексту. Человек решает доработать, оставить предложение в истории или отдельно применить поддержанную правку с проверкой условий отдельной операции. Сохранение и успешный отчёт не применяют правку. Запись в выгрузку и обновление базы — самостоятельные операции.</desc>
   <defs>
     <marker id="narrow-flow-arrow" markerWidth="12" markerHeight="12" refX="9" refY="6" orient="auto" markerUnits="userSpaceOnUse">
       <path d="M3 2L10 6L3 10" fill="none" stroke="#62788e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -17,9 +17,9 @@
   <rect x="16" y="158" width="328" height="202" rx="20" fill="#fff1dd" stroke="#ddaf74" stroke-width="1.5"/>
   <circle cx="48" cy="202" r="21" fill="#a45114"/>
   <text x="48" y="212" fill="#ffffff" font-size="28" font-weight="800" text-anchor="middle">1</text>
-  <text x="82" y="210" fill="#5a3215" font-size="26" font-weight="800" text-anchor="start">Выгрузка 1С</text>
+  <text x="82" y="210" fill="#5a3215" font-size="26" font-weight="800" text-anchor="start">Выгрузка</text>
   <text x="36" y="252" fill="#67462a" font-size="24" font-weight="400" text-anchor="start">Папка с XML</text>
-  <text x="36" y="284" fill="#67462a" font-size="24" font-weight="400" text-anchor="start">и модулями 1С.</text>
+  <text x="36" y="284" fill="#67462a" font-size="24" font-weight="400" text-anchor="start">и модулями BSL.</text>
   <text x="36" y="316" fill="#67462a" font-size="24" font-weight="400" text-anchor="start">Подготовлена заранее.</text>
   <path d="M180 378V406" fill="none" stroke="#62788e" stroke-width="3" marker-end="url(#narrow-flow-arrow)"/>
   <rect x="16" y="426" width="328" height="300" rx="20" fill="#e1f4eb" stroke="#93c8b2" stroke-width="1.5"/>
@@ -37,8 +37,8 @@
   <text x="36" y="832" fill="#315f4e" font-size="24" font-weight="400" text-anchor="start">Снимок + список</text>
   <text x="36" y="864" fill="#315f4e" font-size="24" font-weight="400" text-anchor="start">модулей.</text>
   <text x="36" y="896" fill="#315f4e" font-size="24" font-weight="400" text-anchor="start">AI и установленная</text>
-  <text x="36" y="928" fill="#315f4e" font-size="24" font-weight="400" text-anchor="start">1С не нужны, если</text>
-  <text x="36" y="960" fill="#315f4e" font-size="24" font-weight="400" text-anchor="start">выгрузка уже есть.</text>
+  <text x="36" y="928" fill="#315f4e" font-size="24" font-weight="400" text-anchor="start">платформа не нужны,</text>
+  <text x="36" y="960" fill="#315f4e" font-size="24" font-weight="400" text-anchor="start">если есть выгрузка.</text>
   <path d="M180 1022V1050" fill="none" stroke="#62788e" stroke-width="3" marker-end="url(#narrow-flow-arrow)"/>
   <rect x="16" y="1070" width="328" height="270" rx="20" fill="#e8efff" stroke="#a8bce4" stroke-width="1.5"/>
   <circle cx="48" cy="1114" r="21" fill="#3e5b9c"/>
@@ -86,7 +86,7 @@
   <text x="48" y="2577" fill="#1e4b6c" font-size="26" font-weight="700" text-anchor="start">BSL</text>
   <text x="48" y="2616" fill="#1e4b6c" font-size="24" font-weight="400" text-anchor="start">Java + BSL-LS</text>
   <rect x="32" y="2672" width="296" height="152" rx="16" fill="#ffffff" stroke="#bfd6e9" stroke-width="1.5"/>
-  <text x="48" y="2713" fill="#1e4b6c" font-size="26" font-weight="700" text-anchor="start">1С и тесты</text>
+  <text x="48" y="2713" fill="#1e4b6c" font-size="26" font-weight="700" text-anchor="start">Код и тесты</text>
   <text x="48" y="2752" fill="#1e4b6c" font-size="24" font-weight="400" text-anchor="start">Платформа +</text>
   <text x="48" y="2784" fill="#1e4b6c" font-size="24" font-weight="400" text-anchor="start">профиль YAxUnit.</text>
   <text x="36" y="2870" fill="#365e7d" font-size="24" font-weight="400" text-anchor="start">Для BSL, платформы</text>
@@ -128,7 +128,7 @@
   <text x="36" y="4278" fill="#ffffff" font-size="24" font-weight="700" text-anchor="start">успешный отчёт</text>
   <text x="36" y="4310" fill="#ffffff" font-size="24" font-weight="700" text-anchor="start">не применяют правку.</text>
   <text x="36" y="4358" fill="#ffffff" font-size="24" font-weight="400" text-anchor="start">Запись в выгрузку</text>
-  <text x="36" y="4390" fill="#ffffff" font-size="24" font-weight="400" text-anchor="start">и обновление базы 1С —</text>
+  <text x="36" y="4390" fill="#ffffff" font-size="24" font-weight="400" text-anchor="start">и обновление базы —</text>
   <text x="36" y="4422" fill="#ffffff" font-size="24" font-weight="400" text-anchor="start">отдельные операции.</text>
   </g>
 </svg>

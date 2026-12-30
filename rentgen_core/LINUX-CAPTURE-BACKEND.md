@@ -83,5 +83,5 @@ constructed scanner bytes. The native fixture uses
 `CGO_ENABLED=0` using the available pinned Go toolchain. Missing Go on actual
 Linux is a failed qualification prerequisite, not a successful skip. macOS tests
 do not pretend to be Linux; full capture is refused before source/executable IO.
-Local controls do not establish GitHub CI, installed-product, native 1C/EDT or
-full-release readiness.
+Local results do not establish CI success, installed product readiness,
+native platform or EDT compatibility, or readiness for a full release.

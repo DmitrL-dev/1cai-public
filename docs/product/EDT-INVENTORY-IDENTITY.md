@@ -3,8 +3,9 @@
 `rentgen_core.edt_inventory.edt_metadata_inventory(ctx, layer_id=None,
 limits=EDTInventoryLimits())` is a read-only Python adapter over a published,
 authorized snapshot. Existing runtime `inventory()` and `exported_inventory()`
-APIs retain their contracts. The adapter does not run EDT or 1C, read a live
-project, write files, or change the existing metadata endpoints.
+APIs retain their contracts. The adapter does not run EDT or the native
+platform, read a live project, write files, or change the existing metadata
+endpoints.
 
 ## Local CLI
 
@@ -51,8 +52,8 @@ exit with code 2. Human-readable help is available through `--help`.
 
 There are no output-file, caller-file, workspace, apply, operation or native
 profile options. The command does not create a snapshot, write source/state
-artifacts, materialize changes, or invoke EDT/1C. This transport preserves the
-synthetic, partial evidence scope described below.
+artifacts, materialize changes, or invoke EDT or the native platform. This
+transport preserves the synthetic, partial evidence scope described below.
 
 ## Evidence and scope
 
@@ -81,7 +82,7 @@ zero. Root objects have `owner: null`; a configuration owner is not inferred
 from the directory tree. Names and declarations may be unqualified or use the
 metadata namespace. Every identity requires one direct, nonempty identifier
 name, at most 256 characters. The profile does not validate whether a metadata
-type and every property combination are accepted by a particular 1C version.
+type and every property combination are accepted by a particular platform version.
 
 ### Actual EDT XML
 

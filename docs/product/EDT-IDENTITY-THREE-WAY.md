@@ -2,7 +2,8 @@
 
 `rentgen edt-inventory-plan` compares three saved EDT identity inventories and
 returns a deterministic, read-only plan. Coverage is **partial**. The plan is
-review evidence: it creates no snapshot, candidate, source file or 1C change.
+for review only. It creates no snapshot, candidate or source file and makes
+no changes on the native platform.
 Materialization and native validation are unavailable.
 
 ## Inputs and CLI

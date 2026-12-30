@@ -198,7 +198,7 @@ for scheduling, stop, concurrency, retry/rearm and ack recovery.
 revocation; its events are fixtures and POSIX substitutes only the Windows lease.
 `test_service_notification_capture.py` separately covers real Windows capture,
 Git analysis, owner-report event creation and restart/ack recovery with injected
-BSL/HTTPS adapters. These tests do not qualify native SCM delivery, 1C or power loss.
+BSL/HTTPS adapters. Native SCM delivery, execution on the native platform and power loss require separate checks.
 
 ## Bounds and credential handling
 

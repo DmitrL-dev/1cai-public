@@ -135,8 +135,9 @@ Default capture budgets are 64 MiB total source, 16 MiB per file and 4096 source
 entries. A receipt covering capture/source/graph does not itself qualify a new
 snapshot-pair comparison: that extension needs exact-source installed CLI/SDK
 evidence under the contract below. Neither scope qualifies the full Linux
-product, Companion, native 1C/EDT, metadata/drafts, live apply, macOS, model quality
-or a final release. Existing accepted profiles remain separately bound.
+product, Companion, execution on the native platform or in EDT, metadata/drafts,
+live apply, macOS, model quality or a final release. Existing accepted profiles
+remain separately bound.
 
 ## Snapshot-pair extension of a selected source
 

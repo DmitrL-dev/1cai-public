@@ -258,8 +258,8 @@ including after a worker restart. Schema 3 preserves this interval when
 Construction and status reads do not record a poll; schema 3 Git preflight
 failures before capture do not advance the Observer check. Schema 2 has no
 Observer capture cycle and retains its separate scheduler journal.
-The status describes source checks, not SCM health, successful capture or live
-1C freshness. See [Observer polling semantics](OBSERVER.md#пропуски-опроса).
+The status covers source checks. It does not establish SCM health, capture
+success or the freshness of data in a live infobase. See [Observer polling semantics](OBSERVER.md#пропуски-опроса).
 
 An embedding Python host can explicitly compose `GitAuditWorker.notification_host`
 for this worker's outbox and fixed profile delivery journal. It schedules bounded
@@ -273,7 +273,7 @@ Under its existing lifetime lease, each tick authorizes `project:read` and
 `analysis:run` before probing Git. It verifies the durable analysis profile/scope
 and ancestry before snapshot writes, runs the existing Observer capture/report
 step, then checks that the clean Git observation has not changed. Source edits,
-administrative grants, profile initialization, model calls and 1C execution are
+administrative grants, profile initialization, model calls and native platform execution are
 not part of this pipeline. `source:edit` is not required for owned capture.
 
 The resulting snapshot must pass the existing Git/source verification.
@@ -522,7 +522,7 @@ cannot guarantee cleanup: the
 existing scheduler journal requires explicit operator recovery for a leftover
 `running` record. No automatic recovery or restart is performed.
 
-No native 1C execution or external notification delivery is introduced. Analyzers
+The host does not start the native platform or deliver external notifications. Analyzers
 are supplied by the caller and retain their own effects and timeout obligations.
 The optional outbox remains a local queue; the host neither sends nor acknowledges
 its events. With no outbox configured, the host creates no notification channel.
@@ -531,4 +531,4 @@ its events. With no outbox configured, the host creates no notification channel.
 waking backoff from another thread, capped/reset backoff, cleanup, fatal error
 identity, explicit retry restrictions and unchanged scheduler configuration.
 These are library contract tests; they do not constitute SCM installation,
-service account, reboot, recovery-policy or native 1C acceptance evidence.
+service account, reboot, recovery-policy or native platform acceptance evidence.

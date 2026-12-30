@@ -7,7 +7,7 @@ The optional ready-agent adapter runs the actual LangChain `create_agent` tool
 loop with a local Ollama model; hybrid supplies the same agent with Rust advice.
 
 This is implementation of the comparison framework, **not acceptance of an AI
-diagnostician, native 1C execution, an independently authored holdout, or an
+diagnostician, execution on the native platform, an independently authored holdout, or an
 architecture winner**. Every generated report retains those three acceptance
 flags as `false`. Missing dependencies/model produce `inconclusive`, never a
 skipped success. A small-model smoke proves only the exercised runtime path.
@@ -74,7 +74,7 @@ private traceback or externally licensed source material is included.
 
 A real comparison still needs separately authored cases, leakage controls,
 independently labelled useful checks, licensed source/before-after material and
-native runtime receipts for the intended 1C versions/contexts. This loader
+runtime receipts for the intended platform versions and execution contexts. This loader
 intentionally refuses a caller merely relabelling these public cases as heldout
 or native evidence. Add a separately reviewed ingestion contract before adding
 such data. A passing enum/control suite cannot close that acceptance gap.
@@ -248,6 +248,6 @@ forged ledgers/receipts, incomplete schedules and changed criteria. The actual
 framework tool-loop test checks the closed tool inventory and measured calls.
 
 The current subprocess cleanup is exercised on macOS/POSIX; Windows process-tree
-cleanup, actual native 1C checks, licensed independent holdout, full-model
+cleanup, checks on the native platform, licensed independent holdout, full-model
 competence, host memory quotas and production integration remain unqualified.
 No GitHub CI, release or production readiness is asserted by a local test run.

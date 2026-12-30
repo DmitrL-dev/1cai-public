@@ -3,7 +3,8 @@
 `rentgen_core.materialize_bsl_three_way(base, current, upstream, *,
 max_bytes=16*1024*1024, max_lines=200_000)` is a pure function over exact
 immutable `bytes`. It returns a complete candidate or raises `CoreError`.
-It performs no filesystem access, 1C/EDT operation or BSL parser invocation.
+It does not access the filesystem, invoke the native platform or EDT, or call
+a BSL parser.
 Owner identity, module path binding and native BSL validation are outside this
 primitive. `ready` means a text candidate was materialized, not that its BSL
 syntax or behavior was validated.

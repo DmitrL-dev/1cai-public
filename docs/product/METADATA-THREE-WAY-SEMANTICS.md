@@ -50,7 +50,8 @@ An unsupported scope still exposes byte evidence through `action`; consumers
 must inspect `status` before interpreting it as supported evidence.
 
 `status: "supported"` means that this atomic comparison has a recognized
-UUID-bound scope. It does not establish a valid 1C program, form or schema.
+UUID-bound scope. It does not establish whether the native platform will
+accept the program, form or schema.
 Concurrent disjoint edits inside one module, form or schema remain
 `status: "conflict"`, `reason: "atomic_overlap"`. No XML, BSL or merged tree is
 returned. Extension declarations use the same atomic comparison vocabulary but
@@ -114,12 +115,12 @@ is limited to 256 rows without truncating the candidate. Existing
 only. A rejected module never exposes a partial
 tree, BSL source text or another successfully merged scope's candidate.
 
-This operation reads only the captured in-memory snapshots. It performs no
-filesystem, 1C or EDT writes and does not run a BSL parser, compiler or native
-validation command. Applying or executing its candidate remains outside this
-contract.
+This operation reads only the captured in-memory snapshots. It does not write
+to the filesystem or make changes through the native platform or EDT. It does
+not run a BSL parser, compiler or native validation command. Applying or
+executing its candidate remains outside this contract.
 
-Verification uses ordinary Python tests without starting 1C or EDT:
+The Python tests run without starting the native platform or EDT.
 
 ```powershell
 python -m pytest -q tests/unit/test_metadata_three_way.py tests/unit/test_metadata_three_way_semantics.py tests/unit/test_metadata_three_way_materialize.py tests/unit/test_metadata_three_way_bsl.py tests/unit/test_bsl_three_way.py tests/unit/test_three_way.py tests/unit/test_metadata_materialize_cli.py

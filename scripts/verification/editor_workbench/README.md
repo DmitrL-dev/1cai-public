@@ -2,8 +2,9 @@
 
 This verifier executes the installed Companion VSIX in a real pinned Windows
 Electron Extension Host with the exact installed Core wheel and actual pinned
-BSL Language Server. It is an automated editor API test, not human GUI,
-keyboard, accessibility, native1C, AI-quality or complete IDE acceptance.
+BSL Language Server. This automated test covers the editor API. Manual UI
+testing, keyboard access, accessibility, execution on the native platform,
+AI quality and acceptance of the full IDE require separate checks.
 Local Python/Node guard tests do not qualify the editor. A successful exact-source
 `native-editor-workbench` CI job and its positive receipt are required.
 
@@ -33,7 +34,7 @@ move to the earlier row. A missing engine or a fallback fails acceptance.
 The third layer is an explicit EDT source export. The fresh host expands an
 object form after the Designer checks, follows the handler name rather than
 the event type and checks the exact BSL bytes and selected row. This tests
-source navigation without executing EDT or a 1C database.
+source navigation without launching EDT or opening an infobase.
 
 The first window records five consecutive openSelection calls in microseconds,
 including Core authorization and the editor command. The first call parses
@@ -81,7 +82,7 @@ The installed SDK and CLI must return the same page on the last snapshot.
 The Rust verifier reconstructs the two fixture digests and publishes only
 the compact event evidence. Both artifact checks require all three editor
 observations. A comment cannot count as a resolved handler. The scenario
-does not run a 1C application.
+does not run the application on the native platform.
 
 ### Independent module descriptors
 
@@ -143,7 +144,7 @@ Human interaction with the picker still requires an independent check.
 The test compares both source files, draft history, pinned selection and
 project head across all commands. Packaging requires `bsl_update_preview`,
 `bsl_update_conflict`, `bsl_update_resolution` and `bsl_update_read_only`. The setup writes only
-owned synthetic inputs. No native 1C or vendor update is executed.
+owned synthetic inputs. The test does not start the native platform or apply a vendor update.
 
 ### Replaying a local Git selection
 
@@ -197,7 +198,7 @@ The POSIX test `tests/unit/test_git_editor_layers.py` reuses this history
 with actual snapshots and Git. Linux runs the owned capture backend.
 The internal macOS check uses the supplied scanner without the Linux
 supervisor. Neither run qualifies an installed Windows editor.
-Interactive selection, vendor and native 1C checks remain open.
+Interactive selection, vendor checks and checks on the native platform remain open.
 
 ## Fixed public inputs and licenses
 
@@ -302,8 +303,9 @@ restored snapshot in the fresh host. Its reduced failure body was preserved.
 The source-bound investigation identified the extension-test storage mode above;
 the normal-window correction requires its own exact-source Windows run before
 restart acceptance can be claimed.
-Real kill/reconnect, complete permission revocation, human UI/accessibility,
-licensed1C/EDT/YAxUnit and the other IDE scenarios remain separate release gates.
+Real kill/reconnect, complete permission revocation, manual UI and accessibility
+checks, tests with a licensed platform installation, EDT and YAxUnit, and the
+other IDE scenarios remain separate release gates.
 
 The development fixture includes a base and extension with the same document,
 attribute synonym and form paths. Searching by the field synonym must yield
@@ -320,9 +322,10 @@ revision 1 via the installed `draft-get` command. It checks the replacement
 bytes, replays both IDs in Rust and compares them to the private editor
 handoff. The reduced report exports the three distinct input IDs for the
 original snapshot, draft and next snapshot. The packaging checks require
-these IDs and both editor phases. This fixture does not perform a 1C build.
+these IDs and both editor phases. This fixture does not build the configuration
+on the native platform.
 
-## Comparing editor shells without a 1C runtime
+## Comparing editor shells without the native platform runtime
 
 On pushes to `main` the same product workflow
 also measures the pinned semantic corpus. After installed acceptance,

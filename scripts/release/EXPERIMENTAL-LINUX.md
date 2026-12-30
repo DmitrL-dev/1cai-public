@@ -145,9 +145,10 @@ Scope is experimental GNU/Linux x86_64 with glibc >= 2.34, `libgcc_s.so.1`, Linu
 90 known failures and 2 errors; rerun the complete suite for the candidate and
 review its baseline-comparison receipt without allowing new failure IDs.
 A successful baseline gate does not mean the full Linux suite passed.
-This supplement does not qualify native 1C, Companion/editor integration, Observer,
-live apply, macOS, model quality, acceleration or full product readiness. It is
-not an offline MCP-dependency kit. Any publication is a separate authorized step.
+This supplement does not qualify execution on the native platform,
+Companion/editor integration, Observer, live apply, macOS, model quality,
+acceleration or full product readiness. It is not an offline MCP-dependency
+kit. Any publication is a separate authorized step.
 
 ## Focused tests
 

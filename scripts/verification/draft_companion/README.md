@@ -21,9 +21,10 @@ without a resend or loss of local work; a fresh session saving v3; exact replay
 of the earlier CLI receipt without v4; immutable history and unchanged source.
 
 Only loss of one successful acknowledgement is injected. No OS gate, principal,
-store, core operation, or editor API is mocked. This is service integration;
-real editor GUI, native 1C, model quality and release qualification are not
-asserted. Windows is mandatory and the gate cannot pass by skipping.
+store, core operation, or editor API is mocked. The check covers service
+integration. The editor GUI, execution on the native platform, model quality
+and release qualification require separate checks. Windows is mandatory
+and the gate cannot pass by skipping.
 
 The existing workflow versions, tests, installs and contents:read permissions
 are unchanged. The test step has a four-minute cap; its owned children have

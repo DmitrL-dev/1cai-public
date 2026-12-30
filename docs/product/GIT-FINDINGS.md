@@ -93,8 +93,9 @@ worktree и detached HEAD. Гонка HEAD и timeout моделируются �
 Lifecycle проверяется детерминированными полными/неполными отчётами, включая
 replay, resolve/reopen, разделение контекстов, дубликаты и лимит истории.
 Это регрессионная проверка probe/reconciliation на Windows/Python 3.11 с
-временными Git-репозиториями и caller-supplied отчётами; она не заменяет
-приёмку реального analyzer, типовой конфигурации 1С и фонового scheduler.
+временными Git-репозиториями и отчётами, переданными вызывающим кодом.
+Реальный анализатор, типовая конфигурация и фоновый планировщик требуют
+отдельной приёмки.
 
 ```powershell
 python -m pytest tests/unit/test_git_observer.py tests/unit/test_source_observer.py -q

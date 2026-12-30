@@ -97,5 +97,5 @@ input-core lock; no new package version, service or model is introduced.
 See [dependency provenance](DEPENDENCY_PROVENANCE.json) and
 [third-party notices](THIRD_PARTY_NOTICES.md), including the full copied notices.
 The first offline `--locked` Cargo invocation passed. Dedicated CI repeats the
-Rust contracts on Linux and Windows; this does not qualify real 1C adapters,
-macOS or the complete product on either OS.
+Rust contracts on Linux and Windows. Native platform adapters, macOS and
+the complete product on either OS require separate qualification.

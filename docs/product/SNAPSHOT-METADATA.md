@@ -49,7 +49,7 @@ detail = get_metadata_object(
 | `source_refs` | Проверенные refs возвращаемых значений и ограниченных format witnesses; не перечень всех просмотренных файлов |
 | `validation_summary` | Отдельные сведения о полной проверке generation и фактическом metadata scan |
 | `truncated` | Результат содержит ограниченные коллекции; полные totals отдельно |
-| `completeness` | Область покрытия, а не обещание полной семантики 1С |
+| `completeness` | Область покрытия. Полный анализ семантики конфигурации не гарантируется |
 
 ## CLI навигации в текущей разработке
 
@@ -155,7 +155,7 @@ Object добавляет `object` с source_ref/type/name/synonym/observed_uuid
   `source-read` при раскрытии узла. Из пары `handlers/event` и `handlers/name`
   переход использует имя и соседний Module.bsl того же слоя. Поле `events`
   в ответе Core по-прежнему отражает только элементы Event.
-  Разрешение динамических событий и проверка исполнения в 1С остаются открытыми.
+  Разрешение динамических событий и проверка исполнения на платформе остаются открытыми.
 - modules с проверенным SourceRef, raw size, encoding metadata и
   `status="verified_bytes"`; BSL здесь не декодируется и не переписывается;
 - rights из `Ext/Rights.xml`, если он присутствует в этом снимке.
@@ -225,7 +225,7 @@ XML/form/module/rights refs и bytes остаются S1. Дополнитель
 Unit-тесты проверяют DTD в UTF-8/UTF-16 LE/BE, invalid encoding/XML, byte/node/depth
 bounds, отсутствие скрытых нулей, смешанное format coverage, полный session inventory,
 точные object selectors, ограничение коллекций и отзыв доступа во время чтения.
-Это не свидетельство live 1C execution, structural apply, полного EDT-покрытия,
+Эти тесты не служат подтверждением исполнения на платформе, structural apply, полного EDT-покрытия,
 форм-дизайнера, HTTP cutover или завершения E1–E4. EDT `.mdo` покрывает только
 проверенные корневые объекты и bounded form documents.
 

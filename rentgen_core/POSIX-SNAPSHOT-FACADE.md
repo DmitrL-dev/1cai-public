@@ -37,4 +37,4 @@ can use its purpose-specific `read_session` with typed limits. Other legacy
 purposes receive `CAPABILITY_UNAVAILABLE` before I/O. Graph access, draft
 authoring, capture, publication and snapshot diff retain their existing
 admission rules. Internal macOS trials exercise the POSIX storage path on
-constructed data. Public macOS admission and native 1C are outside this scope.
+constructed data. Public macOS support and native platform checks remain outside this scope.

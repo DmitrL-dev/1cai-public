@@ -2,7 +2,7 @@
 
 `OwnerReportStore` хранит уже построенный результат
 `build_owner_report()` в отдельном каталоге. Он не строит отчёт заново, не
-подключается к 1С или SQL и не отправляет его во внешний канал.
+подключается к платформе или базе по SQL и не отправляет отчёт во внешний канал.
 
 ```python
 from rentgen_core.owner_report_store import OwnerReportStore
@@ -72,7 +72,7 @@ view = store.get(report_id, expected_project_id=project_id,
 Часы задаёт только хост; передать `as_of` через CLI/MCP нельзя. Без политики
 формат ответа прежний; с ней get дополняет квитанцию, а list — каждую краткую
 запись полем `freshness`, без полного `report`. Права повторно проверяются перед
-выдачей. Возраст отчёта не подтверждает актуальность работающей 1С или её данных.
+выдачей. По возрасту отчёта нельзя судить о текущем состоянии платформы и данных в базе.
 
 ## POSIX library workflow в текущих исходниках
 
@@ -82,7 +82,7 @@ view = store.get(report_id, expected_project_id=project_id,
 Публичные owner-report CLI/MCP capabilities на Linux/macOS остаются закрыты.
 Принимающий host по-прежнему задаёт доверенный абсолютный locator, ожидаемые
 project/snapshot/commit/digest, источник и callback авторизации; файл экспорта
-не выбирает эти ограничения и не подтверждает запрос к работающей 1С.
+не задаёт эти ограничения и не подтверждает запрос к работающей платформе.
 
 POSIX backend открывает каждый компонент пути через удерживаемые directory
 descriptors и `dir_fd`/`O_NOFOLLOW`, проверяет тип, device/inode и namespace,
@@ -123,7 +123,7 @@ platform skip markers: его исполняют полный Windows suite `cor
 где восемь исходных тестов файла ещё числятся известными Windows retained-IO
 отказами: их отказ на Linux этот gate не блокирует, отказ тестов вне baseline
 блокирует. Результат подтверждает только CI конкретного commit.
-SQLite graph consumers, capture, source sessions, native 1С/EDT,
+SQLite graph consumers, capture, source sessions, запуск исходной платформы и EDT,
 Companion и GUI не входят в эту библиотечную проверку; capability admission
 и установленный полный пользовательский маршрут принимаются отдельно.
 
@@ -151,6 +151,6 @@ rentgen owner-report-list --registry .\registry.sqlite3 --project <project-id> `
 можно получить отдельной командой по `report-id`. Порядок списка — от новых к
 старым. `owner-report-build` читает durable findings из указанного локального
 observer profile, повторно проверяет права через `Observer.owner_report()` и
-сохраняет новый immutable отчёт; модель, анализатор, 1С, SQL и сеть при этом не
-запускаются. Профиль должен быть абсолютным локальным путём. CLI не отправляет
-отчёты во внешний канал.
+сохраняет новый неизменяемый отчёт. Команда не запускает модель, анализатор или платформу,
+не выполняет SQL-запросы и не обращается к сети. Укажите абсолютный локальный
+путь к профилю. CLI не отправляет отчёты во внешний канал.

@@ -37,8 +37,8 @@ The public package also exposes a bounded `WindowsServiceInstaller` for
 explicit SCM command planning/execution, a retained `load_onec_register_export`
 adapter for context-bound runtime evidence, and the optional
 `rentgen_diagnostics.parse_sarif` adapter for attested SARIF findings. These
-adapters do not start a daemon, run 1C/SQL, execute analyzers or make external
-network calls; their deployment and producer evidence remain caller-owned.
+adapters do not start a daemon, the native platform or analyzers. They issue no SQL queries
+or external network calls. Deployment and producer evidence remain the caller’s responsibility.
 
 Version 0.1.0.dev1 creates schema3 projects and provides audited membership
 commands and explicit state-upgrade-access (2→3), with verified backup and

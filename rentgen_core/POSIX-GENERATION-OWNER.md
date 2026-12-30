@@ -70,5 +70,5 @@ unpublished attempt for a separately designed recovery policy.
 
 The local controls use real native POSIX file operations, real F2 and actual
 SQLite, with constructed scanner output. Darwin execution does not qualify the
-Linux scanner process, GNU/Linux capture, installed integration, native 1C/EDT,
+Linux scanner process, GNU/Linux capture, installed integration, the native platform, EDT,
 or a full product release. Linux ACL controls run only on actual Linux.

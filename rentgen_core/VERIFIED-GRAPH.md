@@ -116,4 +116,4 @@ Actual Linux and Windows regression were separately qualified for the bounded
 [PR #102 source integration](../docs/product/evidence/development-ci-366db69-20261016.json),
 including installed CLI. These are that source's observations, not future offline
 SDK or subsequent-source acceptance. This layer alone does not advertise OS
-snapshot access, capture, scanner process ownership, native 1C or published delivery.
+snapshot access, capture, scanner process ownership, native platform support or published delivery.
