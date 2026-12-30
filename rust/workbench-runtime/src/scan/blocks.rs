@@ -677,22 +677,34 @@ fn member(t: &[Token<'_>], i: usize, body_start: u32, depth: usize) -> bool {
                 && !super::keyword(&v.text.to_lowercase())
         })
     };
-    let receiver = match dot_receiver(t, i) {
-        "identifier" => i - 2,
-        "postfix" => {
-            // Require a named call or subscript, not a bare closing delimiter.
-            let Some(open) = t[i - 2].mate() else {
-                return false;
-            };
-            if open == 0 || (t[open].text == "[" && open + 1 == i - 2) {
-                return false;
-            }
-            open - 1
-        }
-        _ => return false,
+    // A link can have one named call or nonempty subscript. Jump over its
+    // arguments in either direction. The main walk still checks their tokens.
+    let pair = |at: usize| {
+        let other = t[at].mate()?;
+        (t[at].line == row
+            && t[other].line == row
+            && !(matches!(t[at].text, "[" | "]") && at.abs_diff(other) == 1))
+            .then_some(other)
     };
-    if !name(receiver) {
+    let before_dot = |field: usize| {
+        let at = match dot_receiver(t, field) {
+            "identifier" => field - 2,
+            "postfix" => pair(field - 2)?.checked_sub(1)?,
+            _ => return None,
+        };
+        name(at).then_some(at)
+    };
+    let Some(receiver) = before_dot(i) else {
         return false;
+    };
+    // Keep the immediate receiver for the original suffix checks. A dot on
+    // another line is a broken link, even when a comment hid the line break.
+    let mut head = receiver;
+    while head > 0 && t[head - 1].text == "." {
+        let Some(previous) = before_dot(head) else {
+            return false;
+        };
+        head = previous;
     }
     match next.text {
         // The '=' can also be a comparison. Require a simple operand start.
@@ -712,7 +724,26 @@ fn member(t: &[Token<'_>], i: usize, body_start: u32, depth: usize) -> bool {
                             | "null"
                     ))
         }),
-        "." => name(i + 2),
+        "." => {
+            let mut dot = i + 1;
+            loop {
+                if t[dot].line != row || !name(dot + 1) {
+                    return false;
+                }
+                let mut after = dot + 2;
+                if t.get(after).is_some_and(|v| matches!(v.text, "(" | "[")) {
+                    let Some(close) = pair(after) else {
+                        return false;
+                    };
+                    after = close + 1;
+                }
+                match t.get(after).map(|v| v.text) {
+                    Some(".") => dot = after,
+                    Some("(" | "[") => return false,
+                    _ => return true,
+                }
+            }
+        }
         "," => depth > 0,
         ")" | "]" => next.mate().is_some_and(|open| open < receiver),
         ";" => {

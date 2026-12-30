@@ -48,6 +48,118 @@ fn a_dotted_field_can_only_change_the_trial() {
 }
 
 #[test]
+fn named_links_can_surround_a_field_in_one_body() {
+    for (line, reason, skipped) in [
+        ("X.Y.Z.Procedure = 1;", "declaration_nested", 1),
+        (
+            "Если Сервис.Найти(\"//\").Строки[0].фУнКцИя = Истина Тогда\nКонецЕсли;",
+            "declaration_nested",
+            1,
+        ),
+        (
+            "Result = X.Y.Procedure.Fetch(Items[0]).Parts[Key].Value; // X..Function",
+            "declaration_nested",
+            1,
+        ),
+        (
+            "Use(Factory().Group[Keys[0]].Field.Procedure);",
+            "declaration_depth",
+            1,
+        ),
+        (
+            "Use(Owner.Procedure.Link(Call(Args.Function)).Title);",
+            "declaration_depth",
+            2,
+        ),
+    ] {
+        let input = format!("Procedure Outer()\n{line}\nEndProcedure");
+        let trial = compare(input.as_bytes());
+        assert_eq!(trial.strict.unwrap_err().1, reason);
+        assert_eq!(trial.candidate, Ok(1));
+        assert_eq!(trial.skipped, skipped);
+    }
+}
+
+#[test]
+fn ambiguous_links_on_either_side_reject_the_whole_chain() {
+    for line in [
+        ".Item.Procedure = 1;",
+        "X..Item.Procedure = 1;",
+        "X.\nItem.Procedure = 1;",
+        "X\n.Item.Procedure = 1;",
+        "X. // comment\nItem.Procedure = 1;",
+        "X // comment\n.Item.Procedure = 1;",
+        "1.Item.Procedure = 1;",
+        "\"X\".Item.Procedure = 1;",
+        "еСлИ.Item.Procedure = 1;",
+        "X.If.Field.Procedure = 1;",
+        "(X).Item.Procedure = 1;",
+        "X[].Item.Procedure = 1;",
+        "X()[0].Item.Procedure = 1;",
+        "X.Fetch(\n1).Item.Procedure = 1;",
+        "X.Function.Item..Value = 1;",
+        "X.Function.Item.;",
+        "X.Function.Item.Если.Value = 1;",
+        "X.Function.Item.Procedure = 1;",
+        "X.Function.Item\n.Value = 1;",
+        "X.Function.Item. // comment\nValue = 1;",
+        "X.Function.Item[].Value = 1;",
+        "X.Function.Item()[0].Value = 1;",
+        "X.Function.Item[// comment\n0].Value = 1;",
+        "X.Function.Item.Fetch\n().Value = 1;",
+        // Walking back to X must not make the last link eligible before ';'.
+        "Return X.Y.Procedure;",
+    ] {
+        let input = format!("Procedure Outer()\n{line}\nEndProcedure").replace('\n', "\r\n");
+        let trial = compare(input.as_bytes());
+        assert_eq!(trial.strict.unwrap_err().1, "declaration_nested");
+        assert_eq!(trial.candidate.unwrap_err().1, "declaration_nested");
+        assert_eq!(trial.skipped, 0);
+    }
+}
+
+#[test]
+fn a_qualified_name_never_bypasses_the_body_boundary() {
+    for (input, reason) in [
+        ("Owner.Item.Function = 1;", "declaration_start"),
+        ("Call(Owner.Item.Function);", "declaration_depth"),
+        (
+            "Procedure P(A = Owner.Item.Function)\nEndProcedure",
+            "declaration_depth",
+        ),
+        (
+            "&Before(Owner.Item.Procedure)\nProcedure P()\nEndProcedure",
+            "declaration_depth",
+        ),
+        (
+            "Procedure P()\n#If Owner.Item.Procedure Then\n#EndIf\nEndProcedure",
+            "preprocessor_condition",
+        ),
+    ] {
+        let trial = compare(input.as_bytes());
+        assert_eq!(trial.strict.unwrap_err().1, reason);
+        assert_eq!(trial.candidate.unwrap_err().1, reason);
+        assert_eq!(trial.skipped, 0);
+    }
+}
+
+#[test]
+fn long_chains_and_nested_arguments_use_the_existing_delimiter_pairs() {
+    let n = 4096;
+    let input = format!(
+        "Procedure P()\nResult = {}Node{}.Procedure{}{};\nEndProcedure",
+        "Load(".repeat(n),
+        ".Part".repeat(n),
+        ").Function.Value".repeat(n),
+        ".Rest".repeat(n),
+    );
+    let trial = compare(input.as_bytes());
+    assert_eq!(trial.strict.unwrap_err().1, "declaration_depth");
+    assert_eq!(trial.candidate, Ok(1));
+    assert_eq!(trial.skipped, n + 1);
+}
+
+#[test]
 fn ambiguous_receivers_suffixes_and_real_declarations_stay_rejected() {
     for line in [
         "X.Procedure();",

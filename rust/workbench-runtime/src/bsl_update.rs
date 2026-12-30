@@ -679,6 +679,25 @@ mod member_edits {
     }
 
     #[test]
+    fn editing_opposite_ends_of_a_chain_still_conflicts_in_one_body() {
+        let base = pair("Root.Item.Procedure.Field.Value = 1;\n", B_VALUE);
+        let current = pair("Root().Item.Procedure.Field.Value = 1;\n", B_VALUE);
+        let upstream = pair("Root.Item.Procedure.Field[0].Value = 1;\n", B_VALUE);
+        let mut docs = [
+            read(&base, &[0]),
+            read(&current, &[0]),
+            read(&upstream, &[0]),
+        ];
+        for _ in 0..2 {
+            let (actions, changed) = decide_all(&docs).unwrap();
+            assert_eq!(changed, 1);
+            assert!(actions == [Action::Conflict, Action::Unchanged]);
+            assert_eq!(assemble(&docs, &actions), Err(INVALID));
+            docs.swap(1, 2);
+        }
+    }
+
+    #[test]
     fn a_member_change_does_not_authorize_header_or_directive_changes() {
         let base = pair(A_FIELD, B_VALUE);
         let current = pair(A_VALUE, B_VALUE);
@@ -697,8 +716,22 @@ mod member_edits {
     }
 
     #[test]
+    fn an_ambiguous_argument_inside_a_named_call_prevents_transfer() {
+        let input = pair("X = Root.Procedure.Get(A..Item.Function).Value;\n", B_VALUE);
+        let (comparison, gained) = blocks::compare_members(input.as_bytes());
+        assert_eq!(comparison.skipped, 1);
+        assert_eq!(comparison.candidate, Err((LAYOUT, "declaration_depth")));
+        assert!(gained.is_none());
+    }
+
+    #[test]
     fn the_first_member_cannot_hide_an_invalid_second_body() {
-        for b in ["X.Procedure();\n", "Procedure Nested()\nEndProcedure\n"] {
+        for b in [
+            "X.Procedure();\n",
+            "Procedure Nested()\nEndProcedure\n",
+            "X. // split\nItem.Procedure = 1;\n",
+            "X.Procedure.Item..Value = 1;\n",
+        ] {
             let input = pair(A_FIELD, b);
             let (comparison, gained) = blocks::compare_members(input.as_bytes());
             assert_eq!(comparison.skipped, 1);
