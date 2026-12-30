@@ -1,4 +1,4 @@
-"""Strict offline adapter for retained 1C/ERP register indicator exports."""
+"""Strict offline adapter for retained register indicator exports."""
 
 from dataclasses import replace
 import hashlib

@@ -1,7 +1,7 @@
 # Внутренний исполнитель файловой фикстуры ibcmd
 
 Дата: 14 сентября 2026. Статус: bounded implementation с unit-проверками;
-реальный запуск нового исполнителя на 1С ещё не квалифицирован.
+запуск нового исполнителя на установленной платформе ещё не прошёл приёмку.
 
 `rentgen_core.edt_fixture_executor.execute_fixture_commands(ctx, plan, profile,
 request, fixture_root=..., input_root=...)` исполняет только три команды из

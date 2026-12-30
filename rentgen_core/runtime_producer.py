@@ -31,7 +31,7 @@ class RetainedRegisterSource:
 
     The expected digest authenticates canonical source rows only against this
     trusted pin. The exact indicator inventory is independent of the export's
-    completeness claim. This contract does not attest to a query against 1C.
+    completeness claim. This contract does not attest to a query against an infobase.
     """
 
     source_id: str

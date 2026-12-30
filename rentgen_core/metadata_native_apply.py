@@ -520,7 +520,7 @@ async def apply_native_workspace(
 
 
 def undo_native_workspace(ctx, operation_id, workspace_root):
-    """Explicit CAS undo restores the owned copy; never calls EDT or live 1C."""
+    """CAS undo restores the owned copy without invoking EDT or the platform."""
     with authorized(ctx):
         intent = _read_intent(ctx, operation_id)
         root = workspace._workspace_root(workspace_root)

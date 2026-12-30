@@ -1,8 +1,8 @@
 """Transactional writer for the supported Designer XML metadata proposal.
 
-This module deliberately exposes a narrow capability.  It never invokes the
-1C platform: a retained, already verified candidate is applied to the
-registered Designer XML source tree with a journal and compare-and-swap undo.
+This module applies a retained, verified candidate to the registered Designer
+XML source tree with a journal and compare-and-swap undo. It never invokes
+the native platform.
 Unsupported candidates fail closed before any source byte is changed.
 """
 

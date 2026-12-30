@@ -210,7 +210,7 @@ func ScanCallGraph(root string, workers int) types.CallGraphResult {
 	}
 }
 
-// moduleNameFromPath derives 1C module name from file path.
+// moduleNameFromPath derives the BSL module name from the file path.
 // Replicates Python OneCCodeGraphBuilder._module_name_from_path logic:
 //
 //	CommonModules/МойМодуль/Ext/Module.bsl                  → МойМодуль

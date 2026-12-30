@@ -1,4 +1,4 @@
-"""Versioned source keys; these are path identities, never 1C metadata UUIDs.
+"""Versioned source keys identify paths independently of metadata UUIDs.
 
 Project/generation is the enclosing store. Every directory (including extension
 layers, metadata types, forms and commands) participates in identity. Original

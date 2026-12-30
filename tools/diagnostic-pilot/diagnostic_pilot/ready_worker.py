@@ -1,7 +1,7 @@
 """Optional real LangChain harness; the host is its only observation tool.
 
 Launched by a trusted adapter using an isolated interpreter. This worker has no
-shell, filesystem, web-search, native-1C or arbitrary-URL tool. Framework imports
+shell, filesystem, web-search, native platform or arbitrary-URL tool. Framework imports
 are optional and are never substituted by a pretend model in benchmark runs.
 """
 import argparse

@@ -205,7 +205,7 @@ def materialize_bsl_three_way(
     Exact selections preserve complete branch bytes. Composite merges require
     matching BOM/newline styles and reject overlapping or touching branch edits.
     Owner identity, module path binding and native BSL validation belong to the
-    caller; this primitive never reads/writes files or invokes 1C/EDT.
+    caller. This primitive never accesses files or invokes the platform or EDT.
     """
     if (
         type(max_bytes) is not int

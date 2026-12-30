@@ -1,4 +1,4 @@
-"""Create an owned infobase and verify native XML/BSL round trips with 1C."""
+"""Create an owned infobase and verify native XML and BSL round trips."""
 import argparse
 import hashlib
 import json
@@ -69,7 +69,7 @@ class PlatformRun:
         with (self.output / (name + ".stdout.log")).open("xb") as stdout, (
             self.output / (name + ".stderr.log")
         ).open("xb") as stderr:
-            # 1C parses doubled embedded quotes; Windows CRT list2cmdline would
+            # The platform parses doubled embedded quotes. Windows CRT list2cmdline would
             # insert backslashes and corrupt a quoted connection-string value.
             command_line = " ".join(
                 '"' + arg.replace('"', '""') + '"'
@@ -165,13 +165,13 @@ class PlatformRun:
 
 def verify(executable, output, timeout=60):
     run = PlatformRun(executable, output, timeout)
-    # Quote the File value for 1C's connection parser, then quote the entire
-    # argument for 1C's command-line parser in command(). No shell is involved.
+    # Quote the File value for the connection parser, then quote the entire
+    # argument for the native command-line parser in command(). No shell is involved.
     if any(char in str(run.base) for char in (";", '"', "\r", "\n")):
         raise ValueError("Output path contains a connection-string delimiter")
     run.command("create", ["CREATEINFOBASE", f'File="{run.base}";Locale=ru_RU;'])
     if not (run.base / "1Cv8.1CD").is_file():
-        raise RuntimeError("1C did not create the owned infobase")
+        raise RuntimeError("The platform did not create the owned infobase")
     baseline = run.dump("baseline")
     native = (baseline / "Configuration.xml").read_bytes()
     configuration_id = object_uuid(baseline / "Configuration.xml", "Configuration")

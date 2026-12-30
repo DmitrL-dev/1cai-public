@@ -1,4 +1,4 @@
-"""Load an owned EDT fixture into a fresh 1C base and verify its round trip."""
+"""Load an owned EDT fixture into a new infobase and verify its round trip."""
 
 if not __debug__:
     raise RuntimeError("Verification requires assertions; do not use Python -O")

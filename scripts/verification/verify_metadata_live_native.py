@@ -1,4 +1,4 @@
-"""Prove installed Core dev10 live metadata apply against an owned 1C fixture."""
+"""Prove installed Core dev10 live metadata apply against an owned infobase."""
 
 import argparse
 from dataclasses import asdict
@@ -209,7 +209,7 @@ def check_native_source(source, folder, executable, expected_hash):
     steps = []
 
     def authorize():
-        require(digest(executable) == expected_hash, "1C executable changed")
+        require(digest(executable) == expected_hash, "Platform executable changed")
 
     for name, arguments in (
         ("create", ["CREATEINFOBASE", f'File="{base}";Locale=ru_RU;']),
@@ -244,7 +244,7 @@ def verify(args):
     platform = args.platform.resolve(strict=True)
     ibcmd = args.ibcmd.resolve(strict=True)
     cfe = args.cfe.resolve(strict=True)
-    require(digest(platform) == args.platform_sha256, "1C platform SHA256 mismatch")
+    require(digest(platform) == args.platform_sha256, "Platform SHA256 mismatch")
     require(digest(ibcmd) == args.ibcmd_sha256, "ibcmd SHA256 mismatch")
     root = args.output.resolve()
     root.mkdir(parents=True, exist_ok=False)

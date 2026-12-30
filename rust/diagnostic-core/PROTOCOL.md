@@ -17,7 +17,7 @@ The kernel **cannot authenticate any supplied provenance, permission or counter*
 An input saying `synthetic_v1` or `same_attested` proves nothing outside this test
 contract. Every result says `experimental_synthetic_not_authenticated`.
 
-Only a synthetic semantic profile is supported. No real 1C build/OS/native adapter
+Only a synthetic semantic profile is supported. No actual platform build/OS/native adapter
 is qualified. The first call slice supports statically resolved external calls to
 common modules, with same-context or thin-client-to-server bridge routes. Form
 modules, dynamic dispatch and all other call routes explicitly abstain. Receiver
@@ -458,5 +458,5 @@ it may refute earlier on an explicit contrary premise. This experiment therefore
 does not claim full-class coverage even of its synthetic mismatch domain.
 
 Synthetic tests may qualify only the experimental component/source candidate.
-They never establish native 1C acceptance, user-ready product accuracy or
+They never establish native platform acceptance, user-ready product accuracy or
 full-product release readiness.

@@ -39,6 +39,6 @@ Semantic contract использует фактически загруженны
 
 ## Граница приёмки
 
-VM/API/FS reports в этих тестах сконструированы; они подтверждают логику контракта и отказов. Фактический редактор, SDK, модель и новая native 1С конфигурация этим срезом не запускались. `pipeline_verified`, `task_accepted`, `full_product_ready` и production deployment остаются false. Приёмка реального ежедневного сценария требует отдельно сохранённых native JUnit/exit/settings/logs, module roundtrip bytes, профиля и исходного результата выбранной AI revision.
+VM/API/FS reports в этих тестах сконструированы; они подтверждают логику контракта и отказов. В этих тестах не запускали реальный редактор, SDK, модель или новую конфигурацию на исходной платформе. `pipeline_verified`, `task_accepted`, `full_product_ready` и production deployment остаются false. Приёмка реального ежедневного сценария требует отдельно сохранённых native JUnit/exit/settings/logs, module roundtrip bytes, профиля и исходного результата выбранной AI revision.
 
 Workflow включает новые host contracts в общий Node command. Публичные release packages и предыдущие принятые результаты этот локальный срез пока не обновляет.

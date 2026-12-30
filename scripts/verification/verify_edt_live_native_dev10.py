@@ -1,4 +1,4 @@
-"""Verify a fresh real EDT preview through installed Core dev10, 1C and undo."""
+"""Verify a fresh real EDT preview through installed Core dev10, the platform and undo."""
 
 import argparse
 import asyncio
@@ -210,7 +210,7 @@ def verify(args):
     platform, ibcmd, cfe = [
         path.resolve(strict=True) for path in (args.platform, args.ibcmd, args.cfe)
     ]
-    require(digest(platform) == args.platform_sha256, "1C executable SHA256 mismatch")
+    require(digest(platform) == args.platform_sha256, "Platform executable SHA256 mismatch")
     require(digest(ibcmd) == args.ibcmd_sha256, "ibcmd SHA256 mismatch")
     owned = args.owned_profile.resolve(strict=True)
     output = args.output.resolve()

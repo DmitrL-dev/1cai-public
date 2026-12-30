@@ -25,7 +25,7 @@ def digest(raw):
 
 
 def command_line(arguments):
-    # Native 1C uses doubled quotes, not Windows CRT backslash quoting.
+    # The native command parser expects doubled quotes.
     return " ".join(
         '"' + arg.replace('"', '""') + '"'
         if any(c.isspace() or c == '"' for c in arg)

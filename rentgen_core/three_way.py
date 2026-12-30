@@ -2,7 +2,7 @@
 
 The first update slice works on canonical repository-relative paths. It emits a
 dry-run plan and hashes only; it never writes a tree or claims object/UUID
-merge semantics that need a native 1C/EDT adapter.
+merge semantics that need a native platform or EDT adapter.
 """
 
 from collections.abc import Mapping
@@ -202,7 +202,7 @@ def materialize_three_way(
     The function is deliberately separate from :func:`plan_three_way`: it never
     returns a partial candidate. Any conflict fails closed before a candidate is
     exposed, while non-conflicting additions, deletions and edits are selected
-    from the already validated input trees. No filesystem or live 1C source is
+    from the already validated input trees. No filesystem or live infobase is
     touched.
     """
     trees = _prepare_trees(

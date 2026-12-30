@@ -21,5 +21,5 @@ Docs updated with the change; what remains open or unqualified.
 
 ## Not claimed
 
-No release, tag, native 1C/EDT, model, human or full-product acceptance unless
+No release, tag, native platform/EDT, model, human or full-product acceptance unless
 an exact receipt in this PR says so.

@@ -53,7 +53,7 @@ requests, not lower information cost or measured native speedup. Held-out findin
 recall was 14/15; the separate budget-solvable two-conflict case remained 0/1.
 
 These are owned symbolic evidence histories under five known rules, not unseen
-source-code or real 1C diagnostics. Full scope and provenance:
+source-code or real platform diagnostics. Full scope and provenance:
 [component qualification](../../docs/product/DIAGNOSTIC-KERNEL.md).
 
 For an authorized offline development check using a prepared pinned Rust 1.92.0

@@ -13,7 +13,7 @@
   [qualification](../../docs/product/DIAGNOSTIC-KERNEL.md).
 - Runtime, protocol and dependency bytes in this source integration match that
   evaluated candidate. Documentation and public replay tests are separate additions.
-- Native/1C/OS qualification, performance SLA and product acceptance: not attempted.
+- Native platform and OS qualification, performance SLA and product acceptance: not attempted.
 - Python production integration, Rust input reader, Go scanner, release targets,
   versions, packaging and release targets: unchanged. No product release is
   created by publishing this source component.

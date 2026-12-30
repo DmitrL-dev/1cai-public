@@ -845,7 +845,7 @@ class Observer:
         """Build a context-bound owner report from durable findings.
 
         Runtime evidence remains an explicit typed adapter input; this method
-        never starts a process, queries 1C/SQL or invents business metrics.
+        never starts a process, queries an infobase or SQL, or invents business metrics.
         """
         SnapshotRef(self.project_id, snapshot_id, snapshot_id)
         ctx = self._context(write=True)

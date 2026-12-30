@@ -1,4 +1,4 @@
-"""Verify stored data across an owned EDT fixture migration on real 1C/YAxUnit."""
+"""Verify stored data across an owned EDT fixture migration using the installed platform and YAxUnit."""
 
 if not __debug__:
     raise RuntimeError("Verification requires assertions; do not use Python -O")

@@ -1,4 +1,4 @@
-"""Check installed proposals and optionally exercise live apply on owned 1C."""
+"""Check installed proposals and optionally exercise live apply on an owned infobase."""
 import argparse
 import hashlib
 import json

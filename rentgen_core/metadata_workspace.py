@@ -1,7 +1,7 @@
 """Owned workspace writer for a snapshot-bound metadata candidate.
 
 The writer mutates only a directory explicitly created by Rentgen.  It never
-writes the registered project source root or a 1C infobase. Mutations check the
+writes the registered project source root or an infobase. Mutations check the
 original/candidate inventories and serialize cooperating workspace callers.
 Receipts support readback, not silent replay; external writers ignore this lock.
 """

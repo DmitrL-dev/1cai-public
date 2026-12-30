@@ -30,7 +30,7 @@ slowapi>=0.1.9
 starlette>=0.27.0
 requests>=2.31.0
 
-# ===== 1C Parsing =====
+# ===== BSL parsing =====
 beautifulsoup4==4.12.2
 antlr4-python3-runtime==4.13.2
 
