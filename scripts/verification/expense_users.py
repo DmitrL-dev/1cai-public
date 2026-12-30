@@ -128,10 +128,10 @@ def contender(container, uid, together):
         return 0, out[len(b'{"ok":'):-2] + b"\n", err
 
 
-def exact_rows(reply, expected):
+def exact_reply(reply, expected):
     # journal call prints a serde_json::Value with ordered object keys.
     wire = json.dumps(expected, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
-    assert reply == (0, wire + b"\n", b""), "unexpected query reply"
+    assert reply == (0, wire + b"\n", b""), "unexpected channel reply"
 
 
 def success(reply):
@@ -152,6 +152,97 @@ def turnover(columns):
     request = dict(schema="rentgen.expense.query/1", after=0, through=1,
                    text=f"ВЫБРАТЬ {columns} ИЗ Обороты ГДЕ Товар = &Товар", parameters={"Товар": "CABLE"})
     return dict(action="query", request=json.dumps(request, ensure_ascii=False))
+
+
+def document_access(container, owner, call, access, opening, issue, change):
+    """Use a separate history so the contention, recovery and delta proofs stay unchanged."""
+    stock, restored = f"{PRIVATE}/documents", f"{PRIVATE}/documents-restored"
+    warehouse = opening["warehouse"]
+    first, second = "RN-001", "RN-002"
+    one, two = (dict(action="print", document=name) for name in (first, second))
+    missing = dict(action="print", document="RN-404")
+    # Exact wire equality protects both the repeated original lines and the
+    # absence of warehouse-wide hashes, positions, balances or other documents.
+    first_form = dict(schema="rentgen.expense.document/1", warehouse=warehouse,
+                      document=first, revision=1, lines=issue["command"]["lines"],
+                      totals=[dict(sku="CABLE", milli=12500), dict(sku="SOCKET", milli=4000)])
+    lines = [dict(sku="SWITCH", milli=2321), dict(sku="DUCT", milli=3210)]
+    second_form = dict(first_form, document=second, lines=lines, totals=lines[::-1])
+    amended = [dict(sku="DUCT", milli=1234)]
+    current = dict(second_form, revision=3, lines=amended, totals=amended)
+
+    def grant(previous, role, *, journal=stock):
+        roles = {ALICE: "post"}
+        if role is not None:
+            roles[BOB] = role
+        policy = access(previous, roles, stock=journal)
+        assert owner("permissions", stock=journal) == policy
+
+    def apply(position, command):
+        operation = dict(warehouse=warehouse, request_id=f"DOC-{position}", command=command)
+        result = success(call(ALICE, dict(action="apply", operation=operation)))
+        step = result["step"]
+        assert result == receipt(f"U{ALICE}:DOC-{position}", position, step)
+        assert (step["document"], step["op"], step["status"], step["revision"]) == (
+            command["document"], command["op"], "OK", command["expected_revision"] + 1)
+
+    first_only, second_only = (dict(role="print", document=name) for name in (first, second))
+    assert owner("init", "-", body=opening, stock=stock)["scenario"] == opening
+    grant(0, first_only)
+    with serve(container, 22, stock=stock):
+        refused(call(BOB, one), "NOT_POSTED")
+        refused(call(BOB, missing))
+        apply(1, issue["command"])
+        apply(2, dict(op="post", document=second, expected_revision=0, lines=lines))
+        active = owner("backup", f"{PRIVATE}/documents-before.json", stock=stock)
+        assert active["entries"] == 2
+        base = owner("attest", stock=stock)["scenario_sha256"]
+        denied = [
+            dict(action="report"), dict(action="attest"), turnover("Расход"),
+            dict(action="apply", operation=dict(warehouse=warehouse, request_id="UNDO",
+                 command=dict(op="cancel", document=first, expected_revision=1, lines=[]))),
+            dict(action="correct", request_id="EDIT", base_sha256=base, change=change),
+        ]
+        exact_reply(call(BOB, one), first_form)
+        refused(call(BOB, two))
+        for request in denied:
+            refused(call(BOB, request))
+        grant(1, second_only)
+        refused(call(BOB, one))
+        exact_reply(call(BOB, two), second_form)
+        assert owner("backup", f"{PRIVATE}/documents-after.json", stock=stock) == active
+
+        grant(2, "read")
+        for uid in (ALICE, BOB):
+            exact_reply(call(uid, one), first_form)
+            exact_reply(call(uid, two), second_form)
+        grant(3, second_only)
+        apply(3, dict(op="cancel", document=second, expected_revision=1, lines=[]))
+        refused(call(BOB, two), "NOT_POSTED")
+        apply(4, dict(op="post", document=second, expected_revision=2, lines=amended))
+        exact_reply(call(BOB, two), current)
+        # Back up while the scoped permission is still live.
+        saved = f"{PRIVATE}/documents.json"
+        backup = owner("backup", saved, stock=stock)
+        assert backup["entries"] == 4
+        grant(4, None)
+        refused(call(BOB, two))
+
+    final = owner("report", stock=stock)
+    assert owner("restore", saved, backup["sha256"], stock=restored) == final
+    refused(invoke(container, OWNER, "permissions", restored), "NO_ACCESS_POLICY")
+    refused(invoke(container, OWNER, "serve", restored, LINK, "1"), "NO_ACCESS_POLICY")
+    grant(0, None, journal=restored)
+    with serve(container, 3, stock=restored):
+        refused(call(BOB, two))
+        grant(1, second_only, journal=restored)
+        exact_reply(call(BOB, two), current)
+        refused(call(BOB, one))
+    assert owner("backup", f"{PRIVATE}/documents-recovered.json", stock=restored) == backup
+    return dict(documents=[first, second], exact_print=True, read_and_post_match=True,
+                other_denied=True, denied_actions=[request["action"] for request in denied],
+                live_switch=True, not_posted=["absent", "cancelled"], current_revision=current["revision"],
+                live_revocation=True, history_unchanged=True, restored_regrant=True)
 
 
 def exercise(container, peer_digest):
@@ -179,7 +270,8 @@ def exercise(container, peer_digest):
         return invoke(container, uid, "call", LINK, str(OWNER), "-", body=request)
 
     def access(previous, roles, *, uid=OWNER, error=None, stock=STOCK):
-        members = [dict(uid=key, role=role) for key, role in roles.items()]
+        members = [dict(uid=key, **role) if isinstance(role, dict) else dict(uid=key, role=role)
+                   for key, role in roles.items()]
         policy = dict(warehouse=warehouse, members=members)
         result = invoke(container, uid, "access", stock, str(previous), "-", body=policy)
         if error:
@@ -220,8 +312,8 @@ def exercise(container, peer_digest):
         # neither its name nor its bound value in the projected response.
         snapshot = owner("backup", f"{PRIVATE}/before-query.json")
         for uid in (BOB, ALICE):
-            exact_rows(call(uid, query), expected_rows)
-        exact_rows(call(BOB, turnover("Расход")), dict(
+            exact_reply(call(uid, query), expected_rows)
+        exact_reply(call(BOB, turnover("Расход")), dict(
             expected_rows, columns=[dict(name="Расход", kind="milli")], rows=[[12500]]))
         refused(call(BOB, invalid_query), "INVALID_QUERY_SYNTAX")
         assert owner("backup", f"{PRIVATE}/after-query.json") == snapshot
@@ -294,7 +386,7 @@ def exercise(container, peer_digest):
         assert success(call(BOB, report)) == final
         original_policy = access(3, {BOB: "post", ALICE: "read"})
         assert success(call(ALICE, report)) == final
-        exact_rows(call(ALICE, query), expected_rows)
+        exact_reply(call(ALICE, query), expected_rows)
         refused(call(ALICE, order))
         refused(call(ALICE, fix))
 
@@ -404,11 +496,13 @@ def exercise(container, peer_digest):
     assert owner("backup", f"{PRIVATE}/replica.json", stock=replica) == backup
     assert owner("backup", f"{PRIVATE}/source.json") == backup
     assert owner("permissions") == original_policy
+    documents = document_access(container, owner, call, access, opening, issue, change)
     return dict(
         access_revisions=revisions, stale_access_refused=True, direct_access_refused=True,
         forged_uid_refused=True, read_only_enforced=True, live_revocation=True, read_regrant=True,
         query=dict(read_and_post_match=True, projection_only=True, syntax_refused=True,
                    history_unchanged=True, revoked_before_parse=True, read_regrant=True),
+        document_access=documents,
         correction=dict(rejected_milli=121000, posted_milli=115000, revision=steps[2]["revision"]),
         contention_connected_before_eof=len(replies),
         contention=[dict(request_id=results[uid]["request_id"], position=results[uid]["position"],

@@ -15,6 +15,7 @@ const DENIED: &str = "ACCESS_DENIED";
 enum Role {
     Read,
     Post,
+    Print,
 }
 
 #[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -22,6 +23,8 @@ enum Role {
 struct Member {
     uid: u32,
     role: Role,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    document: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -49,9 +52,14 @@ struct Record<T> {
 
 fn valid_members(members: &[Member]) -> bool {
     members.len() <= 64
-        && members
-            .iter()
-            .all(|m| (1..=2_147_483_647).contains(&m.uid) && m.uid != 65_534)
+        && members.iter().all(|m| {
+            (1..=2_147_483_647).contains(&m.uid)
+                && m.uid != 65_534
+                && match m.role {
+                    Role::Read | Role::Post => m.document.is_none(),
+                    Role::Print => m.document.as_deref().is_some_and(valid_code),
+                }
+        })
         && members.windows(2).all(|pair| pair[0].uid < pair[1].uid)
 }
 
@@ -60,7 +68,7 @@ fn parse(raw: &[u8]) -> Result<Input> {
         return Err(INVALID);
     }
     // Typed decoding rejects duplicate fields. Comparing the JSON shape
-    // also rejects positional arrays accepted by serde for nested structs.
+    // also rejects positional arrays and explicit null for an omitted document.
     let mut input: Input = serde_json::from_slice(raw).map_err(|_| INVALID)?;
     let value: serde_json::Value = serde_json::from_slice(raw).map_err(|_| INVALID)?;
     if !valid_code(&input.warehouse) || serde_json::to_value(&input).map_err(|_| INVALID)? != value
@@ -196,16 +204,42 @@ pub(super) fn inspect_locked(lock: &Locked, warehouse: &str) -> Result<Summary> 
 
 /// The caller supplies the warehouse from the history loaded under this lock
 /// and the UID from the socket credentials. Never cache a successful check.
-pub(super) fn authorize(lock: &Locked, warehouse: &str, uid: u32, write: bool) -> Result<()> {
+fn member(lock: &Locked, warehouse: &str, uid: u32) -> Result<Member> {
     let policy = load(lock, warehouse).map_err(|_| DENIED)?.ok_or(DENIED)?;
-    if policy
+    policy
         .members
-        .iter()
-        .any(|m| m.uid == uid && (!write || m.role == Role::Post))
-    {
-        Ok(())
-    } else {
-        Err(DENIED)
+        .into_iter()
+        .find(|m| m.uid == uid)
+        .ok_or(DENIED)
+}
+
+/// Membership permits parsing a request. The operation needs its own check.
+pub(super) fn authorize_member(lock: &Locked, warehouse: &str, uid: u32) -> Result<()> {
+    member(lock, warehouse, uid).map(|_| ())
+}
+
+pub(super) fn authorize(lock: &Locked, warehouse: &str, uid: u32, write: bool) -> Result<()> {
+    match member(lock, warehouse, uid)?.role {
+        Role::Post => Ok(()),
+        Role::Read if !write => Ok(()),
+        _ => Err(DENIED),
+    }
+}
+
+pub(super) fn authorize_print(
+    lock: &Locked,
+    warehouse: &str,
+    uid: u32,
+    document: &str,
+) -> Result<()> {
+    if !valid_code(document) {
+        return Err(DENIED);
+    }
+    let grant = member(lock, warehouse, uid)?;
+    match grant.role {
+        Role::Read | Role::Post => Ok(()),
+        Role::Print if grant.document.as_deref() == Some(document) => Ok(()),
+        Role::Print => Err(DENIED),
     }
 }
 
@@ -233,8 +267,21 @@ mod tests {
         {
             let lock = Locked::open(&dir).unwrap();
             assert_eq!(authorize(&lock, WAREHOUSE, 20, false), Err(DENIED));
+            assert_eq!(authorize_member(&lock, WAREHOUSE, 20), Err(DENIED));
+            assert_eq!(authorize_print(&lock, WAREHOUSE, 20, "RN-001"), Err(DENIED));
         }
         let policy = replace(&dir, OsStr::new("0"), GRANT).unwrap();
+        let legacy = concat!(
+            r#"{"schema":"rentgen.expense.access/1","warehouse":"SKLAD-01","revision":1,"#,
+            r#""members":[{"uid":10,"role":"read"},{"uid":20,"role":"post"}]}"#
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join(NAME)).unwrap(),
+            format!(
+                "{{\"access\":{legacy},\"sha256\":\"{}\"}}\n",
+                digest(legacy.as_bytes())
+            )
+        );
         assert_eq!(
             serde_json::to_value(&policy).unwrap(),
             json!({
@@ -272,6 +319,97 @@ mod tests {
         }
         assert_eq!(fs::metadata(&history).unwrap().ino(), inode);
         assert_eq!(fs::read(history).unwrap(), before);
+    }
+
+    #[test]
+    fn print_grant_matches_one_document_without_granting_journal_access() {
+        let case = Case::create();
+        let dir = case.store();
+        let grant = br#"{"warehouse":"SKLAD-01","members":[
+            {"uid":30,"role":"print","document":"RN-001"},
+            {"uid":10,"role":"read"},{"uid":20,"role":"post"}]}"#;
+        replace(&dir, OsStr::new("0"), grant).unwrap();
+        let policy = serde_json::to_value(inspect(&dir).unwrap()).unwrap();
+        assert_eq!(
+            policy["members"],
+            json!([{"uid":10,"role":"read"},{"uid":20,"role":"post"},
+                   {"uid":30,"role":"print","document":"RN-001"}])
+        );
+        {
+            let lock = Locked::open(&dir).unwrap();
+            for uid in [10, 20, 30] {
+                assert_eq!(authorize_member(&lock, WAREHOUSE, uid), Ok(()));
+                assert_eq!(authorize_print(&lock, WAREHOUSE, uid, "RN-001"), Ok(()));
+                for bad in [
+                    "",
+                    "rn-001",
+                    "RN-001 ",
+                    "RN/001",
+                    "123456789012345678901234567890123",
+                ] {
+                    assert_eq!(authorize_print(&lock, WAREHOUSE, uid, bad), Err(DENIED));
+                }
+            }
+            for uid in [10, 20] {
+                assert_eq!(authorize_print(&lock, WAREHOUSE, uid, "RN-002"), Ok(()));
+            }
+            for write in [false, true] {
+                assert_eq!(authorize(&lock, WAREHOUSE, 30, write), Err(DENIED));
+            }
+            for other in ["RN-00", "RN-0010", "RN-002"] {
+                assert_eq!(authorize_print(&lock, WAREHOUSE, 30, other), Err(DENIED));
+            }
+            for (warehouse, uid) in [("OTHER", 30), (WAREHOUSE, 0), (WAREHOUSE, 40)] {
+                assert_eq!(authorize_member(&lock, warehouse, uid), Err(DENIED));
+                assert_eq!(
+                    authorize_print(&lock, warehouse, uid, "RN-001"),
+                    Err(DENIED)
+                );
+            }
+        }
+        let moved = br#"{"warehouse":"SKLAD-01","members":[
+            {"uid":30,"role":"print","document":"RN-002"}]}"#;
+        replace(&dir, OsStr::new("1"), moved).unwrap();
+        {
+            let lock = Locked::open(&dir).unwrap();
+            assert_eq!(authorize_print(&lock, WAREHOUSE, 30, "RN-001"), Err(DENIED));
+            assert_eq!(authorize_print(&lock, WAREHOUSE, 30, "RN-002"), Ok(()));
+        }
+        replace(&dir, OsStr::new("2"), REVOKE).unwrap();
+        let lock = Locked::open(&dir).unwrap();
+        assert_eq!(authorize_member(&lock, WAREHOUSE, 30), Err(DENIED));
+        assert_eq!(authorize_print(&lock, WAREHOUSE, 30, "RN-002"), Err(DENIED));
+    }
+
+    #[test]
+    fn only_print_accepts_a_single_non_null_document() {
+        let case = Case::create();
+        let dir = case.store();
+        let original = replace(&dir, OsStr::new("0"), GRANT).unwrap();
+        for members in [
+            r#"{"uid":1,"role":"read","document":null}"#,
+            r#"{"uid":1,"role":"post","document":"RN-001"}"#,
+            r#"{"uid":1,"role":"print"}"#,
+            r#"{"uid":1,"role":"print","document":null}"#,
+            r#"{"uid":1,"role":"print","document":""}"#,
+            r#"{"uid":1,"role":"print","document":"rn-001"}"#,
+            r#"{"uid":1,"role":"print","document":"123456789012345678901234567890123"}"#,
+            r#"{"uid":1,"role":"print","document":["RN-001"]}"#,
+            r#"{"uid":1,"role":"print","document":"RN-001","documents":[]}"#,
+            r#"{"uid":1,"role":"print","document":"RN-001","document":"RN-001"}"#,
+            r#"{"uid":1,"role":"print","role":"post","document":"RN-001"}"#,
+            r#"{"uid":1,"role":"print","document":"RN-001"},{"uid":1,"role":"print","document":"RN-002"}"#,
+            r#"{"uid":1,"role":"print","document":"RN-001"},{"uid":1,"role":"read"}"#,
+            r#"[1,"print","RN-001"]"#,
+        ] {
+            let raw = format!(r#"{{"warehouse":"SKLAD-01","members":[{members}]}}"#);
+            assert_eq!(
+                replace(&dir, OsStr::new("1"), raw.as_bytes()),
+                Err(INVALID),
+                "{members}"
+            );
+        }
+        assert_eq!(inspect(&dir), Ok(original));
     }
 
     #[test]
@@ -372,6 +510,8 @@ mod tests {
         let lock = Locked::open(dir).unwrap();
         assert_eq!(authorize(&lock, WAREHOUSE, 20, false), Err(DENIED));
         assert_eq!(authorize(&lock, WAREHOUSE, 20, true), Err(DENIED));
+        assert_eq!(authorize_member(&lock, WAREHOUSE, 20), Err(DENIED));
+        assert_eq!(authorize_print(&lock, WAREHOUSE, 20, "RN-001"), Err(DENIED));
     }
 
     #[test]
@@ -396,6 +536,14 @@ mod tests {
         policy.members[0].uid = 0;
         damaged.push(encode(&policy).unwrap());
         policy.members[0].uid = 10;
+        policy.members[0].document = Some("RN-001".into());
+        damaged.push(encode(&policy).unwrap());
+        policy.members[0].role = Role::Print;
+        policy.members[0].document = Some("rn-001".into());
+        damaged.push(encode(&policy).unwrap());
+        policy.members[0].document = None;
+        damaged.push(encode(&policy).unwrap());
+        policy.members[0].role = Role::Read;
         policy.warehouse = "OTHER".into();
         damaged.push(encode(&policy).unwrap());
         policy.warehouse = WAREHOUSE.into();

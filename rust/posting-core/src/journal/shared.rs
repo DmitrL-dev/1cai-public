@@ -5,7 +5,9 @@ use super::{
     access, apply_locked, channel, correction, directory, pinned, History, Locked, Operation,
     RequestScope, Result, CORRUPT, MAX_OPERATION, UNSAFE,
 };
-use rentgen_posting_core::{application, correction::Correction, ledger::valid_code, query};
+use rentgen_posting_core::{
+    application, correction::Correction, ledger::valid_code, model::Line, print_form, query,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::ffi::OsStr;
@@ -18,6 +20,9 @@ use std::path::Path;
 enum Request {
     Report {},
     Attest {},
+    Print {
+        document: String,
+    },
     Query {
         // Give the query decoder the original JSON, including duplicate
         // members and exact number tokens that a Value could normalize.
@@ -73,16 +78,65 @@ fn scenario_bytes(history: &History) -> Result<Vec<u8>> {
     serde_json::to_vec(&history.report()?.scenario).map_err(|_| CORRUPT)
 }
 
+// The owner's print form also identifies its position and the entire history.
+// Only this projection may cross a document-scoped grant.
+#[derive(Serialize)]
+struct Document {
+    schema: &'static str,
+    warehouse: String,
+    document: String,
+    revision: u32,
+    lines: Vec<Line>,
+    totals: Vec<Line>,
+}
+
+fn print_document(history: &History, document: &str) -> Result<Document> {
+    let report = history.report()?;
+    // A rejected repost can have posted=true. Find the last successful
+    // transition first, then require that it wasn't a cancellation.
+    let (index, posted) = report
+        .trace
+        .steps
+        .iter()
+        .enumerate()
+        .rfind(|(_, step)| step.document == document && step.status == "OK")
+        .filter(|(_, step)| step.posted)
+        .ok_or("NOT_POSTED")?;
+    let bytes = serde_json::to_vec(&report.scenario).map_err(|_| CORRUPT)?;
+    let form = print_form::issue(&bytes, index + 1).map_err(|_| CORRUPT)?;
+    if form.warehouse != history.initial.warehouse
+        || form.document != document
+        || form.revision != posted.revision
+    {
+        return Err(CORRUPT);
+    }
+    Ok(Document {
+        schema: "rentgen.expense.document/1",
+        warehouse: form.warehouse,
+        document: form.document,
+        revision: form.revision,
+        lines: form.lines,
+        totals: form.totals,
+    })
+}
+
 fn serve_locked(lock: &Locked, history: History, uid: u32, raw: &[u8]) -> Result<Value> {
     let warehouse = &history.initial.warehouse;
-    access::authorize(lock, warehouse, uid, false)?;
+    access::authorize_member(lock, warehouse, uid)?;
     let request = parse(raw)?;
-    if matches!(&request, Request::Apply { .. } | Request::Correct { .. }) {
-        access::authorize(lock, warehouse, uid, true)?;
+    match &request {
+        Request::Print { document } => access::authorize_print(lock, warehouse, uid, document)?,
+        Request::Report {} | Request::Attest {} | Request::Query { .. } => {
+            access::authorize(lock, warehouse, uid, false)?
+        }
+        Request::Apply { .. } | Request::Correct { .. } => {
+            access::authorize(lock, warehouse, uid, true)?
+        }
     }
     let scope = RequestScope::Peer(uid);
     let output = match request {
         Request::Report {} => serde_json::to_value(history.report()?),
+        Request::Print { document } => serde_json::to_value(print_document(&history, &document)?),
         Request::Attest {} => {
             let bytes = scenario_bytes(&history)?;
             serde_json::to_value(application::attest(&bytes)?)
@@ -157,6 +211,136 @@ mod tests {
             .collect();
         let policy = json!({"warehouse":"SKLAD-01","members":members});
         access::replace(dir, OsStr::new(revision), policy.to_string().as_bytes()).unwrap();
+    }
+
+    fn print_grants(dir: &Path) {
+        let grants = json!({"warehouse":"SKLAD-01","members":[
+            {"uid":23001,"role":"read"}, {"uid":23002,"role":"post"},
+            {"uid":23003,"role":"print","document":"RN-001"}
+        ]});
+        access::replace(dir, OsStr::new("0"), grants.to_string().as_bytes()).unwrap();
+    }
+
+    fn print(root: &Path, uid: u32, document: &str) -> Result<Value> {
+        let request = json!({"action":"print","document":document});
+        handle(root, uid, request.to_string().as_bytes())
+    }
+
+    #[test]
+    fn print_projects_only_the_active_post_even_after_rejected_reposts() {
+        use rentgen_posting_core::model::Scenario;
+        use std::fs;
+        use std::os::unix::fs::MetadataExt;
+
+        let case = Case::create();
+        let dir = case.store();
+        let file = directory(&dir).unwrap();
+        let root = pinned(&file);
+        print_grants(&dir);
+        assert_eq!(print(&root, 23003, "RN-001"), Err("NOT_POSTED"));
+        assert_eq!(print(&root, 23003, "RN-002"), Err("ACCESS_DENIED"));
+        let first = json!({
+            "schema":"rentgen.expense.document/1","warehouse":"SKLAD-01","document":"RN-001",
+            "revision":1,"lines":[{"sku":"SOCKET","milli":4000},{"sku":"CABLE","milli":7500},
+                {"sku":"CABLE","milli":5000}],
+            "totals":[{"sku":"CABLE","milli":12500},{"sku":"SOCKET","milli":4000}]
+        });
+        let replacement = json!({
+            "schema":"rentgen.expense.document/1","warehouse":"SKLAD-01","document":"RN-001",
+            "revision":3,"lines":[{"sku":"SOCKET","milli":6000},{"sku":"CABLE","milli":2500}],
+            "totals":[{"sku":"CABLE","milli":2500},{"sku":"SOCKET","milli":6000}]
+        });
+        let scenario: Scenario =
+            serde_json::from_str(include_str!("../../fixtures/expense.json")).unwrap();
+        assert_eq!(scenario.commands.len(), 10);
+        let path = dir.join("history.json");
+        for (index, command) in scenario.commands.into_iter().enumerate() {
+            let step = index + 1;
+            let op = Operation {
+                warehouse: scenario.warehouse.clone(),
+                request_id: format!("STEP-{step}"),
+                command,
+            };
+            crate::journal::apply(&dir, op).unwrap();
+            let before = fs::read(&path).unwrap();
+            let inode = fs::metadata(&path).unwrap().ino();
+            // Steps 2 and 3 are rejected, 8 cancels, 9 reposts. Changes to
+            // RN-002 must never alter even a single field in the RN-001 reply.
+            let expected = match step {
+                1..=7 => Ok(first.clone()),
+                8 => Err("NOT_POSTED"),
+                9..=10 => Ok(replacement.clone()),
+                _ => unreachable!(),
+            };
+            for uid in [23001, 23002, 23003] {
+                assert_eq!(print(&root, uid, "RN-001"), expected);
+            }
+            assert_eq!(print(&root, 23003, "RN-002"), Err("ACCESS_DENIED"));
+            let other = print(&root, 23001, "RN-002");
+            if (7..=9).contains(&step) {
+                assert_eq!(other.unwrap()["document"], "RN-002");
+            } else {
+                assert_eq!(other, Err("NOT_POSTED"));
+            }
+            assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
+            assert_eq!(fs::read(&path).unwrap(), before);
+        }
+        let changed = json!({"warehouse":"SKLAD-01","members":[
+            {"uid":23003,"role":"print","document":"RN-002"}
+        ]});
+        access::replace(&dir, OsStr::new("1"), changed.to_string().as_bytes()).unwrap();
+        assert_eq!(print(&root, 23003, "RN-001"), Err("ACCESS_DENIED"));
+        assert_eq!(print(&root, 23003, "RN-002"), Err("NOT_POSTED"));
+        policy(&dir, "2", None);
+        assert_eq!(print(&root, 23003, "RN-002"), Err("ACCESS_DENIED"));
+    }
+
+    #[test]
+    fn print_grants_cannot_probe_other_documents_or_use_warehouse_actions() {
+        let case = Case::create();
+        let dir = case.store();
+        let file = directory(&dir).unwrap();
+        let root = pinned(&file);
+        print_grants(&dir);
+        for uid in [23001, 23002, 23003] {
+            for document in ["", "rn-001", "../RN-001", "RN-001 "] {
+                assert_eq!(print(&root, uid, document), Err("ACCESS_DENIED"));
+            }
+        }
+        let issue: Value = serde_json::from_str(include_str!("../../fixtures/issue.json")).unwrap();
+        for request in [
+            json!({"action":"report"}),
+            json!({"action":"attest"}),
+            json!({"action":"query","request":"bad query"}),
+            json!({"action":"apply","operation":issue}),
+            json!({"action":"correct","request_id":"FIX","base_sha256":"bad hash",
+                "change":{"warehouse":"SKLAD-01","document":"RN-001","expected_revision":1,
+                    "lines":[{"sku":"CABLE","milli":50}]}}),
+        ] {
+            let wire = request.to_string();
+            assert_eq!(handle(&root, 23003, wire.as_bytes()), Err("ACCESS_DENIED"));
+        }
+        for raw in [
+            r#"{"action":"print"}"#,
+            r#"{"action":"print","document":1}"#,
+            r#"{"action":"print","document":"RN-001","document":"RN-002"}"#,
+            r#"{"action":"print","document":"RN-001","step":1}"#,
+            r#"{"action":"print","document":"RN-001","uid":23002}"#,
+        ] {
+            assert_eq!(handle(&root, 23003, raw.as_bytes()), Err("INVALID_REQUEST"));
+            assert_eq!(handle(&root, 23004, raw.as_bytes()), Err("ACCESS_DENIED"));
+        }
+        // A replay error would expose an unauthorized lookup.
+        let lock = Locked::open(&dir).unwrap();
+        let mut broken = lock.load().unwrap();
+        assert!(broken.entries.is_empty());
+        broken.schema.clear();
+        assert_eq!(broken.report(), Err(CORRUPT));
+        let raw = br#"{"action":"print","document":"RN-002"}"#;
+        assert_eq!(
+            serve_locked(&lock, broken, 23003, raw),
+            Err("ACCESS_DENIED")
+        );
     }
 
     #[test]
