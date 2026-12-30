@@ -1,0 +1,96 @@
+{
+  "schema": 1,
+  "source": "a3a02263076712bfbd6611edc4eff7f7e93d9cbf",
+  "tree": "8eb146849b7f55d6a06a46657103360c13d179bd",
+  "run": 52706264716,
+  "artifacts": [
+    {
+      "id": 18224731608,
+      "name": "experimental-linux-python-3.11",
+      "bytes": 7332323,
+      "sha256": "7558db270d57f2691b8184cd7eeecc3af18172b03490051b06748f9a78774d78"
+    },
+    {
+      "id": 18224685749,
+      "name": "experimental-linux-python-3.12",
+      "bytes": 7331769,
+      "sha256": "40b62ea58d2465bd92433fe27c90b83b993b5f7d5a6fdb7e5a5ee9f0becfed07"
+    },
+    {
+      "id": 18223828628,
+      "name": "owned-linux-cli-mcp-py311-x86_64-v1",
+      "bytes": 12727178,
+      "sha256": "b5d7440667d39ffbdf7227232322afced5231d1b8a30420ad74b04cd4581ec32"
+    }
+  ],
+  "scope": "Hosted Linux x64, installed offline kit plus a separately built development module on CPython 3.11. The two Linux build jobs report two local workbench builds each. No native session, macOS or Windows equivalence, product qualification or release.",
+  "result": {
+    "schema": 1,
+    "source_commit": "a3a02263076712bfbd6611edc4eff7f7e93d9cbf",
+    "source_tree": "8eb146849b7f55d6a06a46657103360c13d179bd",
+    "module_sha256": "934fafede55877f1e79142c3b5ba67713d7ccb102d18806b10b439f76c791aab",
+    "wheel_sha256": "81ce57119a1785e7faf747563c9b78643f374295370f21ac55f7e46b5a2253bc",
+    "archive_sha256": "3633d7df887a5b4a03c3dab4da5ca59022d5d59b76ee3185926f9d1ed38aeedd",
+    "installed_inventory": "0126ea2e32aa83d1d56a0015d5d468a6d13108670cf2c638d9c2fb7e3805cfbf",
+    "mcp": "1.30.0",
+    "development_only": true,
+    "observations": [
+      {
+        "channel": "sdk-first",
+        "snapshot": "81ecf880ea215f0fc0df40d3998b4e7f3790dc92621720e81c205973dcae2f55",
+        "scanned": 2,
+        "reused": 0,
+        "line": 2
+      },
+      {
+        "channel": "cli-restart",
+        "snapshot": "81ecf880ea215f0fc0df40d3998b4e7f3790dc92621720e81c205973dcae2f55",
+        "scanned": 0,
+        "reused": 2,
+        "line": 2
+      },
+      {
+        "channel": "sdk-restart",
+        "snapshot": "81ecf880ea215f0fc0df40d3998b4e7f3790dc92621720e81c205973dcae2f55",
+        "scanned": 0,
+        "reused": 2,
+        "line": 2
+      },
+      {
+        "channel": "sdk-update",
+        "snapshot": "84b2ef60607231d6318c77183b3d44c24835f5bfd4e9ff099b969a9a9d5a68ad",
+        "scanned": 1,
+        "reused": 1,
+        "line": 3
+      },
+      {
+        "channel": "sdk-regrant",
+        "snapshot": "84b2ef60607231d6318c77183b3d44c24835f5bfd4e9ff099b969a9a9d5a68ad",
+        "scanned": 0,
+        "reused": 2,
+        "line": 3
+      },
+      {
+        "channel": "cli-update",
+        "snapshot": "84b2ef60607231d6318c77183b3d44c24835f5bfd4e9ff099b969a9a9d5a68ad",
+        "scanned": 0,
+        "reused": 2,
+        "line": 3
+      }
+    ],
+    "reauthorized": [
+      "rentgen_source_list",
+      "rentgen_source_read",
+      "rentgen_source_batch",
+      "rentgen_semantic_query"
+    ],
+    "refused_cursor": "INVALID_SOURCE_CURSOR",
+    "refused_pair": "SOURCE_REF_MISMATCH",
+    "source_absent": true,
+    "head_unchanged": true,
+    "scanner_enabled_during_reads": false,
+    "output_scope_private": true,
+    "paired_modules": 2
+  },
+  "wasm_linux_sha256": "f9595c420ac766d1af35183b84aa6f85a981f4e6d2109028ebe0707823400e8e"
+}

@@ -1,0 +1,61 @@
+{
+  "artifact": {
+    "id": 18222725344,
+    "name": "expense-offline",
+    "bytes": 588691,
+    "sha256": "1be8314cc01d0a1703bdb2cc348d9f0ed55e5b5d9fb5b27f7fdf9fc571881f49"
+  },
+  "report": {
+    "schema": 1,
+    "source": "a3a02263076712bfbd6611edc4eff7f7e93d9cbf",
+    "run": "52706264798",
+    "attempt": "1",
+    "scope": "expense-local-replay",
+    "native_session": false,
+    "html": "bfb3ea3c23b35047b8a0d4e42a8769614306c406f78cbc27d7d68a1f63579646",
+    "wasm": "ca6ca3e493fb97a356ab07f6269ea626bfaf27ddb61cf1e305017e517173adc8",
+    "cli": "3ec3a231e89f236500c94b62e53ef515f5fb48ba5844d69ceb80cd10d6251bea",
+    "scenario": "6e4673b617382830fa758cb5a41acf015cde778c9324f0db97740af505081abc",
+    "expected": "d1bec48b2d8dd60df1ef38c8549e3e733ae7b7a5acff8324a37fc5be498f73a8",
+    "reports": [
+      {
+        "name": "desktop",
+        "width": 1440,
+        "height": 950,
+        "browser": "141.0.7390.37",
+        "offline": true,
+        "requests": [],
+        "steps": 3,
+        "saved": "8f50d34d92534ceeeda4c6a135eca04ba59896ade8296dfba5640d78d1399e76",
+        "invalid_input_preserved": true,
+        "compare": [
+          "equal",
+          "different",
+          "invalid"
+        ]
+      },
+      {
+        "name": "phone",
+        "width": 390,
+        "height": 844,
+        "browser": "141.0.7390.37",
+        "offline": true,
+        "requests": [],
+        "reopened": "8f50d34d92534ceeeda4c6a135eca04ba59896ade8296dfba5640d78d1399e76",
+        "steps": 5,
+        "exact_milli": 119999
+      },
+      {
+        "name": "fixture",
+        "width": 1024,
+        "height": 820,
+        "browser": "141.0.7390.37",
+        "offline": true,
+        "requests": [],
+        "steps": 10,
+        "cli_matched": true,
+        "manual_report_matched": true
+      }
+    ]
+  }
+}

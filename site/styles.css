@@ -1666,7 +1666,7 @@ h1>span {
   }
 }
 
-/* Public roadmap concepts. Static images remain labelled as non-working mockups. */
+/* The offline form and the two IDE concepts have separate captions and sections. */
 .nextgen-section { border-top:1px solid var(--line); }
 .nextgen-disclosure { max-width:850px; margin:28px 0; line-height:1.7; }
 .nextgen-section figure { margin:0; min-width:0; }
@@ -1675,6 +1675,9 @@ h1>span {
 .nextgen-section img { display:block; width:100%; height:auto; }
 .nextgen-section figcaption { padding:16px 0 28px; line-height:1.6; font-size:14px; }
 .nextgen-section figcaption span { display:block; margin-bottom:5px; font-weight:700; font-size:12px; letter-spacing:.05em; }
+.nextgen-section .expense-shot a { border:1px solid var(--line); background:var(--white); }
+.expense-links { display:flex; flex-wrap:wrap; gap:16px 32px; color:var(--blue); }
+.expense-links a { max-width:100%; line-height:1.65; }
 .concept-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px; }
 .nextgen-footer { display:flex; gap:36px; align-items:center; justify-content:space-between; }
 .nextgen-footer p { max-width:700px; }

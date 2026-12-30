@@ -2,12 +2,20 @@
 """Dependency-free checks for the public static Pages artifact. Run from any cwd."""
 from __future__ import annotations
 import re
+from hashlib import sha256
 from html.parser import HTMLParser
 from pathlib import Path
+from struct import unpack
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / 'site'
+EXPENSE = 'assets/expense-a3a0226.png'
+PNG_SIZES = {
+    EXPENSE: (1440, 950),
+    'assets/ide-concept/review.png': (1600, 1060),
+    'assets/ide-concept/assistant.png': (1600, 1060),
+}
 
 class Document(HTMLParser):
     def __init__(self):
@@ -32,13 +40,18 @@ def validate() -> None:
     files = sorted(path for path in SITE.rglob('*') if path.is_file())
     assert (SITE / '.nojekyll').is_file(), 'Missing .nojekyll'
     assert (SITE / '404.html').is_file(), 'Missing 404 page'
-    concept_images = {SITE / 'assets' / 'ide-concept' / f'{name}.png'
-                      for name in ('editor', 'review', 'assistant')}
     assert all(path.suffix.lower() in {'.html', '.css', '.js', '.svg', ''}
-               or path in concept_images for path in files), 'Unexpected site artifact'
-    assert all(path.is_file() and path.read_bytes().startswith(b'\x89PNG\r\n\x1a\n')
-               for path in concept_images), 'Missing or invalid concept PNG'
-    assert all(path.stat().st_size < 350_000 for path in concept_images), 'Concept image unexpectedly large'
+               or path.relative_to(SITE).as_posix() in PNG_SIZES for path in files), 'Unexpected site artifact'
+    for name, dimensions in PNG_SIZES.items():
+        path = SITE / name
+        assert path.is_file() and path.stat().st_size < 350_000, f'Missing or oversized PNG: {name}'
+        raw = path.read_bytes()
+        assert len(raw) >= 33 and raw.startswith(b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR'), f'Invalid PNG: {name}'
+        assert unpack('>II', raw[16:24]) == dimensions, f'Wrong PNG dimensions: {name}'
+        if name == EXPENSE:
+            # Desktop capture from expense-offline, workflow run 52706264798.
+            assert sha256(raw).hexdigest() == 'a571d1940ed35087fad97d580f46d0d7613827b517b09e5150ce31da5e34e26e', \
+                'Unexpected expense screenshot'
     size = sum(path.stat().st_size for path in files)
     assert size < 1_100_000, f'Static artifact unexpectedly large: {size} bytes'
     for page in SITE.glob('*.html'):
@@ -89,8 +102,15 @@ def validate() -> None:
             assert 'id="nextgen"' in markup and 'IDE-DEVELOPMENT-PLAN.md' in markup
             assert 'Статические макеты' in markup and 'не снимки работающей IDE' in markup
             assert 'Новая среда ещё не входит' in markup
-            assert all(f'assets/ide-concept/{name}.png' in markup
-                       for name in ('editor', 'review', 'assistant'))
+            assert 'id="expense"' in markup and 'СНИМОК РАБОТАЮЩЕЙ ФОРМЫ' in markup
+            assert 'Форма не входит в опубликованные пакеты' in markup
+            assert 'INDEPENDENT-RUNTIME.md' in markup and 'rust/posting-core/README.md' in markup
+            images = [attrs for tag, attrs in doc.els if tag == 'img' and attrs.get('src', '').endswith('.png')]
+            assert [attrs['src'] for attrs in images] == list(PNG_SIZES), 'Expected the actual form before both IDE concepts'
+            for attrs in images:
+                name = attrs['src']
+                assert (attrs.get('width'), attrs.get('height')) == tuple(map(str, PNG_SIZES[name])), name
+                assert attrs['alt'].strip() and ('a', name) in doc.links, f'Missing PNG description or link: {name}'
     js = (SITE / 'site.js').read_text()
     assert not re.search(r'\b(fetch|XMLHttpRequest|localStorage|sessionStorage|eval)\s*[.(]', js), 'Unexpected network/storage/dynamic code'
     css = (SITE / 'styles.css').read_text()
