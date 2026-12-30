@@ -1,0 +1,54 @@
+//! A single synchronous buffer exchange. JavaScript never allocates or frees Rust
+//! objects. It can write the requested number of bytes before exactly one call.
+use crate::{compare, replay, MAX_REPORT, MAX_SCENARIO};
+use serde_json::json;
+use std::sync::Mutex;
+
+struct Exchange {
+    input: Vec<u8>,
+    output: Vec<u8>,
+    ready: bool,
+}
+
+static BUFFER: Mutex<Exchange> = Mutex::new(Exchange {
+    input: Vec::new(),
+    output: Vec::new(),
+    ready: false,
+});
+
+#[no_mangle]
+pub extern "C" fn expense_input(size: usize) -> *mut u8 {
+    let mut buffer = BUFFER.lock().unwrap();
+    buffer.output.clear();
+    buffer.ready = size > 0 && size <= MAX_SCENARIO + MAX_REPORT;
+    if !buffer.ready {
+        return std::ptr::null_mut();
+    }
+    buffer.input.resize(size, 0);
+    buffer.input.as_mut_ptr()
+}
+
+#[no_mangle]
+pub extern "C" fn expense_execute(kind: u32, split: usize) -> usize {
+    let mut buffer = BUFFER.lock().unwrap();
+    let response = if std::mem::take(&mut buffer.ready) && split <= buffer.input.len() {
+        let (scenario, report) = buffer.input.split_at(split);
+        match kind {
+            0 if report.is_empty() => replay(scenario).map(|r| json!({"ok":true, "report":r})),
+            1 => compare(scenario, report)
+                .map(|c| json!({"ok":true, "matched":c.matched, "path":c.path})),
+            _ => Err("INVALID_SCENARIO"),
+        }
+    } else {
+        Err("INVALID_SCENARIO")
+    };
+    let value = response.unwrap_or_else(|code| json!({"ok":false, "error":code}));
+    buffer.output = serde_json::to_vec(&value).unwrap();
+    buffer.input.fill(0);
+    buffer.output.len()
+}
+
+#[no_mangle]
+pub extern "C" fn expense_output() -> *const u8 {
+    BUFFER.lock().unwrap().output.as_ptr()
+}

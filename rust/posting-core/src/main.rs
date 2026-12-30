@@ -1,0 +1,75 @@
+use rentgen_posting_core::{compare, replay, MAX_REPORT, MAX_SCENARIO};
+use std::ffi::OsStr;
+use std::fs::OpenOptions;
+use std::io::{self, Read, Write};
+use std::process::ExitCode;
+
+fn read(path: &OsStr, limit: usize, invalid: &'static str) -> Result<Vec<u8>, &'static str> {
+    let mut bytes = Vec::new();
+    let read: Box<dyn Read> = if path == "-" {
+        Box::new(io::stdin().lock())
+    } else {
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY);
+        }
+        let file = options.open(path).map_err(|_| "READ_FAILED")?;
+        if !file.metadata().map_err(|_| "READ_FAILED")?.is_file() {
+            return Err("READ_FAILED");
+        }
+        Box::new(file)
+    };
+    read.take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "READ_FAILED")?;
+    if bytes.len() > limit {
+        return Err(invalid);
+    }
+    Ok(bytes)
+}
+
+fn print(value: impl serde::Serialize) -> Result<(), &'static str> {
+    let mut bytes = serde_json::to_vec(&value).map_err(|_| "WRITE_FAILED")?;
+    bytes.push(b'\n');
+    io::stdout()
+        .lock()
+        .write_all(&bytes)
+        .map_err(|_| "WRITE_FAILED")
+}
+
+fn execute() -> Result<bool, &'static str> {
+    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    match args.as_slice() {
+        [action, path] if action == "run" => {
+            print(replay(&read(path, MAX_SCENARIO, "INVALID_SCENARIO")?)?)?;
+            Ok(true)
+        }
+        [action, path, report] if action == "compare" && !(path == "-" && report == "-") => {
+            let result = compare(
+                &read(path, MAX_SCENARIO, "INVALID_SCENARIO")?,
+                &read(report, MAX_REPORT, "INVALID_REPORT")?,
+            )?;
+            print(&result)?;
+            Ok(result.matched)
+        }
+        [arg] if arg == "--help" || arg == "-h" => {
+            println!("rentgen-expense run <scenario.json|->\nrentgen-expense compare <scenario.json|-> <report.json|->");
+            Ok(true)
+        }
+        _ => Err("USAGE: rentgen-expense run SCENARIO | compare SCENARIO REPORT"),
+    }
+}
+
+fn main() -> ExitCode {
+    match execute() {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(1),
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::from(2)
+        }
+    }
+}

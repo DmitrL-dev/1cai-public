@@ -1,0 +1,248 @@
+//! Exercise the Cargo-built command against the hand-written report.
+#![cfg(not(target_arch = "wasm32"))]
+
+use rentgen_posting_core::{compare, replay, MAX_REPORT, MAX_SCENARIO};
+use serde_json::{json, Value};
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+const INPUT_FILE: &str = "fixtures/expense.json";
+const REPORT_FILE: &str = "fixtures/expected.json";
+const INPUT: &[u8] = include_bytes!("../fixtures/expense.json");
+const REPORT: &[u8] = include_bytes!("../fixtures/expected.json");
+
+fn cli(args: &[&str], stdin: &[u8], code: i32, stderr: &str) -> Vec<u8> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rentgen-expense"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(code), "{args:?}");
+    assert_eq!(output.stderr, stderr.as_bytes(), "{args:?}");
+    output.stdout
+}
+
+fn comparison(args: &[&str], stdin: &[u8], path: Option<&str>) {
+    let code = if path.is_some() { 1 } else { 0 };
+    let expected = json!({"matched": path.is_none(), "path": path});
+    let output = cli(args, stdin, code, "");
+    assert_eq!(output, format!("{expected}\n").as_bytes());
+}
+
+fn observed(report: &[u8], path: Option<&str>) {
+    let result = compare(INPUT, report).unwrap();
+    assert_eq!(result.matched, path.is_none());
+    assert_eq!(result.path.as_deref(), path);
+    comparison(&["compare", INPUT_FILE, "-"], report, path);
+}
+
+fn parse(bytes: &[u8]) -> Value {
+    serde_json::from_slice(bytes).unwrap()
+}
+
+#[test]
+fn files_and_stdin_reproduce_the_manual_report_and_compare_in_both_directions() {
+    let output = cli(&["run", INPUT_FILE], b"", 0, "");
+    assert_eq!(output, cli(&["run", "-"], INPUT, 0, ""));
+    assert!(output.ends_with(b"\n"));
+    assert_eq!(output.iter().filter(|&&b| b == b'\n').count(), 1);
+    assert_eq!(parse(&output), parse(REPORT));
+    assert_eq!(parse(&output)["scenario"], parse(INPUT));
+    observed(&output, None);
+    comparison(&["compare", INPUT_FILE, REPORT_FILE], b"", None);
+    comparison(&["compare", "-", REPORT_FILE], INPUT, None);
+    // Object field order and whitespace are not part of the comparison.
+    observed(&serde_json::to_vec(&parse(REPORT)).unwrap(), None);
+}
+
+#[test]
+fn equal_traces_do_not_hide_a_different_order_of_input_lines() {
+    let mut input = parse(INPUT);
+    input["commands"][0]["lines"]
+        .as_array_mut()
+        .unwrap()
+        .swap(1, 2);
+    let changed = serde_json::to_vec(&input).unwrap();
+    let output = cli(&["run", "-"], &changed, 0, "");
+    let report = parse(&output);
+    assert_eq!(report["trace"], parse(REPORT)["trace"]);
+    assert_eq!(report["scenario"], input);
+    let path = Some("$.scenario.commands[0].lines[1].milli");
+    observed(&output, path);
+    comparison(&["compare", "-", REPORT_FILE], &changed, path);
+}
+
+#[test]
+fn comparison_returns_only_the_first_zero_based_path() {
+    let expected = parse(REPORT);
+    for (pointer, replacement, path) in [
+        (
+            "/trace/steps/0/revision",
+            json!(9),
+            "$.trace.steps[0].revision",
+        ),
+        (
+            "/trace/steps/3/posted",
+            json!(true),
+            "$.trace.steps[3].posted",
+        ),
+        (
+            "/trace/steps/4/status",
+            json!("OK"),
+            "$.trace.steps[4].status",
+        ),
+        (
+            "/trace/steps/5/status",
+            json!("PRIVATE_REASON\nPRIVATE_DETAILS"),
+            "$.trace.steps[5].status",
+        ),
+        (
+            "/trace/steps/6/movements/1/delta_milli",
+            json!(3000),
+            "$.trace.steps[6].movements[1].delta_milli",
+        ),
+        (
+            "/trace/steps/7/movements",
+            json!([]),
+            "$.trace.steps[7].movements",
+        ),
+        (
+            "/trace/steps/9/balances/3/milli",
+            json!(0),
+            "$.trace.steps[9].balances[3].milli",
+        ),
+    ] {
+        let mut report = expected.clone();
+        *report.pointer_mut(pointer).unwrap() = replacement;
+        observed(&serde_json::to_vec(&report).unwrap(), Some(path));
+    }
+    let mut report = expected;
+    let steps = report["trace"]["steps"].as_array_mut().unwrap();
+    steps.swap(1, 2);
+    steps[9]["document"] = json!("PRIVATE_LATER_DIFFERENCE");
+    observed(
+        &serde_json::to_vec(&report).unwrap(),
+        Some("$.trace.steps[1].status"),
+    );
+}
+
+#[test]
+fn movements_and_balances_are_ordered_even_when_the_rows_are_unchanged() {
+    for (field, path) in [
+        ("movements", "$.trace.steps[6].movements[1].delta_milli"),
+        ("balances", "$.trace.steps[6].balances[1].milli"),
+    ] {
+        let mut report = parse(REPORT);
+        report["trace"]["steps"][6][field]
+            .as_array_mut()
+            .unwrap()
+            .swap(1, 2);
+        observed(&serde_json::to_vec(&report).unwrap(), Some(path));
+    }
+}
+
+fn rejected(args: &[&str], stdin: &[u8], error: &str) {
+    assert!(cli(args, stdin, 2, &format!("{error}\n")).is_empty());
+}
+
+fn invalid_scenario(input: &[u8]) {
+    assert_eq!(replay(input).unwrap_err(), "INVALID_SCENARIO");
+    assert_eq!(compare(input, REPORT).unwrap_err(), "INVALID_SCENARIO");
+    rejected(&["run", "-"], input, "INVALID_SCENARIO");
+    rejected(&["compare", "-", REPORT_FILE], input, "INVALID_SCENARIO");
+}
+
+fn invalid_report(report: &[u8]) {
+    assert_eq!(compare(INPUT, report).unwrap_err(), "INVALID_REPORT");
+    rejected(&["compare", INPUT_FILE, "-"], report, "INVALID_REPORT");
+}
+
+#[test]
+fn scenario_and_report_require_exact_object_shapes_and_integer_types() {
+    let input = parse(INPUT);
+    let report = parse(REPORT);
+    let positional = json!([
+        input["schema"],
+        input["warehouse"],
+        input["opening"],
+        input["commands"]
+    ]);
+    invalid_scenario(&serde_json::to_vec(&positional).unwrap());
+    let positional = json!([report["scenario"], report["trace"]]);
+    invalid_report(&serde_json::to_vec(&positional).unwrap());
+
+    for (pointer, value) in [
+        ("/opening/0", json!(["CABLE", 120000])),
+        ("/commands/0/lines/0/milli", json!(4000.0)),
+        ("/commands/0/expected_revision", json!(false)),
+        ("/commands/9/document", json!(null)),
+    ] {
+        let mut changed = input.clone();
+        *changed.pointer_mut(pointer).unwrap() = value;
+        invalid_scenario(&serde_json::to_vec(&changed).unwrap());
+    }
+    for (pointer, value) in [
+        ("/trace/steps/0/movements/0", json!(["CABLE", -12500])),
+        ("/trace/steps/1/posted", json!(1)),
+        ("/trace/steps/2/revision", json!("1")),
+        ("/trace/steps/3/balances/0/milli", json!(107500.0)),
+    ] {
+        let mut changed = report.clone();
+        *changed.pointer_mut(pointer).unwrap() = value;
+        invalid_report(&serde_json::to_vec(&changed).unwrap());
+    }
+}
+
+#[test]
+fn duplicate_unknown_and_trailing_data_never_reach_diagnostics() {
+    let mut input = parse(INPUT);
+    let mut report = parse(REPORT);
+    // Keep the original last value so a permissive JSON map would accept it.
+    let duplicate = input
+        .to_string()
+        .replacen("\"milli\":", "\"milli\":1,\"milli\":", 1);
+    invalid_scenario(duplicate.as_bytes());
+    let duplicate = report
+        .to_string()
+        .replacen("\"revision\":", "\"revision\":1,\"revision\":", 1);
+    invalid_report(duplicate.as_bytes());
+    input["commands"][9]["PRIVATE_KEY"] = json!("PRIVATE_VALUE");
+    report["trace"]["steps"][9]["PRIVATE_KEY"] = json!("PRIVATE_VALUE");
+    invalid_scenario(&serde_json::to_vec(&input).unwrap());
+    invalid_report(&serde_json::to_vec(&report).unwrap());
+    invalid_scenario(&[INPUT, b"PRIVATE_TRAILING_BYTES"].concat());
+    invalid_report(&[REPORT, b"\xffPRIVATE_TRAILING_BYTES"].concat());
+}
+
+#[test]
+fn size_limits_are_inclusive_even_for_insignificant_json_whitespace() {
+    assert_eq!((MAX_SCENARIO, MAX_REPORT), (256 * 1024, 1024 * 1024));
+    let mut input = INPUT.to_vec();
+    input.resize(MAX_SCENARIO, b' ');
+    assert_eq!(parse(&cli(&["run", "-"], &input, 0, "")), parse(REPORT));
+    input.push(b' ');
+    invalid_scenario(&input);
+    let mut report = REPORT.to_vec();
+    report.resize(MAX_REPORT, b' ');
+    observed(&report, None);
+    report.push(b' ');
+    invalid_report(&report);
+}
+
+#[test]
+fn invocation_errors_disclose_neither_arguments_nor_partial_json() {
+    let usage = "USAGE: rentgen-expense run SCENARIO | compare SCENARIO REPORT";
+    rejected(&["compare", "-", "-"], b"", usage);
+    rejected(&["run", INPUT_FILE, "PRIVATE_ARGUMENT"], b"", usage);
+    rejected(&["run", "fixtures"], b"", "READ_FAILED");
+    rejected(
+        &["compare", INPUT_FILE, "fixtures/PRIVATE_MISSING"],
+        b"",
+        "READ_FAILED",
+    );
+}

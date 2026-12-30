@@ -1,0 +1,71 @@
+{
+  "schema": "rentgen.expense/1",
+  "warehouse": "SKLAD-01",
+  "opening": [
+    {"sku": "CABLE", "milli": 120000},
+    {"sku": "SOCKET", "milli": 40000},
+    {"sku": "SWITCH", "milli": 24000},
+    {"sku": "DUCT", "milli": 75000}
+  ],
+  "commands": [
+    {
+      "op": "post", "document": "RN-001", "expected_revision": 0,
+      "lines": [
+        {"sku": "SOCKET", "milli": 4000},
+        {"sku": "CABLE", "milli": 7500},
+        {"sku": "CABLE", "milli": 5000}
+      ]
+    },
+    {
+      "op": "post", "document": "RN-001", "expected_revision": 0,
+      "lines": [{"sku": "CABLE", "milli": 1000}]
+    },
+    {
+      "op": "post", "document": "RN-001", "expected_revision": 1,
+      "lines": [{"sku": "CABLE", "milli": 1000}]
+    },
+    {
+      "op": "cancel", "document": "RN-002", "expected_revision": 0,
+      "lines": []
+    },
+    {
+      "op": "post", "document": "RN-002", "expected_revision": 0,
+      "lines": [
+        {"sku": "SWITCH", "milli": 1000},
+        {"sku": "SOCKET", "milli": 41000},
+        {"sku": "FUSE", "milli": 2000}
+      ]
+    },
+    {
+      "op": "post", "document": "RN-002", "expected_revision": 0,
+      "lines": [
+        {"sku": "SWITCH", "milli": 2000},
+        {"sku": "CABLE", "milli": 60000},
+        {"sku": "CABLE", "milli": 50000}
+      ]
+    },
+    {
+      "op": "post", "document": "RN-002", "expected_revision": 0,
+      "lines": [
+        {"sku": "DUCT", "milli": 15000},
+        {"sku": "SWITCH", "milli": 3000},
+        {"sku": "CABLE", "milli": 7500}
+      ]
+    },
+    {
+      "op": "cancel", "document": "RN-001", "expected_revision": 1,
+      "lines": []
+    },
+    {
+      "op": "post", "document": "RN-001", "expected_revision": 2,
+      "lines": [
+        {"sku": "SOCKET", "milli": 6000},
+        {"sku": "CABLE", "milli": 2500}
+      ]
+    },
+    {
+      "op": "cancel", "document": "RN-002", "expected_revision": 1,
+      "lines": []
+    }
+  ]
+}

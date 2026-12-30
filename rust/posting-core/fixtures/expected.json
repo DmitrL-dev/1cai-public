@@ -1,0 +1,196 @@
+{
+  "scenario": {
+    "schema": "rentgen.expense/1",
+    "warehouse": "SKLAD-01",
+    "opening": [
+      {"sku": "CABLE", "milli": 120000},
+      {"sku": "SOCKET", "milli": 40000},
+      {"sku": "SWITCH", "milli": 24000},
+      {"sku": "DUCT", "milli": 75000}
+    ],
+    "commands": [
+      {
+        "op": "post", "document": "RN-001", "expected_revision": 0,
+        "lines": [
+          {"sku": "SOCKET", "milli": 4000},
+          {"sku": "CABLE", "milli": 7500},
+          {"sku": "CABLE", "milli": 5000}
+        ]
+      },
+      {
+        "op": "post", "document": "RN-001", "expected_revision": 0,
+        "lines": [{"sku": "CABLE", "milli": 1000}]
+      },
+      {
+        "op": "post", "document": "RN-001", "expected_revision": 1,
+        "lines": [{"sku": "CABLE", "milli": 1000}]
+      },
+      {
+        "op": "cancel", "document": "RN-002", "expected_revision": 0,
+        "lines": []
+      },
+      {
+        "op": "post", "document": "RN-002", "expected_revision": 0,
+        "lines": [
+          {"sku": "SWITCH", "milli": 1000},
+          {"sku": "SOCKET", "milli": 41000},
+          {"sku": "FUSE", "milli": 2000}
+        ]
+      },
+      {
+        "op": "post", "document": "RN-002", "expected_revision": 0,
+        "lines": [
+          {"sku": "SWITCH", "milli": 2000},
+          {"sku": "CABLE", "milli": 60000},
+          {"sku": "CABLE", "milli": 50000}
+        ]
+      },
+      {
+        "op": "post", "document": "RN-002", "expected_revision": 0,
+        "lines": [
+          {"sku": "DUCT", "milli": 15000},
+          {"sku": "SWITCH", "milli": 3000},
+          {"sku": "CABLE", "milli": 7500}
+        ]
+      },
+      {
+        "op": "cancel", "document": "RN-001", "expected_revision": 1,
+        "lines": []
+      },
+      {
+        "op": "post", "document": "RN-001", "expected_revision": 2,
+        "lines": [
+          {"sku": "SOCKET", "milli": 6000},
+          {"sku": "CABLE", "milli": 2500}
+        ]
+      },
+      {
+        "op": "cancel", "document": "RN-002", "expected_revision": 1,
+        "lines": []
+      }
+    ]
+  },
+  "trace": {
+    "schema": "rentgen.expense.trace/1",
+    "warehouse": "SKLAD-01",
+    "steps": [
+      {
+        "document": "RN-001", "op": "post", "revision": 1, "posted": true, "status": "OK",
+        "movements": [
+          {"sku": "CABLE", "delta_milli": -12500},
+          {"sku": "SOCKET", "delta_milli": -4000}
+        ],
+        "balances": [
+          {"sku": "CABLE", "milli": 107500},
+          {"sku": "SOCKET", "milli": 36000},
+          {"sku": "SWITCH", "milli": 24000},
+          {"sku": "DUCT", "milli": 75000}
+        ]
+      },
+      {
+        "document": "RN-001", "op": "post", "revision": 1, "posted": true, "status": "STALE_REVISION",
+        "movements": [],
+        "balances": [
+          {"sku": "CABLE", "milli": 107500},
+          {"sku": "SOCKET", "milli": 36000},
+          {"sku": "SWITCH", "milli": 24000},
+          {"sku": "DUCT", "milli": 75000}
+        ]
+      },
+      {
+        "document": "RN-001", "op": "post", "revision": 1, "posted": true, "status": "ALREADY_POSTED",
+        "movements": [],
+        "balances": [
+          {"sku": "CABLE", "milli": 107500},
+          {"sku": "SOCKET", "milli": 36000},
+          {"sku": "SWITCH", "milli": 24000},
+          {"sku": "DUCT", "milli": 75000}
+        ]
+      },
+      {
+        "document": "RN-002", "op": "cancel", "revision": 0, "posted": false, "status": "NOT_POSTED",
+        "movements": [],
+        "balances": [
+          {"sku": "CABLE", "milli": 107500},
+          {"sku": "SOCKET", "milli": 36000},
+          {"sku": "SWITCH", "milli": 24000},
+          {"sku": "DUCT", "milli": 75000}
+        ]
+      },
+      {
+        "document": "RN-002", "op": "post", "revision": 0, "posted": false, "status": "UNKNOWN_SKU",
+        "movements": [],
+        "balances": [
+          {"sku": "CABLE", "milli": 107500},
+          {"sku": "SOCKET", "milli": 36000},
+          {"sku": "SWITCH", "milli": 24000},
+          {"sku": "DUCT", "milli": 75000}
+        ]
+      },
+      {
+        "document": "RN-002", "op": "post", "revision": 0, "posted": false, "status": "INSUFFICIENT_STOCK",
+        "movements": [],
+        "balances": [
+          {"sku": "CABLE", "milli": 107500},
+          {"sku": "SOCKET", "milli": 36000},
+          {"sku": "SWITCH", "milli": 24000},
+          {"sku": "DUCT", "milli": 75000}
+        ]
+      },
+      {
+        "document": "RN-002", "op": "post", "revision": 1, "posted": true, "status": "OK",
+        "movements": [
+          {"sku": "CABLE", "delta_milli": -7500},
+          {"sku": "SWITCH", "delta_milli": -3000},
+          {"sku": "DUCT", "delta_milli": -15000}
+        ],
+        "balances": [
+          {"sku": "CABLE", "milli": 100000},
+          {"sku": "SOCKET", "milli": 36000},
+          {"sku": "SWITCH", "milli": 21000},
+          {"sku": "DUCT", "milli": 60000}
+        ]
+      },
+      {
+        "document": "RN-001", "op": "cancel", "revision": 2, "posted": false, "status": "OK",
+        "movements": [
+          {"sku": "CABLE", "delta_milli": 12500},
+          {"sku": "SOCKET", "delta_milli": 4000}
+        ],
+        "balances": [
+          {"sku": "CABLE", "milli": 112500},
+          {"sku": "SOCKET", "milli": 40000},
+          {"sku": "SWITCH", "milli": 21000},
+          {"sku": "DUCT", "milli": 60000}
+        ]
+      },
+      {
+        "document": "RN-001", "op": "post", "revision": 3, "posted": true, "status": "OK",
+        "movements": [
+          {"sku": "CABLE", "delta_milli": -2500},
+          {"sku": "SOCKET", "delta_milli": -6000}
+        ],
+        "balances": [
+          {"sku": "CABLE", "milli": 110000},
+          {"sku": "SOCKET", "milli": 34000},
+          {"sku": "SWITCH", "milli": 21000},
+          {"sku": "DUCT", "milli": 60000}
+        ]
+      },
+      {
+        "document": "RN-002", "op": "cancel", "revision": 2, "posted": false, "status": "OK",
+        "movements": [
+          {"sku": "CABLE", "delta_milli": 7500},
+          {"sku": "SWITCH", "delta_milli": 3000},
+          {"sku": "DUCT", "delta_milli": 15000}
+        ],
+        "balances": [
+          {"sku": "CABLE", "milli": 117500},
+          {"sku": "SOCKET", "milli": 34000},
+          {"sku": "SWITCH", "milli": 24000},
+          {"sku": "DUCT", "milli": 75000}
+        ]
+      }
+    ]
+  }
+}

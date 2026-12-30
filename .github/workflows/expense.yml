@@ -1,0 +1,89 @@
+name: Independent expense document
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/expense.yml
+      - rust/posting-core/**
+      - integrations/expense-bsl/**
+      - tests/gui/browser/expense-offline.mjs
+      - tests/gui/browser/package*.json
+  pull_request:
+    paths:
+      - .github/workflows/expense.yml
+      - rust/posting-core/**
+      - integrations/expense-bsl/**
+      - tests/gui/browser/expense-offline.mjs
+      - tests/gui/browser/package*.json
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    env:
+      MANIFEST: rust/posting-core/Cargo.toml
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.15.0'
+      - name: Verify checkout and static form bindings
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B integrations/expense-bsl/check_source.py
+          mkdir -p output/expense
+          printf 'CARGO_TARGET_DIR=%s/expense-target\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          rustup toolchain install 1.92.0 --profile minimal --target wasm32-unknown-unknown
+          cargo +1.92.0 fetch --locked --manifest-path "$MANIFEST"
+          npm ci --prefix tests/gui/browser --ignore-scripts
+          (cd tests/gui/browser && npx --no-install playwright install chromium)
+      - name: Test reversals, conflicts, invalid inputs and the manual ledger
+        run: |
+          set -euo pipefail
+          cargo +1.92.0 test --locked --offline --manifest-path "$MANIFEST" --all-targets
+          cargo +1.92.0 build --locked --offline --manifest-path "$MANIFEST" --release --bin rentgen-expense --example offline
+          install -m 755 "$CARGO_TARGET_DIR/release/rentgen-expense" output/expense/rentgen-expense
+          output/expense/rentgen-expense run rust/posting-core/fixtures/expense.json > output/expense/actual.json
+          output/expense/rentgen-expense compare rust/posting-core/fixtures/expense.json rust/posting-core/fixtures/expected.json
+          mkfifo "$RUNNER_TEMP/expense-fifo"
+          status=0
+          timeout 3s output/expense/rentgen-expense run "$RUNNER_TEMP/expense-fifo" > "$RUNNER_TEMP/out" 2> "$RUNNER_TEMP/err" || status=$?
+          test "$status" -eq 2 && test ! -s "$RUNNER_TEMP/out" && grep -Fxq READ_FAILED "$RUNNER_TEMP/err" || exit 1
+      - name: Build two independent copies of the standalone form
+        run: |
+          set -euo pipefail
+          for copy in a b; do
+            target="$RUNNER_TEMP/expense-$copy"
+            cargo +1.92.0 build --locked --offline --manifest-path "$MANIFEST" --release --lib --target-dir "$target" --target wasm32-unknown-unknown
+            module="$target/wasm32-unknown-unknown/release/rentgen_posting_core.wasm"
+            "$CARGO_TARGET_DIR/release/examples/offline" "$module" "$target/expense.html"
+          done
+          cmp "$RUNNER_TEMP/expense-a/expense.html" "$RUNNER_TEMP/expense-b/expense.html"
+          install -m 644 "$RUNNER_TEMP/expense-a/expense.html" output/expense/rentgen-expense.html
+          install -m 644 "$RUNNER_TEMP/expense-a/wasm32-unknown-unknown/release/rentgen_posting_core.wasm" output/expense/module.wasm
+      - name: Open without a network and replay in fresh sandboxed browser processes
+        run: |
+          node tests/gui/browser/expense-offline.mjs
+          git diff --exit-code HEAD
+      - if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: expense-browser-diagnostics
+          path: output/expense/*failure.png
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: expense-offline
+          path: output/expense/
+          if-no-files-found: error

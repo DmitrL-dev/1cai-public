@@ -1,0 +1,427 @@
+(() => {
+  "use strict";
+
+  const byId = id => document.getElementById(id);
+  const lines = byId("lines");
+  const number = byId("document");
+  const sample = {
+    schema: "rentgen.expense/1",
+    warehouse: "SKLAD-01",
+    opening: [
+      { sku: "CABLE", milli: 120000 },
+      { sku: "SOCKET", milli: 40000 },
+      { sku: "SWITCH", milli: 24000 },
+      { sku: "DUCT", milli: 75000 },
+    ],
+    commands: [],
+  };
+  const products = new Map([
+    ["CABLE", { name: "Кабель 3 × 2,5 мм²", unit: "м" }],
+    ["SOCKET", { name: "Розетка накладная", unit: "шт." }],
+    ["SWITCH", { name: "Выключатель", unit: "шт." }],
+    ["DUCT", { name: "Кабель-канал 20 × 10", unit: "м" }],
+  ]);
+  const reasons = {
+    STALE_REVISION: "Ревизия документа устарела",
+    ALREADY_POSTED: "Накладная уже проведена",
+    NOT_POSTED: "Накладная ещё не проведена",
+    UNKNOWN_SKU: "В накладной есть неизвестный товар",
+    INSUFFICIENT_STOCK: "Недостаточно товара на складе",
+  };
+  const drafts = new Map();
+  let report;
+  let active;
+  let changed = false;
+
+  function element(tag, text, className) {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  }
+
+  function notice(text = "", error = false) {
+    byId("notice").textContent = text;
+    byId("notice").dataset.tone = error ? "error" : "info";
+  }
+
+  function product(sku) {
+    return products.get(sku) || { name: sku, unit: "ед." };
+  }
+
+  function quantity(milli) {
+    return String(milli / 1000).replace(".", ",");
+  }
+
+  // Convert whole and fractional digits separately so input is never rounded.
+  function readQuantity(input, allowZero = false) {
+    const parts = /^([0-9]{1,9})(?:[.,]([0-9]{1,3}))?$/.exec(input.value.trim());
+    const milli = parts && Number(parts[1]) * 1000 + Number((parts[2] || "").padEnd(3, "0"));
+    if (milli === null || (!allowZero && !milli)) {
+      input.setCustomValidity("Введите от " + (allowZero ? "0" : "0,001") +
+        " до 999999999,999. После запятой допустимо до трёх цифр.");
+      input.reportValidity();
+      return null;
+    }
+    return milli;
+  }
+
+  function validCode(input) {
+    if (/^[A-Z0-9_-]{1,32}$/.test(input.value)) return true;
+    input.setCustomValidity("Введите от 1 до 32 символов. Допустимы A–Z, 0–9, дефис и подчёркивание.");
+    input.reportValidity();
+    return false;
+  }
+
+  document.addEventListener("input", event => event.target.setCustomValidity(""));
+
+  function lastStep(code) {
+    return report.trace.steps.findLast(step => step.document === code);
+  }
+
+  function currentRows() {
+    return Array.from(lines.rows, row => ({
+      sku: row.querySelector("select").value,
+      value: row.querySelector("input").value,
+    }));
+  }
+
+  function rowsFor(code) {
+    if (drafts.has(code)) return drafts.get(code);
+    // A rejected repost may contain different lines from the posted invoice.
+    const command = report.scenario.commands.findLast((cmd, index) => {
+      const step = report.trace.steps[index];
+      return cmd.document === code && cmd.op === "post" && (!step.posted || step.status === "OK");
+    });
+    if (command) return command.lines.map(item => ({ sku: item.sku, value: quantity(item.milli) }));
+    return [{ sku: report.scenario.opening[0].sku, value: "1" }];
+  }
+
+  function appendRow({ sku, value }) {
+    const row = byId("line").content.querySelector("tr").cloneNode(true);
+    const select = row.querySelector("select");
+    for (const item of report.scenario.opening) {
+      select.add(new Option(product(item.sku).name, item.sku));
+    }
+    select.value = sku;
+    if (!select.value) select.add(new Option(sku + " (нет в списке)", sku, false, true));
+    function showProduct() {
+      row.querySelector(".sku").textContent = select.value;
+      row.querySelector(".unit").textContent = product(select.value).unit;
+    }
+    showProduct();
+    select.addEventListener("change", showProduct);
+    row.querySelector("input").value = value;
+    row.querySelector("button").addEventListener("click", () => {
+      const index = row.sectionRowIndex;
+      row.remove();
+      changed = true;
+      updateControls();
+      (lines.rows[index] || lines.lastElementChild).querySelector("select").focus();
+    });
+    lines.append(row);
+    return select;
+  }
+
+  function updateControls() {
+    const step = lastStep(active);
+    const posted = step?.posted ?? false;
+    const full = report.trace.steps.length >= 64;
+    byId("revision").textContent = step?.revision ?? 0;
+    byId("state").textContent = posted ? "Проведена" : (step ? "Не проведена" : "Черновик");
+    byId("state").dataset.tone = posted ? "success" : "neutral";
+    byId("limit").hidden = !full;
+    byId("post").disabled = full || posted;
+    byId("cancel").disabled = full || !posted;
+    byId("add-line").disabled = full || posted || lines.rows.length >= 32;
+    byId("line-count").textContent = lines.rows.length + " / 32";
+    Array.from(lines.rows).forEach((row, index) => {
+      row.querySelector(".index").textContent = index + 1;
+      const labels = ["Товар", "Количество", "Удалить"];
+      row.querySelectorAll("select, input, button").forEach((control, i) => {
+        control.setAttribute("aria-label", labels[i] + ", строка " + (index + 1));
+        control.disabled = posted || full || (i === 2 && lines.rows.length === 1);
+      });
+    });
+  }
+
+  function showRows(rows) {
+    lines.replaceChildren();
+    rows.forEach(appendRow);
+    updateControls();
+  }
+
+  function switchDocument() {
+    if (number.value === active || !validCode(number)) return;
+    const previous = currentRows();
+    drafts.set(active, previous);
+    const renaming = !lastStep(active) && !lastStep(number.value) && !drafts.has(number.value);
+    active = number.value;
+    showRows(renaming ? previous : rowsFor(active));
+  }
+
+  number.addEventListener("change", switchDocument);
+  byId("invoice").addEventListener("input", () => { changed = true; });
+  byId("add-line").addEventListener("click", () => {
+    const opening = report.scenario.opening;
+    const select = appendRow({ sku: opening[lines.rows.length % opening.length].sku, value: "1" });
+    changed = true;
+    updateControls();
+    select.focus();
+  });
+
+  function stockRow(sku, milli, opening) {
+    const movement = opening === undefined;
+    const row = document.createElement("tr");
+    row.dataset.sku = sku;
+    const label = element("th", product(sku).name);
+    label.scope = "row";
+    if (products.has(sku)) label.append(element("span", sku, "sku"));
+    row.append(label);
+    if (!movement) row.append(element("td", quantity(opening)));
+    const sign = movement && milli > 0 ? "+" : "";
+    const amount = element("td", sign + quantity(milli) + " " + product(sku).unit);
+    amount.dataset.milli = milli;
+    row.append(amount);
+    return row;
+  }
+
+  function inspect(index) {
+    const step = report.trace.steps[index];
+    const opening = report.scenario.opening;
+    byId("history").querySelectorAll("button").forEach(button => {
+      button.setAttribute("aria-current", Number(button.dataset.step) === index + 1 ? "step" : "false");
+    });
+    byId("latest").hidden = index === report.trace.steps.length - 1;
+    byId("step").textContent = step ? "Шаг " + (index + 1) : "";
+    byId("balance-step").textContent = step ? "После шага " + (index + 1) : "На начало";
+    const status = byId("status");
+    status.dataset.status = step?.status || "";
+    status.dataset.tone = !step ? "neutral" : step.status === "OK" ? "success" : "error";
+    if (!step) {
+      status.textContent = "Проведите накладную, чтобы увидеть списание.";
+    } else if (step.status === "OK") {
+      status.textContent = step.document + (step.op === "post" ? " проведена" : " · Проведение отменено");
+    } else {
+      status.replaceChildren(element("strong", "Отказ · " + step.document),
+        element("span", reasons[step.status] + ". Остатки не изменились."), element("code", step.status));
+    }
+    const movements = step?.movements || [];
+    byId("movements").replaceChildren(...movements.map(item => stockRow(item.sku, item.delta_milli)));
+    byId("movements").closest("table").hidden = !movements.length;
+    byId("command").hidden = !step;
+    if (step) {
+      const command = report.scenario.commands[index];
+      const action = command.op === "post" ? "Проведение" : "Отмена проведения";
+      byId("command-info").textContent = action + " · Ожидаемая ревизия " + command.expected_revision +
+        " · Ревизия после шага " + step.revision;
+      byId("command-lines").replaceChildren(...command.lines.map(({ sku, milli }) =>
+        element("li", sku + " — " + quantity(milli) + " " + product(sku).unit)));
+    } else {
+      byId("command-info").textContent = "";
+      byId("command-lines").replaceChildren();
+    }
+    const balances = step?.balances || opening;
+    byId("balances").replaceChildren(...balances.map((item, i) => stockRow(item.sku, item.milli, opening[i].milli)));
+  }
+
+  function showHistory() {
+    clearComparison();
+    const steps = report.trace.steps;
+    byId("step-count").textContent = steps.length + " / 64";
+    byId("empty").hidden = steps.length > 0;
+    byId("replay").disabled = !steps.length;
+    const history = byId("history");
+    history.replaceChildren();
+    for (let i = steps.length - 1; i >= 0; i--) {
+      const step = steps[i];
+      const button = document.createElement("button");
+      button.dataset.step = i + 1;
+      button.append(element("span", i + 1, "index"), element("code", step.document),
+        element("span", step.op === "post" ? "Проведение" : "Отмена"),
+        element("span", "Рев. " + step.revision),
+        element("strong", step.status === "OK" ? "Выполнено" : "Отказ", step.status === "OK" ? "ok" : "error"));
+      button.addEventListener("click", () => {
+        inspect(i);
+        byId("stock-title").scrollIntoView({ block: "nearest" });
+      });
+      const item = document.createElement("li");
+      item.append(button);
+      history.append(item);
+    }
+    history.scrollTop = 0;
+    byId("documents").replaceChildren(...Array.from(new Set(steps.map(step => step.document)), code => new Option(code, code)));
+    inspect(steps.length - 1);
+  }
+
+  byId("latest").addEventListener("click", () => inspect(report.trace.steps.length - 1));
+
+  function applyCommand(op) {
+    notice();
+    if (!validCode(number)) return;
+    switchDocument();
+    if (byId(op).disabled) return;
+    const command = { op, document: active, expected_revision: lastStep(active)?.revision ?? 0, lines: [] };
+    if (op === "post") {
+      for (const row of lines.rows) {
+        const milli = readQuantity(row.querySelector("input"));
+        if (milli === null) return;
+        command.lines.push({ sku: row.querySelector("select").value, milli });
+      }
+    }
+    const scenario = report.scenario;
+    const result = window.expenseRun({ ...scenario, commands: [...scenario.commands, command] });
+    if (!result.ok) return notice("Не удалось выполнить команду. " + result.error, true);
+    report = result.report;
+    changed = true;
+    drafts.delete(active);
+    showRows(rowsFor(active));
+    showHistory();
+    byId("status").scrollIntoView({ block: "nearest" });
+  }
+
+  byId("invoice").addEventListener("submit", event => {
+    event.preventDefault();
+    applyCommand("post");
+  });
+  byId("cancel").addEventListener("click", () => applyCommand("cancel"));
+  byId("replay").addEventListener("click", () => {
+    const result = window.expenseRun(report.scenario);
+    if (!result.ok) return notice("Не удалось повторить сценарий. " + result.error, true);
+    report = result.report;
+    showHistory();
+    updateControls();
+    notice("Сценарий повторён с начальных остатков. Шагов в истории — " + report.trace.steps.length + ".");
+  });
+
+  function load(result, example = false) {
+    if (!result.ok) {
+      notice("Не удалось открыть сценарий. Проверьте формат rentgen.expense/1. " + result.error, true);
+      return;
+    }
+    report = result.report;
+    drafts.clear();
+    changed = false;
+    active = report.trace.steps.at(-1)?.document || "RN-001";
+    number.value = active;
+    number.setCustomValidity("");
+    byId("command").open = false;
+    byId("warehouse").textContent = report.scenario.warehouse;
+    byId("bsl").value = "";
+    byId("scenario-json").value = "";
+    showRows(example ? [{ sku: "CABLE", value: "12,5" }, { sku: "SOCKET", value: "4" }] : rowsFor(active));
+    showHistory();
+    notice();
+  }
+
+  document.querySelectorAll("[data-close]").forEach(button => {
+    button.addEventListener("click", () => button.closest("dialog").close());
+  });
+  byId("new").addEventListener("click", () => {
+    const warehouse = byId("new-warehouse");
+    warehouse.value = sample.warehouse;
+    warehouse.setCustomValidity("");
+    byId("opening").replaceChildren(...sample.opening.map(({ sku, milli }) => {
+      const label = element("label", product(sku).name + ", " + product(sku).unit);
+      const input = document.createElement("input");
+      input.inputMode = "decimal";
+      input.value = quantity(milli);
+      input.dataset.sku = sku;
+      label.append(input);
+      return label;
+    }));
+    byId("new-dialog").showModal();
+  });
+  byId("opening-form").addEventListener("submit", event => {
+    event.preventDefault();
+    const warehouse = byId("new-warehouse");
+    if (!validCode(warehouse)) return;
+    const opening = [];
+    for (const input of byId("opening").querySelectorAll("input")) {
+      const milli = readQuantity(input, true);
+      if (milli === null) return;
+      opening.push({ sku: input.dataset.sku, milli });
+    }
+    byId("new-dialog").close();
+    const result = window.expenseRun({ ...sample, warehouse: warehouse.value, opening });
+    load(result, true);
+    if (result.ok) {
+      changed = warehouse.value !== sample.warehouse || opening.some((item, i) => item.milli !== sample.opening[i].milli);
+    }
+  });
+
+  byId("open").addEventListener("click", () => byId("file").click());
+  byId("file").addEventListener("change", async event => {
+    const file = event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+    if (file.size > 256 * 1024) return notice("Сценарий должен быть не больше 256 КиБ.", true);
+    byId("open").disabled = true;
+    try {
+      const raw = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await file.arrayBuffer());
+      // Rust validates the original JSON, including duplicate keys, before rendering.
+      const result = window.expenseRunText(raw);
+      if (result.ok && changed && !window.confirm("Заменить текущую историю и черновики сценарием из файла?")) return;
+      load(result);
+    } catch {
+      notice("Не удалось прочитать файл. Нужен сценарий JSON в кодировке UTF-8.", true);
+    } finally {
+      byId("open").disabled = false;
+    }
+  });
+  byId("save").addEventListener("click", () => {
+    const blob = new Blob([JSON.stringify(report.scenario)], { type: "application/json" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "rentgen-" + report.scenario.warehouse + ".json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    notice("В JSON включены начальные остатки и история операций. Черновики строк в файл не входят.");
+  });
+
+  byId("copy-open").addEventListener("click", () => {
+    byId("scenario-json").value = JSON.stringify(report.scenario);
+    byId("copy-result").textContent = "";
+    byId("copy-dialog").showModal();
+    byId("scenario-json").select();
+  });
+  byId("copy").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(byId("scenario-json").value);
+      byId("copy-result").textContent = "Сценарий скопирован.";
+    } catch {
+      byId("scenario-json").focus();
+      byId("scenario-json").select();
+      byId("copy-result").textContent = "Скопируйте выделенный текст вручную с помощью Ctrl+C или ⌘C.";
+    }
+  });
+
+  const comparison = byId("comparison");
+  function clearComparison() {
+    comparison.textContent = "";
+    delete comparison.dataset.matched;
+  }
+  byId("compare-open").addEventListener("click", () => {
+    clearComparison();
+    byId("compare-dialog").showModal();
+  });
+  byId("bsl").addEventListener("input", clearComparison);
+  byId("compare").addEventListener("click", () => {
+    clearComparison();
+    const raw = byId("bsl").value;
+    if (raw.length > 1048576 || new TextEncoder().encode(raw).length > 1048576) {
+      comparison.textContent = "Отчёт должен быть не больше 1 МиБ.";
+      return;
+    }
+    const result = window.expenseCompare(report.scenario, raw);
+    if (!result.ok) {
+      comparison.textContent = "Проверьте формат отчёта JSON. " + result.error;
+      return;
+    }
+    comparison.dataset.matched = result.matched;
+    comparison.textContent = result.matched ? "Сценарий и результаты совпадают." :
+      "Первое расхождение в " + result.path + ". Индексы начинаются с нуля.";
+  });
+
+  load(window.expenseRun(sample), true);
+})();
