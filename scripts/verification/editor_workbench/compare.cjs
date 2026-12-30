@@ -66,7 +66,7 @@ exports.run = async ({moduleRow,replace,problems}) => {
   const report = {phase,passed:false,checkpoint:'environment',pid:process.pid,api:vscode.version,
     activation_ms:Date.now()-Number(process.env.RENTGEN_START_MS)};
   const probeStart=process.hrtime.bigint();
-  let peer;
+  let peer, visible;
   const mark = async (name,run) => {
     report.checkpoint = name;
     const start = process.hrtime.bigint();
@@ -90,12 +90,13 @@ exports.run = async ({moduleRow,replace,problems}) => {
       path.resolve(scenario.workspace).toLowerCase());
     report.checkpoint = 'extension';
     const ext = vscode.extensions.getExtension('rentgen.project-companion');
-    const paired=/^reload-(?:[0-9]|1[01])$/.test(phase);
+    const paired=/^(?:reload|visible)-(?:[0-9]|1[01])$/.test(phase);
+    const switching=phase==='visible-switch';
     const reopening=phase==='nav-reopen' || paired;
-    const trial = await read(paired ? phase : 'trial');
+    const trial = await read(paired || switching ? phase : 'trial');
     assert.equal(ext?.packageJSON?.version, trial.version);
     const baseline=paired && trial.side==='before';
-    if (paired) {
+    if (paired || switching) {
       assert.ok(baseline || trial.side==='after');
       const hashes=[];
       for (const name of ['extension.cjs','lib/views.cjs','lib/rust-index.cjs']) {
@@ -107,6 +108,46 @@ exports.run = async ({moduleRow,replace,problems}) => {
       report.source_sha256=scenario.original_sha256;
     }
     const api = await mark('activate',()=>ext.activate());
+    if (phase.startsWith('visible-')) {
+      report.checkpoint='visible-start';
+      assert.ok(trial.durable && trial.shell==='theia');
+      const witness=vscode.extensions.getExtension('rentgen-verification.visible-start');
+      assert.ok(witness?.isActive);
+      visible=witness.exports;
+      assert.equal(typeof visible?.observeResult,'function');
+    }
+    if (switching) {
+      report.checkpoint='visible-interruption';
+      assert.equal(trial.side,'after');
+      assert.equal(api.projectId,scenario.snapshot.project_id);
+      assert.equal(api.navigationStorage,'durable-v1');
+      const {entry_ms,marks_us}=api.activationClock;
+      report.companion_clock={entry_ms:entry_ms-Number(process.env.RENTGEN_START_MS),marks_us};
+      // An interruption can defer the initial show before it starts, or
+      // abort it during the layout wait. Neither qualifies as an open.
+      assert.equal(api.sourceRestoreStatus(),undefined);
+      assert.equal(api.sourceRestoreAttempt(),undefined);
+      const selected={snapshot:scenario.snapshot,query:'',selection:{kind:'source',ref:scenario.ref}};
+      if (api.ready) {
+        assert.deepEqual(api.workbenchSnapshot(),selected);
+        report.interruption='deferred';
+      } else {
+        assert.ok(['WORKBENCH_FOCUS_ELSEWHERE','WORKBENCH_SHOW_UNCONFIRMED'].includes(api.error));
+        assert.equal(api.selectedSnapshot(),null);
+        report.interruption=api.error;
+      }
+      report.checkpoint='visible-unsaved';
+      report.visible=await visible.observeResult();
+      report.dirty_before_reload=true;
+      await mark('reload',()=>vscode.commands.executeCommand('rentgen.reloadWorkbench'));
+      report.checkpoint='visible-recovered';
+      assert.equal(api.ready,true);
+      assert.equal(api.sourceRestoreStatus(),undefined);
+      assert.deepEqual(api.workbenchSnapshot(),selected);
+      report.visible=await visible.observeResult();
+      report.dirty_retained=true;
+      report.selection_restored=true;
+    }
     report.checkpoint = 'profile';
     if (!api?.ready) {
       if (reopening) {
@@ -130,7 +171,10 @@ exports.run = async ({moduleRow,replace,problems}) => {
     assert.deepEqual(api.selectedSnapshot(),scenario.snapshot);
     report.ready_ms = Date.now()-Number(process.env.RENTGEN_START_MS);
     report.probe_ready_us = Number((process.hrtime.bigint()-probeStart)/1000n);
-    if (phase.startsWith('nav-') || paired) {
+    if (switching) {
+      // Recovery has a separate receipt. Never count it as a paired startup.
+      report.recovered=true;
+    } else if (phase.startsWith('nav-') || paired) {
       assert.equal(trial.durable,true);
       const prior = await read('expected');
       const restored = {kind:'source',ref:scenario.ref};
@@ -344,6 +388,10 @@ exports.run = async ({moduleRow,replace,problems}) => {
         assert.equal(series.switches,0);
         assert.ok(series.rows.every(row=>row.open<=series.start.open));
         report.source_reload=series;
+        if (visible) {
+          report.checkpoint='visible-confirmed';
+          report.visible=await visible.observeResult();
+        }
       }
     } else if (phase === 'resume') {
       const prior = await read('expected');
@@ -526,6 +574,7 @@ exports.run = async ({moduleRow,replace,problems}) => {
     report.passed=true;
   } catch (error) {
     if (phase==='nav-peer') report.focus=focusSnapshot();
+    if (visible?.diagnostic) report.visible=visible.diagnostic();
     report.error=failure(error);
     if (['BSL_PROBLEMS_MISMATCH','TRUST_REQUIRED','BSL_REQUIRES_DEV8','BSL_CANCELLED','UNKNOWN_VIEW_HANDLE',
       'EDIT_BUFFER_CHANGED','SOURCE_REF_MISMATCH','UNKNOWN_EDIT_DOCUMENT','PROJECT_FORBIDDEN'].includes(error.message))

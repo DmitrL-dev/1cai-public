@@ -248,13 +248,34 @@ def test_owned_review_checks_authority_after_native_projection(project_pair, mon
         "cancel": "OPERATION_INTERRUPTED", "revoked": "PROJECT_FORBIDDEN", "layers": "SNAPSHOT_CORRUPT"}[reason]
 
 
+def _read_review_input(path):
+    """Read exactly the pinned probe output, including in each isolated trial."""
+    import hashlib
+    import json
+    import os
+    import stat
+
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 1024 * 1024:
+            raise ValueError("INVALID_REVIEW_INPUT")
+        raw = os.read(fd, info.st_size + 1)
+    finally:
+        os.close(fd)
+    if len(raw) != info.st_size or hashlib.sha256(raw).hexdigest() != os.environ.get("RENTGEN_REVIEW_INPUT_SHA256"):
+        raise ValueError("REVIEW_INPUT_MISMATCH")
+    return json.loads(raw)
+
+
 TRIAL = """
 import json, sys
 from pathlib import Path
+folder = Path(sys.argv[2])
+observation = _read_review_input(folder.parent / "review-input.json")
 sys.path.insert(0, sys.argv[1])
 from rentgen_core.local import LocalRuntime
 from rentgen_core.context import Principal
-folder = Path(sys.argv[2])
 spec = json.loads((folder / "review-params.json").read_bytes())
 api = LocalRuntime(folder / "registry.sqlite3")
 ctx = api.state_context(Principal("reader", "local_os"), spec["project"])
@@ -262,7 +283,6 @@ config = (Path(sys.argv[3]), spec["module"], folder / "private")
 options = spec["options"]
 options["callsite"] = tuple(options["callsite"])
 options["template_pin"] = tuple(options["template_pin"])
-observation = json.loads((folder.parent / "review-input.json").read_bytes())
 changed, identical = [page.encode() for page in observation["observations"]]
 if sys.argv[4] in ("review", "explain", "reopen"):
     if sys.argv[4] == "reopen":
@@ -277,16 +297,86 @@ print(json.dumps({"result": data}))
 """
 
 
+async def _companion_readback(source, runtime, ctx, config, pins, bound, reopen):
+    """One Linux Node host. Each step waits for its request before reading Core."""
+    import asyncio
+    from dataclasses import asdict
+
+    root = Path(os.environ["RENTGEN_OWNED_PAIR"]).parent / "owned-wasm"
+    wasm = os.environ["RENTGEN_REVIEW_WASM_SHA256"]
+    assert sys.platform == "linux" and own.digest((root / "workbench.wasm").read_bytes()) == wasm
+    head = runtime.head(ctx.principal, PROJECT).snapshot
+    assert head.snapshot_id == pins[1][0]
+    ref = dict(snapshot=asdict(head), layer_id="base", relative_path=own.CALLER, raw_sha256=own.digest(own.BSL))
+    issued = json.dumps(bound, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    expected = dict(previous_snapshot=pins[0][0], review_id=bound["review_id"], report_sha256=own.digest(issued))
+
+    def read():
+        page = runtime.source_batch(ctx, head.snapshot_id, config, json.dumps([ref]))["source_batch"]
+        row, = page["sources"]
+        assert page["snapshot"] == head.snapshot_id and row["ref"] == ref
+        return row
+
+    def compare():
+        fresh = runtime.owned_review(ctx, config, *pins, **reopen)
+        assert fresh == bound
+        return fresh
+
+    def withdrawn():
+        with ctx.state.transaction(Principal("owner", "local_os"), write=True) as tx:
+            revoke_membership(tx, ctx.principal)
+        errors = {}
+        for key, call in (("review", compare), ("source", read)):
+            with pytest.raises(CoreError) as failure:
+                call()
+            assert failure.value.code == "PROJECT_FORBIDDEN"
+            errors[key] = failure.value.code
+        return errors
+
+    host = await asyncio.create_subprocess_exec(
+        "node", source / "scripts/verification/owned_review_host.cjs", root, wasm,
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=4096)
+
+    async def respond(operation, make_frame):
+        assert await host.stdout.readline() == (operation + "\n").encode()
+        frame = json.dumps(make_frame(), ensure_ascii=False, separators=(",", ":")).encode()
+        assert len(frame) <= 65536
+        host.stdin.write(frame + b"\n")
+        await host.stdin.drain()
+
+    try:
+        async with asyncio.timeout(60):
+            await respond("source", lambda: dict(ref=ref, source=read(), pins=expected))
+            await respond("compare", lambda: dict(source=read(), report=compare()))
+
+            def back():
+                row = read()
+                compare()  # Recheck both inputs and the head before releasing the source.
+                return dict(source=row)
+
+            await respond("return", back)
+            await respond("reopen", withdrawn)
+            host.stdin.close()
+            result = json.loads(await host.stdout.readline())
+            assert await host.stdout.read(1) == b"" and await host.wait() == 0
+            return result
+    finally:
+        if host.returncode is None:
+            host.kill()
+            await host.wait()
+
+
 @pytest.mark.skipif(not os.getenv("RENTGEN_OWNED_PAIR"), reason="Private isolated Zword replies required")
 def test_readback_from_isolated_comparison(tmp_path):
+    import asyncio
+    import inspect
+    import subprocess
     from test_git_module_review_cost import measure
 
     root = Path(os.environ["RENTGEN_OWNED_PAIR"]).parent
     folder = root / "review-runtime"
     proof = json.loads((root / "archive-proof.json").read_bytes())
-    raw = root / "review-input.json"
-    assert 0 < raw.stat().st_size <= 1024 * 1024
-    data = json.loads(raw.read_bytes())
+    data = _read_review_input(root / "review-input.json")
     assert data["mode"] == "observe" and data["profile"] == PROFILE
     changed, identical = [page.encode() for page in data["observations"]]
     assert all(0 < len(page) <= 65536 for page in (changed, identical))
@@ -301,11 +391,17 @@ def test_readback_from_isolated_comparison(tmp_path):
     with (folder / "review-params.json").open("x") as stream:
         json.dump(spec, stream)
     source = Path(__file__).resolve().parents[2]
+    # Share the reader without importing pytest in any of the measured children.
+    script = inspect.getsource(_read_review_input) + TRIAL
+    command = [sys.executable, "-I", "-B", "-X", "utf8", "-c", script, source, folder, lib]
+    rejected = subprocess.run([*command, "review"], cwd=tmp_path, capture_output=True, timeout=30,
+                              env={**os.environ, "RENTGEN_REVIEW_INPUT_SHA256": "0" * 64})
+    assert rejected.returncode == 1 and not rejected.stdout
+    assert rejected.stderr.rstrip().endswith(b"ValueError: REVIEW_INPUT_MISMATCH")
     rows, outputs = [], {}
     for index, order in enumerate(permutations(("separate", "review", "explain"))):
         for mode in order:
-            cost, result = measure([sys.executable, "-I", "-B", "-X", "utf8", "-c", TRIAL,
-                                    source, folder, lib, mode], tmp_path)
+            cost, result = measure([*command, mode], tmp_path)
             assert outputs.setdefault(mode, result) == result
             rows.append(dict(trial=index + 1, mode=mode, **cost))
     review = outputs["review"]
@@ -344,8 +440,7 @@ def test_readback_from_isolated_comparison(tmp_path):
     paired = []
     for trial in range(1, 7):
         for mode in (("explain", "reopen") if trial % 2 else ("reopen", "explain")):
-            cost, result = measure([sys.executable, "-I", "-B", "-X", "utf8", "-c", TRIAL,
-                                    source, folder, lib, mode, review_id], tmp_path)
+            cost, result = measure([*command, mode, review_id], tmp_path)
             assert result == (bound if mode == "reopen" else outputs["explain"])
             paired.append(dict(trial=trial, mode=mode, **cost))
     reopen = dict(tool_pins=tools, expect_review_id=review_id, explain=True)
@@ -358,15 +453,15 @@ def test_readback_from_isolated_comparison(tmp_path):
         with pytest.raises(CoreError) as cancelled:
             runtime.owned_review(ctx, config, *pins, **options, cancelled=lambda: True, **extra)
         assert cancelled.value.code == "OPERATION_INTERRUPTED"
-    with ctx.state.transaction(Principal("owner", "local_os"), write=True) as tx:
-        revoke_membership(tx, ctx.principal)
+    # Keep the host, fresh reads and withdrawal outside every measured pair.
+    companion = asyncio.run(_companion_readback(source, runtime, ctx, config, pins, bound, {**options, **reopen}))
     for extra in variants:
         with pytest.raises(CoreError) as revoked:
             runtime.owned_review(ctx, config, *pins, **options, **extra)
         assert revoked.value.code == "PROJECT_FORBIDDEN"
     with (root / "review-result.json").open("x", encoding="ascii") as stream:
         json.dump(dict(schema=1, sides=proof["sides"], comparison=review["comparison"], explanation=note,
-                       engine_sha256=tools[0], probe_sha256=tools[1], review_id=review_id,
+                       engine_sha256=tools[0], probe_sha256=tools[1], review_id=review_id, companion=companion,
                        tool_mismatch=stale.value.code, reopen_samples=paired,
                        semantic_sha256=proof["semantic_sha256"], zword=PROFILE,
                        cancelled=cancelled.value.code, revoked=revoked.value.code,

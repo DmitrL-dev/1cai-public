@@ -1,0 +1,9 @@
+{
+  "name": "visible-start",
+  "displayName": "Rentgen controlled visible editor startup",
+  "publisher": "rentgen-verification",
+  "version": "0.0.1",
+  "engines": {"vscode": "^1.135.0"},
+  "main": "extension.cjs",
+  "activationEvents": ["*"]
+}

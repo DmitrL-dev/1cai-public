@@ -396,6 +396,46 @@ and explicit reloads use no layout wait. Retain the check for the exact active
 model across a fresh Core read. Diagnostic output only permits fixed categories,
 bounded delays and booleans. Never copy a path, tab title or document text.
 
+### Theia startup with a visible file
+
+On a push to `main` with `[editor-pairs]`, the Windows job runs
+`window_trial` in `pairs` mode after the installed navigation checks.
+It first saves the two original series with fresh editor profiles. The
+additional Theia series uses six pairs in alternating order. Each pair
+uses the installed control from `9f1d06e` and the current installed VSIX
+with the same Core, WASM, editor, durable selection and workspace.
+
+Only these additional processes load the [startup probe](visible/extension.cjs)
+on `*`. It asks Theia to show the clean file saved in `nav-peer` and
+observes the real editor events. Companion keeps its normal activation
+event. The file must be active, visible and clean before Companion enters
+restoration. A late file, a layout change before the saved source opens,
+or a loss of focus fails the observation. On both sides require a layout
+budget of 1,100 ms and the same verified source through six explicit reloads.
+Only the candidate must credit the exact whole milliseconds of the initial
+read, capped at 900 and strictly positive.
+
+Compare `ready_ms`, `companion.restore_us`, `peak_job_bytes` and
+`host_rss_bytes` within a series. Startup includes the additional probe.
+`visible.prepare_ms` is its time until the file is confirmed. The process
+group peak spans the entire trial. Host RSS is a point sample.
+
+In one further candidate process, the source document open event triggers
+a switch to a second owned file and a real `TextEditor.edit` before the
+restore completes. The source must stay out of view. Require uninterrupted
+focus on the edited file, the exact unsaved buffer and unchanged disk bytes
+across an explicit reload of the original selection. The reload is timed
+separately. This exercises the editor API. Physical keyboard input and
+automatic restoration of a previous Theia session remain separate checks.
+
+The `paired-editor-reloads` artifact includes `reload-pairs-theia-visible.json`
+and `reload-pairs-theia-switch.json` on success. A rejected observation
+can also produce `reload-pairs-theia-visible-failure.json` with
+`accepted:false`. The job retains completed controls on failure. Partial
+results cannot qualify the additional series.
+
+### Access changes after restart
+
 At the end of the installed Companion restart, the CLI grants a temporary
 fixture principal reader and administrator permissions for the generated
 project. The isolated installed library exercises that principal against the

@@ -8,6 +8,8 @@ on:
       - .github/workflows/owned-component.yml
       - rust/platform-research/**
       - rust/input-core/src/pair.rs
+      - rust/semantic-core/Cargo.lock
+      - rust/semantic-core/Cargo.toml
       - rust/semantic-core/src/component.rs
       - rust/semantic-core/ci/linux_build.rs
       - rust/semantic-core/src/component/**
@@ -15,7 +17,21 @@ on:
       - rentgen_core/local.py
       - tests/unit/test_native_owned_component.py
       - tests/unit/test_native_owned_review.py
+      - scripts/verification/owned_review_host.cjs
+      - integrations/vscode-rentgen/lib/core.cjs
+      - integrations/vscode-rentgen/lib/rust-index.cjs
+      - rust/workbench-index/Cargo.toml
+      - rust/workbench-runtime/Cargo.lock
+      - rust/workbench-runtime/Cargo.toml
+      - rust/workbench-runtime/examples/reproduce_wasm.rs
+      - rust/workbench-runtime/src/lib.rs
+      - rust/workbench-runtime/src/navigation.rs
+      - rust/workbench-runtime/src/navigation/attachment.rs
+      - rust/workbench-runtime/src/scan.rs
       - rust/workbench-runtime/src/scan/constructor.rs
+      - rust/workbench-runtime/src/semantic/batch.rs
+      - rust/workbench-runtime/src/semantic/mod.rs
+      - rust/workbench-runtime/src/wasm.rs
       - rust/workbench-runtime/tests/constructor.rs
 
 permissions:
@@ -24,7 +40,7 @@ permissions:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 40
     env:
       ZWORD_REVISION: 9c1c018516588125ae42fa8869b19bb490ae880b
       PREVIOUS: 6ab2976d451da99420ec920ade7cf36d08da2edd
@@ -79,6 +95,23 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12.10'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.15.0'
+      - name: Pin the Companion runtime from two clean builds of this commit
+        working-directory: current
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/owned-wasm"
+          rustup target add --toolchain 1.92.0 wasm32-unknown-unknown
+          cargo +1.92.0 fetch --locked --target wasm32-unknown-unknown --manifest-path rust/workbench-runtime/Cargo.toml
+          cargo +1.92.0 run --locked --manifest-path rust/workbench-runtime/Cargo.toml --example reproduce_wasm -- build "$GITHUB_SHA" "$out"
+          wasm="$(jq -er --arg sha "$GITHUB_SHA" 'select(.source_commit==$sha and
+            .clean_builds==[.module_sha256,.module_sha256]) | .module_sha256' "$out/wasm-build.json")"
+          install -m 600 "$out/rentgen_workbench_runtime.wasm" "$out/workbench.wasm"
+          test "$(sha256sum "$out/workbench.wasm" | cut -d ' ' -f 1)" = "$wasm"
+          printf 'RENTGEN_REVIEW_WASM_SHA256=%s\n' "$wasm" >> "$GITHUB_ENV"
       - name: Select the same two frozen libraries from separate retained Core snapshots
         working-directory: current
         shell: bash
@@ -131,7 +164,7 @@ jobs:
             local mode="$1" trial="$2" program="${3:-probe}"
             local log="$rows.$program"
             if [[ "$mode" == archive ]]; then log="$rows.archive"; fi
-            if [[ "$mode" == observe ]]; then log="$RUNNER_TEMP/review-input.json"; fi
+            if [[ "$mode" == observe ]]; then log=/dev/stdout; fi
             local mounts=()
             if [[ "$mode" != bare ]]; then mounts=(-v "$RUNNER_TEMP/engine:/engine:ro"); fi
             docker run --rm --network none --read-only --security-opt no-new-privileges \
@@ -162,8 +195,12 @@ jobs:
             done
           done
           test "$(hash_owned_input "$RUNNER_TEMP/engine/zword")" = "$engine"
-          # The private replies are consumed on this runner, never uploaded.
-          run_owned_probe observe 0
+          # Pin the stream before the private copy is read back. Never upload it.
+          private="$RUNNER_TEMP/review-input.json"
+          test ! -e "$private"
+          test ! -L "$private"
+          observation="$(umask 077; run_owned_probe observe 0 | tee "$private" | sha256sum)"
+          printf 'RENTGEN_REVIEW_INPUT_SHA256=%s\n' "${observation%% *}" >> "$GITHUB_ENV"
           test "$(hash_owned_input "$RUNNER_TEMP/engine/zword")" = "$engine"
           test "$(hash_owned_input "$RUNNER_TEMP/case/probe")" = "$probe"
           test "$(hash_owned_input "$RUNNER_TEMP/case/control")" = "$control"
@@ -211,7 +248,7 @@ jobs:
              probe_sha256:$c.probe_sha256,zword:$c.zword,selection:$p,comparison:$c.comparison,
              samples:map({trial,elapsed_ns,probe_rss_bytes,child_peak_rss_bytes})}
           ' "$rows.archive" > owned-archive-binding.json
-      - name: Reauthorize both generations and compare the isolated replies in Core
+      - name: Reauthorize both generations and return to the BSL call through Companion under Node
         shell: bash
         run: |
           set -euo pipefail
@@ -224,6 +261,7 @@ jobs:
             python -B -m pytest -q --tb=short tests/unit/test_native_owned_review.py::test_readback_from_isolated_comparison
           )
           jq -e --slurpfile binding owned-archive-binding.json \
+            --arg wasm "$RENTGEN_REVIEW_WASM_SHA256" \
             --arg engine "$(sha256sum "$RUNNER_TEMP/engine/zword" | cut -d ' ' -f 1)" \
             --arg probe "$(sha256sum "$RENTGEN_OWNED_PAIR/probe" | cut -d ' ' -f 1)" '
             $binding[0] as $b |
@@ -234,6 +272,11 @@ jobs:
               .engine_sha256==$b.engine_sha256 and .engine_sha256==$engine and
               .probe_sha256==$b.probe_sha256 and .probe_sha256==$probe and
               (.review_id|type=="string" and test("^[a-f0-9]{64}$")) and .tool_mismatch=="SOURCE_REF_MISMATCH" and
+              .companion=={schema:1,scope:"owned-delivery-companion-wasm-linux-x86_64",wasm_sha256:$wasm,
+                review_id:.review_id,source_sha256:$b.selection.caller_sha256,
+                old_snapshot:.sides.old.snapshot,new_snapshot:.sides.new.snapshot,call_line:9,attachment_line:2,
+                candidates:2,limitations:2,partial:true,selection_restored:true,
+                revoked:{review:"PROJECT_FORBIDDEN",source:"PROJECT_FORBIDDEN"}} and
               ([.reopen_samples[]|[.trial,.mode]] == [range(1;7) as $i |
                 (if $i%2==1 then "explain","reopen" else "reopen","explain" end) | [$i,.]]) and
               all(.reopen_samples[]; .ns>0 and .rss_bytes>0) and
@@ -253,7 +296,7 @@ jobs:
             {schema,source:$b.source,tree:$b.tree,run:$b.run,engine_sha256:$b.engine_sha256,
              probe_sha256:$b.probe_sha256,zword,semantic_sha256,sides,comparison,cancelled,revoked,
              runtime_observed,analyzer_started,call_to_export_confirmed,
-             review_id,tool_mismatch,reopen_samples:[.reopen_samples[]|{trial,mode,ns,rss_bytes}],
+             review_id,companion,tool_mismatch,reopen_samples:[.reopen_samples[]|{trial,mode,ns,rss_bytes}],
              explanation:(.explanation|{schema,partial,location,changed,identical,limitations,unconfirmed}),
              samples:[.samples[]|{trial,mode,ns,rss_bytes}]}
           ' "$RUNNER_TEMP/review-result.json" > owned-review.json
@@ -263,6 +306,7 @@ jobs:
               "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA"
             jq -r '.explanation | .location, "", .changed, "", .identical, "",
               (.limitations[] | "- " + .), "", .unconfirmed' owned-review.json
+            printf '\nCompanion под Node и WASM сверили вызов и восстановили выделение. После отзыва прав Core закрыл оба чтения. Графический редактор не запускался.\n'
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:

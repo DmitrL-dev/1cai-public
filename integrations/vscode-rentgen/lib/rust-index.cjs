@@ -307,6 +307,19 @@ async function loadIndex(root, expected, observationHash, debug) {
       if (bytes.length>1048576) throw new Error('MODULE_INDEX_LIMIT');
       return attachmentTarget(exchange(wasm.workbench_attachment,{...position,sha256:ref.raw_sha256},bytes,8192));
     },
+    // Private Linux host only. No profile entry, command argument or report reader.
+    ...(process.platform==='linux' && process.arch==='x64' && typeof wasm.workbench_owned_review==='function' ? {
+      ownedReview(ref,input,request,report) {
+        const {bytes}=takeSource(input,ref);
+        if (bytes.length>1048576) throw new Error('MODULE_INDEX_LIMIT');
+        const result=exchange(wasm.workbench_owned_review,{...request,source_ref:ref,report},bytes,8192);
+        if (result?.review_id!==request.review_id || result.runtime_observed!==false ||
+            result.call_to_export_confirmed!==false || !attachmentTarget(result.target) ||
+            !isDeepStrictEqual(result.explanation,report.explanation))
+          throw new Error('INVALID_WORKBENCH_REPLY');
+        return result;
+      }
+    } : {}),
     attachmentEdit: typeof wasm.workbench_attachment_edit !== 'function' ? undefined : (request,text) => {
       if (typeof text!=='string' || text.length>1048576 || Buffer.byteLength(text)>1048576)
         throw new Error('MODULE_INDEX_LIMIT');

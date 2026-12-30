@@ -10,7 +10,8 @@ import time
 
 
 NAVIGATION = ("nav-owner", "nav-peer", "nav-reopen")
-RELOADS = tuple(f"reload-{i}" for i in range(12))
+VISIBLE = tuple(f"visible-{i}" for i in range(12)) + ("visible-switch",)
+RELOADS = tuple(f"reload-{i}" for i in range(12)) + VISIBLE
 TRIALS = ("start", "resume", *NAVIGATION, *RELOADS)
 
 
@@ -18,6 +19,8 @@ def editor_command(launch, base, mode):
     if mode in TRIALS:
         if (mode in NAVIGATION or mode in RELOADS) and launch.get("durable") is not True:
             raise ValueError("Durable profile required")
+        if mode in VISIBLE and launch["shell"] != "theia":
+            raise ValueError("Visible startup requires Theia")
         workspace = str(base / "profile/workspace")
         private = base / mode if mode in RELOADS else base
         user = str(private / ("trial-peer" if mode == "nav-peer" else "trial-user"))

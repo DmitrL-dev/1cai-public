@@ -2,6 +2,8 @@
 //! fresh host. Raw editor logs and workspace contents stay in the private kit.
 #[path = "window_trial/pairs.rs"]
 mod pairs;
+#[path = "window_trial/visible.rs"]
+mod visible;
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -309,6 +311,7 @@ fn companion_timing(host: &Value) -> Option<Value> {
 fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
     let paired = pairs::before(phase);
     let reopening = phase == "nav-reopen" || paired.is_some();
+    let switching = phase == visible::SWITCH;
     let (flags, times): (&[&str], &[&str]) = match phase {
         "nav-owner" => (&["selection_published"], &["change_us"]),
         "nav-peer" => (
@@ -333,6 +336,10 @@ fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
         _ if reopening => (
             &["source_verified", "source_rechecked"],
             &["source_activation_us", "recheck_us"],
+        ),
+        _ if switching => (
+            &["dirty_before_reload", "dirty_retained", "recovered"],
+            &["reload_us"],
         ),
         _ => return None,
     };
@@ -371,7 +378,7 @@ fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
     for &key in flags.iter().chain(times) {
         output[key] = host[key].clone();
     }
-    if !reopening {
+    if !reopening && !switching {
         match host["draft_restore"].as_str()? {
             mode @ ("direct" | "passive" | "deferred") => output["draft_restore"] = json!(mode),
             _ => return None,
@@ -410,6 +417,11 @@ fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
             }
             _ => return None,
         }
+    }
+    if phase.starts_with("visible-") {
+        output["visible"] = visible::project(phase, host)?;
+    } else if host.get("visible").is_some() {
+        return None;
     }
     Some(output)
 }
@@ -870,6 +882,136 @@ mod tests {
             assert!(project(&phase, &host, &owner).is_none());
         }
     }
+    #[test]
+    fn visible_pairs_need_an_early_file_on_both_sides_and_the_exact_read_credit() {
+        for phase in ["visible-12", "visible-01", "visible-+1", "visible-other"] {
+            let (host, owner) = input(phase);
+            assert!(project(phase, &host, &owner).is_none());
+        }
+        for i in 0..12 {
+            let phase = format!("visible-{i}");
+            let (mut host, owner) = visible_input(&phase);
+            let control = matches!(i % 4, 0 | 3);
+            if control {
+                host.as_object_mut().unwrap().remove("source_overlap_ms");
+            }
+            let output = project(&phase, &host, &owner).unwrap();
+            assert_eq!(output["visible"]["prepare_ms"], 800);
+            assert_eq!(output["visible"]["restore_start_ms"], 7000);
+            assert!(!output.to_string().contains("unpublished"));
+            if !control {
+                assert_eq!(output["source_remaining_ms"], 750);
+            }
+            for (path, invalid) in [
+                ("/visible/entry_ms", json!(6101)),
+                ("/visible/visible_ms", json!(7000)),
+                ("/visible/opened_ms", json!(7349)),
+                ("/visible/opened_ms", json!(8801)),
+                ("/visible/source_sha256", json!("f".repeat(64))),
+                ("/visible/source_shown", json!(false)),
+                ("/visible/lost_focus", json!(true)),
+                ("/visible/layout_changed", json!(true)),
+                ("/source_layout_ms", json!(1300)),
+                ("/source_reload/start/open", json!(2)),
+                ("/source_reload/switches", json!(1)),
+            ] {
+                let mut bad = host.clone();
+                *bad.pointer_mut(path).unwrap() = invalid;
+                assert!(project(&phase, &bad, &owner).is_none(), "{phase} {path}");
+            }
+            for invalid in [json!(0), json!(349), json!(351), Value::Null] {
+                host["source_overlap_ms"] = invalid;
+                assert!(project(&phase, &host, &owner).is_none());
+            }
+        }
+    }
+
+    fn visible_input(phase: &str) -> (Value, Value) {
+        let (mut host, owner) = input(phase);
+        host["visible"] = json!({"entry_ms":5300, "visible_ms":6100,"opened_ms":7400,
+            "source_shown":true,"lost_focus":false,"layout_changed":false,
+            "source_sha256":"a".repeat(64),"private":"unpublished"});
+        host["source_sha256"] = json!("a".repeat(64));
+        host["ready_ms"] = json!(8800);
+        host["companion_clock"] = json!({"entry_ms":6200,"initial_read_us":350_999,
+            "marks_us":[100,200,1000,2000,3000,800_000,2_400_000,2_405_000]});
+        host["source_activation_us"] = json!(1_150_000);
+        host["source_layout_ms"] = json!(1100);
+        host["source_overlap_ms"] = json!(350);
+        (host, owner)
+    }
+
+    #[test]
+    fn interrupted_visible_start_never_counts_as_a_restored_source() {
+        let phase = visible::SWITCH;
+        let (mut host, owner) = visible_input(phase);
+        let restored = [
+            "source_activation_us",
+            "source_verified",
+            "source_reload",
+            "source_activation",
+            "source_layout_ms",
+            "source_overlap_ms",
+            "source_rechecked",
+            "recheck_us",
+        ];
+        let original = host.clone();
+        for key in restored {
+            host.as_object_mut().unwrap().remove(key);
+        }
+        host["companion_clock"]
+            .as_object_mut()
+            .unwrap()
+            .remove("initial_read_us");
+        host["visible"]["source_shown"] = json!(false);
+        host["visible"]["disk_unchanged"] = json!(true);
+        host["visible"]["switched_ms"] = json!(7490);
+        host["visible"]["edited_ms"] = json!(7550);
+        host["recovered"] = json!(true);
+        for code in [
+            "deferred",
+            "WORKBENCH_FOCUS_ELSEWHERE",
+            "WORKBENCH_SHOW_UNCONFIRMED",
+        ] {
+            host["interruption"] = json!(code);
+            let output = project(phase, &host, &owner).unwrap();
+            assert_eq!(output["visible"]["interruption"], code);
+            assert!(output.get("source_verified").is_none());
+        }
+        for (path, invalid) in [
+            ("/visible/source_shown", json!(true)),
+            ("/visible/disk_unchanged", json!(false)),
+            ("/visible/lost_focus", json!(true)),
+            ("/visible/switched_ms", json!(7399)),
+            ("/visible/edited_ms", json!(8600)),
+            ("/visible/edited_ms", json!(7489)),
+            ("/interruption", json!("CLI_FAILED")),
+            ("/dirty_before_reload", json!(false)),
+            ("/dirty_retained", json!(false)),
+            ("/recovered", json!(false)),
+            ("/reload_us", json!(0)),
+        ] {
+            let mut bad = host.clone();
+            *bad.pointer_mut(path).unwrap() = invalid;
+            assert!(project(phase, &bad, &owner).is_none(), "{path}");
+        }
+        for key in restored {
+            let mut mixed = host.clone();
+            mixed[key] = original[key].clone();
+            assert!(project(phase, &mixed, &owner).is_none(), "{key}");
+        }
+        let mut mixed = host.clone();
+        mixed["companion_clock"]["initial_read_us"] = json!(350_999);
+        assert!(project(phase, &mixed, &owner).is_none());
+        host["reason"] = json!("unpublished");
+        host["visible"]["opened_ms"] = json!(u64::MAX);
+        host["visible"]["edit_failed"] = json!("unpublished");
+        let reduced = visible::failure(&"a".repeat(40), phase, &host);
+        assert_eq!(reduced["accepted"], false);
+        assert!(reduced["opened_ms"].is_null());
+        assert!(!reduced.to_string().contains("unpublished"));
+    }
+
     #[test]
     fn observed_overlap_must_match_the_read_and_leave_a_quiet_interval() {
         let (mut host, owner) = input("nav-reopen");

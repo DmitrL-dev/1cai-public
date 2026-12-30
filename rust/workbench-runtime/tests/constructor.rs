@@ -91,6 +91,32 @@ fn working_call_uses_unsaved_lines_and_returns_only_to_the_same_revision() {
 }
 
 #[test]
+fn owned_review_refuses_unbound_or_oversized_input_before_projecting_the_call() {
+    use rentgen_workbench_runtime::navigation::attachment::{owned_review, target};
+    use sha2::{Digest, Sha256};
+    // A readable document and ordinary cursor must never imply a review.
+    let raw = ATTACHED.as_bytes();
+    let source_only = serde_json::json!({
+        "line":8, "character":17, "visible_bom":false,
+        "sha256":format!("{:x}", Sha256::digest(raw))
+    });
+    let header = source_only.to_string();
+    assert_eq!(
+        target(header.as_bytes(), raw).unwrap()["template"],
+        "Delivery"
+    );
+    assert_eq!(
+        owned_review(header.as_bytes(), raw),
+        Err("WORKBENCH_BINDING_MISMATCH")
+    );
+    assert_eq!(owned_review(&[0; 32769], raw), Err("MODULE_INDEX_LIMIT"));
+    assert_eq!(
+        owned_review(b"{}", &vec![0; 1048577]),
+        Err("MODULE_INDEX_LIMIT")
+    );
+}
+
+#[test]
 fn editor_jumps_from_utf16_caret_to_a_verified_connection_without_picking_a_class() {
     use rentgen_workbench_runtime::navigation::attachment::{return_to_call, target};
     use serde_json::json;

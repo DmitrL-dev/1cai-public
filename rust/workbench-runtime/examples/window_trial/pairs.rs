@@ -1,6 +1,6 @@
 //! Compare installed Companion versions, keeping this job's Core, WASM,
 //! editors, captured data and durable selection fixed. Windows CI only.
-use super::{digest, file_hashes, inventory, project, read, reason_label};
+use super::{digest, file_hashes, inventory, project, read, reason_label, visible};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs;
@@ -15,8 +15,10 @@ const SAMPLES: usize = 12;
 // Both versions report the same first-open clock. Only the candidate
 // can credit an observed foreground read toward the first layout wait.
 pub(super) fn before(mode: &str) -> Option<bool> {
-    let n = mode.strip_prefix("reload-")?.parse::<usize>().ok()?;
-    (n < SAMPLES && mode == format!("reload-{n}")).then_some(matches!(n % 4, 0 | 3))
+    let (prefix, raw) = mode.split_once('-')?;
+    let n = raw.parse::<usize>().ok()?;
+    (matches!(prefix, "reload" | "visible") && n < SAMPLES && raw == n.to_string())
+        .then_some(matches!(n % 4, 0 | 3))
 }
 
 fn save(path: &Path, data: &Value) {
@@ -43,6 +45,18 @@ fn probe_files(harness: &Path) -> BTreeMap<String, String> {
     .collect()
 }
 
+fn witness_files(harness: &Path) -> BTreeMap<String, String> {
+    let folder = harness.join("visible");
+    let package = read(&folder.join("package.json"));
+    assert_eq!(package["activationEvents"], json!(["*"]));
+    assert_eq!(package["name"], "visible-start");
+    assert_eq!(package["publisher"], "rentgen-verification");
+    assert_eq!(package["main"], "extension.cjs");
+    ["package.json", "extension.cjs"]
+        .map(|name| (name.to_owned(), digest(&folder.join(name))))
+        .into()
+}
+
 fn copy(source: &Path, to: &Path, files: &BTreeMap<String, String>) {
     assert_eq!(file_hashes(source), *files);
     fs::create_dir(to).unwrap();
@@ -61,6 +75,7 @@ fn entries(files: &BTreeMap<String, String>) -> Value {
 struct Runner<'a> {
     root: &'a Path,
     supervisor: &'a Path,
+    commit: &'a str,
 }
 
 impl Runner<'_> {
@@ -130,18 +145,28 @@ impl Runner<'_> {
     }
 
     fn sample(&self, base: &Path, mode: &str, extension: &Path, launch: &mut Value) -> Value {
-        let historical = before(mode).unwrap();
+        let historical = mode != visible::SWITCH && before(mode).unwrap();
         let files = inventory(extension);
         let settings = self.root.join("editor-user/User/settings.json");
         let private = base.join(mode);
         fs::create_dir(&private).unwrap();
         let theia = launch["shell"] == "theia";
+        let visible_start = mode.starts_with("visible-");
+        let harness = self.supervisor.parent().unwrap();
+        assert!(!visible_start || theia);
         let config = if theia {
             let plugins = private.join("plugins");
             fs::create_dir(&plugins).unwrap();
             copy(extension, &plugins.join("companion"), &files);
-            let probe = probe_files(self.supervisor.parent().unwrap());
+            let probe = probe_files(harness);
             copy(&base.join("plugins/probe"), &plugins.join("probe"), &probe);
+            if visible_start {
+                copy(
+                    &harness.join("visible"),
+                    &plugins.join("visible"),
+                    &witness_files(harness),
+                );
+            }
             private.join("config")
         } else {
             private.join("trial-user/User")
@@ -160,6 +185,16 @@ impl Runner<'_> {
             let stage = host["checkpoint"]
                 .as_str()
                 .filter(|s| s.len() < 64 && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'));
+            if visible_start {
+                let diagnostic = visible::failure(self.commit, mode, &host);
+                save(
+                    &self
+                        .root
+                        .join("evidence/reload-pairs-theia-visible-failure.json"),
+                    &diagnostic,
+                );
+                eprintln!("Visible startup observation: {diagnostic}");
+            }
             panic!(
                 "Paired editor check failed in {mode} at {stage:?}: {}",
                 reason_label(&host)
@@ -170,15 +205,23 @@ impl Runner<'_> {
             read(&profile.join("scenario.json"))["original_sha256"]
         );
         assert_eq!(host["entry_hashes"], entries(&files));
-        assert_eq!(reduced["source_layout_ms"] == 0, !theia);
-        assert_eq!(reduced["source_reload"]["start"]["open"], 1);
+        if mode != visible::SWITCH {
+            assert_eq!(reduced["source_layout_ms"] == 0, !theia);
+            assert_eq!(reduced["source_reload"]["start"]["open"], 1);
+        }
         assert_eq!(inventory(extension), files);
         if theia {
             assert_eq!(inventory(&private.join("plugins/companion")), files);
             assert_eq!(
                 file_hashes(&private.join("plugins/probe")),
-                probe_files(self.supervisor.parent().unwrap())
+                probe_files(harness)
             );
+            if visible_start {
+                assert_eq!(
+                    file_hashes(&private.join("plugins/visible")),
+                    witness_files(harness)
+                );
+            }
         }
         let output = reduced.as_object_mut().unwrap();
         output.remove("host_pid");
@@ -220,7 +263,11 @@ fn copy_theia_probe_uses_its_own_checked_files() {
 
 pub(super) fn run(root: &Path, supervisor: &Path, commit: &str) {
     assert!(root.is_absolute() && supervisor.is_absolute());
-    let runner = Runner { root, supervisor };
+    let runner = Runner {
+        root,
+        supervisor,
+        commit,
+    };
     let receipt = read(&root.join("evidence/acceptance.json"));
     assert!(
         receipt["source_commit"] == commit
@@ -266,29 +313,68 @@ pub(super) fn run(root: &Path, supervisor: &Path, commit: &str) {
             assert_eq!(inventory(&prior), old);
             assert_eq!(inventory(current), new);
         };
-        let mut samples = Vec::new();
-        check();
-        for i in 0..SAMPLES {
-            let mode = format!("reload-{i}");
-            let ext = if before(&mode).unwrap() {
-                prior.as_path()
-            } else {
-                current
-            };
-            let mut sample = runner.sample(&base, &mode, ext, &mut trial.clone());
-            sample["pair"] = json!(1 + i / 2);
-            samples.push(sample);
+        let measure = |series: &str| {
+            let mut samples = Vec::new();
             check();
-        }
-        let report = json!({"schema":1,"scope":"installed-companion-same-core-and-wasm-v1",
+            for i in 0..SAMPLES {
+                let mode = format!("{series}-{i}");
+                let ext = if before(&mode).unwrap() {
+                    prior.as_path()
+                } else {
+                    current
+                };
+                let mut sample = runner.sample(&base, &mode, ext, &mut trial.clone());
+                sample["pair"] = json!(1 + i / 2);
+                samples.push(sample);
+                check();
+            }
+            samples
+        };
+        let mut report = json!({"schema":1,"scope":"installed-companion-same-core-and-wasm-v1",
             "source_commit":commit,"control_source":SOURCE,"control_vsix_sha256":VSIX,
             "shell":shell,"editor_sha256":nav["editor_sha256"],"wheel_sha256":nav["wheel_sha256"],
             "vsix_sha256":nav["vsix_sha256"],"wasm_sha256":nav["wasm_sha256"],
             "source_sha256":scenario["original_sha256"],"control_entries":entries(&old),
-            "candidate_entries":entries(&new),"observations":samples});
+            "candidate_entries":entries(&new),"observations":measure("reload")});
         save(
             &root.join(format!("evidence/reload-pairs-{shell}.json")),
             &report,
         );
+        if shell == "theia" {
+            let file = profile.join("workspace/peer-navigation.bsl");
+            assert_eq!(nav["observations"][1]["explicit_save_verified"], true);
+            let pinned = digest(&file);
+            report["scope"] = json!("theia-visible-file-start-v1");
+            report["file_sha256"] = json!(pinned);
+            report["witness_files"] = json!(witness_files(supervisor.parent().unwrap()));
+            report["observations"] = json!(measure("visible"));
+            assert_eq!(digest(&file), pinned);
+            save(
+                &root.join("evidence/reload-pairs-theia-visible.json"),
+                &report,
+            );
+
+            // The interruption runs outside the timing pairs and cannot
+            // modify their workspace contents or qualify a normal restore.
+            let input = profile.join("workspace/visible-switch.bsl");
+            fs::File::create_new(&input)
+                .unwrap()
+                .write_all(b"// before switch")
+                .unwrap();
+            let original = digest(&input);
+            let switched = runner.sample(&base, visible::SWITCH, current, &mut trial.clone());
+            check();
+            assert_eq!(digest(&file), pinned);
+            assert_eq!(digest(&input), original);
+            report["scope"] = json!("theia-interrupted-visible-start-v1");
+            report["observations"] = json!([switched]);
+            for field in ["control_entries", "control_source", "control_vsix_sha256"] {
+                report.as_object_mut().unwrap().remove(field);
+            }
+            save(
+                &root.join("evidence/reload-pairs-theia-switch.json"),
+                &report,
+            );
+        }
     }
 }

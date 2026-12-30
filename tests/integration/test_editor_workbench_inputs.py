@@ -556,6 +556,23 @@ def test_paired_reloads_only_share_the_durable_workspace(modules, tmp_path, shel
             supervisor.editor_command(dict(launch, durable=True), tmp_path, mode)
 
 
+def test_visible_start_uses_a_separate_durable_theia_profile(modules, tmp_path):
+    inputs, _ = modules
+    supervisor = inputs.load(HERE / "supervisor.py", "visible_theia_controls")
+    launch = dict(editor="standalone.exe", shell="theia", durable=True)
+    for mode in [f"visible-{i}" for i in range(12)] + ["visible-switch"]:
+        command = supervisor.editor_command(launch, tmp_path, mode)
+        assert command[1] == str(tmp_path / "profile/workspace")
+        assert "--user-data-dir=" + str(tmp_path / mode / "trial-user") in command
+        with pytest.raises(ValueError, match="Durable"):
+            supervisor.editor_command(dict(launch, durable=False), tmp_path, mode)
+        with pytest.raises(ValueError, match="Theia"):
+            supervisor.editor_command(dict(launch, shell="codium"), tmp_path, mode)
+    for mode in ("visible-12", "visible-01", "visible-../other", "visible-switch-0"):
+        with pytest.raises(ValueError):
+            supervisor.editor_command(launch, tmp_path, mode)
+
+
 @pytest.mark.parametrize("primary_failure", [False, True])
 def test_final_receipt_io_failure_refuses_success_and_preserves_primary_error(modules, tmp_path, monkeypatch, primary_failure):
     _, runner = modules

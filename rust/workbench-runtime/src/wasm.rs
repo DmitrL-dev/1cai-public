@@ -154,6 +154,17 @@ pub extern "C" fn workbench_attachment(offset: usize) -> usize {
 }
 
 #[no_mangle]
+pub extern "C" fn workbench_owned_review(offset: usize) -> usize {
+    reply(|bytes| {
+        let Some((header, raw)) = bytes.split_at_checked(offset) else {
+            return json!({"error":"WORKBENCH_BINDING_MISMATCH"});
+        };
+        crate::navigation::attachment::owned_review(header, raw)
+            .unwrap_or_else(|e| json!({"error":e}))
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn workbench_attachment_edit(offset: usize) -> usize {
     reply(|bytes| {
         let Some((header, raw)) = bytes.split_at_checked(offset) else {
