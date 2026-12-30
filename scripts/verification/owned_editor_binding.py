@@ -56,7 +56,9 @@ def read(path, limit):
 
 
 def git(*args):
-    return subprocess.check_output(["git", *args], cwd=ROOT, timeout=30)
+    result = subprocess.run(["git", *args], cwd=ROOT, timeout=30, capture_output=True)
+    require(result.returncode == 0 and not result.stderr)
+    return result.stdout
 
 
 def context():

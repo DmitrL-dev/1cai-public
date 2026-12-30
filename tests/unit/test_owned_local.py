@@ -3,10 +3,38 @@ import base64
 from hashlib import sha256
 import json
 from pathlib import Path
+import sys
 
 import pytest
 
 from scripts.verification.editor_workbench import owned_local as local
+
+
+STAGE = "[stage] reading source identity and declarations ...\n"
+BIND = "[bind] retaining calls and resolving bounded static targets ...\n"
+
+
+def test_graph_progress_accepts_only_one_complete_capture(capsys):
+    original = sys.stderr
+    for _ in ("old", "new"):
+        with local.graph_progress():
+            print(STAGE, file=sys.stderr, end="", flush=True)
+            print(BIND, file=sys.stderr, end="", flush=True)
+        assert sys.stderr is original
+    for raw in ("", STAGE, BIND + STAGE, STAGE + BIND + BIND, "private-path\n" + STAGE + BIND):
+        with pytest.raises(ValueError, match="^OWNED_LOCAL_PROGRESS$"):
+            with local.graph_progress():
+                sys.stderr.write(raw)
+        assert sys.stderr is original
+    with pytest.raises(OSError, match="^private-path$") as failure:
+        with local.graph_progress():
+            sys.stderr.write("private-diagnostic")
+            raise OSError("private-path")
+    assert sys.stderr is original
+    assert local.failure_code(failure.value) == "OWNED_LOCAL_STEP_0"
+    assert local.failure_code(ValueError("OWNED_LOCAL_SECRET")) == "OWNED_LOCAL_STEP_0"
+    assert local.failure_code(local.Rejected("OWNED_LOCAL_FILE")) == "OWNED_LOCAL_FILE"
+    assert capsys.readouterr() == ("", "")
 
 
 def test_same_manifest_two_distinct_selections_and_pinned_review_bytes(tmp_path):

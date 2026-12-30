@@ -399,6 +399,21 @@ and explicit reloads use no layout wait. Retain the check for the exact active
 model across a fresh Core read. Diagnostic output only permits fixed categories,
 bounded delays and booleans. Never copy a path, tab title or document text.
 
+### Two archived components in one Windows window
+
+On `9fff05a` the Linux editor displayed the source and eight comparison lines,
+then concealed both after revocation. The [Windows run](https://github.com/DmitrL-dev/1cai-public/actions/runs/52798264177/job/163454887763)
+returned `OWNED_BRIDGE_CHILD`. It produced no Windows window receipt.
+A WASM replay under Node cannot establish what the Windows editor displayed.
+
+The private `init` process now checks the exact two graph progress lines
+for each fresh capture. Other diagnostics fail the check. The parent accepts
+one JSON frame of at most 65,536 bytes including LF on success with empty
+stderr. On failure it forwards only a known code on its own line with no
+stdout. Otherwise it reports the operation and output category. It never
+prints raw streams. Require both local snapshots, independent access checks,
+selection restoration and two concealed views before accepting a Windows run.
+
 ### Paired Companion startup and Theia's visible file
 
 On a push to `main` with `[editor-pairs]`, the Windows job runs

@@ -4,7 +4,9 @@ Run in the installed, isolated interpreter for each init/read/revoke/restore.
 The Linux receipt pins selections, never a Windows snapshot or an OS identity.
 """
 import base64
+from contextlib import contextmanager, redirect_stderr
 from dataclasses import asdict
+from io import StringIO
 from pathlib import Path
 import re
 import runpy
@@ -30,9 +32,13 @@ DENIED = "PROJECT_FORBIDDEN"
 MODULE = "_rentgen_semantic.pyd"
 
 
+class Rejected(ValueError):
+    pass
+
+
 def require(value, code):
     if not value:
-        raise ValueError("OWNED_LOCAL_" + code)
+        raise Rejected("OWNED_LOCAL_" + code)
 
 
 def plain(path):
@@ -71,6 +77,18 @@ def selections(options):
             and old["selected"]["manifest_sha256"] == new["selected"]["manifest_sha256"]
             and old["selected"]["sha256"] != new["selected"]["sha256"], "PAIR")
     return sides
+
+
+@contextmanager
+def graph_progress():
+    # One synchronous, fresh graph per capture in this short-lived process.
+    # Neither graph diagnostics nor other text belong on the private IPC channel.
+    with redirect_stderr(StringIO()) as progress:
+        yield
+    require(progress.getvalue() == (
+        "[stage] reading source identity and declarations ...\n"
+        "[bind] retaining calls and resolving bounded static targets ...\n"
+    ), "PROGRESS")
 
 
 def prepare(api, principal, profile, options):
@@ -112,7 +130,8 @@ def prepare(api, principal, profile, options):
             replacement = source / "new.tmp"
             write(replacement, payloads[key])
             replacement.replace(source / ARCHIVE)
-        result = capture_and_publish(ctx, expected_head=head, builder=builder, operation_id=str(uuid4()))
+        with graph_progress():
+            result = capture_and_publish(ctx, expected_head=head, builder=builder, operation_id=str(uuid4()))
         require(result.publication == "committed" and result.head.revision == head.revision + 1, "PUBLISH")
         head = result.head
         snapshots[key] = result.snapshot.snapshot_id
@@ -197,7 +216,7 @@ def denied(call):
     except CoreError as error:
         require(error.code == DENIED, "DENIAL")
         return error.code
-    raise ValueError("OWNED_LOCAL_DENIAL")
+    raise Rejected("OWNED_LOCAL_DENIAL")
 
 
 def controller(ctx, pins, grant):
@@ -327,16 +346,29 @@ def run(mode, options):
     return frame
 
 
+def failure_code(error):
+    code = str(error) if isinstance(error, Rejected) else ""
+    if re.fullmatch("OWNED_LOCAL_[A-Z]{1,24}", code):
+        return code  # The receiver also checks the exact set of known failures.
+    frame = error.__traceback__
+    line = 0
+    while frame:
+        if frame.tb_frame.f_code.co_filename == __file__:
+            line = frame.tb_lineno
+        frame = frame.tb_next
+    return "OWNED_LOCAL_STEP_" + str(line)
+
+
 if __name__ == "__main__":
     try:
         command, = sys.argv[1:]
         raw = sys.stdin.buffer.read(16385)
         require(0 < len(raw) <= 16384, "COMMAND")
-        reply = wire.encoded(run(command, wire.decoded(raw))).encode()
+        reply = wire.encoded(run(command, wire.decoded(raw))).encode() + b"\n"
         require(len(reply) <= 65536, "FRAME")
+        sys.stdout.buffer.write(reply)
+        sys.stdout.buffer.flush()
     except Exception as error:
         # Never echo paths, SIDs, source text, an untrusted exception or the frame.
-        code = str(error) if isinstance(error, ValueError) else ""
-        print(code if re.fullmatch("OWNED_LOCAL_[A-Z]{1,24}", code) else "OWNED_LOCAL_FAILED", file=sys.stderr)
+        print(failure_code(error), file=sys.stderr)
         raise SystemExit(1) from None
-    sys.stdout.buffer.write(reply + b"\n")

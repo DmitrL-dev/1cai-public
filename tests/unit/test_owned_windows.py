@@ -22,6 +22,60 @@ XML = (f'<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses"><CommonTemplate u
        '<Properties><Name>Delivery</Name></Properties></CommonTemplate></MetaDataObject>').encode()
 
 
+@pytest.mark.parametrize("mode,rc,out,err,expected", [
+    ("window", 1, b"", b"OWNED_EDITOR_BINDING_MISMATCH\r\n", "OWNED_EDITOR_BINDING_MISMATCH"),
+    ("window", 1, b"", b"OWNED_PIPE_FRAME\n", "OWNED_PIPE_FRAME"),
+    ("window", 1, b"", b"OWNED_BRIDGE_INIT_STDERR\n", "OWNED_BRIDGE_INIT_STDERR"),
+    ("window", 1, b"", b"OWNED_LOCAL_STEP_123\n", "OWNED_LOCAL_STEP_123"),
+    ("init", 1, b"", b"OWNED_LOCAL_PROGRESS\r\n", "OWNED_LOCAL_PROGRESS"),
+    ("init", 0, b"{}", b"OWNED_LOCAL_ACCESS\n", "OWNED_BRIDGE_INIT_STDERR"),
+    ("init", 1, b"", b"OWNED_EDITOR_BINDING_MISMATCH", "OWNED_BRIDGE_INIT_OUTPUT"),
+    ("revoke", 1, b"private", b"OWNED_LOCAL_FILE\n", "OWNED_BRIDGE_REVOKE_MIXED"),
+    ("restore", 1, b"", b"", "OWNED_BRIDGE_RESTORE_EXIT"),
+    ("read", 1, b"", b"OWNED_LOCAL_F\xffILE\n", "OWNED_BRIDGE_READ_OUTPUT"),
+    ("read", 1, b"", b"OWNED_LOCAL_FILE\n\n", "OWNED_BRIDGE_READ_OUTPUT"),
+    ("read", 1, b"", b"OWNED_LOCAL_SECRET\n", "OWNED_BRIDGE_READ_OUTPUT"),
+    ("window", 1, b"", b"OWNED_WINDOW_SECRET\n", "OWNED_BRIDGE_WINDOW_OUTPUT"),
+    ("window", 1, b"", b"private\nOWNED_PIPE_FRAME\n", "OWNED_BRIDGE_WINDOW_OUTPUT"),
+])
+def test_private_failure_is_one_safe_code(monkeypatch, mode, rc, out, err, expected):
+    result = SimpleNamespace(returncode=rc, stdout=out, stderr=err)
+    monkeypatch.setattr(bridge.subprocess, "run", lambda *args, **kwargs: result)
+    with pytest.raises(RuntimeError) as failure:
+        bridge.private_call([], None, {}, {}, 1, mode)
+    assert str(failure.value) == expected
+    assert bridge.safe_code(expected, True)
+
+
+def test_private_timeout_and_frame_limit_include_line_break(monkeypatch):
+    def expired(*args, **kwargs):
+        raise bridge.subprocess.TimeoutExpired("private-path", 1)
+
+    monkeypatch.setattr(bridge.subprocess, "run", expired)
+    with pytest.raises(RuntimeError, match="^OWNED_BRIDGE_READ_TIMEOUT$"):
+        bridge.private_call([], None, {}, {}, 1, "read")
+    result = SimpleNamespace(returncode=0, stdout=b"{}" + b" " * 65533 + b"\n", stderr=b"")
+    monkeypatch.setattr(bridge.subprocess, "run", lambda *args, **kwargs: result)
+    assert bridge.private_call([], None, {}, {}, 1, "read") == {}
+    result.stdout += b"\n"
+    with pytest.raises(ValueError, match="^OWNED_BRIDGE_SIZE$"):
+        bridge.private_call([], None, {}, {}, 1, "read")
+
+
+def test_binding_captures_git_warnings(monkeypatch):
+    result = SimpleNamespace(returncode=0, stdout=b"commit", stderr=b"")
+
+    def fake(*args, **kwargs):
+        assert kwargs["capture_output"] is True and kwargs["cwd"] == bridge.ROOT
+        return result
+
+    monkeypatch.setattr(bridge.wire.subprocess, "run", fake)
+    assert bridge.wire.git("rev-parse", "HEAD") == b"commit"
+    for result.returncode, result.stderr in ((0, b"private\n"), (1, b"")):
+        with pytest.raises(ValueError, match="^OWNED_EDITOR_BINDING_MISMATCH$"):
+            bridge.wire.git("rev-parse", "HEAD")
+
+
 def digest(value):
     return sha256(value.encode() if isinstance(value, str) else value).hexdigest()
 

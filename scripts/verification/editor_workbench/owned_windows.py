@@ -183,16 +183,61 @@ def attest(temp):
     return stamp, review, binding, chain, products(temp, stamp, binding, pin)
 
 
-def private_call(command, cwd, stdin, env, timeout, prefix):
-    result = subprocess.run(list(map(str, command)), input=canonical(stdin), capture_output=True, cwd=cwd,
-                            env=env, timeout=timeout)
+LOCAL_MODES = {"init", "read", "revoke", "restore"}
+LOCAL_CODES = {"OWNED_LOCAL_" + label for label in (
+    "ACCESS ARCHIVE AUDIT BINDING COMMAND CONTROL DENIAL FILE FRAME HEAD HOST INPUTS LAYERS PAIR "
+    "PROFILE PROGRESS PROJECT PUBLISH RECEIPT SOURCE TOOLS"
+).split()}
+WINDOW_CODES = {"OWNED_EDITOR_BINDING_MISMATCH"}
+for prefix, labels in (
+    ("BRIDGE", "ARCHIVE ARTIFACTS CALLER CHECKOUT CURRENT EDITOR ENTRIES HOST IDENTITY INPUTS INSTALL "
+               "INTERPRETER JOB KIT LINES LINUX_WINDOW LOCAL_ID MODE OBSERVATION ORDER PAIR PRODUCER "
+               "PRODUCT PROJECT PROVENANCE READBACK RECEIPT RECHECK RESTORE RETRY REUSED_ID REVOKE "
+               "SELECTION SIZE SOURCE STAMP WINDOW WORKSPACE WORKSPACE_CHANGED"),
+    ("PIPE", "ACL ACL_FREE CLOSE CLOSED CONNECT CREATE DISCONNECTED EXIT EXTRA_REQUEST FRAME HOST "
+             "INCOMPLETE ORDER OWNER PEER READ REQUEST TIMEOUT WRITE"),
+    ("WINDOW", "ACTIVATE BYTES_CHANGED COMPANION COMPARE CONCEAL DISK DISPLAY EDITOR EDITOR_CHANGED "
+               "EDITOR_VERSION ENV EXPLANATION EXTENSION EXTENSIONS EXTRA_REQUEST FILE FORCED_EXIT FRAME "
+               "HOST INCOMPLETE INDEX INSTALL INSTALL_CHANGED INSTALL_TIMEOUT NEW_OBSERVATION NEW_SOCKET "
+               "NO_OBSERVATION OBSERVATION OBSERVER OBSERVER_CHANGED OBSERVER_SOURCE OBSOLETE ORDER ORIGIN "
+               "PATH PEER PEER_DEPTH PEER_ORIGIN PREPARED PROCESS PROCESS_TIMEOUT PROFILE PROJECT RECEIPT "
+               "REOPEN RETRY RETURN ROOT_CHANGED SELECT SOURCE START START_TIMEOUT TEMP TIMEOUT TREE VSIX "
+               "WASM WASM_CHANGED"),
+):
+    WINDOW_CODES.update("OWNED_" + prefix + "_" + label for label in labels.split())
+
+
+def safe_code(code, window):
+    if code in LOCAL_CODES or re.fullmatch(r"OWNED_LOCAL_STEP_[0-9]{1,4}", code):
+        return True
+    return window and (code in WINDOW_CODES or re.fullmatch(
+        r"OWNED_BRIDGE_(?:STEP_[0-9]{1,4}|(?:WINDOW|INIT|READ|REVOKE|RESTORE)_(?:EXIT|STDERR|MIXED|OUTPUT|TIMEOUT))",
+        code,
+    ) is not None)
+
+
+def private_call(command, cwd, stdin, env, timeout, mode):
+    require(mode == "window" or mode in LOCAL_MODES, "MODE")
+    prefix = "OWNED_BRIDGE_" + mode.upper() + "_"
+    try:
+        result = subprocess.run(list(map(str, command)), input=canonical(stdin), capture_output=True, cwd=cwd,
+                                env=env, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(prefix + "TIMEOUT") from None
     if result.returncode != 0 or result.stderr:
-        # Subprocess traces may contain private local state. Only closed codes
-        # from this supervisor and its isolated local peer reach the log.
-        error = result.stderr.strip().decode("ascii", errors="ignore")
-        if re.fullmatch(prefix + r"[A-Z_0-9]{1,46}", error):
-            raise RuntimeError(error)
-        raise RuntimeError("OWNED_BRIDGE_CHILD")
+        # Only one approved ASCII failure on its own channel can cross the boundary.
+        if result.returncode == 0:
+            raise RuntimeError(prefix + "STDERR")
+        if result.stdout:
+            raise RuntimeError(prefix + "MIXED")
+        if not result.stderr:
+            raise RuntimeError(prefix + "EXIT")
+        match = re.fullmatch(rb"(OWNED_[A-Z_0-9]{1,64})(?:\r?\n)?", result.stderr)
+        if match:
+            code = match[1].decode("ascii")
+            if safe_code(code, mode == "window"):
+                raise RuntimeError(code)
+        raise RuntimeError(prefix + "OUTPUT")
     require(0 < len(result.stdout) <= 65536, "SIZE")
     return wire.decoded(result.stdout)
 
@@ -202,7 +247,7 @@ def local_call(root, module, installed, stamp, desktop, mode, timeout=45):
                 scanner_sha256=installed["scanner_sha256"], semantic=str(module),
                 semantic_sha256=installed["semantic_module_sha256"], review_sha256=stamp["files"]["owned-review.json"])
     return private_call([root / "python/python.exe", "-I", "-B", "-X", "utf8", HERE / "owned_local.py", mode],
-                        root, args, desktop.workbench.clean_env(), timeout, "OWNED_LOCAL_")
+                        root, args, desktop.workbench.clean_env(), timeout, mode)
 
 
 def window(temp, root, desktop):
@@ -413,7 +458,7 @@ def _attempt(temp, work, identity, desktop):
             "OWNED_LINUX_STAMP", "OWNED_EDITOR_PIN"}
     env = installed.clean_env() | {k: os.environ[k] for k in keys if k in os.environ}
     result = private_call([python, "-I", "-B", "-X", "utf8", Path(__file__).resolve(), "window"], work, {}, env,
-                          850, r"OWNED_(?:BRIDGE|LOCAL|PIPE|WINDOW)_")
+                          850, "window")
     recheck = {wheel: "wheel_sha256", kit / "bsl-scan.exe": "scanner_sha256",
                work / "profile/_rentgen_semantic.pyd": "semantic_module_sha256",
                profile / "workbench.wasm": "workbench_wasm_sha256"}
@@ -472,7 +517,7 @@ if __name__ == "__main__":
         code = str(error)
         # Fixed code and deepest checked-out location only, never log paths or
         # contents from the installed profile or the analyzer.
-        if not re.fullmatch(r"OWNED_(?:BRIDGE|WINDOW|LOCAL|PIPE|EDITOR)_[A-Z_0-9]{1,46}", code):
+        if not safe_code(code, True):
             frame = error.__traceback__
             line = 0
             while frame:
