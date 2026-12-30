@@ -144,7 +144,7 @@ def verify(python, scanner, output, expected_core_version=None):
         "retained_source_read": True,
         "wrong_pair_cursor_rejected": True,
         "model_calls": 0,
-        "scope": "Installed CLI snapshot comparison, not a continuous observer or 1C platform test",
+        "scope": "Installed CLI snapshot comparison, not a continuous observer or native platform test",
     }
     (output / "acceptance.json").write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n"

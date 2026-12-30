@@ -183,7 +183,7 @@ installed-capture `acceptance.json`. The enclosing artifact supplies the exact
 wheel/source binding. A configured gate or a local source-CLI rehearsal is not a
 passed installed receipt; each candidate requires fresh CI and inspection of
 these artifacts. This CLI gate itself adds no MCP transport qualification, release publication,
-1C/EDT, lifecycle/exclusivity or full-product qualification.
+the native platform or EDT, lifecycle/exclusivity or full-product qualification.
 
 ## MCP generation diagnostics (development gate)
 
@@ -213,7 +213,7 @@ refusals and all seven damage/restore cases. The receipt adds
 under `workflow.mcp_generations`; the owned Linux artifact stores it under
 `sdk.mcp_generations`. The Linux 3.12 installed CLI receipt is not SDK acceptance.
 Each accepted build needs its own exact-source, installed-byte receipt; configuring
-these gates is not a release or qualification of 1C/EDT and full SNAP-PUB-01.
+these gates is not a release or qualification of the native platform or EDT and full SNAP-PUB-01.
 
 Portable tests cover schemas, inventory and final-output controls with real
 SQLite authorization/catalog changes. `test_generation_mcp_capture.py` separately
@@ -256,7 +256,7 @@ requires its own exact-source installed receipts; this is not a new release.
 Publication writes are deliberately released in sequence while the losing process
 remains alive. These cases do not qualify simultaneous COMMIT/lock contention,
 power-loss, lifecycle exclusivity, an active-attempt journal, cleanup leases,
-1C/EDT or full SNAP-PUB-01 completion. Existing process-kill and cooperative
+the native platform or EDT or full SNAP-PUB-01 completion. Existing process-kill and cooperative
 cancellation gates remain separate and mandatory.
 
 ## Windows cooperative publication cancellation (development source)
@@ -294,7 +294,7 @@ and scanner. Barriers exist only in the verification host, never public options.
 Source tests and non-Windows skips do not replace that installed receipt.
 Each accepted build requires its own exact-source/byte evidence; this change
 is not a new release or completion of lifecycle exclusivity, power-loss safety,
-active native 1C/EDT cancellation or full SNAP-PUB-01.
+cancellation in the native platform or EDT or full SNAP-PUB-01.
 
 ## Read-only generation attribution (development source)
 

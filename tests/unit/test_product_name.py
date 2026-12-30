@@ -22,6 +22,17 @@ SURFACES = (
     "integrations/vscode-rentgen/extension.cjs", "integrations/vscode-rentgen/lib/*.cjs",
     "integrations/open-editor/prepare.py", "integrations/open-editor/repair_model.py",
     "rust/posting-core/Cargo.toml", "rust/posting-core/src/**/*.rs",
+    "ARCHITECTURE.md", "CONTRIBUTING.md", "docs/CAPABILITIES.md", "docs/USER_GUIDE.md",
+    "docs/START_HERE.md", "docs/product/PRODUCT.md", "docs/product/FULL-FINAL-PLAN.md",
+    "docs/product/WORKBENCH.md", "docs/product/BACKLOG.md", "docs/product/CONTINUATION.md",
+    "docs/product/INDEX-MEASUREMENTS.md", "docs/product/PLATFORM-RESEARCH.md",
+    "docs/product/DRAFT-EDITOR.md", "docs/product/DRAFT-HISTORY-DESIGN.md",
+    "docs/product/METADATA-LIVE-APPLY.md", "docs/product/WORKFLOW-STATE-ADR.md",
+    "docs/product/SOURCE-DISCOVERY.md", "docs/product/SNAPSHOT-PUBLICATION-ADR.md",
+    "scripts/verification/verify_observer_delivery.py", "scripts/verification/verify_snapshot_diff_delivery.py",
+    "scripts/verification/verify_linux_capture_delivery.py", "scripts/verification/publication_overlap_probe.py",
+    "scripts/verification/verify_owned_linux_delivery.py", "scripts/verification/owned_linux_sdk_probe.py",
+    "scripts/verification/verify_metadata_migration.py",
     "docs/product/INDEPENDENT-RUNTIME.md", "docs/product/PLATFORM-ACCEPTANCE.md",
     "docs/product/READINESS.md", "docs/product/DIAGNOSTIC-KERNEL.md",
     "rust/diagnostic-core/*.md", ".github/pull_request_template.md", "requirements-rentgen.txt",
@@ -31,8 +42,14 @@ SURFACES = (
 LINK = re.compile(r"""https?://[^\s<>"']+|\b(?:href|src|srcset)\s*=\s*(?:"[^"]*"|'[^']*')""", re.I)
 PLATFORM = re.compile(r"\b1[C\u0421]\b", re.I)  # Latin and Cyrillic C.
 LOCAL_TARGET = re.compile(r"\]\((?:[\w.-]+/)*[\w.-]+\.md#[\w-]+\)")
-# Keep the exact source discriminator used by existing migration receipts.
-HISTORICAL_SOURCE = 'evidence["source"] == "real 1C/YAxUnit on a new owned file infobase",'
+# Exact producer and consumer values in existing machine-readable receipts.
+DIFF_LIMIT = '"Actual synthetic fixture only; no minimum-platform, native 1C/EDT or model qualification.",'
+WIRE_VALUES = {
+    "rentgen_core/metadata_runs.py": 'evidence["source"] == "real 1C/YAxUnit on a new owned file infobase",',
+    "scripts/verification/verify_metadata_migration.py": '"source": "real 1C/YAxUnit on a new owned file infobase",',
+    "scripts/verification/owned_linux_sdk_probe.py": DIFF_LIMIT,
+    "scripts/verification/verify_owned_linux_delivery.py": DIFF_LIMIT,
+}
 
 
 def _has_platform_name(line):
@@ -56,8 +73,10 @@ def test_active_product_labels():
         files = sorted(ROOT.glob(pattern))
         assert files, pattern
         for path in files:
+            allowed = WIRE_VALUES.get(path.relative_to(ROOT).as_posix())
             for number, line in enumerate(path.read_text("utf-8").splitlines(), 1):
-                if path == ROOT / "rentgen_core/metadata_runs.py" and line.strip() == HISTORICAL_SOURCE:
+                if allowed is not None and line.strip() == allowed:
+                    allowed = None
                     continue
                 if _has_platform_name(line):
                     violations.append(f"{path.relative_to(ROOT)}:{number}")

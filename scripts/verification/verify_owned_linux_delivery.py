@@ -315,7 +315,7 @@ def verify(archive, manifest, archive_sha256, manifest_sha256, output, expected_
         publication_overlap=cli_receipt["publication_overlap"],
         offline_install=dict(no_index=True, require_hashes=True, binary_only=True, pip_check=True,
                              bootstrap_and_core_unchanged=True),
-        limitations=["Actual synthetic installed CLI+SDK stdio fixture only, not full Linux product or native 1C/EDT",
+        limitations=["Actual synthetic installed CLI+SDK stdio fixture only, not full Linux product, native platform or EDT",
             "No optional MCP CLI extra acceptance; interpreter/OS/libgcc remain declared prerequisites",
             "No OS-wide network airgap proof; pip was restricted to exact local wheels",
             "Candidate profile is not qualification/publication authority; no release or tag changed"])

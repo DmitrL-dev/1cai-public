@@ -148,7 +148,7 @@ def verify(python, scanner, output):
         "modified_files": 1,
         "source_bytes_preserved": True,
         "model_calls": 0,
-        "scope": "Installed file-change observer, not quality/business metrics or 1C execution",
+        "scope": "Installed file-change observer, not quality/business metrics or platform execution",
     }
     (output / "acceptance.json").write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n"

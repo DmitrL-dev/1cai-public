@@ -93,5 +93,5 @@ These are delivery increments, not alternative completion criteria. Whole-
 snapshot module search, complete AI development, trusted platform tests,
 reviewed apply/undo, metadata/forms editing, update preservation, continuous
 audit/business reports, offline distribution and pilot evidence remain required
-by the product goal. Platform execution stays deferred until the user installs
-1C; independent workflow implementation proceeds now.
+by the product goal. Running the original platform requires an authorized test environment.
+Independent workflow development can proceed now.

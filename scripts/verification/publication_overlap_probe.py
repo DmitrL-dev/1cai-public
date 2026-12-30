@@ -277,7 +277,7 @@ def verify(python, scanner, scanner_sha256, workspace, *, isolated=True, checkou
                 later_head_replay=True, replay_without_source_or_configured_scanner=True, replay_state_unchanged=True)))
     return dict(schema=1, platform=sys.platform, transport="two_process_cli", isolated=isolated,
         probe_sha256=digest(raw_helper), scanner_sha256=scanner_sha256, cases=records,
-        scope="owned native phase-barrier fixture; no simultaneous COMMIT, cleanup lease, power-loss or 1C/EDT claim")
+        scope="owned native phase-barrier fixture; no simultaneous COMMIT, cleanup lease, power-loss, native platform or EDT claim")
 
 
 if __name__ == "__main__":

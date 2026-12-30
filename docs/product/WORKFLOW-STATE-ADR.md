@@ -51,7 +51,7 @@ proposal до1.5 MiB канонического JSON, profile definition до64 
 контракта; превышение даёт отказ, а не урезанную успешную запись.
 
 `workflow_runs.kind` разделяет диагностику и тесты. Clean от BSL-LS не означает
-passed тестов 1С. Для тестового passed необходимы завершённый trusted worker,
+passed тестов на платформе. Для тестового passed необходимы завершённый trusted worker,
 точный профиль/corpus/input, полный корректный report и executed_count>0;
 failed/error>0, skip-only, missing, stale, unsupported и unknown не проходят.
 Переданный клиентом отчёт хранится только как manual_import и никогда не
@@ -74,7 +74,7 @@ failed/error>0, skip-only, missing, stale, unsupported и unknown не прох�
    запуска, после внешних этапов и при записи результата. Профиль не даёт полномочий
    сам по себе; отозванный/сменённый профиль не используется по прежней revision.
 4. В короткой UOW сохраняется run intent с exact bindings. Долгие копирование,
-   загрузка в 1С и исполнение проходят вне SQL write transaction. Попытка имеет
+   загрузка в информационную базу и исполнение проходят вне SQL write transaction. Попытка имеет
    отдельный каталог и сохраняет владение процессами/артефактами до завершения.
 5. Candidate применяется к собственной одноразовой тестовой копии; загрузка и
    тестовый input проверяются по байтам, а не по имени файла. Старый report из
@@ -123,8 +123,8 @@ Undo — новая операция с expected applied bytes; сторонне
   сбой до/после DDL/receipt/commit дают rollback или доказанный точный outcome.
 - CAS profile revisions, cross-project refs, reused operation ID с другим запросом,
   старые corpus/runtime/report и manual passed не проходят.
-- В отдельной реальной 1С ИБ: ошибочная функция → executed failed test;
-  исправленная → executed passed с новым candidate/report hash. Без 1С gate
+- В отдельной тестовой информационной базе: ошибочная функция → executed failed test,
+  исправленная → executed passed с новым candidate/report hash. Без запуска платформы gate
   остаётся невыполненным; OneScript и BSL-LS его не заменяют.
 - Apply/undo/crash/transport проверки сохраняются обязательными после W2.
 

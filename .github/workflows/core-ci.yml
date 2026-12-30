@@ -585,7 +585,11 @@ jobs:
           persist-credentials: false
           ref: 1e8e3d849c1c4ee5f56466944c070958512447d3
           path: baseline
-          sparse-checkout: rust
+          sparse-checkout: |
+            rust
+            rentgen_core
+            rentgen_graph
+            rentgen_diagnostics
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
@@ -748,7 +752,11 @@ jobs:
           jq -e -s 'length == 18 and (map(.result.identity) | unique | length) == 1' measurements/identity-*.json
           # Lexical coverage is separate from a three-input, identity-bound preview.
           preview="$new/block_preview"
-          old_text="$GITHUB_WORKSPACE/rentgen_core/bsl_three_way.py"
+          # The Python control belongs to the pinned baseline. Changes in the
+          # candidate (even a docstring edit) must not change the timed control.
+          old_root="$GITHUB_WORKSPACE/baseline"
+          test "$(git -C "$old_root" rev-parse HEAD)" = 1e8e3d849c1c4ee5f56466944c070958512447d3
+          old_text="$old_root/rentgen_core/bsl_three_way.py"
           echo "90b067199bd24c86047a61c1daad205186499b04a067048a427cf13368a66aa2  $old_text" | sha256sum -c -
           sha256sum "$preview" "$old_text" | sed "s|$GITHUB_WORKSPACE/||" > measurements/bsl-preview.sha256
           "$preview" corpus data > measurements/bsl-coverage.json
@@ -764,7 +772,9 @@ jobs:
                 /usr/bin/time -f '%M' -o "$dest.kib" python3 -I -B -S -c '
           import json,pathlib,sys,time
           sys.path.insert(0,sys.argv[1])
-          from rentgen_core.bsl_three_way import materialize_bsl_three_way
+          from rentgen_core import bsl_three_way
+          assert pathlib.Path(bsl_three_way.__file__).resolve()==pathlib.Path(sys.argv[3]).resolve()
+          materialize_bsl_three_way=bsl_three_way.materialize_bsl_three_way
           folder=pathlib.Path(sys.argv[2])
           a,b,c,expected=[(folder/f).read_bytes() for f in ("base","current","upstream","expected")]
           start=time.perf_counter_ns()
@@ -772,7 +782,7 @@ jobs:
           dt=time.perf_counter_ns()-start
           assert out["candidate"]==expected and out["counts"]["merged_hunks"]==2
           print(json.dumps(dict(operation_ms=dt/1e6,sha256=out["candidate_digest"],python=sys.version.split()[0])))
-          ' "$GITHUB_WORKSPACE" inputs-bsl > "$dest.json"
+          ' "$old_root" inputs-bsl "$old_text" > "$dest.json"
               else
                 /usr/bin/time -f '%M' -o "$dest.kib" "$preview" measure inputs-bsl > "$dest.json"
               fi

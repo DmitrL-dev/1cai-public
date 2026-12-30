@@ -1,7 +1,7 @@
 """Qualify one installed Linux/amd64 CLI capture fixture, not full OS support.
 
 All product operations use fresh isolated venv processes. Only owned synthetic
-state is inspected with the standard library. No SDK/MCP/native-1C/model claim.
+state is inspected with the standard library. No SDK, MCP, native platform or model claim.
 """
 
 import argparse
@@ -757,7 +757,7 @@ print(json.dumps({'version':importlib.metadata.version('rentgen-core'),
             live_mutation_independent=True, replay_without_source_or_scanner=True,
             forged_ref_refused=True, stale_operation_refused=True, stale_head_refused=True,
             publication_receipts_stable=True, source_configuration_unchanged=True),
-        limitations=["No full Linux or 100000-file/performance qualification", "No native 1C/EDT, model, optional MCP or SDK closure qualification", "Source-path identity only; temporal atomicity not proven", "Owned synthetic fixtures retained; no user profile or project touched"])
+        limitations=["No full Linux or 100000-file/performance qualification", "No native platform, EDT, model, optional MCP or SDK closure qualification", "Source-path identity only; temporal atomicity not proven", "Owned synthetic fixtures retained; no user profile or project touched"])
     save(output / "acceptance.json", receipt)
     print(json.dumps(receipt, indent=2))
     return receipt
