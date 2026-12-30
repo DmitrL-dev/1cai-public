@@ -29,6 +29,7 @@ finally:
 binding = inputs.load(HERE.parent / "owned_editor_binding.py", "owned_linux_binding")
 PIN = {
     "version": "1.135.06055", "api_version": "1.135.0", "asset_id": 552377075,
+    "product_commit": "1a46a584725d5dd330e0bcd7f5510f24990efcf2",
     "url": "https://github.com/VSCodium/vscodium/releases/download/1.135.06055/VSCodium-linux-x64-1.135.06055.tar.gz",
     "size_bytes": 243185899,
     "sha256": "c09d8ac8dd7f52b09ee159ee24b440541dfd8f937a0f6f88cc428c78e48ee1f2",
@@ -186,10 +187,12 @@ def _editor(base, entries):
         inputs.require(entries.get(name, (None,))[0] == "file", "Missing editor input")
     product = binding.decoded((app / "product.json").read_bytes())
     package = binding.decoded((app / "package.json").read_bytes())
-    # The release archive authenticates the product commit. The VS Code
-    # upstream revision is not necessarily the VSCodium product commit.
-    inputs.require(entries["codium"][2] == 0o700 and product["applicationName"] == "codium"
-                   and package["version"] == PIN["api_version"] and re.fullmatch("[a-f0-9]{40}", product["commit"]),
+    # Both manifests carry the distribution build. Only the live extension
+    # host reports the API version, checked separately in the window receipt.
+    inputs.require(entries["codium"][2] == 0o700 and product.get("applicationName") == "codium"
+                   and package.get("name") == "VSCodium"
+                   and package.get("version") == product.get("version") == PIN["version"]
+                   and product.get("commit") == PIN["product_commit"],
                    "Editor identity mismatch")
     inputs.require(all(any(word in name.lower() and entry[0] == "file" for name, entry in entries.items())
                        for word in ("license", "thirdpartynotices")), "Editor notices missing")
@@ -208,9 +211,9 @@ def _vsix(path, expected_sha):
     return raw, metadata["version"]
 
 
-def _companion(extensions, raw, version):
+def installed_extension(extensions, raw, identity, version, target=None):
     _plain(extensions)
-    name = COMPANION + "-" + version
+    name = identity + "-" + version + ("-" + target if target else "")
     for entry in extensions.iterdir():
         if entry.name == name:
             continue
@@ -218,16 +221,20 @@ def _companion(extensions, raw, version):
         _regular(entry)
         if entry.name == "extensions.json":
             item, = json.loads(binding.read(entry, binding.MIB))
-            inputs.require(item["identifier"]["id"] == COMPANION and item["version"] == version
-                           and item.get("relativeLocation", name) == name, "Companion index mismatch")
+            inputs.require(item["identifier"]["id"] == identity and item["version"] == version
+                           and item.get("relativeLocation", name) == name, "Extension index mismatch")
             if "location" in item:
                 location = item["location"]
                 inputs.require(location["scheme"] == "file" and not location.get("authority")
-                               and location["path"] == str(extensions / name), "External Companion location")
+                               and location["path"] == str(extensions / name), "External extension location")
         else:
-            inputs.require(binding.decoded(binding.read(entry, binding.MIB)) == {}, "Obsolete Companion")
+            inputs.require(binding.decoded(binding.read(entry, binding.MIB)) == {}, "Obsolete extension")
     _plain(extensions / name)
     return companion_files(extensions / name, BytesIO(raw))
+
+
+def _companion(extensions, raw, version):
+    return installed_extension(extensions, raw, COMPANION, version)
 
 
 def _receipt(entries):
@@ -251,13 +258,14 @@ def verify(root: Path, vsix: Path, expected_sha: str) -> dict:
                 user_data=root / "user-data", install=install)
 
 
-def _install(root, vsix):
+def _install(root, vsix, *, settings=None):
     for name in ("home", "tmp", "extensions", "user-data/User"):
         (root / name).mkdir(mode=0o700, parents=True)
     inputs.save(root / "user-data/User/settings.json", {
         "update.mode": "none", "extensions.autoCheckUpdates": False, "extensions.autoUpdate": False,
         "extensions.ignoreRecommendations": True, "telemetry.telemetryLevel": "off",
         "workbench.startupEditor": "none", "window.restoreWindows": "none", "files.autoSave": "off",
+        **(settings or {}),
     })
     env = dict(PATH="/usr/bin:/bin", LANG="C.UTF-8", HOME=str(root / "home"),
                TMPDIR=str(root / "tmp"), ELECTRON_RUN_AS_NODE="1")

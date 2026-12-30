@@ -6,6 +6,7 @@ use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
+mod dap;
 #[cfg(target_os = "linux")]
 mod journal;
 
@@ -106,6 +107,12 @@ fn execute() -> Result<bool, &'static str> {
             print(replay(&read(path, MAX_SCENARIO, "INVALID_SCENARIO")?)?)?;
             Ok(true)
         }
+        [action, path, index] if action == "dap" && path != "-" => {
+            let step = position(index, 1, "INVALID_STEP")?;
+            let input = read(path, MAX_SCENARIO, "INVALID_SCENARIO")?;
+            dap::run(&input, step)?;
+            Ok(true)
+        }
         [action, path, index] if action == "debug-bsl" => {
             let step = position(index, 1, "INVALID_STEP")?;
             let input = read(path, MAX_SCENARIO, "INVALID_SCENARIO")?;
@@ -139,9 +146,12 @@ fn execute() -> Result<bool, &'static str> {
             Ok(result.matched)
         }
         [arg] if arg == "--help" || arg == "-h" => {
+            println!("rentgen-expense dap <scenario.json> STEP");
             println!("rentgen-expense correct <scenario.json|-> <change.json|->");
             println!("rentgen-expense describe\nrentgen-expense attest <scenario.json|->\nrentgen-expense verify-receipt <scenario.json|-> <receipt.json|->");
             println!("rentgen-expense run <scenario.json|->\nrentgen-expense run-bsl <scenario.json|->\nrentgen-expense explain-bsl <scenario.json|->\nrentgen-expense debug-bsl <scenario.json|-> STEP\nrentgen-expense register <scenario.json|-> AFTER THROUGH\nrentgen-expense compare <scenario.json|-> <report.json|->");
+            #[cfg(target_os = "linux")]
+            println!("rentgen-expense journal access DIR EXPECTED_REVISION <policy.json|->\nrentgen-expense journal permissions DIR\nrentgen-expense journal serve DIR CHANNEL CONNECTIONS\nrentgen-expense journal call CHANNEL OWNER_UID <request.json|->");
             #[cfg(target_os = "linux")]
             println!("rentgen-expense journal init DIR <opening.json|->\nrentgen-expense journal apply DIR <operation.json|->\nrentgen-expense journal attest DIR\nrentgen-expense journal correct DIR REQUEST_ID SCENARIO_SHA256 <change.json|->\nrentgen-expense journal report DIR\nrentgen-expense journal export DIR\nrentgen-expense journal register DIR AFTER THROUGH\nrentgen-expense journal backup DIR FILE\nrentgen-expense journal restore NEW_DIR FILE TRUSTED_SHA256");
             Ok(true)

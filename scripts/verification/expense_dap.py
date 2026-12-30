@@ -1,0 +1,319 @@
+"""Drive rentgen-expense dap over stdio and compare every stop with debug-bsl."""
+
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from threading import Event, Timer
+
+
+MODULE = Path("integrations/expense-bsl/ExpenseDemo/Forms/Check/Ext/Form/Module.bsl")
+SOURCE = {"name": "Module.bsl", "sourceReference": 1}
+LINES = (89, 92, 93)
+MAX_BODY = 64 * 1024
+MAX_BYTES = 1024 * 1024
+TIMEOUT = 20
+
+
+@contextmanager
+def pipe():
+    reader, writer = os.pipe()
+    with os.fdopen(reader, "rb") as incoming, os.fdopen(writer, "wb") as outgoing:
+        yield incoming, outgoing
+
+
+@contextmanager
+def child(argv, error=b""):
+    # Keep both readers outside Popen so even communicate() cannot buffer
+    # unlimited output. The watchdog also covers blocked reads and writes.
+    with pipe() as (out, stdout), pipe() as (err, stderr), subprocess.Popen(
+        argv, stdin=subprocess.PIPE, stdout=stdout, stderr=stderr
+    ) as process:
+        stdout.close()
+        stderr.close()
+        expired = Event()
+
+        def stop_process():
+            expired.set()
+            process.kill()
+
+        timer = Timer(TIMEOUT, stop_process)
+        timer.start()
+        try:
+            yield process, out
+            # A disconnect must close the adapter even with stdin still open.
+            assert out.read(1) == b"", "unexpected trailing stdout"
+            assert err.read(128) == error, "unexpected stderr"
+            assert process.wait(timeout=5) == (2 if error else 0), "unexpected exit status"
+        finally:
+            timer.cancel()
+            timer.join()
+            if process.poll() is None:
+                process.kill()
+            if expired.is_set():
+                raise TimeoutError(f"{argv[1]} exceeded {TIMEOUT}s") from None
+
+
+def unique_object(pairs):
+    result = dict(pairs)
+    assert len(result) == len(pairs), "duplicate JSON field"
+    return result
+
+
+def frame(payload):
+    assert 0 < len(payload) <= MAX_BODY
+    return b"Content-Length: %d\r\n\r\n" % len(payload) + payload
+
+
+def integer(message, key):
+    assert type(message[key]) is int, key
+    return message[key]
+
+
+class Client:
+    def __init__(self, process, out):
+        self.stdin = process.stdin
+        self.stdout = out
+        self.sent = self.received = 0
+        self.remaining = MAX_BYTES
+        self.frames = set()
+        self.references = set()
+        self.breakpoints = {}
+        self.previous = None
+
+    def send(self, command, **arguments):
+        self.sent += 1
+        request = dict(seq=self.sent, type="request", command=command, arguments=arguments)
+        self.stdin.write(frame(json.dumps(request, ensure_ascii=False).encode("utf-8")))
+        self.stdin.flush()
+        return self.sent
+
+    def receive(self):
+        header = re.fullmatch(rb"Content-Length: ([1-9][0-9]{0,6})\r\n", self.stdout.readline(64))
+        assert header and self.stdout.read(2) == b"\r\n", "invalid DAP header"
+        size = int(header[1])
+        assert size <= min(MAX_BODY, self.remaining), "DAP output exceeds frame or session limit"
+        self.remaining -= size
+        payload = self.stdout.read(size)
+        assert len(payload) == size, "truncated DAP body"
+        message = json.loads(payload.decode("utf-8"), object_pairs_hook=unique_object)
+        self.received += 1
+        assert integer(message, "seq") == self.received, "adapter sequence"
+        return message
+
+    def response(self, command, seq, error=None):
+        reply = self.receive()
+        assert reply["type"] == "response" and reply["command"] == command, command
+        assert integer(reply, "request_seq") == seq, command
+        assert reply["success"] is (error is None), command
+        if error:
+            assert reply["message"] == error, (command, error)
+        return reply.get("body")
+
+    def call(self, command, *, error=None, **arguments):
+        return self.response(command, self.send(command, **arguments), error)
+
+    def event(self, name):
+        event = self.receive()
+        assert event["type"] == "event" and event["event"] == name, name
+        return event.get("body")
+
+    def launch(self, stop_on_entry, **pins):
+        capabilities = self.call("initialize", adapterID="rentgen-expense",
+                                 linesStartAt1=True, columnsStartAt1=True, pathFormat="path")
+        assert capabilities["supportsConfigurationDoneRequest"] is True
+        assert capabilities["supportsStepBack"] is True
+        if pins:
+            self.call("launch", program="other.bsl", error="DAP_UNSUPPORTED")
+            for key in pins:
+                self.call("launch", error="DAP_INPUT_MISMATCH", **{**pins, key: "0" * 64})
+        launch = self.send("launch", stopOnEntry=stop_on_entry, **pins)
+        self.event("initialized")
+        if not stop_on_entry:
+            points = [{"line": line} for line in LINES]
+            points.extend([{"line": 1}, {"line": 82, "condition": "Истина"}])
+            result = self.call("setBreakpoints", source=SOURCE, breakpoints=points)["breakpoints"]
+            assert len(result) == len(points)
+            for index, point in enumerate(result):
+                assert point["verified"] is (index < len(LINES))
+                if point["verified"]:
+                    assert integer(point, "line") == points[index]["line"]
+                    self.breakpoints[point["line"]] = integer(point, "id")
+            assert len(set(self.breakpoints.values())) == len(LINES)
+            self.call("setBreakpoints", source=dict(SOURCE, path="other.bsl"), breakpoints=[],
+                      error="DAP_STALE_REFERENCE")
+        self.call("configurationDone")
+        self.response("launch", launch)
+
+    def stop(self, expected, reason, command=None):
+        if command:
+            self.call(command, threadId=1)
+        stopped = self.event("stopped")
+        assert stopped["reason"] == reason and integer(stopped, "threadId") == 1, (command, expected["line"])
+        assert stopped["allThreadsStopped"] is True
+        if reason == "breakpoint":
+            assert stopped["hitBreakpointIds"] == [self.breakpoints[expected["line"]]]
+        if self.previous is None:
+            threads = self.call("threads")["threads"]
+            assert len(threads) == 1 and integer(threads[0], "id") == 1
+        frames = self.call("stackTrace", threadId=1)["stackFrames"]
+        assert len(frames) == 2
+        for actual, recorded in zip(frames, expected["stack"], strict=True):
+            assert actual["name"] == recorded["function"] and integer(actual, "line") == recorded["line"]
+            assert integer(actual, "column") == 1 and integer(actual["source"], "sourceReference") == 1
+            assert integer(actual, "id") not in self.frames
+            self.frames.add(actual["id"])
+        top, caller = (item["id"] for item in frames)
+        assert self.call("scopes", frameId=caller)["scopes"] == []
+        scopes = self.call("scopes", frameId=top)["scopes"]
+        assert len(scopes) == 1
+        ref = integer(scopes[0], "variablesReference")
+        assert ref > 0 and ref not in self.references
+        self.references.add(ref)
+        if self.previous:
+            old_top, old_caller, old_ref = self.previous
+            for old in (old_top, old_caller):
+                self.call("scopes", frameId=old, error="DAP_STALE_REFERENCE")
+            self.call("variables", variablesReference=old_ref, error="DAP_STALE_REFERENCE")
+        values = self.call("variables", variablesReference=ref)["variables"]
+        assert all(integer(item, "variablesReference") == 0 for item in values)
+        actual = {item["name"]: item["value"] for item in values}
+        assert len(actual) == len(values) and actual == {
+            key: json.dumps(value, ensure_ascii=False) for key, value in expected["locals"].items()
+        }, (command, expected["line"])
+        if self.previous is None:
+            page = self.call("variables", variablesReference=ref, start=1, count=2)
+            assert len(values) > 3 and page["variables"] == values[1:3]
+        self.previous = top, caller, ref
+
+    def check_read_only(self):
+        top, _, ref = self.previous
+        before = self.call("variables", variablesReference=ref)
+        for context in ("hover", "watch"):
+            lookup = self.call("evaluate", frameId=top, expression="Позиция.sku", context=context)
+            assert lookup["result"] == '"SWITCH"' and integer(lookup, "variablesReference") == 0
+        code = 'Выполнить("Сумма = 1;")'
+        self.call("evaluate", frameId=top, expression=code, context="watch", error="DAP_UNKNOWN_VARIABLE")
+        self.call("evaluate", frameId=top, expression=code, context="repl", error="DAP_UNSUPPORTED")
+        self.call("setVariable", variablesReference=ref, name="Сумма", value="1", error="DAP_UNSUPPORTED")
+        assert self.call("variables", variablesReference=ref) == before
+
+    def finish(self):
+        assert self.call("continue", threadId=1)["allThreadsContinued"] is True
+        self.event("terminated")
+        assert self.call("threads")["threads"] == []
+        self.call("disconnect")
+
+
+def recording(argv, module):
+    with child(argv) as (_, out):
+        raw = out.read(MAX_BYTES + 1)
+        assert len(raw) <= MAX_BYTES and raw.endswith(b"\n")
+    report = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
+    assert report["step"] == 6 and report["decision"] == 93
+    assert module.startswith(b"\xef\xbb\xbf") and report["source"]["sha256"] == hashlib.sha256(module).hexdigest()
+    events = report["events"]
+    # The two CABLE rows share the accumulator. Only the first initializes it.
+    assert [integer(event, "line") for event in events] == [
+        67, 71, 72, 74, 78, 80, 81,
+        82, 85, 86, 87, 89,
+        82, 85, 86, 87, 89,
+        82, 85, 86, 89,
+        91, 92, 92, 93,
+    ]
+    for event in events:
+        assert event["stack"] == [
+            {"function": "ПрименитьКоманду", "line": event["line"]},
+            {"function": "РассчитатьШаги", "line": 48},
+        ]
+    hits = [event for event in events if event["line"] in LINES]
+    assert [event["line"] for event in hits] == [89, 89, 89, 92, 92, 93]
+    inserts = [event["locals"] for event in hits[:3]]
+    assert [(v["Позиция.sku"], v["Позиция.milli"], v["Сумма"]) for v in inserts] == [
+        ("SWITCH", 2000, 0), ("CABLE", 60000, 0), ("CABLE", 50000, 60000)
+    ]
+    assert [event["locals"]["Пара.Ключ"] for event in hits[3:5]] == ["SWITCH", "CABLE"]
+    last = events[-1]["locals"]
+    assert last["Пара.Ключ"] == "CABLE" and last["Пара.Значение"] == 110000
+    assert last["Остатки[Пара.Ключ]"] == 107500 and last["Движения.Количество()"] == 0
+    return hashlib.sha256(raw).hexdigest(), events, hits
+
+
+def exercise(argv, module, events, hits, pins):
+    with child(argv) as streams:
+        client = Client(*streams)
+        client.launch(False)
+        client.stop(hits[0], "breakpoint")
+        sources = client.call("loadedSources")["sources"]
+        assert len(sources) == 1 and sources[0]["name"] == SOURCE["name"]
+        assert integer(sources[0], "sourceReference") == 1
+        assert sources[0]["checksums"] == [{"algorithm": "SHA256", "checksum": pins["sourceSha256"]}]
+        virtual = client.call("source", sourceReference=1)
+        assert virtual["content"].encode("utf-8") == module
+        assert virtual["mimeType"] == "text/x-rentgen-expense-bsl"
+        client.check_read_only()
+        for hit in hits[1:]:
+            client.stop(hit, "breakpoint", "continue")
+        client.stop(hits[4], "breakpoint", "stepBack")
+        client.stop(hits[3], "breakpoint", "reverseContinue")
+        client.stop(hits[2], "breakpoint", "reverseContinue")
+        client.stop(hits[3], "breakpoint", "continue")
+        client.stop(hits[4], "breakpoint", "next")
+        client.stop(hits[5], "breakpoint", "continue")
+        client.finish()
+
+    with child(argv) as streams:
+        client = Client(*streams)
+        client.launch(True, **pins)
+        client.stop(events[0], "entry")
+        for event in events[1:]:
+            client.stop(event, "step", "next")
+        client.stop(events[-2], "step", "stepBack")
+        client.stop(events[0], "entry", "reverseContinue")
+        client.finish()
+
+    duplicate = (b'{"type":"request","seq":1,"seq":1,"command":"initialize",'
+                 b'"arguments":{"adapterID":"rentgen-expense"}}')
+    for packet, error in (
+        (b"Content-Length: -1\r\n\r\n", b"DAP_INVALID_FRAME\n"),
+        (frame(duplicate), b"DAP_INVALID_REQUEST\n"),
+    ):
+        with child(argv, error) as (process, _):
+            process.communicate(packet, timeout=5)
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def main(exe, scenario, step, output):
+    if not __debug__:
+        raise RuntimeError("Assertions are required")
+    assert step == "6"
+    exe = Path(exe).resolve(strict=True)
+    module = MODULE.read_bytes()
+    pin, events, hits = recording([exe, "debug-bsl", scenario, step], module)
+    pins = dict(sourceSha256=hashlib.sha256(module).hexdigest(), scenarioSha256=digest(Path(scenario)))
+    exercise([exe, "dap", scenario, step], module, events, hits, pins)
+    receipt = dict(
+        schema=1, scope="expense-dap", source=os.environ["GITHUB_SHA"], run=os.environ["GITHUB_RUN_ID"],
+        attempt=os.environ["GITHUB_RUN_ATTEMPT"], platform=sys.platform, native_session=False,
+        cli=digest(exe), scenario=pins["scenarioSha256"], module=pins["sourceSha256"],
+        recording=pin, step=6, events=len(events), breakpoint_lines=[event["line"] for event in hits],
+        checks=["source_bytes", "input_pins", "program_and_path_refused", "stack", "locals", "paging",
+                "stale_references", "hover", "watch", "read_only", "breakpoints", "stopOnEntry",
+                "next", "stepBack", "reverseContinue",
+                "terminated", "disconnect", "invalid_frame", "duplicate_field"],
+    )
+    with Path(output).open("x", encoding="utf-8", newline="\n") as stream:
+        json.dump(receipt, stream, separators=(",", ":"))
+        stream.write("\n")
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])

@@ -102,12 +102,16 @@ def test_tar_bounds_include_materialized_links_and_refuse_preexisting_paths(tmp_
         linux._inventory(path, destination)
 
 
-def editor(root, monkeypatch, api="1.135.0", commit="c" * 40):
-    metadata = {"applicationName": "codium", "commit": commit}
+BUILD = "1.135.06055"
+PRODUCT_COMMIT = "1a46a584725d5dd330e0bcd7f5510f24990efcf2"
+
+
+def editor(root, monkeypatch, package=BUILD, product=BUILD, commit=PRODUCT_COMMIT, name="VSCodium"):
+    metadata = {"applicationName": "codium", "commit": commit, "version": product}
     path = archive(root, monkeypatch, [
         (".", (tarfile.DIRTYPE, "")), ("./bin/alias", (tarfile.SYMTYPE, "../codium")),
         ("./codium", b"binary"), ("./copy", (tarfile.LNKTYPE, "./codium")),
-        ("./resources/app/package.json", json.dumps({"version": api}).encode()),
+        ("./resources/app/package.json", json.dumps({"name": name, "version": package}).encode()),
         ("./resources/app/product.json", json.dumps(metadata).encode()),
         ("./resources/app/out/cli.js", b"cli"), ("./resources/app/LICENSE.txt", b"license"),
         ("./resources/app/ThirdPartyNotices.txt", b"notices"),
@@ -116,9 +120,13 @@ def editor(root, monkeypatch, api="1.135.0", commit="c" * 40):
 
 
 @linux_only
-@pytest.mark.parametrize(("api", "commit"), [("1.134.0", "c" * 40), ("1.135.0", "main")])
-def test_wrong_api_or_unidentified_product_refused_even_with_matching_archive(tmp_path, monkeypatch, api, commit):
-    entries = editor(tmp_path, monkeypatch, api, commit)
+@pytest.mark.parametrize("change", [
+    dict(package="1.135.0"), dict(product="1.135.0"), dict(product="1.135.0", package="1.135.0"),
+    dict(package="1.135.06054", product="1.135.06054"), dict(name="other"),
+    dict(commit="c" * 40), dict(commit="main"),
+])
+def test_wrong_build_or_product_refused_even_with_matching_archive(tmp_path, monkeypatch, change):
+    entries = editor(tmp_path, monkeypatch, **change)
     with pytest.raises(RuntimeError, match="Editor identity"):
         linux._editor(tmp_path / "editor", entries)
 
@@ -158,7 +166,8 @@ def test_verify_rebinds_archive_cli_and_installed_vsix_with_private_paths(tmp_pa
     assert (tmp_path / "editor/bin/alias").samefile(result["binary"])
     public = result["install"]
     assert public["companion_id"] == linux.COMPANION and public["companion_version"] == "1.2.3"
-    assert public["commit"] == "c" * 40 and public["vsix_sha256"] == digest
+    assert public["version"] == BUILD and public["api_version"] == "1.135.0"
+    assert public["commit"] == PRODUCT_COMMIT and public["vsix_sha256"] == digest
     assert str(tmp_path) not in json.dumps(public)
     with pytest.raises(RuntimeError, match="VSIX differs"):
         linux.verify(tmp_path, vsix, "0" * 64)

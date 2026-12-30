@@ -1,0 +1,216 @@
+'use strict';
+// One installed demo. Neither the command nor launch.json can choose a file,
+// executable, environment, task, adapter server or debug console expression.
+const vscode = require('vscode');
+const {createHash, randomUUID} = require('node:crypto');
+const {constants} = require('node:fs');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const {debug, workspace} = vscode;
+
+const ID = 'rentgen.expense-debug';
+const COMMAND = 'rentgenExpense.debugDemo';
+const TYPE = 'rentgen-expense';
+const PLATFORM = process.platform + '-' + process.arch;
+const WINDOWS = PLATFORM === 'win32-x64';
+const CLI = path.join(__dirname, 'bin', WINDOWS ? 'rentgen-expense.exe' : 'rentgen-expense');
+const SCENARIO = path.join(__dirname, 'data', 'expense.json');
+const HASH = /^[a-f0-9]{64}$/;
+const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+
+const UNSUPPORTED = 'Установите расширение для своей системы. Поддерживаются настольные версии для Linux x64 и Windows x64.';
+const EMPTY = 'Откройте новое доверенное локальное окно без папки и рабочей области и повторите команду.';
+const BUSY = 'Дождитесь завершения текущей отладки или остановите её перед новым запуском.';
+const COMMAND_ONLY = 'Запустите «Отладить учебную расходную накладную» из палитры команд без параметров.';
+const INVALID = 'Не удалось проверить файлы отладчика. Переустановите исходный VSIX для своей системы.';
+const FAILED = 'Не удалось начать отладку учебной накладной. Повторите команду в новом пустом окне.';
+
+function check(ok) {
+  if (!ok) throw new Error(INVALID);
+}
+
+function installed(context) {
+  return context.extensionMode === vscode.ExtensionMode.Production && context.extension.id === ID &&
+    context.extension.packageJSON.version === '0.0.1' && context.extensionPath === __dirname &&
+    context.extensionUri.scheme === 'file' && !context.extensionUri.authority &&
+    path.relative(__dirname, context.extensionUri.fsPath) === '' &&
+    (!WINDOWS || /^[a-z]:\\/i.test(__dirname));
+}
+
+async function directory(dir) {
+  check((await fs.lstat(dir)).isDirectory() && path.relative(dir, await fs.realpath(dir)) === '');
+}
+
+// Reject a link, alias or special file before opening. Check the opened file
+// and the name again after a bounded read, including one byte for growth.
+async function read(file, limit) {
+  const info = await fs.lstat(file, {bigint:true});
+  check(info.isFile() && info.nlink === 1n && info.size > 0n && info.size <= BigInt(limit));
+  const same = stat => stat.isFile() && stat.nlink === 1n && stat.dev === info.dev &&
+    stat.ino === info.ino && stat.mode === info.mode && stat.size === info.size &&
+    stat.mtimeNs === info.mtimeNs;
+  const flags = WINDOWS ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+  const handle = await fs.open(file, flags);
+  try {
+    check(same(await handle.stat({bigint:true})));
+    const data = Buffer.alloc(Number(info.size) + 1);
+    let offset = 0;
+    while (offset < data.length) {
+      const {bytesRead} = await handle.read(data, offset, data.length - offset, offset);
+      if (!bytesRead) break;
+      offset += bytesRead;
+    }
+    check(offset === data.length - 1 && same(await fs.lstat(file, {bigint:true})));
+    return data.subarray(0, offset);
+  } finally {
+    await handle.close();
+  }
+}
+
+async function manifest() {
+  await directory(__dirname);
+  const bytes = await read(path.join(__dirname, 'inputs.json'), 4096);
+  const text = bytes.toString('utf8');
+  const value = JSON.parse(text);
+  const fields = ['cli_sha256','scenario_sha256','source_sha256'];
+  // The five allowed properties are flat and colon-free. A sixth separator
+  // also catches a duplicate key that JSON.parse would otherwise overwrite.
+  check(value?.schema === 1 && typeof value.platform === 'string' && Object.keys(value).length === 5 &&
+    text.split(':').length === 6 && fields.every(key => typeof value[key] === 'string' && HASH.test(value[key])));
+  return Object.freeze({...value, digest:sha(bytes)});
+}
+
+async function verify(pins) {
+  check((await manifest()).digest === pins.digest);
+  await directory(path.dirname(SCENARIO));
+  check(sha(await read(SCENARIO, 256 * 1024)) === pins.scenario_sha256);
+  await directory(path.dirname(CLI));
+  if (!WINDOWS) await fs.access(CLI, constants.X_OK);
+  check(sha(await read(CLI, 64 * 1024 * 1024)) === pins.cli_sha256);
+}
+
+// The workbench may attach internal metadata. No user launch options survive
+// resolution. The one-time command token is removed before the DAP launch.
+function matches(config, expected) {
+  return config && Object.keys(expected).every(key => config[key] === expected[key]) &&
+    Object.keys(config).every(key => Object.hasOwn(expected, key) ||
+      ['__sessionId','__configurationTarget','__origin'].includes(key) ||
+      (key === 'noDebug' && config[key] === false));
+}
+
+function refused(text) {
+  void vscode.window.showErrorMessage(text);
+  return false;
+}
+
+exports.activate = async context => {
+  const add = item => context.subscriptions.push(item);
+  const sessions = new Set();
+  let pending, running, disposed = false;
+  const supported = (WINDOWS || PLATFORM === 'linux-x64') && installed(context);
+  // Bind inputs.json once per activation, then recheck it at both boundaries.
+  const pins = supported ? await manifest().catch(() => undefined) : undefined;
+
+  function blocked(ownId) {
+    if (!supported || (pins && pins.platform !== PLATFORM) || vscode.env.uiKind !== vscode.UIKind.Desktop)
+      return UNSUPPORTED;
+    if (disposed || workspace.isTrusted !== true || vscode.env.remoteName ||
+        workspace.workspaceFile || workspace.workspaceFolders?.length) return EMPTY;
+    if (!pins) return INVALID;
+    if ([...sessions, debug.activeDebugSession?.id, debug.activeStackItem?.session.id]
+      .some(id => id && id !== ownId)) return BUSY;
+  }
+
+  function belongs(start, session) {
+    return start && !start.cancelled && session.type === TYPE && !session.workspaceFolder &&
+      !session.parentSession && session.id && (!start.id || start.id === session.id) &&
+      matches(session.configuration, start.config);
+  }
+
+  function stopOwned(start) {
+    if (!start?.session || start.stopping || start.ended) return;
+    start.stopping = true;
+    void Promise.resolve(debug.stopDebugging(start.session)).catch(() => refused(FAILED));
+  }
+
+  add(debug.onDidStartDebugSession(session => {
+    sessions.add(session.id);
+    if (pending) {
+      if (pending.resolved && belongs(pending, session)) pending.id = session.id;
+      else pending.cancelled = true;
+    }
+  }));
+  add(debug.onDidTerminateDebugSession(session => {
+    sessions.delete(session.id);
+    if (pending?.id === session.id) {
+      pending.cancelled = true;
+      pending.ended = true;
+    }
+    if (running?.id === session.id) running = undefined;
+  }));
+  add(workspace.onDidChangeWorkspaceFolders(() => {
+    if (pending) pending.cancelled = true;
+    stopOwned(pending || running);
+  }));
+  add({dispose() {
+    disposed = true;
+    if (pending) pending.cancelled = true;
+  }});
+
+  add(debug.registerDebugConfigurationProvider(TYPE, {
+    resolveDebugConfiguration(folder, value) {
+      const start = pending;
+      if (folder || !start?.armed || start.cancelled || blocked() ||
+          !matches(value, {...start.config, rentgenTicket:start.ticket})) return null;
+      start.armed = false;
+      start.resolved = true;
+      const {rentgenTicket, ...resolved} = value;
+      return resolved;
+    }
+  }));
+
+  add(debug.registerDebugAdapterDescriptorFactory(TYPE, {
+    async createDebugAdapterDescriptor(session, executable) {
+      const start = pending;
+      if (executable || !start?.resolved || start.claimed || !belongs(start, session) || blocked(session.id))
+        throw new Error(COMMAND_ONLY);
+      start.claimed = true;
+      start.id = session.id;
+      try {
+        await verify(pins);
+      } catch {
+        throw new Error(INVALID);
+      }
+      // Workspace, session and authorization may change while hashing.
+      if (pending !== start || !belongs(start, session) || blocked(session.id)) throw new Error(COMMAND_ONLY);
+      start.session = session;
+      return new vscode.DebugAdapterExecutable(CLI, ['dap', SCENARIO, '6'], {cwd:__dirname});
+    }
+  }));
+
+  add(vscode.commands.registerCommand(COMMAND, async (...args) => {
+    if (args.length) return refused(COMMAND_ONLY);
+    if (pending || running) return refused(BUSY);
+    const reason = blocked();
+    if (reason) return refused(reason);
+    const start = pending = {ticket:randomUUID(), config:{
+      type:TYPE, request:'launch', name:'Расходная накладная · шаг 6', stopOnEntry:true,
+      scenarioSha256:pins.scenario_sha256, sourceSha256:pins.source_sha256
+    }};
+    try {
+      await verify(pins);
+      const changed = blocked();
+      if (start.cancelled || changed) return refused(changed || BUSY);
+      start.armed = true;
+      const ok = await debug.startDebugging(undefined, {...start.config, rentgenTicket:start.ticket});
+      if (!ok || !start.session || start.cancelled || blocked(start.id)) return refused(FAILED);
+      running = start;
+      return true;
+    } catch {
+      return refused(start.resolved || start.armed ? FAILED : INVALID);
+    } finally {
+      pending = undefined;
+      if (running !== start) stopOwned(start);
+    }
+  }));
+};

@@ -1,0 +1,34 @@
+{
+  "name": "expense-debug",
+  "publisher": "rentgen",
+  "version": "0.0.1",
+  "displayName": "Рентген. Отладка расходной накладной",
+  "description": "Пройдите шестой шаг учебной накладной в отладчике. Проверьте остаток кабеля и причину отказа без подключения к базе.",
+  "license": "MIT",
+  "engines": {"vscode": "^1.135.0"},
+  "extensionKind": ["ui"],
+  "main": "./extension.cjs",
+  "categories": ["Debuggers"],
+  "activationEvents": ["onCommand:rentgenExpense.debugDemo", "onDebug"],
+  "capabilities": {
+    "untrustedWorkspaces": {"supported": false},
+    "virtualWorkspaces": {"supported": false}
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "rentgenExpense.debugDemo",
+        "category": "Рентген",
+        "title": "Отладить учебную расходную накладную"
+      }
+    ],
+    "languages": [
+      {"id": "rentgen-expense-bsl", "aliases": ["BSL · Рентген"], "mimetypes": ["text/x-rentgen-expense-bsl"]}
+    ],
+    "breakpoints": [{"language": "rentgen-expense-bsl"}],
+    "debuggers": [
+      {"type": "rentgen-expense", "label": "Рентген. Учебная расходная накладная"}
+    ]
+  },
+  "scripts": {"test": "node --test test/*.test.cjs"}
+}

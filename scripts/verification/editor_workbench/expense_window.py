@@ -1,0 +1,212 @@
+"""Run the real expense adapter under a pinned Linux VSCodium debug session."""
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import traceback
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+MODULE = "integrations/expense-bsl/ExpenseDemo/Forms/Check/Ext/Form/Module.bsl"
+SCENARIO = "rust/posting-core/fixtures/expense.json"
+VERIFIERS = "scripts/verification/editor_workbench"
+IDENTITY = "rentgen.expense-debug"
+VERSION = "0.0.1"
+TARGET = "linux-x64"
+DIRECTORY = f"{IDENTITY}-{VERSION}-{TARGET}"
+STAGES = {
+    "PROFILE", "ENV", "EXTENSION", "BUSY", "SESSION",
+    "WORKSPACE", "START", "STEP_OVER", "BREAKPOINT", "CONTINUE", "BACK", "STALE",
+    "STALE_SCOPES", "STALE_VARIABLES", "END", "ADAPTER_ERROR", "DAP_PROTOCOL",
+    *("DAP_" + cmd for cmd in ("SOURCE", "STACKTRACE", "LAUNCH", "STOPPED", "TERMINATED",
+                               "NEXT", "CONTINUE", "STEPBACK", "STEPOUT", "SETBREAKPOINTS",
+                               "SCOPES", "VARIABLES", "DISCONNECT")),
+    *(f"{kind}_{line}" for kind in ("STACK", "FOCUS", "URI", "SOURCE", "SELECTION", "TEXT", "LOCALS")
+      for line in (67, 71, 93, 92)),
+}
+
+
+class Rejected(Exception):
+    """Only constant stage labels may reach the Actions log."""
+
+
+def require(condition, stage):
+    if not condition:
+        raise Rejected(stage)
+
+
+def verify_observation(doc, api_version, pins):
+    import json
+
+    require(type(doc) is dict, "OBSERVATION")
+    if set(doc) == {"error"}:
+        label = doc["error"]
+        require(isinstance(label, str) and label.removeprefix("TIMEOUT_") in STAGES, "OBSERVER")
+        raise Rejected(label)
+    variables = doc.get("variables")
+    require(type(variables) is list and len(variables) == 4 and
+            all(method in ("ide", "custom") for method in variables) and doc.get("breakpoint") == "ide"
+            and type(doc.get("adapter_exit_observed")) is bool, "METHOD")
+    expected = dict(schema=1, api_version=api_version, **pins, source_reference=1,
+                    installed=True, command="rentgenExpense.debugDemo", second_start_refused=True,
+                    language="rentgen-expense-bsl", breakpoint_command="editor.debug.action.toggleBreakpoint",
+                    disconnect=True, adapter_exit_observed=doc["adapter_exit_observed"],
+                    lines=[67, 71, 93, 92], callers=[48] * 4, reasons=["entry", "step", "breakpoint", "step"],
+                    variables=variables, breakpoint="ide", document="RN-002", expected_revision=0,
+                    revision=0, sku="CABLE", requested=110000, available=107500, movements=0,
+                    stale_frame=True, stale_variables=True, terminated=True)
+    # Distinguish booleans from numbers, reject extra fields and all payloads
+    # which could smuggle source text, paths or arbitrary variable values.
+    require(json.dumps(doc, sort_keys=True) == json.dumps(expected, sort_keys=True), "OBSERVATION")
+    return expected
+
+
+def manifest():
+    return dict(name="expense-window-observer", publisher="rentgen", version="0.0.1",
+                main="./expense-window.cjs", engines=dict(vscode="^1.101.0"),
+                activationEvents=["onStartupFinished"])
+
+
+def private(path, data, mode):
+    with path.open("xb") as out:
+        out.write(data)
+        os.fchmod(out.fileno(), mode)
+
+
+def checked(binding, path, mode, limit):
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.getuid()
+            and stat.S_IMODE(info.st_mode) == mode, "PRIVATE_FILE")
+    return binding.read(path, limit)
+
+
+def run_editor(root, profile, pins):
+    require(os.environ.get("DISPLAY") and os.environ.get("XAUTHORITY"), "DISPLAY")
+    env = dict(PATH="/usr/bin:/bin", HOME=str(root / "home"), TMPDIR=str(root / "tmp"),
+               LANG="C.UTF-8", DISPLAY=os.environ["DISPLAY"], XAUTHORITY=os.environ["XAUTHORITY"],
+               XDG_RUNTIME_DIR=str(root / "xdg"), GDK_BACKEND="x11", RENTGEN_EXPENSE_PROFILE=str(profile))
+    env["RENTGEN_EXPENSE_EXTENSION"] = str(root / "extensions" / DIRECTORY)
+    env.update({"RENTGEN_EXPENSE_" + key.upper(): digest for key, digest in pins.items()})
+    args = ["/usr/bin/python3", "-I", "-B", HERE / "linux_tree.py", "100", root / "editor/codium",
+            "--user-data-dir", root / "user-data", "--extensions-dir", root / "extensions",
+            "--extensionDevelopmentPath=" + str(root / "observer"), "--new-window", "--skip-welcome",
+            "--skip-release-notes", "--disable-gpu", "--disable-updates", "--disable-telemetry"]
+    with subprocess.Popen(args, env=env, cwd=root, start_new_session=True, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
+        try:
+            return proc.wait(timeout=120)
+        except subprocess.TimeoutExpired:
+            # Let the private subreaper drain helpers, including detached children.
+            proc.terminate()
+            try:
+                proc.wait(timeout=12)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            raise Rejected("TREE_TIMEOUT") from None
+
+
+def main():
+    require(sys.platform == "linux" and os.uname().machine == "x86_64" and os.getuid() != 0
+            and os.environ.get("GITHUB_ACTIONS") == "true" and not sys.argv[1:], "HOST")
+    sys.path.insert(0, str(HERE))
+    try:
+        import linux_install as editor
+    finally:
+        sys.path.pop(0)
+    binding, inputs = editor.binding, editor.inputs
+    sha = os.environ["GITHUB_SHA"]
+    run, attempt = os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"]
+    require(re.fullmatch("[a-f0-9]{40}", sha) and binding.git("rev-parse", "HEAD").decode().strip() == sha
+            and all(re.fullmatch("[1-9][0-9]*", value) for value in (run, attempt)), "CONTEXT")
+    tree = binding.git("rev-parse", "HEAD^{tree}").decode().strip()
+
+    def checkout(name):
+        raw = binding.read(ROOT / name, 256 * 1024)
+        require(binding.git("show", sha + ":" + name) == raw, "CHECKOUT")
+        return raw
+
+    cli = ROOT / "output/expense/rentgen-expense"
+    editor._plain(cli.parent)
+    editor._regular(cli)
+    binary = binding.read(cli, 64 * binding.MIB)
+    require(binding.digest(binary) == os.environ["RENTGEN_CLI_SHA256"], "CLI")
+    module = checkout(MODULE)
+    scenario = checkout(SCENARIO)
+    observer = checkout(VERIFIERS + "/expense-window.cjs")
+    support = {name: binding.digest(checkout(VERIFIERS + "/" + name)) for name in
+               ("expense_window.py", "linux_install.py", "linux_tree.py", "archive.py", "inputs.py")}
+    pins = dict(cli_sha256=binding.digest(binary), scenario_sha256=binding.digest(scenario),
+                source_sha256=binding.digest(module))
+    temp = Path(os.environ["RUNNER_TEMP"])
+    editor._plain(temp)
+    root = temp / "expense-codium"
+    root.mkdir(mode=0o700)
+    for name in ("xdg", "profile", "observer"):
+        (root / name).mkdir(mode=0o700)
+    profile = root / "profile"
+    bundle = {
+        # Only the installed VSIX supplies the CLI and the scenario.
+        root / "observer/expense-window.cjs": (observer, 0o400),
+        root / "observer/package.json": (binding.encoded(manifest()).encode(), 0o400),
+    }
+    for path, (raw, mode) in bundle.items():
+        private(path, raw, mode)
+    package = ROOT / "output/expense-debug-linux-x64.vsix"
+    editor._regular(package)
+    raw = binding.read(package, 70 * binding.MIB)
+    builder = inputs.load(ROOT / "integrations/expense-debug/build.py", "expense_build")
+    rebuilt = builder.build_bytes(cli, cli.with_name("NOTICES.txt"), TARGET, pins["cli_sha256"])
+    require(raw == rebuilt, "PACKAGE")
+    archive = root / "editor.tar.gz"
+    editor._download(archive)
+    entries = editor._inventory(archive, root / "editor")
+    commit = editor._editor(root / "editor", entries)
+    editor._install(root, package, settings={
+        "debug.openDebug": "openOnDebugBreak", "debug.focusEditorOnBreak": True,
+        "debug.confirmOnExit": "never",
+    })
+
+    def verify_install():
+        files = editor.installed_extension(root / "extensions", raw, IDENTITY, VERSION, TARGET)
+        require(files["bin/rentgen-expense"]["sha256"] == pins["cli_sha256"] and
+                files["data/expense.json"]["sha256"] == pins["scenario_sha256"], "PAYLOAD")
+        extension = root / "extensions" / DIRECTORY
+        require(os.access(extension / "bin/rentgen-expense", os.X_OK), "EXECUTE")
+        require(binding.decoded(binding.read(extension / "inputs.json", 4096))
+                == dict(schema=1, platform=TARGET, **pins), "PINS")
+        return editor._receipt(files)
+
+    installed_tree = verify_install()
+    status = run_editor(root, profile, pins)
+    result = profile / "observation.json"
+    require(result.is_file(), "NO_OBSERVATION")
+    observation = verify_observation(binding.decoded(checked(binding, result, 0o600, 4096)),
+                                     editor.PIN["api_version"], pins)
+    require(status == 0, "TREE")
+    require(commit == editor._editor(root / "editor", entries), "EDITOR")
+    require(installed_tree == verify_install() and raw == binding.read(package, len(raw)), "INSTALLED")
+    for path, (expected, mode) in bundle.items():
+        require(checked(binding, path, mode, len(expected)) == expected, "CHANGED")
+    install = dict(version=editor.PIN["version"], api_version=editor.PIN["api_version"], commit=commit,
+                   archive_sha256=editor.PIN["sha256"], editor_exe_sha256=entries["codium"][3],
+                   editor_tree_sha256=editor._receipt(entries), extension_id=IDENTITY,
+                   extension_version=VERSION, extension_tree_sha256=installed_tree,
+                   vsix_sha256=binding.digest(raw))
+    inputs.save(ROOT / "output/expense-window.json",
+                dict(schema=1, source=sha, tree=tree, run=run, attempt=attempt,
+                     scope="expense-dap-installed-vscodium-linux-x64", install=install,
+                     observer_sha256=binding.digest(observer), verifier_sha256=support,
+                     observation=observation, process_tree_closed=True, installed_bytes_rechecked=True,
+                     native_session=False))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Rejected as error:
+        raise SystemExit("EXPENSE_WINDOW_" + str(error)) from None
+    except Exception as error:
+        entries = [line for frame, line in traceback.walk_tb(error.__traceback__) if frame.f_globals is globals()]
+        raise SystemExit(f"EXPENSE_WINDOW_FAILED {type(error).__name__} line {entries[-1]}") from None

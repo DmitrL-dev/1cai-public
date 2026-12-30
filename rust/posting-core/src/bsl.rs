@@ -97,6 +97,16 @@ fn extract(module: &str) -> Result<Source, &'static str> {
     })
 }
 
+/// Return the exact module for a read-only debugger source request, including its BOM.
+pub fn embedded_module() -> &'static str {
+    MODULE
+}
+
+/// Recover the line mapping of the fragment actually executed in this build.
+pub fn embedded_source() -> Result<Source, &'static str> {
+    extract(MODULE)
+}
+
 fn evaluate(module: &str, scenario: Scenario) -> Result<Inspection, &'static str> {
     evaluate_with(module, scenario, None)
 }

@@ -1,0 +1,188 @@
+"""Build a reproducible, platform-specific expense debugger VSIX offline."""
+import argparse
+import hashlib
+from io import BytesIO
+import json
+from pathlib import Path
+import re
+import stat
+from struct import unpack_from
+import tomllib
+from xml.sax.saxutils import escape, quoteattr
+from zipfile import ZIP_STORED, ZipFile, ZipInfo
+
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+CORE = ROOT / "rust/posting-core"
+MODULE = ROOT / "integrations/expense-bsl/ExpenseDemo/Forms/Check/Ext/Form/Module.bsl"
+BINARIES = {"linux-x64": "rentgen-expense", "win32-x64": "rentgen-expense.exe"}
+
+
+def _read(path, limit=4 * 1024**2):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= limit:
+        raise ValueError("Expected a regular, nonempty, bounded input file")
+    with path.open("rb") as stream:
+        data = stream.read(info.st_size + 1)
+    if len(data) != info.st_size:
+        raise ValueError("Input size changed while reading")
+    return data
+
+
+def _elf_x64(data):
+    # The Linux CLI can be either ET_EXEC or a position-independent ET_DYN.
+    if len(data) < 64 or data[:7] != b"\x7fELF\x02\x01\x01" or data[7] not in (0, 3):
+        return False
+    kind, machine, version, entry, table = unpack_from("<HHIQQ", data, 16)
+    header, stride, count = unpack_from("<HHH", data, 52)
+    if (kind not in (2, 3) or machine != 62 or version != 1 or not entry
+            or header != 64 or stride != 56 or table < header or table + stride * count > len(data)):
+        return False
+    executable = False
+    for i in range(count):
+        tag, flags, offset, address, size, memory = unpack_from("<IIQQ8xQQ", data, table + i * stride)
+        if tag == 1:  # PT_LOAD
+            if size > memory or offset + size > len(data):
+                return False
+            if flags & 1 and address <= entry < address + size:
+                executable = True
+    return executable
+
+
+def _pe_x64(data):
+    if len(data) < 64 or data[:2] != b"MZ":
+        return False
+    pe, = unpack_from("<I", data, 60)
+    if pe < 64 or pe + 24 > len(data):
+        return False
+    signature, machine, count, size, flags = unpack_from("<4sHH12xHH", data, pe)
+    optional = pe + 24
+    table = optional + size
+    if (signature != b"PE\0\0" or machine != 0x8664 or (flags & 0x2002) != 2
+            or size < 112 or table + 40 * count > len(data)):
+        return False
+    magic, entry, subsystem = unpack_from("<H14xI48xH", data, optional)
+    if magic != 0x20B or subsystem != 3 or not entry:  # PE32+ console executable
+        return False
+    executable = False
+    for i in range(count):
+        virtual, address, raw, offset, flags = unpack_from("<IIII12xI", data, table + i * 40 + 8)
+        if offset + raw > len(data):
+            return False
+        if flags & 0x20000000 and address <= entry < address + min(virtual, raw):
+            executable = True
+    return executable
+
+
+def _check_notices(notices, license_bytes):
+    # examples/notices.rs emits the repository license and one section per locked crate.
+    lock = tomllib.loads(_read(CORE / "Cargo.lock").decode())
+    expected = sorted(f"{p['name']} {p['version']}" for p in lock["package"] if "source" in p)
+    parts = re.split(r"^--- ([A-Za-z0-9_-]+ \S+) ---\n", notices.decode(), flags=re.MULTILINE)
+    if (parts[0] != license_bytes.decode() + "\n" or parts[1::2] != expected
+            or any(not body.strip() for body in parts[2::2])):
+        raise ValueError("NOTICES.txt differs from the expense CLI license inventory")
+
+
+def _manifest(package, platform):
+    if ((package["publisher"], package["name"], package["version"], package["main"])
+            != ("rentgen", "expense-debug", "0.0.1", "./extension.cjs")
+            or any(package.get(key) for key in (
+                "dependencies", "devDependencies", "optionalDependencies", "peerDependencies",
+                "extensionDependencies", "extensionPack", "browser",
+            ))):
+        raise ValueError("Expected the standalone rentgen.expense-debug extension")
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
+<Metadata>
+<Identity Language="ru-RU" Id={quoteattr(package['name'])} Version={quoteattr(package['version'])} Publisher={quoteattr(package['publisher'])} TargetPlatform={quoteattr(platform)}/>
+<DisplayName>{escape(package['displayName'])}</DisplayName>
+<Description xml:space="preserve">{escape(package['description'])}</Description>
+<Categories>Debuggers</Categories>
+<Properties>
+<Property Id="Microsoft.VisualStudio.Code.Engine" Value={quoteattr(package['engines']['vscode'])}/>
+<Property Id="Microsoft.VisualStudio.Code.ExtensionKind" Value={quoteattr(','.join(package['extensionKind']))}/>
+<Property Id="Microsoft.VisualStudio.Code.ExecutesCode" Value="true"/>
+</Properties><License>extension/LICENSE.txt</License>
+</Metadata><Installation><InstallationTarget Id="Microsoft.VisualStudio.Code"/></Installation><Dependencies/>
+<Assets>
+<Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true"/>
+<Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true"/>
+<Asset Type="Microsoft.VisualStudio.Services.Content.License" Path="extension/LICENSE.txt" Addressable="true"/>
+</Assets></PackageManifest>
+""".encode()
+
+
+def _content_types(binary):
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="vsixmanifest" ContentType="text/xml"/>
+<Default Extension="cjs" ContentType="application/javascript"/>
+<Default Extension="json" ContentType="application/json"/>
+<Default Extension="md" ContentType="text/markdown"/>
+<Default Extension="txt" ContentType="text/plain"/>
+<Override PartName="/{binary}" ContentType="application/octet-stream"/>
+</Types>
+""".encode()
+
+
+def build_bytes(cli: Path, notices: Path, platform: str, sha256: str) -> bytes:
+    if platform not in BINARIES:
+        raise ValueError("Unsupported target platform")
+    data = _read(cli, 64 * 1024**2)
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != sha256.lower():
+        raise ValueError("CLI SHA-256 mismatch")
+    check = _elf_x64 if platform == "linux-x64" else _pe_x64
+    if not check(data):
+        raise ValueError("CLI executable format does not match target platform")
+
+    license_bytes = _read(ROOT / "LICENSE")
+    notice_bytes = _read(notices)
+    _check_notices(notice_bytes, license_bytes)
+    package = _read(HERE / "package.json")
+    scenario = _read(CORE / "fixtures/expense.json", 256 * 1024)
+    inputs = dict(schema=1, platform=platform, cli_sha256=digest,
+                  scenario_sha256=hashlib.sha256(scenario).hexdigest(),
+                  source_sha256=hashlib.sha256(_read(MODULE)).hexdigest())
+    binary = "extension/bin/" + BINARIES[platform]
+    files = {
+        "extension.vsixmanifest": _manifest(json.loads(package), platform),
+        "[Content_Types].xml": _content_types(binary),
+        "extension/package.json": package,
+        "extension/extension.cjs": _read(HERE / "extension.cjs"),
+        "extension/README.md": _read(HERE / "README.md"),
+        "extension/LICENSE.txt": license_bytes,
+        "extension/NOTICES.txt": notice_bytes,
+        "extension/inputs.json": json.dumps(inputs, separators=(",", ":")).encode(),
+        "extension/data/expense.json": scenario,
+        binary: data,
+    }
+    output = BytesIO()
+    with ZipFile(output, "w", compression=ZIP_STORED) as archive:
+        for name, content in sorted(files.items()):
+            info = ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+            info.create_system = 3
+            info.external_attr = (0o100755 if name == binary else 0o100644) << 16
+            archive.writestr(info, content)
+    return output.getvalue()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--cli", type=Path, required=True)
+    parser.add_argument("--notices", type=Path, required=True)
+    parser.add_argument("--platform", choices=BINARIES, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--sha256", required=True)
+    args = parser.parse_args()
+    content = build_bytes(args.cli, args.notices, args.platform, args.sha256)
+    with args.output.open("xb") as stream:
+        stream.write(content)
+    print(json.dumps(dict(path=str(args.output.absolute()), size_bytes=len(content),
+                          sha256=hashlib.sha256(content).hexdigest())))
+
+
+if __name__ == "__main__":
+    main()
