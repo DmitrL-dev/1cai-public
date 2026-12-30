@@ -42,7 +42,7 @@ def test_preserve_dap_request_provenance():
     dict(disconnect=False), dict(adapter_exit_observed=0), dict(breakpoint="custom"),
     dict(breakpoint="skipped"), dict(variables=["ide"] * 3), dict(variables=["unknown"] * 4),
     dict(path="local"), dict(api_version="1.134.0"), dict(cli_sha256="d" * 64),
-    dict(reasons=["step"] * 4), dict(scenario_sha256="d" * 64),
+    dict(reasons=["step"] * 4), dict(scenario_sha256="d" * 64), dict(entryStage="REVEALED"),
 ])
 def test_reject_false_or_unbound_dap_receipt(change):
     with pytest.raises(window.Rejected):
@@ -61,6 +61,11 @@ def test_reject_false_or_unbound_dap_receipt(change):
     ("ENTRY_STACK_REPLY_71", "OBSERVER"), ("OPEN_93", "OBSERVER"),
     ("LANGUAGE_67", "LANGUAGE_67"), ("CONTENT_67", "CONTENT_67"), ("DIRTY_67", "DIRTY_67"),
     ("NO_EDITOR_67", "NO_EDITOR_67"), ("OTHER_EDITOR_71", "OTHER_EDITOR_71"),
+    ("NO_EDITOR_VISIBLE_67", "NO_EDITOR_VISIBLE_67"), ("NO_EDITOR_TAB_67", "NO_EDITOR_TAB_67"),
+    ("NO_EDITOR_VISIBLE_TAB_67", "NO_EDITOR_VISIBLE_TAB_67"),
+    ("NO_EDITOR_VISIBLE_71", "OBSERVER"), ("NO_EDITOR_TAB_92", "OBSERVER"),
+    ("NO_EDITOR_ENTRY_REVEALED_93", "OBSERVER"), ("NO_EDITOR_ENTRY_OTHER_PATH_67", "OBSERVER"),
+    ("NO_EDITOR_ENTRY_SHOW\n::error::unexpected_67", "OBSERVER"), ("NO_EDITOR_ENTRY_/tmp_67", "OBSERVER"),
     ("HIDDEN_67", "HIDDEN_67"), ("ORIGIN_67", "ORIGIN_67"), ("CARET_93", "CARET_93"),
     ("TIMEOUT_VIEWPORT_92", "TIMEOUT_VIEWPORT_92"), ("CLOSED_71", "CLOSED_71"),
     ("CLOSED_67", "OBSERVER"), ("NO_EDITOR_42", "OBSERVER"), ("CONTENT_/tmp", "OBSERVER"),
@@ -69,6 +74,16 @@ def test_reject_false_or_unbound_dap_receipt(change):
 ])
 def test_only_bounded_diagnostics(label, code):
     with pytest.raises(window.Rejected, match="^" + code + "$"):
+        window.verify_observation({"error": label}, API, PINS)
+
+
+@pytest.mark.parametrize("entry", [
+    "IDLE", "PENDING", "STACK", "URI", "OPEN", "MODEL", "FOCUS", "OTHER", "SHOW",
+    "SHOW_REJECTED", "SHOW_RETURNED", "ACTIVATION_TIMEOUT", "NATIVE", "REVEALED", "GONE", "FAILED",
+])
+def test_entry_diagnostic_always_rejects_the_observation(entry):
+    label = f"NO_EDITOR_ENTRY_{entry}_67"
+    with pytest.raises(window.Rejected, match=f"^{label}$"):
         window.verify_observation({"error": label}, API, PINS)
 
 

@@ -274,7 +274,7 @@ async function wait(state, read, optionalMs) {
   } while (Date.now() < end);
   // The final delay can deliver either an adapter failure or the awaited event.
   live(state);
-  const value = read();
+  const value = read(true);
   if (value) return value;
   check(optionalMs !== undefined);
 }
@@ -305,10 +305,30 @@ function visible(state, line) {
     editor.visibleRanges.some(range => range.contains(editor.selection.active)) && editor.document;
 }
 
+const entryStages = new Set(['IDLE', 'PENDING', 'STACK', 'URI', 'OPEN', 'MODEL', 'FOCUS', 'OTHER',
+  'SHOW', 'SHOW_REJECTED', 'SHOW_RETURNED', 'ACTIVATION_TIMEOUT', 'NATIVE', 'REVEALED', 'GONE', 'FAILED']);
+
+// Called only after the last failed entry poll. Even a reported reveal
+// cannot substitute for an active editor with the expected visible selection.
+function missingEntryEditor(doc, id, product) {
+  try {
+    const visible = window.visibleTextEditors.some(editor => editor.document === doc);
+    const tab = window.tabGroups.all.some(group => group.tabs.some(({input}) =>
+      input instanceof vscode.TabInputText && moduleUri(input.uri, id)));
+    if (visible) return tab ? 'NO_EDITOR_VISIBLE_TAB' : 'NO_EDITOR_VISIBLE';
+    if (tab) return 'NO_EDITOR_TAB';
+    const value = product.exports?.entryStage;
+    if (entryStages.has(value)) return 'NO_EDITOR_ENTRY_' + value;
+  } catch {
+    // Neither extension exceptions nor arbitrary values may reach the receipt.
+  }
+  return 'NO_EDITOR';
+}
+
 // Keep diagnostics finite. A hidden text model, a competing editor and a
 // selection outside the viewport all need different fixes. Never open a
 // document or move the cursor to make the observation succeed.
-function viewFailure(state, line) {
+function viewFailure(state, line, product) {
   const doc = workspace.textDocuments.find(d => !d.isClosed && moduleUri(d.uri, state.id));
   if (!doc) return line === 67 ? 'OPEN' : 'CLOSED';
   if (doc.isDirty) return 'DIRTY';
@@ -316,7 +336,7 @@ function viewFailure(state, line) {
   const text = doc.getText();
   if (text !== state.content && text !== state.content.slice(1)) return 'CONTENT';
   const editor = window.activeTextEditor;
-  if (!editor) return 'NO_EDITOR';
+  if (!editor) return line === 67 && product ? missingEntryEditor(doc, state.id, product) : 'NO_EDITOR';
   if (editor.document !== doc) return 'OTHER_EDITOR';
   if (!window.visibleTextEditors.includes(editor)) return 'HIDDEN';
   if (editor.selections.length !== 1) return 'SELECTION';
@@ -343,7 +363,7 @@ async function entrySource(state, stop) {
   await wait(state, () => state.content);
 }
 
-async function inspect(state, index, line, reason) {
+async function inspect(state, index, line, reason, product) {
   stage = 'STACK_' + line;
   const stop = await wait(state, () => {
     const value = state.stops[index];
@@ -364,9 +384,9 @@ async function inspect(state, index, line, reason) {
     // here. Later stops must retain this same unchanged document.
     await entrySource(state, stop);
   }
-  const doc = await wait(state, () => {
+  const doc = await wait(state, final => {
     const selected = visible(state, line);
-    if (!selected) stage = viewFailure(state, line) + '_' + line;
+    if (!selected) stage = viewFailure(state, line, final && product) + '_' + line;
     return selected;
   });
   stage = 'TEXT_' + line;
@@ -502,7 +522,7 @@ async function run(state, subscriptions) {
   stage = 'START';
   check(await command(launchCommand) === true);
   await wait(state, () => product.isActive && state.session);
-  const seen = [await inspect(state, 0, 67, 'entry')];
+  const seen = [await inspect(state, 0, 67, 'entry', product)];
   stage = 'BUSY';
   check(await command(launchCommand) === false && debug.activeDebugSession?.id === state.id);
   stage = 'STEP_OVER';

@@ -86,8 +86,10 @@ function entryProbe() {
   f.api.debug.asDebugSourceUri = () => uri;
   f.api.debug.activeDebugSession = state.session;
   f.api.debug.activeStackItem = {session:state.session, threadId:1, frameId:top.id};
+  f.api.TabInputText = class { constructor(uri) { this.uri = uri; } };
+  f.api.window.tabGroups = {all:[]};
   return {...sample, uri, top, caller,
-    inspect:() => f.inspect(state, 0, 67, 'entry'),
+    inspect:() => f.inspect(state, 0, 67, 'entry', f.product),
     stack(seq, startFrame = 0, levels = 1) {
       probe.onWillReceiveMessage({type:'request', command:'stackTrace', seq, arguments:{threadId:1, startFrame, levels}});
     },
@@ -157,6 +159,69 @@ test('diagnose a loaded model separately from a focused selection and a visible 
   editor.selection.active.line = 66;
   await assert.rejects(p.inspect(), /VIEWPORT_67/);
   assert.equal(p.state.failure, undefined);
+});
+
+function loadedEntry() {
+  const p = entryProbe();
+  p.send(1);
+  p.reply(1);
+  const doc = {uri:p.uri, languageId:'rentgen-expense-bsl', getText:() => content};
+  p.f.api.workspace.textDocuments.push(doc);
+  return {...p, doc};
+}
+
+test('missing focus distinguishes visible model, exact text tab and both without reading exports', async () => {
+  const p = loadedEntry();
+  const {window, TabInputText} = p.f.api;
+  let reads = 0;
+  Object.defineProperty(p.f.product, 'exports', {get() { reads++; return {entryStage:'REVEALED'}; }});
+  const other = {...p.uri, query:'session=other&ref=1'};
+  window.visibleTextEditors.push({document:{...p.doc, uri:other}}, {document:p.doc});
+  const group = {tabs:[{input:new TabInputText(other)}, {input:{uri:p.uri}}]};
+  window.tabGroups.all.push({tabs:[]}, group);
+  await assert.rejects(p.inspect(), {message:'NO_EDITOR_VISIBLE_67'});
+  group.tabs.push({input:new TabInputText({...p.uri, path:'/Module.bsl'})});
+  await assert.rejects(p.inspect(), {message:'NO_EDITOR_VISIBLE_TAB_67'});
+  window.visibleTextEditors.pop();
+  await assert.rejects(p.inspect(), {message:'NO_EDITOR_TAB_67'});
+  assert.equal(reads, 0);
+  group.tabs.pop();
+  await assert.rejects(p.inspect(), {message:'NO_EDITOR_ENTRY_REVEALED_67'});
+  assert.equal(reads, 1);
+  assert.equal(window.activeTextEditor, undefined);
+});
+
+test('the installed extension cannot supply an unbounded error or claim success', async () => {
+  const p = loadedEntry();
+  let reads = 0;
+  for (const value of ['IDLE', 'PENDING', 'STACK', 'URI', 'OPEN', 'MODEL', 'FOCUS', 'OTHER', 'SHOW',
+    'SHOW_REJECTED', 'SHOW_RETURNED', 'ACTIVATION_TIMEOUT', 'NATIVE', 'REVEALED', 'GONE', 'FAILED']) {
+    p.f.product.exports = {get entryStage() { reads++; return value; }};
+    const before = reads;
+    await assert.rejects(p.inspect(), {message:'NO_EDITOR_ENTRY_' + value + '_67'});
+    assert.equal(reads, before + 1);
+  }
+  for (const value of [undefined, null, 'OPEN\n::error::private', 'show', 'C:\\private',
+    {toString:() => 'SHOW'}, ['SHOW'], Symbol('SHOW')]) {
+    p.f.product.exports = {entryStage:value};
+    await assert.rejects(p.inspect(), {message:'NO_EDITOR_67'});
+  }
+  p.f.product.exports = {get entryStage() { throw new Error('private'); }};
+  await assert.rejects(p.inspect(), {message:'NO_EDITOR_67'});
+  Object.defineProperty(p.f.product, 'exports', {get() { throw new Error('private'); }});
+  await assert.rejects(p.inspect(), {message:'NO_EDITOR_67'});
+});
+
+test('a transient missing editor never requests product diagnostics', async () => {
+  const p = loadedEntry();
+  let reads = 0;
+  p.f.product.exports = {get entryStage() { reads++; return 'SHOW'; }};
+  p.doc.getText = () => {
+    queueMicrotask(() => { p.f.api.window.activeTextEditor = {document:{uri:{scheme:'file'}}}; });
+    return content;
+  };
+  await assert.rejects(p.inspect(), {message:'OTHER_EDITOR_67'});
+  assert.equal(reads, 0);
 });
 
 test('only a matching reply completes the first observed source request', () => {

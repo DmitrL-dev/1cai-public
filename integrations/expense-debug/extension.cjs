@@ -180,7 +180,7 @@ exports.activate = async context => {
   // The show RPC can finish before the host announces the active editor.
   // Wait for that one editor only. A conflicting event ends this attempt
   // even if the user switches back before the next turn of the event loop.
-  async function waitForEditor(shown, current) {
+  async function waitForEditor(shown, current, start) {
     const subscriptions = [];
     let timer;
     try {
@@ -194,7 +194,10 @@ exports.activate = async context => {
         subscriptions.push(vscode.window.onDidChangeTextEditorSelection(event => {
           if (event.textEditor === shown && event.kind !== undefined) resolve(false);
         }));
-        timer = setTimeout(() => reject(new Error(FAILED)), 1500);
+        timer = setTimeout(() => {
+          start.entryStage = 'ACTIVATION_TIMEOUT';
+          reject(new Error(FAILED));
+        }, 1500);
       });
     } finally {
       clearTimeout(timer);
@@ -206,23 +209,33 @@ exports.activate = async context => {
   // The adapter owns its coordinates. Subsequent navigation belongs to the IDE.
   async function showEntry(start, frameId, current) {
     const session = start.session;
+    start.entryStage = 'STACK';
     const stack = await session.customRequest('stackTrace', {threadId:1, startFrame:0, levels:1});
     if (!current()) return;
     const frame = stack?.stackFrames?.[0];
-    if (frame && frame.id !== frameId) return; // The user selected the caller.
+    if (frame && frame.id !== frameId) {
+      start.entryStage = 'OTHER'; // The user selected the caller.
+      return;
+    }
     const source = frame?.source;
     check(Array.isArray(stack?.stackFrames) && stack.stackFrames.length === 1 && source?.name === 'Module.bsl' && source.path === source.name &&
       source.sourceReference === 1 && Array.isArray(source.checksums) && source.checksums.length === 1 &&
       source.checksums[0]?.algorithm === 'SHA256' && source.checksums[0].checksum === pins.source_sha256 &&
       Number.isSafeInteger(frame.line) && frame.line > 0 &&
       Number.isSafeInteger(frame.column) && frame.column > 0);
+    start.entryStage = 'URI';
     const uri = debug.asDebugSourceUri(source, session);
     const same = value => value?.scheme === 'debug' && !value.authority && !value.fragment &&
       (value.path === source.name || value.path === '/' + source.name) &&
       value.query === 'session=' + session.id + '&ref=1';
     check(same(uri));
-    const doc = await openEntry(uri, current);
+    // The workbench may already have resolved this exact source itself.
+    // Reuse the live model without a second provider call. It must pass
+    // the same integrity, language and coordinate checks as a fresh model.
+    start.entryStage = 'OPEN';
+    const doc = workspace.textDocuments?.find(d => !d.isClosed && same(d.uri)) ?? await openEntry(uri, current);
     if (!current() || !doc) return;
+    start.entryStage = 'MODEL';
     check(same(doc.uri) && !doc.isClosed && !doc.isDirty && doc.languageId === 'rentgen-expense-bsl');
     // The text model can strip the single UTF-8 signature from the wire text.
     const text = doc.getText();
@@ -231,15 +244,34 @@ exports.activate = async context => {
     check(line < doc.lineCount && column <= doc.lineAt(line).text.length);
     const editor = vscode.window.activeTextEditor;
     if (editor?.document === doc && editor.selections.length === 1 &&
-        editor.selection.active.line === line && editor.visibleRanges.some(r => r.contains(editor.selection.active)))
+        editor.selection.active.line === line && editor.visibleRanges.some(r => r.contains(editor.selection.active))) {
+      start.entryStage = 'NATIVE';
       return;
-    if (editor && editor !== start.previousEditor && editor.document !== doc) return;
+    }
+    // Between a lost session and its return the user can place a cursor
+    // in the exact same model. Apply no selection until this is ruled out.
+    const selected = start.focusUntil && editor?.document === doc &&
+      (editor.selections.length !== 1 || !editor.selection.isEmpty ||
+        editor.selection.active.line !== 0 || editor.selection.active.character !== 0);
+    if (selected || (editor && editor !== start.previousEditor && editor.document !== doc)) {
+      start.entryStage = 'OTHER';
+      return;
+    }
     const version = doc.version;
     const range = new vscode.Range(line, column, line, column);
     start.entrySeen = true; // A transient thread-only focus must not repeat the show RPC.
-    const shown = await vscode.window.showTextDocument(doc, {
-      preview:true, preserveFocus:false, selection:range
-    });
+    let shown;
+    start.entryStage = 'SHOW';
+    try {
+      shown = await vscode.window.showTextDocument(doc, {
+        viewColumn:editor?.viewColumn ?? vscode.ViewColumn.One,
+        preview:false, preserveFocus:false, selection:range
+      });
+    } catch (error) {
+      start.entryStage = 'SHOW_REJECTED';
+      throw error;
+    }
+    start.entryStage = 'SHOW_RETURNED';
     // Resolving the model and making the first editor visible are separate
     // host operations. Correct only an untouched default caret in that editor.
     // A later frame, a different tab or a fresh selection belongs to the user.
@@ -253,44 +285,63 @@ exports.activate = async context => {
     const active = vscode.window.activeTextEditor;
     if (active !== shown) {
       if (active && (active !== editor || active !== start.previousEditor)) return;
-      if (!cursor.isEmpty || !(await waitForEditor(shown, current)) || !valid() ||
+      if (!cursor.isEmpty || !(await waitForEditor(shown, current, start)) || !valid() ||
           shown !== vscode.window.activeTextEditor || !shown.selection.isEqual(cursor)) return;
     }
     if (origin && (line || column))
       shown.selection = new vscode.Selection(line, column, line, column);
     if (origin || !shown.visibleRanges.some(r => r.contains(cursor.active)))
       shown.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+    start.entryStage = 'REVEALED';
   }
 
   function revealEntry() {
     const start = running;
-    const frameId = debug.activeStackItem?.frameId;
-    if (!start || start.entrySeen || start.openingEntry || !Number.isSafeInteger(frameId)) return;
-    const permitted = () => running === start && !start.stopping && !blocked(start.id) &&
-      debug.activeDebugSession?.id === start.id;
-    const current = () => {
+    if (!start || start.entrySeen) return;
+    const allowed = () => {
       const item = debug.activeStackItem;
-      return permitted() && item?.session.id === start.id && item.threadId === 1 && item.frameId === frameId;
+      return running === start && !start.stopping && !blocked(start.id) &&
+        (!item || (item.session.id === start.id && item.threadId === 1 &&
+          (item.frameId === undefined || start.entryFrame === undefined || item.frameId === start.entryFrame)));
     };
-    if (!current()) return;
-    // The host can momentarily report only a thread while populating the
-    // active stack. Allow the same initial frame to return, never a later stop.
-    start.entryFrame ??= frameId;
-    if (start.entryFrame !== frameId) {
+    const finish = stage => {
+      start.entryStage = stage;
       start.entrySeen = true;
       delete start.previousEditor;
-      return;
-    }
+    };
+    // Record conflicting navigation even when the original request is in
+    // flight and the host switches back before that request completes.
+    if (!allowed()) return finish('GONE');
+    if (start.openingEntry) return;
+    if (start.focusUntil && Date.now() > start.focusUntil) return finish('GONE');
+    const frameId = debug.activeStackItem?.frameId;
+    if (!Number.isSafeInteger(frameId) || debug.activeDebugSession?.id !== start.id) return;
+    start.entryFrame ??= frameId;
+    const current = () => {
+      if (start.entryStage === 'GONE' || !allowed()) {
+        if (!start.entrySeen) finish('GONE');
+        return false;
+      }
+      const focused = debug.activeDebugSession?.id === start.id && debug.activeStackItem?.frameId === frameId;
+      if (!focused && !start.entrySeen) start.entryStage = 'FOCUS';
+      return focused;
+    };
     start.openingEntry = true;
     return showEntry(start, frameId, current).catch(() => {
+      // Once a verification or display request fails it cannot be retried
+      // just because a focus event arrives later.
+      start.entrySeen = true;
       if (current()) refused('Не удалось открыть проверенный исходник учебной накладной.');
     }).finally(() => {
       start.openingEntry = false;
-      const item = debug.activeStackItem;
-      if (!start.entrySeen && permitted() && (!item || (item.session.id === start.id && item.threadId === 1 &&
-          item.frameId === undefined))) return;
-      start.entrySeen = true;
-      delete start.previousEditor;
+      // At cold start either the session or its selected frame can be
+      // absent for one notification. Allow one bounded return of that
+      // exact frame, only before sending the first display request.
+      if (!start.entrySeen && start.entryStage === 'FOCUS' && !start.focusUntil && allowed()) {
+        start.focusUntil = Date.now() + 1500;
+        return revealEntry();
+      }
+      finish(start.entryStage);
     });
   }
   add(debug.onDidChangeActiveStackItem(revealEntry));
@@ -358,7 +409,7 @@ exports.activate = async context => {
     if (pending || running) return refused(BUSY);
     const reason = blocked();
     if (reason) return refused(reason);
-    const start = pending = {ticket:randomUUID(), previousEditor:vscode.window.activeTextEditor, config:{
+    const start = pending = {ticket:randomUUID(), entryStage:'PENDING', previousEditor:vscode.window.activeTextEditor, config:{
       type:TYPE, request:'launch', name:'Расходная накладная · шаг 6', stopOnEntry:true,
       scenarioSha256:pins.scenario_sha256, sourceSha256:pins.source_sha256
     }};
@@ -380,4 +431,10 @@ exports.activate = async context => {
       if (running !== start) stopOwned(start);
     }
   }));
+
+  // Read-only failure context. No source text, identifiers, host paths or
+  // error messages escape. Consumers must observe the actual UI separately.
+  return Object.freeze({
+    get entryStage() { return running?.entryStage ?? (pending ? 'PENDING' : 'IDLE'); }
+  });
 };

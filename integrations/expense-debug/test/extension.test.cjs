@@ -80,7 +80,7 @@ async function fixture(t, options = {}) {
     }
   };
   const api = {
-    debug, workspace, env:{uiKind:1}, UIKind:{Desktop:1}, ExtensionMode:{Production:1},
+    debug, workspace, env:{uiKind:1}, UIKind:{Desktop:1}, ExtensionMode:{Production:1}, ViewColumn:{One:1},
     window:{
       onDidChangeActiveTextEditor:event(f, 'editorChanged'),
       onDidChangeTextEditorSelection:event(f, 'selectionChanged'),
@@ -109,7 +109,7 @@ async function fixture(t, options = {}) {
       PATH:path.join(profile, 'other'), RENTGEN_EXPENSE_PROFILE:path.join(profile, 'observer'),
       RENTGEN_EXPENSE_EXTENSION:path.join(profile, 'other'), RENTGEN_EXPENSE_CLI_SHA256:sha('other')
     }});
-  await extension.activate(context);
+  f.product = await extension.activate(context);
   t.after(() => context.subscriptions.reverse().forEach(item => item.dispose()));
   return Object.assign(f, {api, workspace, debug});
 }
@@ -367,6 +367,8 @@ for (const early of [true,false]) test('reveal the verified debug URI once at th
   assert.equal(doc, state.doc);
   assert.deepEqual(opts.selection.args, [1,4,1,4]);
   assert.equal(opts.preserveFocus, false);
+  assert.equal(opts.preview, false);
+  assert.equal(opts.viewColumn, f.api.ViewColumn.One);
   await f.focusChanged();
   f.debug.activeStackItem.frameId += 4;
   await f.frameChanged();
@@ -394,6 +396,162 @@ test('a cold workbench can register debug documents after the first stop', async
   assert.equal(state.requests.length, 1);
   assert.equal(state.shown.length, 1);
   assert.deepEqual(f.messages, []);
+});
+
+test('one immutable status and the verified native model avoid a second provider request', async t => {
+  const f = await entryFixture(t);
+  assert.deepEqual(Object.keys(f.product), ['entryStage']);
+  assert.ok(Object.isFrozen(f.product));
+  assert.equal(f.product.entryStage, 'IDLE');
+  assert.equal(await f.run(), true);
+  assert.equal(f.product.entryStage, 'PENDING');
+  const state = entry(f, f.session);
+  const stale = {...state.doc, uri:{...state.uri,query:'session=other&ref=1'}};
+  f.workspace.textDocuments = [stale, {...state.doc,isClosed:true}, state.doc];
+  const {editor} = openingEditor(f, state, 0, false);
+  await f.frameChanged();
+  assert.deepEqual(state.opened, []);
+  assert.equal(state.shown.length, 1);
+  assert.equal(state.shown[0][0], editor.document);
+  assert.equal(f.product.entryStage, 'REVEALED');
+  f.ended(f.session);
+  assert.equal(f.product.entryStage, 'IDLE');
+});
+
+test('never bypass checks or replace an invalid existing model', async t => {
+  for (const change of [{isDirty:true}, {languageId:'plaintext'}, {getText:() => 'private'}]) {
+    const f = await entryFixture(t);
+    assert.equal(await f.run(), true);
+    const state = entry(f, f.session);
+    f.workspace.textDocuments = [{...state.doc,...change}];
+    await f.frameChanged();
+    await f.focusChanged();
+    assert.deepEqual([state.opened,state.shown], [[],[]]);
+    assert.equal(state.requests.length, 1);
+    assert.equal(f.messages.length, 1);
+    assert.equal(f.product.entryStage, 'MODEL');
+  }
+});
+
+test('the initial session can regain focus once before display, never after conflicting navigation', async t => {
+  for (const resume of ['same', 'sameCached', 'other', 'caller', 'late', 'lostTwice', 'project']) {
+    const f = await entryFixture(t);
+    assert.equal(await f.run(), true);
+    const state = entry(f, f.session);
+    const original = f.debug.activeStackItem;
+    const open = f.workspace.openTextDocument;
+    f.workspace.openTextDocument = async uri => {
+      f.debug.activeDebugSession = undefined;
+      await f.focusChanged();
+      f.workspace.openTextDocument = open;
+      return open(uri);
+    };
+    await f.frameChanged();
+    assert.equal(f.product.entryStage, 'FOCUS');
+    assert.deepEqual(state.shown, []);
+    if (resume === 'sameCached' || resume === 'lostTwice') f.workspace.textDocuments = [state.doc];
+    if (resume === 'lostTwice') {
+      const request = f.session.customRequest;
+      f.session.customRequest = async (...args) => {
+        f.debug.activeDebugSession = undefined;
+        return request(...args);
+      };
+    }
+    if (resume === 'other') {
+      f.debug.activeDebugSession = {id:'different'};
+      await f.focusChanged();
+    }
+    if (resume === 'caller') {
+      f.debug.activeStackItem = {...original,frameId:original.frameId + 4};
+      await f.frameChanged();
+      f.debug.activeStackItem = original;
+    }
+    if (resume === 'project') f.changed();
+    if (resume === 'late') {
+      const now = Date.now();
+      t.mock.method(Date, 'now', () => now + 2000);
+    }
+    f.debug.activeDebugSession = f.session;
+    await f.focusChanged();
+    f.debug.activeDebugSession = f.session;
+    await f.focusChanged();
+    const display = resume === 'same' || resume === 'sameCached';
+    const retry = display || resume === 'lostTwice';
+    assert.equal(state.requests.length, retry ? 2 : 1, resume);
+    assert.equal(state.opened.length, resume === 'same' ? 2 : 1, resume);
+    assert.equal(state.shown.length, display ? 1 : 0, resume);
+    assert.deepEqual(f.messages, []);
+    if (resume === 'late') t.mock.restoreAll();
+  }
+});
+
+test('the deadline limits the wait for focus, not work after the same frame returns', async t => {
+  const f = await entryFixture(t);
+  assert.equal(await f.run(), true);
+  const state = entry(f, f.session);
+  const open = f.workspace.openTextDocument;
+  f.workspace.openTextDocument = async uri => {
+    f.debug.activeDebugSession = undefined;
+    return open(uri);
+  };
+  await f.frameChanged();
+  f.workspace.textDocuments = [state.doc];
+  f.debug.activeDebugSession = f.session;
+  const request = f.session.customRequest;
+  f.session.customRequest = async (...args) => {
+    const now = Date.now();
+    t.mock.method(Date, 'now', () => now + 2000);
+    await f.frameChanged();
+    return request(...args);
+  };
+  await f.focusChanged();
+  assert.equal(state.requests.length, 2);
+  assert.deepEqual(state.opened, [state.uri]);
+  assert.equal(state.shown.length, 1);
+  assert.equal(f.product.entryStage, 'SHOW_RETURNED');
+});
+
+test('a returning session cannot replace a new selection in the same debug document', async t => {
+  for (const action of ['caret', 'range', 'many']) {
+    const f = await entryFixture(t);
+    assert.equal(await f.run(), true);
+    const state = entry(f, f.session);
+    const {editor,written,revealed} = openingEditor(f, state, action === 'caret' ? 2 : 0, true);
+    const open = f.workspace.openTextDocument;
+    f.workspace.openTextDocument = async uri => {
+      f.debug.activeDebugSession = undefined;
+      return open(uri);
+    };
+    await f.frameChanged();
+    f.workspace.textDocuments = [state.doc];
+    f.api.window.activeTextEditor = editor;
+    if (action === 'range') editor.selections = [{active:{line:0,character:0},isEmpty:false}];
+    if (action === 'many') editor.selections.push(editor.selection);
+    f.debug.activeDebugSession = f.session;
+    await f.focusChanged();
+    assert.equal(f.product.entryStage, 'OTHER');
+    assert.deepEqual([state.shown,written,revealed], [[],[],[]]);
+    assert.deepEqual(state.opened, [state.uri]);
+  }
+});
+
+test('a foreign session observed during resolution revokes a later return to the initial frame', async t => {
+  const f = await entryFixture(t);
+  assert.equal(await f.run(), true);
+  const state = entry(f, f.session);
+  const open = f.workspace.openTextDocument;
+  f.workspace.openTextDocument = async uri => {
+    f.debug.activeDebugSession = {id:'other'};
+    await f.focusChanged();
+    f.debug.activeDebugSession = f.session;
+    await f.focusChanged();
+    return open(uri);
+  };
+  await f.frameChanged();
+  await f.focusChanged();
+  assert.deepEqual(state.opened, [state.uri]);
+  assert.deepEqual(state.shown, []);
+  assert.equal(f.product.entryStage, 'GONE');
 });
 
 test('retry a transient thread-only focus only for the initial frame', async t => {
@@ -577,6 +735,7 @@ test('missing editor activation has a deadline and reports the failure once', as
   t.mock.timers.tick(1);
   await checkFinished(delayed);
   await f.activateEditor(editor);
+  assert.equal(f.product.entryStage, 'ACTIVATION_TIMEOUT');
   assert.equal(f.messages.length, 1);
   assert.deepEqual(written, []);
   assert.deepEqual(revealed, []);
@@ -598,6 +757,7 @@ test('a rejected display or thread-only focus during display never reopens the s
     f.debug.activeStackItem = frame;
     await checkFinished({f, state});
     assert.equal(f.messages.length, reject ? 1 : 0);
+    assert.equal(f.product.entryStage, reject ? 'SHOW_REJECTED' : 'SHOW_RETURNED');
   }
 });
 
