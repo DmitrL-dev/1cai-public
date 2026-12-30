@@ -579,6 +579,81 @@ jobs:
             output/semantic-development/manifest.json
           if-no-files-found: error
           retention-days: 14
+      - name: Read the pinned implementation for the paired Core measurement
+        if: matrix.python == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[semantic-bytes]')
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: 5a35f797542fef35c39c2b302093683c837be1d9
+          persist-credentials: false
+          path: output/semantic-reference
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /rust/workbench-runtime/src/semantic/mod.rs
+      - name: Compare verified copies and borrowed bytes in the installed PyO3 module
+        if: matrix.python == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[semantic-bytes]')
+        timeout-minutes: 8
+        shell: bash
+        env:
+          PYO3_BUILD_EXTENSION_MODULE: '1'
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          ref=5a35f797542fef35c39c2b302093683c837be1d9
+          changed=workbench-runtime/src/semantic/mod.rs
+          script=scripts/verification/semantic_bytes_cost.py
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C output/semantic-reference rev-parse HEAD)" = "$ref"
+          for file in "$script" "rust/$changed" rust/semantic-core/ci/linux_build.rs; do
+            git show "$GITHUB_SHA:$file" | cmp - "$file"
+          done
+          # The installed module is B. Build A with the same lock, builder,
+          # Python and remapping. Only the implementation of the read differs.
+          checkout="$RUNNER_TEMP/semantic-control-checkout"
+          mkdir "$checkout"
+          git archive "$GITHUB_SHA" rust/{semantic-core,workbench-runtime,workbench-index,platform-research,input-core}/{Cargo.toml,src} \
+            rust/semantic-core/{build.rs,Cargo.lock} | tar -x -C "$checkout"
+          git -C output/semantic-reference show "$ref:rust/$changed" > "$checkout/rust/$changed"
+          export PYO3_PYTHON="$(command -v python)"
+          (cd "$checkout" && "$RUNNER_TEMP/linux_build" "$RUNNER_TEMP/semantic-control")
+          a="$RUNNER_TEMP/semantic-control"
+          b="$RUNNER_TEMP/semantic-target"
+          cmp "$a/sources/$changed" "$checkout/rust/$changed"
+          cmp "$b/sources/$changed" "rust/$changed"
+          status=0
+          delta=$(LC_ALL=C diff -qr "$a/sources" "$b/sources") || status=$?
+          test "$status" -eq 1 && test "$delta" = "Files $a/sources/$changed and $b/sources/$changed differ" || exit 1
+          before="$a/release/lib_rentgen_semantic.so"
+          cmp "$b/release/lib_rentgen_semantic.so" "$RENTGEN_SEMANTIC_MODULE"
+          cmp output/semantic-development/_rentgen_semantic.so "$RENTGEN_SEMANTIC_MODULE"
+          before_hash=$(sha256sum "$before" | cut -d' ' -f1)
+          after_hash=$(sha256sum "$RENTGEN_SEMANTIC_MODULE" | cut -d' ' -f1)
+          python_sdk="$PWD/output/installed-owned-linux/cli/environment/bin/python"
+          "$python_sdk" -I -B "$script" "$GITHUB_SHA" "$before" "$before_hash" \
+            "$RENTGEN_SEMANTIC_MODULE" "$after_hash" > "$RUNNER_TEMP/core-cost.json"
+          jq -e --arg source "$GITHUB_SHA" --arg ref "$ref" --arg a "$before_hash" --arg b "$after_hash" '
+            .schema == "semantic-bytes-cost-v1" and .source_commit == $source and .control_mod_commit == $ref and
+            .before_sha256 == $a and .after_sha256 == $b and $a != $b and .abi == 1 and
+            .scope == "installed-pyo3-handlers-synthetic-memory" and .python == "3.11.15" and
+            .platform == "linux-x86_64" and .pairs == 6 and .order == ["AB","BA","AB","BA","AB","BA"] and
+            .phases as $p | ($p | keys) == ["cold","update","warm"] and
+            all($p[]; (.samples | length == 6) and
+              all(.samples[]; length == 6 and all(.[]; type == "number" and . > 0) and
+                  .[2] >= .[4] and .[3] >= .[5]) and
+              ([.index_sha256,.snapshot_sha256,.reply_sha256] | all(test("^[a-f0-9]{64}$")))) and
+            [$p.cold.scanned,$p.warm.scanned,$p.update.scanned] == [2,0,1] and
+            [$p.cold.reused,$p.warm.reused,$p.update.reused] == [0,2,1] and
+            $p.cold.read_bytes > 6291456 and $p.warm.read_bytes == 0 and
+            $p.update.read_bytes > 4194304 and $p.update.reopened and
+            $p.cold.index_sha256 == $p.warm.index_sha256 and $p.cold.snapshot_sha256 == $p.warm.snapshot_sha256 and
+            $p.update.index_sha256 != $p.warm.index_sha256 and $p.update.snapshot_sha256 != $p.warm.snapshot_sha256
+          ' "$RUNNER_TEMP/core-cost.json"
+          jq --arg tree "$(git rev-parse 'HEAD^{tree}')" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg manifest "$RENTGEN_SEMANTIC_BUNDLE_SHA256" --arg path "rust/$changed" \
+            --arg old "$(sha256sum "$a/sources/$changed" | cut -d' ' -f1)" \
+            --arg new "$(sha256sum "$b/sources/$changed" | cut -d' ' -f1)" \
+            --arg script "$(sha256sum "$script" | cut -d' ' -f1)" \
+            '. + {tree:$tree,run:$run,attempt:$attempt,manifest_sha256:$manifest,verifier_sha256:$script,
+                  changed_file:$path,old_source_sha256:$old,new_source_sha256:$new}' \
+            "$RUNNER_TEMP/core-cost.json" > output/semantic-bytes-cost.json
       - name: Upload scoped evidence and development artifacts
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
@@ -592,6 +667,7 @@ jobs:
             output/verified-linux-semantic/
             output/installed-linux-capture/semantic.json
             output/installed-source-queries.json
+            output/semantic-bytes-cost.json
             output/installed-linux-capture/source-pairs.json
             output/installed-linux-capture/metadata-pairs.json
             output/installed-linux-capture/preview-pairs.json

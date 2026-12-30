@@ -9,6 +9,8 @@ pub mod identity;
 pub mod metadata;
 mod query;
 mod store;
+#[cfg(test)]
+mod tests;
 pub mod text;
 mod unlinked;
 
@@ -172,10 +174,15 @@ fn with_verified<T: Send>(
         inspect(bytes)
     })
 }
-fn read(source: &mut impl Capture, entry: &Entry) -> Result<String> {
-    let bytes = source.read(entry)?;
-    verify_bytes(entry, &bytes)?;
-    String::from_utf8(bytes).map_err(|_| Failure::InvalidSource)
+// Parse inside the reader's borrow. Only owned facts outlive the verified bytes.
+fn with_verified_text<T: Send>(
+    source: &mut impl Capture,
+    entry: &Entry,
+    inspect: impl FnOnce(&str) -> Result<T> + Send,
+) -> Result<T> {
+    with_verified(source, entry, |bytes| {
+        inspect(std::str::from_utf8(bytes).map_err(|_| Failure::InvalidSource)?)
+    })
 }
 
 impl Request<'_> {
@@ -231,7 +238,9 @@ impl Request<'_> {
                     codec::Reader(data).module(path, entry.sha, remaining)?
                 } else {
                     scanned += 1;
-                    module(path, entry.sha, &read(source, entry)?)?
+                    with_verified_text(source, entry, |text| {
+                        module(path, entry.sha, text).map_err(Failure::from)
+                    })?
                 };
                 // EDT has no Ext directory. Recheck the descriptor even for
                 // cached modules, since it may have disappeared independently.
@@ -255,7 +264,7 @@ impl Request<'_> {
                     serde_json::from_slice(data).map_err(|_| Failure::Corrupt)?
                 } else {
                     scanned += 1;
-                    forms::parse(&entry.path, &read(source, entry)?)?
+                    with_verified_text(source, entry, |text| forms::parse(&entry.path, text))?
                 };
                 remaining = remaining
                     .checked_sub(events.names.len())
