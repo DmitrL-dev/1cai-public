@@ -135,11 +135,11 @@ def run(python, args, output, label, timeout=180):
     require(result.returncode == 0, label + " failed; inspect " + str(log))
 
 
-def direct_probe(python):
+def direct_probe(python, *, env=None):
     code = ('import os,sys,json,rentgen_core,importlib.metadata;print(json.dumps(dict('
             'pid=os.getpid(),prefix=sys.prefix,base_prefix=sys.base_prefix,path=sys.path,'
             'core_file=rentgen_core.__file__,version=importlib.metadata.version("rentgen-core"))))')
-    process = subprocess.Popen([str(python), "-I", "-B", "-c", code],
+    process = subprocess.Popen([str(python), "-I", "-B", "-c", code], env=env,
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     out, err = process.communicate(timeout=30)
     require(process.returncode == 0 and not err and len(out) < 32768, "Direct runtime probe failed")

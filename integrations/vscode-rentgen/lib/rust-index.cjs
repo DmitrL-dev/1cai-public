@@ -24,7 +24,9 @@ async function pinned(root, name, expected, limit) {
   return bytes;
 }
 
-async function loadIndex(root, expected, observationHash, debug) {
+async function loadIndex(root, expected, observationHash, debug, {ownedWindows=false}={}) {
+  if (ownedWindows!==false && (ownedWindows!==true || process.platform!=='win32' || process.arch!=='x64' ||
+      observationHash!==undefined || debug!==undefined)) throw new Error('INVALID_WORKBENCH_RUNTIME');
   const bytes = await pinned(root, 'workbench.wasm', expected, 4 * 1024 * 1024);
   const module = await WebAssembly.compile(bytes);
   if (WebAssembly.Module.imports(module).length) throw new Error('INVALID_WORKBENCH_RUNTIME');
@@ -307,8 +309,8 @@ async function loadIndex(root, expected, observationHash, debug) {
       if (bytes.length>1048576) throw new Error('MODULE_INDEX_LIMIT');
       return attachmentTarget(exchange(wasm.workbench_attachment,{...position,sha256:ref.raw_sha256},bytes,8192));
     },
-    // Private Linux host only. No profile entry, command argument or report reader.
-    ...(process.platform==='linux' && process.arch==='x64' && typeof wasm.workbench_owned_review==='function' ? {
+    // The ordinary Windows client never opts in to the private review channel.
+    ...((process.platform==='linux' || ownedWindows) && process.arch==='x64' && typeof wasm.workbench_owned_review==='function' ? {
       ownedReview(ref,input,request,report) {
         const {bytes}=takeSource(input,ref);
         if (bytes.length>1048576) throw new Error('MODULE_INDEX_LIMIT');

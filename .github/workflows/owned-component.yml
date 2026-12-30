@@ -16,6 +16,12 @@ on:
       archive_digest:
         type: string
         required: true
+      semantic_id:
+        type: string
+        required: true
+      semantic_digest:
+        type: string
+        required: true
   push:
     branches: [main]
     paths:
@@ -32,6 +38,8 @@ on:
       - tests/unit/test_native_owned_component.py
       - tests/unit/test_native_owned_review.py
       - tests/unit/test_owned_editor_binding.py
+      - tests/unit/test_owned_windows.py
+      - scripts/verification/editor_workbench/owned_windows.py
       - scripts/verification/owned_editor_binding.py
       - scripts/verification/owned_review_host.cjs
       - scripts/verification/editor_workbench/linux_install.py
@@ -68,6 +76,10 @@ jobs:
     # Standalone comparisons retain their original Ubuntu 24.04 host.
     runs-on: ${{ inputs.require_editor && 'ubuntu-22.04' || 'ubuntu-24.04' }}
     timeout-minutes: 40
+    outputs:
+      sample_stamp: ${{ steps.sample_binding.outputs.stamp }}
+      fixture_id: ${{ steps.fixture.outputs.artifact-id }}
+      fixture_digest: ${{ steps.fixture.outputs.artifact-digest }}
     env:
       ZWORD_REVISION: 9c1c018516588125ae42fa8869b19bb490ae880b
       PREVIOUS: 6ab2976d451da99420ec920ade7cf36d08da2edd
@@ -145,6 +157,8 @@ jobs:
           RENTGEN_TEST_WORKBENCH_WASM="$RUNNER_TEMP/owned-wasm/workbench.wasm" \
             node --test integrations/vscode-rentgen/test/owned-review.test.cjs
       - name: Select the same two frozen libraries from separate retained Core snapshots
+        env:
+          RENTGEN_RETAIN_OWNED_FIXTURE: ${{ inputs.require_editor && '1' || '0' }}
         working-directory: current
         shell: bash
         run: |
@@ -333,7 +347,7 @@ jobs:
           test "$(wc -c < "$RUNNER_TEMP/review-input.json")" -le 1048576
           (
             cd current
-            python -B -m pytest -q --tb=short tests/unit/test_owned_editor_binding.py \
+            python -B -m pytest -q --tb=short tests/unit/test_owned_editor_binding.py tests/unit/test_owned_windows.py \
               tests/unit/test_owned_linux_editor_install.py tests/unit/test_owned_linux_window.py \
               tests/unit/test_owned_linux_tree.py
             display=()
@@ -439,3 +453,79 @@ jobs:
           name: owned-component-linux-x64
           path: owned-component.json
           if-no-files-found: error
+      - name: Bind the two selected teaching archives to the public Linux report
+        if: inputs.require_editor
+        working-directory: current
+        id: sample_binding
+        env:
+          OWNED_EDITOR_PIN: ${{ inputs.editor_pin }}
+          ARCHIVE_ID: ${{ inputs.archive_id }}
+          ARCHIVE_DIGEST: ${{ inputs.archive_digest }}
+        run: python -I -B scripts/verification/editor_workbench/owned_windows.py seal
+      - name: Pass only the five validated fixture files to Windows
+        if: inputs.require_editor
+        id: fixture
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: owned-windows-fixture
+          path: ${{ runner.temp }}/owned-fixture/
+          if-no-files-found: error
+          retention-days: 3
+
+  windows:
+    if: inputs.require_editor
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11.9'
+      - name: Check the exact editor producer, commit, tree and attempt
+        id: editor_input
+        env:
+          OWNED_EDITOR_PIN: ${{ inputs.editor_pin }}
+          ARCHIVE_ID: ${{ inputs.archive_id }}
+          ARCHIVE_DIGEST: ${{ inputs.archive_digest }}
+        run: python -I -B scripts/verification/owned_editor_binding.py expect
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          artifact-ids: ${{ fromJSON(inputs.editor_pin).origin.kit.id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/owned-kit
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          artifact-ids: ${{ steps.editor_input.outputs.archive_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/owned-editor-input
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          artifact-ids: ${{ inputs.semantic_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/owned-semantic
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          artifact-ids: ${{ needs.linux.outputs.fixture_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/owned-fixture
+      - name: Reauthorize two new Windows captures, observe the installed window and withdraw access
+        env:
+          OWNED_EDITOR_PIN: ${{ inputs.editor_pin }}
+          OWNED_LINUX_STAMP: ${{ needs.linux.outputs.sample_stamp }}
+          ARCHIVE_ID: ${{ inputs.archive_id }}
+          ARCHIVE_DIGEST: ${{ inputs.archive_digest }}
+          SEMANTIC_ID: ${{ inputs.semantic_id }}
+          SEMANTIC_DIGEST: ${{ inputs.semantic_digest }}
+          FIXTURE_ID: ${{ needs.linux.outputs.fixture_id }}
+          FIXTURE_DIGEST: ${{ needs.linux.outputs.fixture_digest }}
+        run: python -I -B scripts/verification/editor_workbench/owned_windows.py bootstrap
+      - name: Save the Windows window observation without sources or local profile
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: owned-review-windows-x64
+          path: ${{ runner.temp }}/owned-windows.json
+          if-no-files-found: error
+          retention-days: 14

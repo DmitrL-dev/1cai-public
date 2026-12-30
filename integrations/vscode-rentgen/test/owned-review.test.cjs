@@ -7,7 +7,9 @@ const fs=require('node:fs/promises');
 const path=require('node:path');
 const os=require('node:os');
 const net=require('node:net');
-const {once}=require('node:events');
+const {once,EventEmitter}=require('node:events');
+const {createRequire}=require('node:module');
+const {compileFunction}=require('node:vm');
 const {createHash}=require('node:crypto');
 const {activateOwnedReview}=require('../lib/owned-review.cjs');
 const linux=process.platform==='linux' && process.arch==='x64';
@@ -101,10 +103,9 @@ test('only a trusted, private profile with an existing Core socket can activate'
 
 // These minimal synthetic frames test the UI against the actual pinned WASM.
 // They are never used in the installed acceptance or as an analysis result.
-async function frames() {
+async function frames(project_id='11111111-1111-4111-8111-111111111111') {
   const bytes=await fs.readFile(path.join(__dirname,'../../../rust/platform-research/fixtures/attached.bsl'));
   const lines=bytes.toString().split('\n');
-  const project_id='11111111-1111-4111-8111-111111111111';
   const previous_snapshot='a'.repeat(64), snapshot_id='b'.repeat(64), review_id='c'.repeat(64);
   const ref={snapshot:{project_id,snapshot_id,manifest_hash:snapshot_id},layer_id:'base',
     relative_path:'CommonModules/Shipping/Ext/Module.bsl',raw_sha256:hash(bytes)};
@@ -276,8 +277,7 @@ for (const [change,code] of [
   assert.deepEqual(f.requests,['source']);
 });
 
-test('one channel, selected call, checked explanation, reverse return and irrevocable refusal',options,async t=>{
-  const f=await fixture(t);
+async function reviewSequence(f) {
   await assert.rejects(f.run(compare),/OWNED_REVIEW_ORDER/);
   await assert.rejects(f.run(call,{path:'/other'}),/OWNED_REVIEW_ORDER/);
   const pending=f.run(call);
@@ -309,6 +309,107 @@ test('one channel, selected call, checked explanation, reverse return and irrevo
   for (const item of [editor,right]) {
     assert.equal(item.document.text,hidden);
     assert.equal(f.read(item.document.uri),hidden);
+  }
+}
+
+test('one channel, selected call, checked explanation, reverse return and irrevocable refusal',options,async t=>{
+  await reviewSequence(await fixture(t));
+});
+
+// Run the Windows branch on either CI host, with the real pinned WASM and
+// synthetic file metadata and pipe. No native listener or process is opened.
+const windowsOptions={skip:!wasm,timeout:30000};
+async function preparedWindows(t) {
+  const f=surface(t), root='D:\\private', extensionPath='D:\\installed';
+  Object.assign(f.vscode,{env:{uiKind:1},UIKind:{Desktop:1},ExtensionMode:{Production:1}});
+  Object.assign(f.context,{extensionMode:1,extension:{id:'rentgen.project-companion'},extensionPath,
+    extensionUri:{scheme:'file',authority:'',fsPath:'d:\\installed'}});
+  const project='ad811f60-986b-4776-87a5-30e048e42ce5', replies=await frames(project);
+  const windows={root,project,wasmSha256:hash(await fs.readFile(wasm)),pipe:'f'.repeat(64),
+    reportSha256:replies.source.pins.report_sha256};
+  const file=root+'\\workbench.wasm', files={names:['workbench.wasm'],links:1n,reads:0};
+  const requests=[], connections=[];
+  const mocks={
+    'node:path':path.win32,
+    'node:fs/promises':{
+      async lstat(name) {
+        files.reads++;
+        assert.ok(name===root || name===file);
+        return {isDirectory:()=>name===root,isFile:()=>name===file,nlink:files.links,dev:1n,ino:name===root?2n:3n};
+      },
+      async realpath(name){return name;},
+      async opendir(){const names=files.names.slice();return {read:async()=>names.length?{name:names.shift()}:null,close:async()=>{}};},
+      async open(name,mode){assert.equal(name,file);assert.equal(mode,'r');return fs.open(wasm,mode);}
+    },
+    'node:net':{createConnection({path}) {
+      connections.push(path);
+      const pipe=new EventEmitter();
+      pipe.write=line=>{
+        const op=line.slice(0,-1);
+        requests.push(op);
+        const bytes=Buffer.from(JSON.stringify(replies[op])+'\n');
+        queueMicrotask(()=>{pipe.emit('data',bytes.subarray(0,3));pipe.emit('data',bytes.subarray(3));});
+      };
+      pipe.destroy=()=>pipe.emit('close');
+      queueMicrotask(()=>pipe.emit('connect'));
+      return pipe;
+    }}
+  };
+  async function load(name) {
+    const filename=path.join(__dirname,'../lib',name), local=createRequire(filename), module={exports:{}};
+    const init=compileFunction(await fs.readFile(filename,'utf8'),['require','module','process','__dirname'],{filename});
+    init(id=>mocks[id] ?? local(id),module,{platform:'win32',arch:'x64'},extensionPath+'\\lib');
+    return module.exports;
+  }
+  const index=mocks['./rust-index.cjs']=await load('rust-index.cjs');
+  const api=await load('owned-review.cjs');
+  return {...f,files,connections,requests,replies,index,windows,activate:overrides=>
+    api.activateOwnedReview(f.vscode,f.context,{windows:{...windows,...overrides}})};
+}
+
+test('only the isolated Windows profile receives the review API and uses one local pipe',windowsOptions,async t=>{
+  const f=await preparedWindows(t);
+  const {root,wasmSha256,pipe}=f.windows;
+  assert.equal((await f.index.loadIndex(root,wasmSha256)).ownedReview,undefined);
+  await assert.rejects(f.index.loadIndex(root,wasmSha256,'a'.repeat(64),undefined,{ownedWindows:true}),
+    /INVALID_WORKBENCH_RUNTIME/);
+  assert.deepEqual(await f.activate(),{ready:false,ownedReview:true});
+  await reviewSequence(f);
+  assert.deepEqual(f.connections,['\\\\.\\pipe\\rentgen-owned-'+pipe]);
+});
+
+test('Windows refuses invalid pins and nonlocal or mixed profile contents before connecting',windowsOptions,async t=>{
+  const f=await preparedWindows(t), invalid={ready:false,error:'INVALID_OWNED_PROFILE'};
+  for (const change of [
+    {root:'\\\\host\\share'},{root:'D:relative'},{root:'D:\\private\\..\\other'},{root:'D:\\private:stream'},
+    {pipe:'\\\\.\\pipe\\other'},{pipe:'a'.repeat(63)},{pipe:'A'.repeat(64)},{reportSha256:undefined},
+    {wasmSha256:'wrong'},{project:'11111111-1111-4111-8111-111111111111'},
+    {project:f.windows.project.toUpperCase()},{project:f.windows.project.replace('-4','-3')},
+    {project:f.windows.project.replace('-8','-7')}
+  ]) assert.deepEqual(await f.activate(change),invalid);
+  f.vscode.env.remoteName='remote';
+  assert.deepEqual(await f.activate(),invalid);
+  delete f.vscode.env.remoteName;
+  assert.equal(f.files.reads,0);
+  f.files.names.push('profile.json');
+  assert.deepEqual(await f.activate(),invalid);
+  f.files.names.pop();
+  f.files.links=2n;
+  assert.deepEqual(await f.activate(),invalid);
+  f.files.links=1n;
+  assert.deepEqual(await f.activate({wasmSha256:'0'.repeat(64)}),{ready:false,error:'WORKBENCH_HASH_MISMATCH'});
+  assert.deepEqual(f.connections,[]);
+  assert.equal(f.context.subscriptions.length,0);
+});
+
+test('a foreign Windows project or mismatched owner report pin refuses even the first view',windowsOptions,async t=>{
+  for (const change of [{project:'f5d60e03-523c-44c3-837d-2766ce52db33'},{reportSha256:'0'.repeat(64)}]) {
+    const f=await preparedWindows(t);
+    assert.deepEqual(await f.activate(change),{ready:false,ownedReview:true});
+    await assert.rejects(f.run(call),/INVALID_OWNED_RESPONSE/);
+    assert.deepEqual(f.requests,['source']);
+    assert.equal(f.window.visibleTextEditors.length,0);
+    assert.equal(f.flags.get(available),false);
   }
 });
 

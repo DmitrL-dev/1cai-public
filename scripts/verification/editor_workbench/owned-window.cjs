@@ -14,10 +14,63 @@ const points = ({anchor,active}) => [anchor.line,anchor.character,active.line,ac
 const keyword = 'ПодключитьВнешнююКомпоненту';
 const hidden = 'Документ недоступен. После восстановления доступа откройте его заново.';
 const denied = 'PROJECT_FORBIDDEN';
+const windows = process.platform === 'win32';
 let stage = 'ENV';
 
 function check(ok) {
   if (!ok) throw new Error(stage);
+}
+
+// VS Code can lowercase a drive letter when it constructs an extension URI.
+// Keep every other path component exact, including case and spelling.
+function drivePath(value) {
+  check(typeof value === 'string' && /^[a-z]:\\/i.test(value) && path.resolve(value) === value &&
+    !/[:"<>|?*\x00-\x1f]/.test(value.slice(2)) && !/[. ](?:\\|$)/.test(value));
+  return value[0].toUpperCase()+value.slice(1);
+}
+
+async function directory(expected, ...aliases) {
+  const target = drivePath(expected);
+  let identity;
+  for (const item of new Set([expected, ...aliases])) {
+    check(drivePath(item) === target);
+    const stat = await fs.lstat(item, {bigint:true});
+    check(stat.isDirectory() && !stat.isSymbolicLink() && stat.ino !== 0n &&
+      drivePath(await fs.realpath(item)) === target);
+    const current = [stat.dev, stat.ino];
+    if (identity) check(same(identity, current));
+    identity = current;
+  }
+  return identity;
+}
+
+function extensionPaths(item) {
+  const uri = item.extensionUri;
+  check(uri.scheme === 'file' && !uri.authority && !uri.query && !uri.fragment);
+  return [item.extensionPath, uri.fsPath];
+}
+
+async function privateWindow(context) {
+  check(context.extensionMode === vscode.ExtensionMode.Development &&
+    context.extension.id === 'rentgen.owned-window-observer' &&
+    vscode.env.uiKind === vscode.UIKind.Desktop && vscode.env.remoteName === undefined &&
+    !workspace.workspaceFolders?.length && !workspace.workspaceFile);
+  const base = path.dirname(drivePath(__dirname));
+  check(path.basename(base) === 'desktop' && path.basename(__dirname) === 'observer');
+  const user = path.join(base, 'editor-user');
+  const storage = context.globalStorageUri;
+  check(['file', 'vscode-userdata'].includes(storage.scheme) && !storage.authority &&
+    !storage.query && !storage.fragment);
+  const relative = path.relative(user, drivePath(storage.fsPath));
+  check(!path.isAbsolute(relative) && !relative.split(path.sep).includes('..') &&
+    path.basename(relative) === context.extension.id);
+  return [await directory(base), await directory(user), await directory(__dirname, ...extensionPaths(context))];
+}
+
+async function installedWindows(extension, root, version) {
+  const extensions = path.join(path.dirname(__dirname), 'extensions');
+  await directory(extensions);
+  return directory(path.join(extensions, 'rentgen.project-companion-'+version), root, ...extensionPaths(extension));
 }
 
 function focus(active, ...editors) {
@@ -46,15 +99,19 @@ async function observe(listen, matches, act) {
 
 async function run() {
   const root = process.env.RENTGEN_WINDOW_EXTENSION;
-  check(process.platform === 'linux' && process.arch === 'x64' && vscode.env.uiKind === vscode.UIKind.Desktop);
-  check(path.isAbsolute(root) && await fs.realpath(root) === root && workspace.isTrusted);
+  check((windows || process.platform === 'linux') && process.arch === 'x64' && vscode.env.uiKind === vscode.UIKind.Desktop);
+  check(path.isAbsolute(root) && workspace.isTrusted);
+  if (windows) check(vscode.version === '1.135.0');
+  else check(await fs.realpath(root) === root);
   stage = 'EXTENSION';
   const id = 'rentgen.project-companion';
   const extension = vscode.extensions.getExtension(id);
-  const installed = extension?.id === id && extension.extensionUri.scheme === 'file' && extension.extensionPath === root;
+  const installed = extension?.id === id && extension.extensionUri.scheme === 'file' &&
+    (windows ? drivePath(extension.extensionPath) === drivePath(root) : extension.extensionPath === root);
   check(installed && !workspace.workspaceFolders?.length && !workspace.workspaceFile);
   const api_version = vscode.version, companion_version = extension.packageJSON.version;
   check([api_version, companion_version].every(value => typeof value === 'string' && /^\d+\.\d+\.\d+$/.test(value)));
+  const identity = windows && await installedWindows(extension, root, companion_version);
   stage = 'ACTIVATE';
   const api = extension.isActive ? extension.exports : await extension.activate();
   const active = extension.isActive;
@@ -91,6 +148,15 @@ async function run() {
   check(source.document.getText(source.selection) === keyword);
   const columns = [source.viewColumn,review.viewColumn];
   const reviewVersion = review.document.version;
+  if (windows) {
+    // A visible editor may still be waiting for its initial viewport update.
+    const visible = () => review.visibleRanges.some(range => range.start.line === 0 && range.end.line >= 7);
+    for (let attempt=0; attempt<100 && !visible(); attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    check(visible() && review.document.version === reviewVersion);
+    focus(review, source, review);
+  }
   const review_lines_sha256 = review.document.getText().split(/\r?\n/).map(line => {
     check(line.length > 0);
     return sha(line);
@@ -123,14 +189,16 @@ async function run() {
   check(retry === denied);
   focus(source, source, review);
   check(docs.every((doc,i) => doc.version === versions[i] && doc.getText() === hidden));
+  if (windows) check(same(identity, await installedWindows(extension, root, companion_version)));
   return {schema:1, installed, active, api_version, companion_version, ready:api.ready, ownedReview:api.ownedReview, source_sha256,
     review_lines_sha256, columns, focus:focused, selections, revoked, retry,
     concealed_sha256:docs.map(doc => sha(doc.getText())), clean_open:docs.map(clean)};
 }
 
-async function record() {
+async function record(context, identity) {
   const file = process.env.RENTGEN_WINDOW_RESULT;
   check(path.isAbsolute(file));
+  if (windows) check(drivePath(file) === path.join(path.dirname(drivePath(__dirname)), 'observed.json'));
   let timer, receipt;
   try {
     const timeout = new Promise(resolve => {timer = setTimeout(() => resolve({error:'TIMEOUT'}), 60000);});
@@ -140,10 +208,21 @@ async function record() {
   } finally {
     clearTimeout(timer);
   }
+  if (windows) check(same(identity, await privateWindow(context)));
   await fs.writeFile(file, JSON.stringify(receipt)+'\n', {flag:'wx',mode:0o600});
 }
 
+async function observeWindow(context) {
+  const identity = windows && await privateWindow(context);
+  try {
+    await record(context, identity);
+  } finally {
+    if (windows) check(same(identity, await privateWindow(context)));
+    await command('workbench.action.quit');
+  }
+}
+
 // Return from activation before shutdown so quit cannot wait on its own activation.
-exports.activate = () => {
-  void record().finally(() => command('workbench.action.quit')).catch(() => undefined);
+exports.activate = context => {
+  void observeWindow(context).catch(() => undefined);
 };

@@ -353,6 +353,8 @@ jobs:
       owned_editor: ${{ steps.owned_editor.outputs.pin }}
       owned_archive_id: ${{ steps.owned_archive.outputs.artifact-id }}
       owned_archive_digest: ${{ steps.owned_archive.outputs.artifact-digest }}
+      semantic_id: ${{ steps.verified_semantic.outputs.artifact-id }}
+      semantic_digest: ${{ steps.verified_semantic.outputs.artifact-digest }}
     timeout-minutes: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[editor-pairs]') && 65 || 40 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -383,6 +385,7 @@ jobs:
           integrations/vscode-rentgen/test/run-lifecycle.test.cjs
           integrations/vscode-rentgen/test/core.test.cjs
           integrations/vscode-rentgen/test/workbench-activation.test.cjs
+          integrations/vscode-rentgen/test/owned-review.test.cjs
           integrations/vscode-rentgen/test/workbench-views.test.cjs
           integrations/vscode-rentgen/test/workbench-state.test.cjs
       - name: Build optional Rust Core module for CPython 3.11
@@ -461,6 +464,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +1.92.0 run --locked --manifest-path rust/workbench-runtime/Cargo.toml --example bundle -- semantic (Join-Path $env:EDITOR_WORKDIR 'evidence/acceptance.json') (Join-Path $env:EDITOR_WORKDIR 'evidence/semantic.json') $env:GITHUB_SHA rust/semantic-core/target/release/_rentgen_semantic.dll (Join-Path $env:EDITOR_WORKDIR 'verified-semantic')
       - name: Keep the measured Rust module and notices for installed development builds
+        id: verified_semantic
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: verified-semantic-core-development
@@ -571,6 +575,8 @@ jobs:
       editor_pin: ${{ needs.native-editor-workbench.outputs.owned_editor }}
       archive_id: ${{ needs.native-editor-workbench.outputs.owned_archive_id }}
       archive_digest: ${{ needs.native-editor-workbench.outputs.owned_archive_digest }}
+      semantic_id: ${{ needs.native-editor-workbench.outputs.semantic_id }}
+      semantic_digest: ${{ needs.native-editor-workbench.outputs.semantic_digest }}
 
   semantic-corpus:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -800,7 +806,17 @@ jobs:
                .declaration_sites as $sites |
                .member_candidate as $c | $c.transitions as $tx |
                ([$tx[] | .layout_only // 0] | add) as $gain |
-               keys == ["blocks","declaration_sites","member_candidate","modules","multiple_bodies","outcomes","rejected_by_reason"] and
+               keys == ["blocks","declaration_sites","member_candidate","member_transfer","modules","multiple_bodies","outcomes","rejected_by_reason"] and
+               (.member_transfer |
+                 keys == ["applications","bytes_verified","limited","limited_by_reason","modules","order_verified",
+                          "same_body_conflicts","same_body_refused","single_body","strict_refused"] and
+                 (.limited_by_reason|keys) == ["lines","source_bytes"] and
+                 ([del(.limited_by_reason)[],.limited_by_reason[]]|all(.[]; type=="number" and .>=0 and .==floor)) and
+                 .modules == $gain and .limited == (.limited_by_reason.lines + .limited_by_reason.source_bytes) and
+                 (.modules - .single_body - .limited) as $merged |
+                 $merged > 0 and .applications == (2 * $merged) and .bytes_verified == .applications and
+                 .order_verified == .applications and .strict_refused == .applications and
+                 .same_body_conflicts == $merged and .same_body_refused == $merged) and
                ($c | keys == ["blocks","modules","multiple_bodies","outcomes","skipped_members","skipped_modules","transitions","unchanged_boundaries"]) and
                ($tx | keys == ["declaration_depth","declaration_nested"]) and
                all($tx | keys[]; . as $reason | ($tx[$reason] | counted) and

@@ -118,7 +118,8 @@ def bind_checkout(checkout, expected, trigger_head, vsix):
              "integrations/open-editor", "scripts/verification/editor_workbench",
              "rust/platform-research", "rust/input-core",
              "packaging/fixtures/edt-inventory-v1/base/CommonTemplates/Layout/Layout.mdo",
-             "scripts/verification/kit_inputs.py", "scripts/verification/verify_service_scm_delivery.py", "pyproject.toml"]
+             "scripts/verification/kit_inputs.py", "scripts/verification/verify_service_scm_delivery.py",
+             "scripts/verification/owned_editor_binding.py", "pyproject.toml"]
     tree = subprocess.check_output(["git", "-C", str(checkout), "ls-tree", "-rz", actual, "--", *paths], timeout=15)
     inventory = {}
     for record in tree.split(b"\0"):

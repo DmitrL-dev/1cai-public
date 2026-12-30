@@ -46,10 +46,11 @@ function fixture({metadata=true,qualify=false,stored,onCapabilities,render=false
   return {code:0,stdout:Buffer.from(JSON.stringify({result:value}))};
  }};
  const raw=Buffer.from(JSON.stringify(config));
- const sandbox=vm.createContext({exports:{},Buffer,TextDecoder,process:{env:{RENTGEN_EDITOR_PROFILE:'C:\\profile',RENTGEN_D10_OWNER_MODE:ownerMode,...owned?.env},platform:owned?.platform ?? 'win32',arch:'x64',hrtime:process.hrtime},require:name=>{
+ const sandbox=vm.createContext({exports:{},Buffer,TextDecoder,process:{env:{RENTGEN_EDITOR_PROFILE:'C:\\profile',RENTGEN_D10_OWNER_MODE:ownerMode,...owned?.env},platform:owned?.platform ?? 'win32',arch:owned?.arch ?? 'x64',hrtime:process.hrtime},require:name=>{
   if(name==='vscode')return editor;if(name==='node:path')return path.win32;
   if(name==='node:fs/promises')return {open:async()=>({stat:async()=>({size:raw.length}),read:async buffer=>{raw.copy(buffer);return {bytesRead:raw.length};},close:async()=>{}})};
   if(name==='./lib/process.cjs')return {createRunner:()=>runner};
+  if(name==='./lib/owned-review.cjs' && owned?.activate)return {activateOwnedReview:owned.activate};
   if(name.startsWith('./lib/'))return require(path.join(root,name));throw new Error('UNEXPECTED_IMPORT '+name);
  }});
  vm.runInContext(source,sandbox);
@@ -83,6 +84,36 @@ test('an isolated component review cannot reuse an editor profile, a workspace o
      const rows=items.filter(row=>row.command==='rentgen.'+name);
      assert.equal(rows.length,1);assert.ok(rows[0][key].startsWith('rentgen.ownedReviewAvailable'));
    }
+ }
+});
+
+test('Windows review selection is exclusive and never falls through to a normal Core profile',async()=>{
+ const profile={RENTGEN_OWNED_WINDOWS_PROFILE:'D:\\private',RENTGEN_OWNED_WINDOWS_WASM:'a'.repeat(64),
+   RENTGEN_OWNED_WINDOWS_PROJECT:project,RENTGEN_OWNED_WINDOWS_PIPE:'b'.repeat(64),
+   RENTGEN_OWNED_WINDOWS_REPORT:'c'.repeat(64)};
+ const env={RENTGEN_EDITOR_PROFILE:undefined,...profile};
+ let opened;
+ const activate=(_v,_c,options)=>{opened=JSON.parse(JSON.stringify(options));return {ready:false,ownedReview:true};};
+ const ok=fixture({owned:{env,activate}});
+ assert.deepEqual(await ok.activate(),{ready:false,ownedReview:true});
+ assert.deepEqual(opened,{windows:{root:'D:\\private',wasmSha256:'a'.repeat(64),
+   project,pipe:'b'.repeat(64),reportSha256:'c'.repeat(64)}});
+ assert.equal(ok.calls.length,0);
+ opened=undefined;
+ for(const [overrides,workspace={},expected='INVALID_OWNED_PROFILE',ownerMode] of [
+   ...Object.keys(profile).map(key=>[{env:{...env,[key]:undefined}}]),
+   [{env:profile}],[{platform:'linux'}],[{arch:'arm64'}],
+   [{env:{...env,RENTGEN_OWNED_REVIEW_PROFILE:'/other'}}],
+   [{env:{...env,RENTGEN_OWNED_REVIEW_WASM:'a'.repeat(64)}}],
+   [{},{workspaceFolders:[{}]}],[{},{workspaceFile:{}}],[{},{isTrusted:false},'TRUST_REQUIRED'],
+   [{},{},'OWNER_ENDPOINT_UNAVAILABLE','cold-ready']
+ ]){
+   const f=fixture({owned:{env,activate,...overrides},ownerMode});
+   Object.assign(f.editor.workspace,workspace);
+   assert.equal((await f.activate()).error,expected);
+   assert.equal(opened,undefined);
+   assert.equal(f.commands.size,0);
+   assert.equal(f.calls.length,0);
  }
 });
 

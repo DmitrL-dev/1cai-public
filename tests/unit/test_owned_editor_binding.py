@@ -33,6 +33,15 @@ def test_editor_check_requires_tagged_main_and_a_single_producer_in_this_run():
     assert download["if"] == "inputs.require_editor"
     assert set(download["with"]) == {"artifact-ids", "merge-multiple", "path"}
     assert download["with"]["artifact-ids"] == "${{ steps.editor_input.outputs.archive_id }}"
+    windows = owned["jobs"]["windows"]
+    assert windows["if"] == "inputs.require_editor" and windows["needs"] == "linux"
+    pins = [step["with"] for step in windows["steps"] if "actions/download-artifact@" in step.get("uses", "")]
+    assert len(pins) == 4 and all(set(step) == {"artifact-ids", "merge-multiple", "path"} for step in pins)
+    assert {step["artifact-ids"] for step in pins} == {
+        "${{ fromJSON(inputs.editor_pin).origin.kit.id }}", "${{ steps.editor_input.outputs.archive_id }}",
+        "${{ inputs.semantic_id }}", "${{ needs.linux.outputs.fixture_id }}"}
+    uploads = [step["with"] for step in windows["steps"] if "actions/upload-artifact@" in step.get("uses", "")]
+    assert len(uploads) == 1 and uploads[0]["path"] == "${{ runner.temp }}/owned-windows.json"
 
 
 def test_invalid_ids_and_cross_attempt_or_cross_tree_producers_are_refused():

@@ -75,6 +75,21 @@ exports.activate = async context => {
   const root = process.env.RENTGEN_EDITOR_PROFILE;
   const owned = process.env.RENTGEN_OWNED_REVIEW_PROFILE;
   const wasmSha256 = process.env.RENTGEN_OWNED_REVIEW_WASM;
+  const windows = {
+    root:process.env.RENTGEN_OWNED_WINDOWS_PROFILE,
+    wasmSha256:process.env.RENTGEN_OWNED_WINDOWS_WASM,
+    project:process.env.RENTGEN_OWNED_WINDOWS_PROJECT,
+    pipe:process.env.RENTGEN_OWNED_WINDOWS_PIPE,
+    reportSha256:process.env.RENTGEN_OWNED_WINDOWS_REPORT
+  };
+  if (Object.values(windows).some(value=>value!==undefined)) {
+    // Even an incomplete selection excludes discovery, normal Core and Linux.
+    if (root!==undefined || owned!==undefined || wasmSha256!==undefined ||
+        process.platform!=='win32' || process.arch!=='x64' || !Object.values(windows).every(Boolean) ||
+        vscode.workspace.workspaceFolders?.length || vscode.workspace.workspaceFile)
+      return Object.freeze({ready:false, error:'INVALID_OWNED_PROFILE'});
+    return require('./lib/owned-review.cjs').activateOwnedReview(vscode,context,{windows});
+  }
   if (owned !== undefined || wasmSha256 !== undefined) {
     // A separate read-only session. No normal profile, discovery from the
     // workspace, permission to spawn tools, or fallback to Windows commands.

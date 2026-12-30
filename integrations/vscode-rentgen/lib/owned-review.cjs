@@ -1,5 +1,5 @@
 'use strict';
-// One private Linux review of the owned Delivery fixture. No project, report,
+// One private review of the owned Delivery fixture. No project, report,
 // tool name or executable is selected through the workspace or command API.
 const {createHash, randomUUID} = require('node:crypto');
 const fs = require('node:fs/promises');
@@ -50,7 +50,51 @@ async function privateProfile(root,hash) {
   check(wasm.isFile() && wasm.uid===owner && wasm.nlink===1,PROFILE);
   const index=await loadIndex(root,hash);
   check(index.ownedReview && index.attachment && index.attachmentReturn,PROFILE);
-  return {file,index,socket};
+  return {file,index,project:PROJECT,async verify() {
+    const peer=await fs.lstat(file);
+    check(peer.ino===socket.ino && peer.dev===socket.dev && peer.isSocket() && peer.uid===socket.uid,LOST);
+  }};
+}
+
+// Only drive-letter case may differ between a file URI and a native path.
+function drivePath(value) {
+  check(typeof value==='string' && /^[a-zA-Z]:\\/.test(value),PROFILE);
+  return value[0].toUpperCase()+value.slice(1);
+}
+
+async function windowsFiles(root) {
+  const dir=await fs.lstat(root,{bigint:true});
+  check(dir.isDirectory() && drivePath(await fs.realpath(root))===root,PROFILE);
+  const entries=await fs.opendir(root);
+  try {
+    check((await entries.read())?.name==='workbench.wasm' && await entries.read()===null,PROFILE);
+  } finally { await entries.close(); }
+  const file=path.join(root,'workbench.wasm');
+  const wasm=await fs.lstat(file,{bigint:true});
+  check(wasm.isFile() && wasm.nlink===1n && drivePath(await fs.realpath(file))===file,PROFILE);
+  return [dir.dev,dir.ino,wasm.dev,wasm.ino,wasm.size,wasm.mtimeNs];
+}
+
+async function windowsProfile(vscode,context,settings) {
+  check(process.platform==='win32' && process.arch==='x64' && vscode.env.uiKind===vscode.UIKind.Desktop &&
+    vscode.env.remoteName===undefined && context.extensionMode===vscode.ExtensionMode.Production &&
+    context.extension.id==='rentgen.project-companion' && context.extensionUri.scheme==='file' &&
+    !context.extensionUri.authority && drivePath(context.extensionUri.fsPath)===drivePath(path.dirname(__dirname)) &&
+    drivePath(context.extensionPath)===drivePath(path.dirname(__dirname)),PROFILE);
+  check(fields(settings,'root','wasmSha256','project','pipe','reportSha256'),PROFILE);
+  const {wasmSha256,project,pipe,reportSha256}=settings;
+  check(HASH(wasmSha256) && HASH(pipe) && HASH(reportSha256) && typeof project==='string' && project!==PROJECT &&
+    /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(project),PROFILE);
+  const root=drivePath(settings.root);
+  check(root.slice(3).split('\\').every(part=>part && !/[<>:"/|?*\p{Cc}\p{Cf}\p{Cs}]|[ .]$/u.test(part)),PROFILE);
+  const identity=await windowsFiles(root);
+  const index=await loadIndex(root,wasmSha256,undefined,undefined,{ownedWindows:true});
+  check(index.ownedReview && index.attachment && index.attachmentReturn,PROFILE);
+  // The supervisor creates the single local pipe with its DACL before launch
+  // and checks job membership. The random suffix is never an endpoint path.
+  return {file:'\\\\.\\pipe\\rentgen-owned-'+pipe,index,project,reportSha256,async verify() {
+    check(same(await windowsFiles(root),identity),PROFILE);
+  }};
 }
 
 // Only one request may be outstanding. A deadline covers the whole frame,
@@ -117,7 +161,7 @@ function selection(editor) {
   return endpoints(editor.selection);
 }
 
-function register(vscode,context,index,channel,session,live) {
+function register(vscode,context,{index,project,reportSha256},channel,session,live) {
   const {workspace,window,ViewColumn}=vscode;
   const add=entry=>context.subscriptions.push(entry);
   function view(scheme,name,column) {
@@ -236,7 +280,8 @@ function register(vscode,context,index,channel,session,live) {
     const opened=await request('source');
     live();
     check(fields(opened,'source','ref','pins') && fields(opened.pins,'previous_snapshot','review_id','report_sha256'));
-    const ref=sourceRef(opened.ref,PROJECT), pins=opened.pins;
+    const ref=sourceRef(opened.ref,project), pins=opened.pins;
+    check(reportSha256===undefined || pins.report_sha256===reportSha256);
     check(same(ref,opened.ref) && ref.layer_id==='base' && ref.relative_path==='CommonModules/Shipping/Ext/Module.bsl' &&
       ref.raw_sha256===CALLER && Object.values(pins).every(HASH) && pins.previous_snapshot!==ref.snapshot.snapshot_id);
     let target;
@@ -320,7 +365,7 @@ function register(vscode,context,index,channel,session,live) {
   });
 }
 
-async function activateOwnedReview(vscode,context,{root,wasmSha256}) {
+async function activateOwnedReview(vscode,context,options) {
   const start=context.subscriptions.length, session={};
   const {workspace,commands}=vscode;
   let channel,enabling;
@@ -343,20 +388,21 @@ async function activateOwnedReview(vscode,context,{root,wasmSha256}) {
     // Even if the last folder has already disappeared, this session no
     // longer belongs to the original empty window. Never resume it.
     context.subscriptions.push(workspace.onDidChangeWorkspaceFolders(()=>stop(workspaceError(workspace) || PROFILE)));
-    const {file,index,socket}=await privateProfile(root,wasmSha256);
+    check(fields(options,'windows') || fields(options,'root','wasmSha256'),PROFILE);
+    const profile=fields(options,'windows') ? await windowsProfile(vscode,context,options.windows) :
+      await privateProfile(options.root,options.wasmSha256);
     live();
-    channel=connect(file,code=>{
+    channel=connect(profile.file,code=>{
       session.error=code;
       session.reset=reset().catch(()=>{});
       session.conceal?.();
     });
     await channel.ready;
     live();
-    const peer=await fs.lstat(file);
-    check(peer.ino===socket.ino && peer.dev===socket.dev && peer.isSocket() && peer.uid===socket.uid,LOST);
+    await profile.verify();
     live();
     context.subscriptions.push({dispose:()=>channel.close()});
-    register(vscode,context,index,channel,session,live);
+    register(vscode,context,profile,channel,session,live);
     enabling=Promise.resolve().then(()=>{
       live();
       return commands.executeCommand('setContext',AVAILABLE,true);

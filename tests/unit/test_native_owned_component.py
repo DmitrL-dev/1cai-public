@@ -350,15 +350,18 @@ def test_owned_archive_refuses_disclosure_after_close(tmp_path, monkeypatch, mak
     check_exit_refusal(g, monkeypatch, stop, inspect)
 
 
-def review_installation(folder, monkeypatch, make_generation, binaries):
-    def capture(lib):
-        return {ARCHIVE: owned_zip(lib, compressed=True), CALLER: BSL, TEMPLATE_XML: SCHEMA_XML}
+def review_installation(folder, monkeypatch, make_generation, binaries, *, archives=None):
+    if archives is None:
+        archives = [owned_zip(binary, compressed=True) for binary in binaries]
+
+    def capture(archive):
+        return {ARCHIVE: archive, CALLER: BSL, TEMPLATE_XML: SCHEMA_XML}
 
     first, runtime, config = owned_installation(folder, monkeypatch, make_generation,
-                                                ("designer_xml", capture(binaries[0])))
+                                                ("designer_xml", capture(archives[0])))
     # This builder creates a private generation with a fresh graph. Publish
     # it alongside the first one under the same reader and project state.
-    next_capture = make_generation(source_format="designer_xml", extra=capture(binaries[1]))
+    next_capture = make_generation(source_format="designer_xml", extra=capture(archives[1]))
     destination = first.root / next_capture.catalog.generation_relpath
     assert not destination.exists()
     next_capture.path.rename(destination)
@@ -366,8 +369,8 @@ def review_installation(folder, monkeypatch, make_generation, binaries):
         tx.commit_publication(expected_head=tx.get_project_head(), catalog=next_capture.catalog,
                               layers=tx.get_snapshot_layers(first.snapshot.snapshot_id), operation_id=str(uuid4()))
     assert runtime.head(first.principal, PROJECT).snapshot == next_capture.snapshot
-    pins = [(snap.snapshot_id, digest(owned_zip(lib, compressed=True)), digest(lib))
-            for snap, lib in zip([first.snapshot, next_capture.snapshot], binaries, strict=True)]
+    pins = [(snap.snapshot_id, digest(payload), digest(lib))
+            for snap, payload, lib in zip([first.snapshot, next_capture.snapshot], archives, binaries, strict=True)]
     return first, runtime, config, pins
 
 
@@ -383,13 +386,14 @@ def test_archive_pair_for_isolated_comparison(tmp_path, monkeypatch, make_genera
     folder.mkdir(mode=0o700)
     assert root not in folder.resolve().parents and root not in tmp_path.resolve().parents
     binaries = [(root / side / "delivery.so").read_bytes() for side in ("old", "new")]
-    first, runtime, config, pins = review_installation(folder, monkeypatch, make_generation, binaries)
+    archives = [owned_zip(binary, compressed=True) for binary in binaries]
+    first, runtime, config, pins = review_installation(folder, monkeypatch, make_generation, binaries, archives=archives)
     ctx = runtime.state_context(first.principal, PROJECT)
     receipts = {}
-    for side, binary, (snapshot, archive_sha, binary_sha) in zip(["old", "new"], binaries, pins, strict=True):
+    for side, binary, payload, (snapshot, archive_sha, binary_sha) in zip(
+            ("old", "new"), binaries, archives, pins, strict=True):
         frozen = (root / side / "delivery.so.sha256").read_text("ascii").strip()
         assert digest(binary) == frozen == binary_sha
-        payload = owned_zip(binary, compressed=True)
         result = runtime.owned_archive(ctx, snapshot, config, archive_sha256=archive_sha, binary_sha256=binary_sha,
                                        **review_options())
         assert result["snapshot_id"] == snapshot
@@ -408,6 +412,17 @@ def test_archive_pair_for_isolated_comparison(tmp_path, monkeypatch, make_genera
                           "selected": result["selected"]}
     for field in ["snapshot", "archive_sha256", "selected"]:
         assert receipts["old"][field] != receipts["new"][field]
+    # Outside the analyzer mount. Only the optional Windows editor job needs
+    # these exact two synthetic archive bytes, never the analyzer or its pages.
+    if os.environ.get("RENTGEN_RETAIN_OWNED_FIXTURE") == "1":
+        retained = root.parent / "owned-fixture"
+        retained.mkdir(mode=0o700)
+        for name, data in (("Module.bsl", BSL), ("Delivery.xml", SCHEMA_XML),
+                           ("old.bin", archives[0]), ("new.bin", archives[1])):
+            if name.endswith(".bin"):
+                assert digest(data) == receipts[name[:-4]]["archive_sha256"]
+            with (retained / name).open("xb") as stream:
+                stream.write(data)
     # Only the three fields of Selected are visible in the comparison container.
     for side in ["old", "new"]:
         with (root / side / "delivery.so.selected").open("x", encoding="ascii") as stream:
