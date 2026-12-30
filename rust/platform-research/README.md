@@ -153,6 +153,13 @@ SHA-256 самого архива и обоих файлов, имя, ОС, ар
 
 ### Сравнение в двух группах редактора
 
+На `fb8fb41` получили квитанции двух установленных окон VSCodium.
+В [Linux](../../docs/product/evidence/editor-review-fb8fb41.json) и
+[Windows](../../docs/product/evidence/editor-windows-fb8fb41.json) совпали
+восемь строк сравнения и исходник. В Windows использовали собственную пару
+снимков и отдельно проверили выдачу и отзыв прав. Двоичный анализ
+выполнялся только на Linux.
+
 В задании `[owned-editor]` есть отдельный [профиль Companion](../../integrations/vscode-rentgen/README.md#сравнение-учебной-компоненты-на-linux).
 Проверка запускает установленный VSIX в VSCodium под Xvfb на Linux.
 В модуле [attached.bsl](fixtures/attached.bsl) вызов находится на строке

@@ -111,50 +111,103 @@ def validate() -> None:
             assert 'id="expense"' in markup and 'СНИМОК РАБОТАЮЩЕЙ ФОРМЫ' in markup
             expense = markup.split('id="expense"', 1)[1].split('</section>', 1)[0].replace('\xa0', ' ')
             assert re.findall(r'Снимок сборки ([a-f0-9]{7})\.', expense) == ['a3a0226', 'ada1959', 'ada1959', '3fefeef']
-            evidence = 'docs/product/evidence/expense-9fff05a.json'
+            evidence = 'docs/product/evidence/expense-fb8fb41.json'
             receipt = json.loads((ROOT / evidence).read_text(encoding='utf-8'))
-            assert receipt['source'] == '9fff05a404a8c5f84b6e3799afa828674c4030dc' and receipt['run'] == 52798264039
-            assert receipt['workflow_passed'] is False and receipt['native_session'] is False
-            assert receipt['local']['html'] == '2d2c51cf69ed130d84ac47fef95842815dc55c29616b686520129422c2d2899a'
+            assert receipt['source'] == 'fb8fb4132b10bf5d191af803559473aed2564e1b'
+            assert receipt['tree'] == '8e51d833b1047fa062f12d6e4cf0733bdf4ecda3'
+            assert (receipt['schema'], receipt['run'], receipt['attempt']) == (2, 52807597498, 1)
+            assert receipt['workflow_passed'] is False and receipt['release_authority'] is False
+            assert receipt['native_session'] is False
+            replay = receipt['local']
+            assert replay['html'] == '172c52a8db154bea2540b21b803c2f0f3dfea4744cfae0d3d83f2e68c553a7b9'
+            assert replay['wasm'] == '0317f9162e78e246d3ebb0f2e256572c85a16898ff894ea86ec56032fda89470'
             preview = receipt['browser_details']['print']
+            pdf, transfer, warehouse = receipt['print_pdf'], receipt['transfer'], receipt['warehouse']
+            portable = receipt['portable']
+            for part in (replay, preview, pdf, transfer, warehouse, *portable.values()):
+                assert part['source'] == receipt['source'] and part['native_session'] is False
+                assert (part['run'], part['attempt']) == (str(receipt['run']), str(receipt['attempt']))
+            assert preview['cli'] == transfer['cli'] == warehouse['cli'] == replay['cli']
+            assert preview['html'] == replay['html'] and preview['print_form'] == replay['print_form']
             assert preview['screenshot'] == CAPTURES['assets/expense-print-3fefeef.png'][1]
             assert preview['pdf']['pages'] == 1 and preview['pdf']['paper'] == 'A4'
-            pdf = receipt['print_pdf']
+            assert (preview['issued_at'], preview['verified_through'], preview['revision']) == (9, 10, 3)
+            assert preview['draft_unchanged'] is True and preview['print_media_isolated'] is True
             assert preview['long'] == {key: pdf[key] for key in (
                 'document', 'lines', 'totals', 'pages', 'scenario_sha256', 'pdf_sha256', 'form_sha256')}
-            assert (pdf['document'], pdf['lines'], pdf['totals'], pdf['pages'], pdf['paper']) == ('RN-LONG', 32, 32, 3, 'A4')
-            assert pdf['repeated_headers'] == 2
-            continued = receipt['transfer']['continued']
+            assert (pdf['document'], pdf['lines'], pdf['totals'], pdf['pages'], pdf['paper']) == ('RN-LONG', 32, 32, 2, 'A4')
+            assert pdf['page_rows'] == [{'lines': 28, 'totals': 0}, {'lines': 4, 'totals': 32}]
+            assert pdf['repeated_headers'] == 1 and pdf['numbered_pages'] == 2
+            query = receipt['query']
+            assert (query['table'], query['after'], query['through']) == ('Обороты', 6, 8)
+            assert query['rows'] == [['CABLE', 107500, 7500, 12500, 112500]]
+            delta = transfer['delta']
+            assert (delta['base_entries'], delta['added_entries'], delta['entries']) == (10, 1, 11)
+            assert delta['full_backup_identical'] is True
+            continued = transfer['continued']
             assert (continued['from_entries'], continued['entries'], continued['document']) == (11, 12, 'RN-003')
             assert continued['closing_milli']['CABLE'] == 116250 and continued['closing_milli']['SOCKET'] == 37000
             assert continued['restart_retry_identical'] is True and continued['source_unchanged'] is True
-            assert receipt['portable']['expense-macOS-chromium-intel']['runner_label'] == 'macos-15-intel'
+            compared = transfer['return_check']
+            assert (compared['base_entries'], compared['current_entries']) == (11, 12)
+            assert compared['extended_sha256'] == '69760e03bb6ed80ad65334d12f6d4b221f95d729cb20e01bfc36a4d1f5dc4218'
+            assert all(compared[key] is True for key in ('inputs_unchanged', 'pin_refused', 'reverse_refused'))
+            controls = warehouse['controls']
+            assert controls['correction'] == {'rejected_milli': 121000, 'posted_milli': 115000, 'revision': 3}
+            resumed = controls['resumed']
+            assert (resumed['base_entries'], resumed['entries'], resumed['connected_before_eof']) == (3, 5, 2)
+            assert (resumed['posted'], resumed['refused'], resumed['closing_milli']) == (1, 1, 0)
+            assert all(resumed[key] is True for key in ('policy_absent', 'restart_retries_identical',
+                                                        'restored_retries_identical', 'source_unchanged'))
+            cancel = controls['cancellation']
+            assert (cancel['document'], cancel['granted_revision'], cancel['cancelled_revision'],
+                    cancel['reposted_revision'], cancel['returns']) == ('RN-001', 1, 2, 3, 1)
+            assert all(cancel[key] is True for key in ('pregrant_denied', 'other_denied', 'exact_receipt',
+                                                       'retry_identical', 'revoked_retry_denied', 'repost_protected'))
+            assert len(portable) == 5 and {(p['platform'], p['engine']) for p in portable.values()} == {
+                ('linux', 'chromium'), ('linux', 'firefox'), ('linux', 'webkit'), ('darwin', 'chromium'), ('win32', 'chromium')}
+            assert portable['expense-macOS-chromium-intel']['runner_label'] == 'macos-15-intel'
+            for profile in portable.values():
+                assert profile['offline'] is True and profile['requests'] == profile['page_errors'] == []
+                assert all(profile[key] == replay[key] for key in ('html', 'wasm', 'query', 'print_form'))
+                assert profile['checks']['print_preview_matched'] is True and profile['checks']['query_matched'] is True
             assert receipt['unresolved'] == [
-                {'job': 163430148031, 'error': 'EXPENSE_WINDOW_NO_EDITOR_67'},
-                {'job': 163430148153, 'error': 'EXPENSE_WINDOWS_NO_EDITOR_67'},
-                {'job': 163430148138, 'platform': 'macos-26 Chromium', 'status': 'cancelled'},
+                {'job': 163462020768, 'error': 'EXPENSE_WINDOW_NO_EDITOR_TAB_67'},
+                {'job': 163462020762, 'error': 'EXPENSE_WINDOWS_NO_EDITOR_TAB_67'},
+                {'job': 163462020954, 'platform': 'macos-26 Chromium', 'status': 'cancelled'},
             ]
             for expected in (
+                'Наша цель — полностью заменить исходную платформу в работе предприятия',
                 'Форма не входит в опубликованные пакеты', 'Снимки получены в Chromium на Linux',
                 'rust/posting-core/fixtures/expense.json', 'после шага 6 по шаг 8 включительно',
                 'CABLE', 'Запрос к регистру', 'Было 107,5 м', 'выдали 7,5 м', 'вернули 12,5 м',
                 '112,5 м кабеля', 'По документам', 'Проведение · шаг 1', 'до начала периода',
                 'нажмите «Печатная форма»', 'действующая ревизия 3',
                 'ПЕЧАТНАЯ ФОРМА · RN-001</span>В Chromium на Linux этот пример занял одну страницу A4 в PDF. Снимок сборки 3fefeef.',
-                'RN-LONG', 'На трёх страницах A4 сохранились все 32 строки и 32 итога по товарам',
-                'При переносе таблиц повторились заголовки', 'rust/posting-core/TRANSFER.md',
+                'RN-LONG заняла два пронумерованных листа A4', 'На первом листе 28 строк',
+                'На втором повторился заголовок таблицы, за ним идут ещё 4 строки и все 32 итога по товарам',
+                'rust/posting-core/TRANSFER.md',
                 'из полной копии и дополнения восстановили журнал на шаге 11',
                 'На шаге 12 по накладной RN-003 выдали 3,75 м кабеля и 3 розетки',
                 'Осталось 116,25 м кабеля и 37 розеток', 'ту же квитанцию без второго списания',
                 'Исходный журнал остался на шаге 11',
-                'В сборке 9fff05a', 'actions/runs/52798264039">прошли 10 из 13 заданий</a>',
+                'Сравнение двух полных копий показало, что в старой нет выдачи по RN-003',
+                'Обе копии остались без изменений',
+                'журнал восстановили на шаге 3 и заново выдали права двум пользователям',
+                'Оба одновременно запросили по 5 м', 'Первую накладную провели, по второй отказали из-за нехватки кабеля',
+                'Остаток составил 0 м', 'После перезапуска каждый получил прежний ответ на повторный запрос',
+                'отменить только ревизию 1 накладной RN-001', 'Повтор отмены вернул ту же квитанцию',
+                'Товар вернулся на склад один раз', 'прежнее право не позволило отменить ревизию 3',
+                'В сборке fb8fb41', 'actions/runs/52807597498">прошли 10 из 13 заданий</a>',
                 'Chromium под Linux, Windows и macOS 15 (Intel)', 'Firefox и WebKit под Linux',
                 'Проверку Chromium под macOS 26 (ARM64)',
-                'runs/52798264039/job/163430148138">отменили до запуска</a> из-за нехватки свободных машин',
-                'Под Linux и Windows VSCodium получил исходный текст модуля',
-                'При последнем опросе на строке 67 в обоих окнах не было активного редактора',
+                'runs/52807597498/job/163462020954">отменили в очереди</a>',
+                'В VSCodium на', 'runs/52807597498/job/163462020768">Linux</a>',
+                'runs/52807597498/job/163462020762">Windows</a> проверка нашла вкладку и сверила текст модуля',
+                'При последнем опросе в обоих окнах не было активного редактора',
+                'Показ строки 67 не подтверждён (<code>NO_EDITOR_TAB_67</code>)',
                 'Клиент исходной платформы не запускали',
-                f'blob/main/{evidence}">Проверки и ограничения 9fff05a</a>',
+                f'blob/main/{evidence}">Проверки и ограничения fb8fb41</a>',
                 'INDEPENDENT-RUNTIME.md', 'rust/posting-core/README.md',
             ):
                 assert expected in expense, f'Missing expense example or qualification: {expected}'

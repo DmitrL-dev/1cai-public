@@ -401,6 +401,13 @@ bounded delays and booleans. Never copy a path, tab title or document text.
 
 ### Two archived components in one Windows window
 
+On `fb8fb41` the installed [Windows editor](../../../docs/product/evidence/editor-windows-fb8fb41.json)
+displayed the same eight comparison lines as the [Linux editor](../../../docs/product/evidence/editor-review-fb8fb41.json).
+Windows used a fresh local project and two independently authorized snapshots.
+Both windows returned to the original selection, hid both views on revocation,
+and refused the next request. A separate Windows read succeeded after access
+was restored. The analyzer ran on Linux only.
+
 On `9fff05a` the Linux editor displayed the source and eight comparison lines,
 then concealed both after revocation. The [Windows run](https://github.com/DmitrL-dev/1cai-public/actions/runs/52798264177/job/163454887763)
 returned `OWNED_BRIDGE_CHILD`. It produced no Windows window receipt.

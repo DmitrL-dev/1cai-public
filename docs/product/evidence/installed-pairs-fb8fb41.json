@@ -1,0 +1,466 @@
+{
+  "schema": 1,
+  "source": "fb8fb4132b10bf5d191af803559473aed2564e1b",
+  "tree": "8e51d833b1047fa062f12d6e4cf0733bdf4ecda3",
+  "run": 52807597436,
+  "by_version": {
+    "3.11": {
+      "artifact": {
+        "id": 18267019327,
+        "name": "experimental-linux-python-3.11",
+        "bytes": 7364119,
+        "sha256": "7cd1a072aeaff6c137e989edf0621aa314c0464cf57e220cafbe0bd4c53cc39d"
+      },
+      "report": {
+        "helper_sha256": "ec370c984d2cca0f9f0bc86caba125f6a139ab7e62ebb15b15b32a1be948b3a0",
+        "measurement": {
+          "files": 4,
+          "identical_rows": true,
+          "individual_pinned": false,
+          "installed": true,
+          "medians": {
+            "after": {
+              "elapsed_us": 195933,
+              "peak_rss_bytes": 36483072
+            },
+            "before": {
+              "elapsed_us": 1238868,
+              "peak_rss_bytes": 34217984
+            }
+          },
+          "method": "alternating order, fresh CLI, sum wall times including /usr/bin/time, max process RSS across sequential calls",
+          "module_sha256": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+          "rows_sha256": "554bac17eb7f13e312e39d1e403276ff5751d7e8a71604704a31fe0ab51cd224",
+          "samples": [
+            {
+              "elapsed_us": 1255877,
+              "path": "before",
+              "peak_rss_bytes": 34226176,
+              "processes": 4,
+              "trial": 0
+            },
+            {
+              "elapsed_us": 196129,
+              "path": "after",
+              "peak_rss_bytes": 36577280,
+              "processes": 1,
+              "trial": 0
+            },
+            {
+              "elapsed_us": 194086,
+              "path": "after",
+              "peak_rss_bytes": 36433920,
+              "processes": 1,
+              "trial": 1
+            },
+            {
+              "elapsed_us": 1237839,
+              "path": "before",
+              "peak_rss_bytes": 34226176,
+              "processes": 4,
+              "trial": 1
+            },
+            {
+              "elapsed_us": 1237459,
+              "path": "before",
+              "peak_rss_bytes": 34164736,
+              "processes": 4,
+              "trial": 2
+            },
+            {
+              "elapsed_us": 201489,
+              "path": "after",
+              "peak_rss_bytes": 36511744,
+              "processes": 1,
+              "trial": 2
+            },
+            {
+              "elapsed_us": 195738,
+              "path": "after",
+              "peak_rss_bytes": 36454400,
+              "processes": 1,
+              "trial": 3
+            },
+            {
+              "elapsed_us": 1239897,
+              "path": "before",
+              "peak_rss_bytes": 34209792,
+              "processes": 4,
+              "trial": 3
+            },
+            {
+              "elapsed_us": 1222485,
+              "path": "before",
+              "peak_rss_bytes": 34230272,
+              "processes": 4,
+              "trial": 4
+            },
+            {
+              "elapsed_us": 193462,
+              "path": "after",
+              "peak_rss_bytes": 36429824,
+              "processes": 1,
+              "trial": 4
+            },
+            {
+              "elapsed_us": 196741,
+              "path": "after",
+              "peak_rss_bytes": 36556800,
+              "processes": 1,
+              "trial": 5
+            },
+            {
+              "elapsed_us": 1243840,
+              "path": "before",
+              "peak_rss_bytes": 34197504,
+              "processes": 4,
+              "trial": 5
+            }
+          ],
+          "schema": 1,
+          "snapshot": "d53a582a9783340149af93b9c46648112218f4a2d825f8852a3e6729b457885f",
+          "total_bytes": 314
+        },
+        "pinned": {
+          "files": 4,
+          "identical_rows": true,
+          "individual_pinned": true,
+          "installed": true,
+          "medians": {
+            "after": {
+              "elapsed_us": 199365,
+              "peak_rss_bytes": 36591616
+            },
+            "before": {
+              "elapsed_us": 796038,
+              "peak_rss_bytes": 35950592
+            }
+          },
+          "method": "alternating order, fresh CLI, sum wall times including /usr/bin/time, max process RSS across sequential calls",
+          "module_sha256": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+          "rows_sha256": "554bac17eb7f13e312e39d1e403276ff5751d7e8a71604704a31fe0ab51cd224",
+          "samples": [
+            {
+              "elapsed_us": 784914,
+              "path": "before",
+              "peak_rss_bytes": 35958784,
+              "processes": 4,
+              "trial": 0
+            },
+            {
+              "elapsed_us": 191794,
+              "path": "after",
+              "peak_rss_bytes": 36589568,
+              "processes": 1,
+              "trial": 0
+            },
+            {
+              "elapsed_us": 195336,
+              "path": "after",
+              "peak_rss_bytes": 36651008,
+              "processes": 1,
+              "trial": 1
+            },
+            {
+              "elapsed_us": 779451,
+              "path": "before",
+              "peak_rss_bytes": 35938304,
+              "processes": 4,
+              "trial": 1
+            },
+            {
+              "elapsed_us": 802544,
+              "path": "before",
+              "peak_rss_bytes": 35954688,
+              "processes": 4,
+              "trial": 2
+            },
+            {
+              "elapsed_us": 200947,
+              "path": "after",
+              "peak_rss_bytes": 36593664,
+              "processes": 1,
+              "trial": 2
+            },
+            {
+              "elapsed_us": 198748,
+              "path": "after",
+              "peak_rss_bytes": 36659200,
+              "processes": 1,
+              "trial": 3
+            },
+            {
+              "elapsed_us": 804691,
+              "path": "before",
+              "peak_rss_bytes": 35946496,
+              "processes": 4,
+              "trial": 3
+            },
+            {
+              "elapsed_us": 807648,
+              "path": "before",
+              "peak_rss_bytes": 35926016,
+              "processes": 4,
+              "trial": 4
+            },
+            {
+              "elapsed_us": 200621,
+              "path": "after",
+              "peak_rss_bytes": 36438016,
+              "processes": 1,
+              "trial": 4
+            },
+            {
+              "elapsed_us": 199982,
+              "path": "after",
+              "peak_rss_bytes": 36495360,
+              "processes": 1,
+              "trial": 5
+            },
+            {
+              "elapsed_us": 789532,
+              "path": "before",
+              "peak_rss_bytes": 35954688,
+              "processes": 4,
+              "trial": 5
+            }
+          ],
+          "schema": 1,
+          "snapshot": "d53a582a9783340149af93b9c46648112218f4a2d825f8852a3e6729b457885f",
+          "total_bytes": 314
+        },
+        "source_commit": "fb8fb4132b10bf5d191af803559473aed2564e1b",
+        "wheel_sha256": "c8c5a00718eab8b7a330039d05529a49578293d4c734bb812c102e461e2d6dc4"
+      }
+    },
+    "3.12": {
+      "artifact": {
+        "id": 18266618002,
+        "name": "experimental-linux-python-3.12",
+        "bytes": 7358373,
+        "sha256": "b4e4b3a52882c269a734ad8a00a1833ce92d57cc5e33fa6f48e59a6fc231a77b"
+      },
+      "report": {
+        "helper_sha256": "ec370c984d2cca0f9f0bc86caba125f6a139ab7e62ebb15b15b32a1be948b3a0",
+        "measurement": {
+          "files": 4,
+          "identical_rows": true,
+          "individual_pinned": false,
+          "installed": true,
+          "medians": {
+            "after": {
+              "elapsed_us": 238121,
+              "peak_rss_bytes": 36820992
+            },
+            "before": {
+              "elapsed_us": 1411534,
+              "peak_rss_bytes": 34506752
+            }
+          },
+          "method": "alternating order, fresh CLI, sum wall times including /usr/bin/time, max process RSS across sequential calls",
+          "module_sha256": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+          "rows_sha256": "52edb0e20c98d070956ce2807a8c6089ea4dd0a5b88c8944aac8e09c4249532f",
+          "samples": [
+            {
+              "elapsed_us": 1403487,
+              "path": "before",
+              "peak_rss_bytes": 34521088,
+              "processes": 4,
+              "trial": 0
+            },
+            {
+              "elapsed_us": 238437,
+              "path": "after",
+              "peak_rss_bytes": 36708352,
+              "processes": 1,
+              "trial": 0
+            },
+            {
+              "elapsed_us": 238723,
+              "path": "after",
+              "peak_rss_bytes": 36859904,
+              "processes": 1,
+              "trial": 1
+            },
+            {
+              "elapsed_us": 1411636,
+              "path": "before",
+              "peak_rss_bytes": 34492416,
+              "processes": 4,
+              "trial": 1
+            },
+            {
+              "elapsed_us": 1410593,
+              "path": "before",
+              "peak_rss_bytes": 34652160,
+              "processes": 4,
+              "trial": 2
+            },
+            {
+              "elapsed_us": 237640,
+              "path": "after",
+              "peak_rss_bytes": 36929536,
+              "processes": 1,
+              "trial": 2
+            },
+            {
+              "elapsed_us": 240074,
+              "path": "after",
+              "peak_rss_bytes": 37019648,
+              "processes": 1,
+              "trial": 3
+            },
+            {
+              "elapsed_us": 1416006,
+              "path": "before",
+              "peak_rss_bytes": 34533376,
+              "processes": 4,
+              "trial": 3
+            },
+            {
+              "elapsed_us": 1428008,
+              "path": "before",
+              "peak_rss_bytes": 34476032,
+              "processes": 4,
+              "trial": 4
+            },
+            {
+              "elapsed_us": 237805,
+              "path": "after",
+              "peak_rss_bytes": 36732928,
+              "processes": 1,
+              "trial": 4
+            },
+            {
+              "elapsed_us": 237406,
+              "path": "after",
+              "peak_rss_bytes": 36782080,
+              "processes": 1,
+              "trial": 5
+            },
+            {
+              "elapsed_us": 1411432,
+              "path": "before",
+              "peak_rss_bytes": 34484224,
+              "processes": 4,
+              "trial": 5
+            }
+          ],
+          "schema": 1,
+          "snapshot": "c03f395296ccecaabec6ebe1c0116dfa22826b0c82c8fae32a5729ecc8022e83",
+          "total_bytes": 314
+        },
+        "pinned": {
+          "files": 4,
+          "identical_rows": true,
+          "individual_pinned": true,
+          "installed": true,
+          "medians": {
+            "after": {
+              "elapsed_us": 237027,
+              "peak_rss_bytes": 36943872
+            },
+            "before": {
+              "elapsed_us": 950566,
+              "peak_rss_bytes": 36192256
+            }
+          },
+          "method": "alternating order, fresh CLI, sum wall times including /usr/bin/time, max process RSS across sequential calls",
+          "module_sha256": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+          "rows_sha256": "52edb0e20c98d070956ce2807a8c6089ea4dd0a5b88c8944aac8e09c4249532f",
+          "samples": [
+            {
+              "elapsed_us": 950883,
+              "path": "before",
+              "peak_rss_bytes": 36134912,
+              "processes": 4,
+              "trial": 0
+            },
+            {
+              "elapsed_us": 237335,
+              "path": "after",
+              "peak_rss_bytes": 36954112,
+              "processes": 1,
+              "trial": 0
+            },
+            {
+              "elapsed_us": 233980,
+              "path": "after",
+              "peak_rss_bytes": 36941824,
+              "processes": 1,
+              "trial": 1
+            },
+            {
+              "elapsed_us": 950249,
+              "path": "before",
+              "peak_rss_bytes": 36192256,
+              "processes": 4,
+              "trial": 1
+            },
+            {
+              "elapsed_us": 948103,
+              "path": "before",
+              "peak_rss_bytes": 36196352,
+              "processes": 4,
+              "trial": 2
+            },
+            {
+              "elapsed_us": 239284,
+              "path": "after",
+              "peak_rss_bytes": 36925440,
+              "processes": 1,
+              "trial": 2
+            },
+            {
+              "elapsed_us": 236725,
+              "path": "after",
+              "peak_rss_bytes": 36945920,
+              "processes": 1,
+              "trial": 3
+            },
+            {
+              "elapsed_us": 952463,
+              "path": "before",
+              "peak_rss_bytes": 36196352,
+              "processes": 4,
+              "trial": 3
+            },
+            {
+              "elapsed_us": 958535,
+              "path": "before",
+              "peak_rss_bytes": 36192256,
+              "processes": 4,
+              "trial": 4
+            },
+            {
+              "elapsed_us": 237330,
+              "path": "after",
+              "peak_rss_bytes": 36962304,
+              "processes": 1,
+              "trial": 4
+            },
+            {
+              "elapsed_us": 234444,
+              "path": "after",
+              "peak_rss_bytes": 36802560,
+              "processes": 1,
+              "trial": 5
+            },
+            {
+              "elapsed_us": 943448,
+              "path": "before",
+              "peak_rss_bytes": 36192256,
+              "processes": 4,
+              "trial": 5
+            }
+          ],
+          "schema": 1,
+          "snapshot": "c03f395296ccecaabec6ebe1c0116dfa22826b0c82c8fae32a5729ecc8022e83",
+          "total_bytes": 314
+        },
+        "source_commit": "fb8fb4132b10bf5d191af803559473aed2564e1b",
+        "wheel_sha256": "c8c5a00718eab8b7a330039d05529a49578293d4c734bb812c102e461e2d6dc4"
+      }
+    }
+  }
+}
