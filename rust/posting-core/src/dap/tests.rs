@@ -62,7 +62,7 @@ fn entry_frames_identify_the_same_virtual_module_before_any_source_request() {
     let module = bsl::embedded_module();
     assert_eq!(
         *source,
-        json!({"name":"Module.bsl","path":"Module.bsl","sourceReference":1,
+        json!({"name":"Module.bsl","path":"/Module.bsl","sourceReference":1,
             "checksums":[{"algorithm":"SHA256","checksum":format!("{:x}", Sha256::digest(module.as_bytes()))}]})
     );
     assert_eq!(&frames[1]["source"], source);
@@ -86,7 +86,7 @@ fn respects_client_coordinates_and_passive_source_identity() {
     assert_eq!(sources.len(), 1);
     let source = sources[0].clone();
     assert_eq!(source["name"], "Module.bsl");
-    assert_eq!(source["path"], "Module.bsl");
+    assert_eq!(source["path"], "/Module.bsl");
     assert_eq!(source["sourceReference"], 1);
     assert_eq!(
         source["checksums"][0]["checksum"],
@@ -96,6 +96,8 @@ fn respects_client_coordinates_and_passive_source_identity() {
     changed["checksums"][0]["checksum"] = json!("stale");
     for invalid in [
         json!({"path":"outside.bsl"}),
+        json!({"path":"Module.bsl","sourceReference":1}),
+        json!({"path":"//Module.bsl","sourceReference":1}),
         json!({"name":"Module.bsl","path":"../Module.bsl","sourceReference":1}),
         json!({"path":"/tmp/Module.bsl","sourceReference":1}),
         json!({"path":r"C:\src\Module.bsl","sourceReference":1}),

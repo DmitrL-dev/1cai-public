@@ -184,8 +184,8 @@ def exercise(root, raw, observer, pins):
     window_job = run_owned(root, OwnedProcess, pins)
     archive._plain_directory(profile)
     require([entry.name for entry in profile.iterdir()] == ["observation.json"], "NO_OBSERVATION")
-    observation = common.verify_observation(binding.decoded(read(profile / "observation.json", 4096)),
-                                             PIN["api_version"], pins)
+    observation = common.verify_closed_window(binding.decoded(read(profile / "observation.json", 4096)),
+                                               PIN["api_version"], pins, root / "editor-user")
     require(workbench.tree(editor) == entries and workbench.tree(root / "observer") == bundle, "EDITOR")
     require(verify_install(root / "extensions", raw, pins) == installed
             and read(PACKAGE, len(raw)) == raw, "INSTALLED")

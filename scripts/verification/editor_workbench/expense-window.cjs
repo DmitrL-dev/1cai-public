@@ -146,7 +146,7 @@ function allowed(value) {
 }
 
 function moduleSource(value) {
-  return value?.name === moduleName && value.path === moduleName && value.sourceReference === 1 &&
+  return value?.name === moduleName && value.path === '/' + moduleName && value.sourceReference === 1 &&
     Array.isArray(value.checksums) && value.checksums.length === 1 && value.checksums[0]?.algorithm === 'SHA256' &&
     value.checksums[0].checksum === source;
 }
@@ -307,6 +307,8 @@ function visible(state, line) {
 
 const entryStages = new Set(['IDLE', 'PENDING', 'STACK', 'URI', 'OPEN', 'MODEL', 'FOCUS', 'OTHER',
   'WAIT_TAB', 'TAB_CHANGED', 'SHOW', 'SHOW_REJECTED', 'SHOW_RETURNED', 'ACTIVATION_TIMEOUT',
+  'SHOW_THROW', 'NO_PANE', 'NO_PANE_AWAY', 'NO_PANE_VISIBLE', 'NO_PANE_BLUR',
+  'LOST_EDITOR', 'LOST_EDITOR_AWAY', 'LOST_EDITOR_VISIBLE', 'LOST_EDITOR_BLUR',
   'NATIVE', 'REVEALED', 'GONE', 'FAILED']);
 
 // Called only after the last failed entry poll. Even a reported reveal

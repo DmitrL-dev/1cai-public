@@ -291,6 +291,31 @@ exports.activate = async context => {
     }
   }
 
+  // Compare the host's complete message for this document locally. The
+  // observer sees only a fixed code and the state at rejection, never a URI.
+  function rejectedShow(error, doc, previousTab) {
+    let stage = 'SHOW_REJECTED';
+    try {
+      const message = error?.message;
+      if (typeof message !== 'string') return stage;
+      const uri = doc.uri.toString();
+      const prefix = 'Could NOT open editor for "' + uri + '"';
+      if (message === prefix + '.') stage = 'NO_PANE';
+      else if (message === prefix + ' because another editor opened in the meantime.') stage = 'LOST_EDITOR';
+      else return stage;
+
+      const {window} = vscode;
+      const tab = window.tabGroups?.activeTabGroup?.activeTab;
+      if (tab && tab !== previousTab &&
+          !(tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === uri)) return stage + '_AWAY';
+      if (window.visibleTextEditors?.some(editor => editor.document === doc)) return stage + '_VISIBLE';
+      if (window.state?.focused === false) return stage + '_BLUR';
+    } catch {
+      // A missing diagnostic must not replace the original failure.
+    }
+    return stage;
+  }
+
   // Only the first active frame of our launch may open the virtual module.
   // The adapter owns its coordinates. Subsequent navigation belongs to the IDE.
   async function showEntry(start, frameId, current) {
@@ -304,7 +329,7 @@ exports.activate = async context => {
       return;
     }
     const source = frame?.source;
-    check(Array.isArray(stack?.stackFrames) && stack.stackFrames.length === 1 && source?.name === 'Module.bsl' && source.path === source.name &&
+    check(Array.isArray(stack?.stackFrames) && stack.stackFrames.length === 1 && source?.name === 'Module.bsl' && source.path === '/' + source.name &&
       source.sourceReference === 1 && Array.isArray(source.checksums) && source.checksums.length === 1 &&
       source.checksums[0]?.algorithm === 'SHA256' && source.checksums[0].checksum === pins.source_sha256 &&
       Number.isSafeInteger(frame.line) && frame.line > 0 &&
@@ -318,7 +343,8 @@ exports.activate = async context => {
     const native = await resolveEntry(start, same, current, uri);
     if (!native?.doc || !current()) return;
     const {doc} = native;
-    if (native.tab && vscode.window.tabGroups.activeTabGroup.activeTab !== native.tab) {
+    const previousTab = vscode.window.tabGroups?.activeTabGroup?.activeTab;
+    if (native.tab && previousTab !== native.tab) {
       start.entryStage = 'TAB_CHANGED';
       start.entrySeen = true;
       return;
@@ -348,16 +374,18 @@ exports.activate = async context => {
     const version = doc.version;
     const range = new vscode.Range(line, column, line, column);
     start.entrySeen = true; // A transient thread-only focus must not repeat the show RPC.
-    let shown;
+    let shown, requested = false;
     start.entryStage = 'SHOW';
     try {
-      shown = await vscode.window.showTextDocument(doc, {
+      const request = vscode.window.showTextDocument(doc, {
         viewColumn:native.column ?? editor?.viewColumn ?? vscode.ViewColumn.One,
         preview:false, preserveFocus:false, selection:range
       });
+      requested = true;
+      shown = await request;
     } catch (error) {
-      start.entryStage = 'SHOW_REJECTED';
-      throw error;
+      start.entryStage = requested ? rejectedShow(error, doc, previousTab) : 'SHOW_THROW';
+      throw new Error(FAILED);
     }
     start.entryStage = 'SHOW_RETURNED';
     // Resolving the model and making the first editor visible are separate

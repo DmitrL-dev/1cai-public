@@ -320,10 +320,10 @@ test('a changed launch or changed files fail at the descriptor boundary', async 
 const entryText = 'Процедура Пример()\n    Возврат;\nКонецПроцедуры\n';
 
 function entry(f, session, bom = false) {
-  const source = {name:'Module.bsl', path:'Module.bsl', sourceReference:1,
+  const source = {name:'Module.bsl', path:'/Module.bsl', sourceReference:1,
     checksums:[{algorithm:'SHA256', checksum:f.pins.source_sha256}]};
   const frame = {id:53, source, line:2, column:5};
-  const uri = {scheme:'debug', path:'Module.bsl', query:'session=' + session.id + '&ref=1'};
+  const uri = {scheme:'debug', path:'/Module.bsl', query:'session=' + session.id + '&ref=1'};
   const doc = {uri, isClosed:false, isDirty:false, languageId:'rentgen-expense-bsl',
     getText:() => (bom ? '\uFEFF' : '') + entryText, lineCount:4,
     lineAt:index => ({text:entryText.split('\n')[index]})};
@@ -598,6 +598,8 @@ test('do not retry after the session or authority changes during a missing-provi
 
 test('reject a foreign source, wrong URI, unverified text and invalid coordinates', async t => {
   for (const [opened, change] of [
+    [0,s => { s.source.path = 'Module.bsl'; }],
+    [0,s => { s.source.path = '//Module.bsl'; }],
     [0,s => { s.source.path = '/tmp/Module.bsl'; }],
     [0,s => { s.source.sourceReference = 2; }],
     [0,s => { s.source.checksums[0].checksum = sha(entryText); }],
@@ -662,7 +664,7 @@ function openingEditor(f, state, line, visible, activate = true) {
   return {editor, written, revealed};
 }
 
-async function nativeTabFixture(t, {slash = false, absent = false, previous = false} = {}) {
+async function nativeTabFixture(t, {relative = false, absent = false, previous = false} = {}) {
   const f = await entryFixture(t);
   const {window} = f.api;
   f.api.TabInputText = class { constructor(uri) { this.uri = uri; } };
@@ -680,7 +682,7 @@ async function nativeTabFixture(t, {slash = false, absent = false, previous = fa
   };
   assert.equal(await f.run(), true);
   const state = entry(f, f.session);
-  if (slash) state.doc.uri = {...state.uri, path:'/' + state.uri.path};
+  if (relative) state.doc.uri = {...state.uri, path:state.uri.path.slice(1)};
   const tab = makeTab(state.doc.uri);
   if (!absent) {
     group.activeTab = tab;
@@ -702,17 +704,17 @@ async function nativeTabFixture(t, {slash = false, absent = false, previous = fa
   return {f, state, group, tab, other, select, pending};
 }
 
-function nativeTabFinished(f, state) {
+function nativeTabFinished(f, state, messages = []) {
   assert.equal(state.requests.length, 1);
   for (const name of ['editorChanged', 'selectionChanged', 'tabsChanged', 'groupsChanged'])
     assert.equal(f[name].listeners.size, 0);
   assert.equal(f.frameChanged.listeners.size, 1);
   assert.equal(f.focusChanged.listeners.size, 1);
-  assert.deepEqual(f.messages, []);
+  assert.deepEqual(f.messages, messages);
 }
 
 test('let a pending workbench tab become a verified visible editor without competing requests', async t => {
-  const {f, state, pending} = await nativeTabFixture(t, {slash:true});
+  const {f, state, pending} = await nativeTabFixture(t, {relative:true});
   const {editor} = openingEditor(f, state, 1, true);
   f.workspace.textDocuments = [state.doc];
   f.api.window.activeTextEditor = editor;
@@ -724,7 +726,7 @@ test('let a pending workbench tab become a verified visible editor without compe
 });
 
 test('an unresolved native tab gets one fallback in its own column and exact debug URI', async t => {
-  const {f, state, pending} = await nativeTabFixture(t, {slash:true});
+  const {f, state, pending} = await nativeTabFixture(t, {relative:true});
   const {written} = openingEditor(f, state, 0, false);
   t.mock.timers.tick(600);
   await pending;
@@ -761,7 +763,7 @@ for (const previous of [true, false]) {
   }
 }
 
-for (const kind of ['switch back', 'late match', 'late slash']) {
+for (const kind of ['switch back', 'late match', 'late relative']) {
   test('recheck the module tab during a pending model request, ' + kind, async t => {
     const {f, state, group, tab, other, select, pending} =
       await nativeTabFixture(t, {absent:kind !== 'switch back'});
@@ -778,7 +780,7 @@ for (const kind of ['switch back', 'late match', 'late slash']) {
     assert.equal(f.product.entryStage, 'OPEN');
     assert.deepEqual(state.opened, [state.uri]);
     if (kind === 'switch back') await select(other);
-    if (kind === 'late slash') tab.input = new f.api.TabInputText({...state.uri, path:'/' + state.uri.path});
+    if (kind === 'late relative') tab.input = new f.api.TabInputText({...state.uri, path:state.uri.path.slice(1)});
     await select(tab);
     assert.deepEqual(state.shown, []);
     release();
@@ -911,6 +913,82 @@ test('missing editor activation has a deadline and reports the failure once', as
   assert.equal(f.messages.length, 1);
   assert.deepEqual(written, []);
   assert.deepEqual(revealed, []);
+});
+
+const displayRefusal = 'Не удалось открыть проверенный исходник учебной накладной.';
+const lostEditor = ' because another editor opened in the meantime.';
+
+for (const code of ['NO_PANE', 'LOST_EDITOR']) {
+  for (const suffix of ['', '_AWAY', '_VISIBLE', '_BLUR']) {
+    test('record the display rejection once at the time of failure, ' + code + suffix, async t => {
+      const {f, state, tab, other, select, pending} = await nativeTabFixture(t, {relative:code === 'LOST_EDITOR'});
+      const {window} = f.api;
+      const uri = 'debug:' + state.doc.uri.path + '?session%3D' + f.session.id + '%26ref%3D1';
+      state.doc.uri.toString = () => uri;
+      window.showTextDocument = async (...args) => {
+        state.shown.push(args);
+        // An away tab takes precedence over visibility, then window focus.
+        window.state = {focused:suffix === ''};
+        window.visibleTextEditors = [{document:['_AWAY', '_VISIBLE'].includes(suffix) ? state.doc : {...state.doc}}];
+        if (suffix === '_AWAY') await select(other);
+        throw new Error('Could NOT open editor for "' + uri + '"' + (code === 'NO_PANE' ? '.' : lostEditor));
+      };
+      t.mock.timers.tick(600);
+      await pending;
+      if (suffix === '_AWAY') await select(tab);
+      window.state = {focused:true};
+      window.visibleTextEditors = [];
+      await f.frameChanged();
+      await f.focusChanged();
+      assert.equal(f.product.entryStage, code + suffix);
+      assert.deepEqual(state.opened, [state.doc.uri]);
+      assert.equal(state.shown.length, 1);
+      nativeTabFinished(f, state, [displayRefusal]);
+    });
+  }
+}
+
+test('an unchanged previous tab does not imply navigation after a display failure', async t => {
+  const {f, state, pending} = await nativeTabFixture(t, {absent:true, previous:true});
+  state.doc.uri.toString = () => 'debug:/Module.bsl?session%3Ddebug-1%26ref%3D1';
+  f.api.window.showTextDocument = async (...args) => {
+    state.shown.push(args);
+    throw new Error('Could NOT open editor for "' + state.doc.uri.toString() + '".');
+  };
+  t.mock.timers.tick(600);
+  await pending;
+  assert.equal(f.product.entryStage, 'NO_PANE');
+  assert.equal(state.shown.length, 1);
+  nativeTabFinished(f, state, [displayRefusal]);
+});
+
+test('only exact asynchronous host errors for this document receive a specific code', async t => {
+  const uri = 'debug:/Module.bsl?session%3Ddebug-1%26ref%3D1';
+  const prefix = 'Could NOT open editor for "' + uri + '"';
+  const synchronous = new Error(prefix + '.');
+  for (const error of [
+    new Error(prefix + '.\nprivate'),
+    new Error(prefix + lostEditor + ' '),
+    new Error(prefix.replace('debug-1', 'other') + '.'),
+    new Error(prefix.replace('/Module.bsl', 'Module.bsl') + lostEditor),
+    {message:{toString:() => prefix + '.'}},
+    {get message() { throw new Error('private'); }},
+    null,
+    synchronous
+  ]) {
+    const f = await entryFixture(t);
+    assert.equal(await f.run(), true);
+    const state = entry(f, f.session);
+    state.doc.uri.toString = () => uri;
+    f.api.window.showTextDocument = (...args) => {
+      state.shown.push(args);
+      if (error === synchronous) throw error;
+      return Promise.reject(error);
+    };
+    await checkFinished({f, state, pending:f.frameChanged()});
+    assert.equal(f.product.entryStage, error === synchronous ? 'SHOW_THROW' : 'SHOW_REJECTED');
+    assert.deepEqual(f.messages, [displayRefusal]);
+  }
 });
 
 test('a rejected display or thread-only focus during display never reopens the source', async t => {

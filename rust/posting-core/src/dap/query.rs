@@ -3,6 +3,8 @@ use super::*;
 use std::collections::BTreeSet;
 
 const MODULE: &str = "Module.bsl";
+// A rooted path component for debug:/Module.bsl. Never pass it to the file system.
+const VIRTUAL_PATH: &str = "/Module.bsl";
 const SOURCE: u32 = 1;
 
 fn index(v: &Value) -> Result<usize> {
@@ -22,7 +24,7 @@ impl Session {
     fn source(&self) -> Value {
         // The editor uses this label for its debug URI. Only sourceReference
         // identifies the embedded bytes, and the label is never opened on disk.
-        json!({"name":MODULE,"path":MODULE,"sourceReference":SOURCE,"checksums":[
+        json!({"name":MODULE,"path":VIRTUAL_PATH,"sourceReference":SOURCE,"checksums":[
             {"algorithm":"SHA256","checksum":self.cursor.report().source.sha256}
         ]})
     }
@@ -36,7 +38,7 @@ impl Session {
             .map_or(top_level_ref, |v| v == SOURCE);
         if !matched
             || object.get("name").is_some_and(|v| v != MODULE)
-            || object.get("path").is_some_and(|v| v != MODULE)
+            || object.get("path").is_some_and(|v| v != VIRTUAL_PATH)
             || object
                 .get("checksums")
                 .is_some_and(|v| *v != self.source()["checksums"])

@@ -56,15 +56,15 @@ function sourceProbe(clock) {
 
 test('the virtual module uses one exact DAP label and a debug URI', () => {
   const {f} = sourceProbe();
-  const value = {name:'Module.bsl', path:'Module.bsl', sourceReference:1, checksums:[{algorithm:'SHA256', checksum}]};
+  const value = {name:'Module.bsl', path:'/Module.bsl', sourceReference:1, checksums:[{algorithm:'SHA256', checksum}]};
   assert.equal(f.moduleSource(value), true);
-  for (const change of [{name:'Other.bsl'}, {path:undefined}, {path:'/Module.bsl'}, {path:'../Module.bsl'},
+  for (const change of [{name:'Other.bsl'}, {path:undefined}, {path:'Module.bsl'}, {path:'//Module.bsl'}, {path:'../Module.bsl'},
     {sourceReference:2}, {checksums:[]}, {checksums:[{algorithm:'SHA256', checksum:'0'.repeat(64)}]}]) {
     assert.equal(f.moduleSource({...value, ...change}), false);
   }
-  const uri = {scheme:'debug', path:'Module.bsl', query:'session=one&ref=1'};
+  const uri = {scheme:'debug', path:'/Module.bsl', query:'session=one&ref=1'};
   assert.equal(f.moduleUri(uri, 'one'), true);
-  assert.equal(f.moduleUri({...uri, path:'/Module.bsl'}, 'one'), true);
+  assert.equal(f.moduleUri({...uri, path:'Module.bsl'}, 'one'), true);
   for (const change of [{scheme:'file'}, {path:''}, {path:'/other/Module.bsl'}, {authority:'host'},
     {query:''}, {fragment:'other'}, {query:'session=two&ref=1'}, {query:'session=one&ref=2'},
     {query:'ref=1&session=one'}, {query:'session=one&ref=1&ref=1'}])
@@ -76,13 +76,13 @@ function entryProbe() {
   let now = 0;
   const sample = sourceProbe({now:() => (now += 9000)});
   const {f, state, probe} = sample;
-  const source = {name:'Module.bsl', path:'Module.bsl', sourceReference:1, checksums:[{algorithm:'SHA256', checksum}]};
+  const source = {name:'Module.bsl', path:'/Module.bsl', sourceReference:1, checksums:[{algorithm:'SHA256', checksum}]};
   const top = {id:5, name:'ПрименитьКоманду', source, line:67, column:1};
   const caller = {id:6, name:'РассчитатьШаги', source, line:48, column:1};
   state.stops.push({reason:'entry', frames:[top, caller]});
   state.id = 'one';
   state.session = {id:state.id};
-  const uri = {scheme:'debug', path:'Module.bsl', query:'session=one&ref=1'};
+  const uri = {scheme:'debug', path:'/Module.bsl', query:'session=one&ref=1'};
   f.api.debug.asDebugSourceUri = () => uri;
   f.api.debug.activeDebugSession = state.session;
   f.api.debug.activeStackItem = {session:state.session, threadId:1, frameId:top.id};
@@ -180,7 +180,7 @@ test('missing focus distinguishes visible model, exact text tab and both without
   const group = {tabs:[{input:new TabInputText(other)}, {input:{uri:p.uri}}]};
   window.tabGroups.all.push({tabs:[]}, group);
   await assert.rejects(p.inspect(), {message:'NO_EDITOR_VISIBLE_67'});
-  group.tabs.push({input:new TabInputText({...p.uri, path:'/Module.bsl'})});
+  group.tabs.push({input:new TabInputText({...p.uri, path:'Module.bsl'})});
   await assert.rejects(p.inspect(), {message:'NO_EDITOR_VISIBLE_TAB_67'});
   window.visibleTextEditors.pop();
   await assert.rejects(p.inspect(), {message:'NO_EDITOR_TAB_67'});
@@ -201,6 +201,8 @@ test('only the last failed poll distinguishes the module tab spelling, group and
   p.doc.getText = () => { textReads++; return content; };
   for (const [docPath, tabPath, groupActive, tabActive, stage, message] of [
     ['Module.bsl', 'Module.bsl', true, true, 'WAIT_TAB', 'TAB_EXACT_G1T1_WAIT_TAB_67'],
+    ['Module.bsl', 'Module.bsl', true, true, 'NO_PANE', 'TAB_EXACT_G1T1_NO_PANE_67'],
+    ['/Module.bsl', 'Module.bsl', false, true, 'LOST_EDITOR_VISIBLE', 'TAB_SLASH_G0T1_LOST_EDITOR_VISIBLE_67'],
     ['/Module.bsl', '/Module.bsl', false, true, 'REVEALED', 'TAB_EXACT_G0T1_REVEALED_67'],
     ['Module.bsl', '/Module.bsl', false, false, 'TAB_CHANGED', 'TAB_SLASH_G0T0_TAB_CHANGED_67'],
     ['/Module.bsl', 'Module.bsl', true, false, 'SHOW', 'TAB_SLASH_G1T0_SHOW_67']
@@ -226,7 +228,7 @@ test('two open module models leave the tab ambiguous in either document order', 
   window.tabGroups.all.push({tabs:[tab], isActive:true});
   let reads = 0;
   p.f.product.exports = {get entryStage() { reads++; return 'WAIT_TAB'; }};
-  const alias = {...p.doc, uri:{...p.uri, path:'/Module.bsl'}};
+  const alias = {...p.doc, uri:{...p.uri, path:'Module.bsl'}};
   workspace.textDocuments.push(alias);
   await assert.rejects(p.inspect(), {message:'NO_EDITOR_TAB_67'});
   workspace.textDocuments.reverse();
@@ -247,7 +249,7 @@ test('ambiguous or incomplete tab observations keep the earlier bounded refusal'
   const fallback = () => assert.rejects(p.inspect(), {message:'NO_EDITOR_TAB_67'});
   let reads = 0;
   p.f.product.exports = {get entryStage() { reads++; return 'SHOW'; }};
-  window.tabGroups.all.push({tabs:[{...tab, input:new TabInputText({...p.uri, path:'/Module.bsl'})}]});
+  window.tabGroups.all.push({tabs:[{...tab, input:new TabInputText({...p.uri, path:'Module.bsl'})}]});
   await fallback();
   window.tabGroups.all.pop();
   window.visibleTextEditors.push({document:{uri:{scheme:'file'}}});
@@ -273,6 +275,8 @@ test('the installed extension cannot supply an unbounded error or claim success'
   let reads = 0;
   for (const value of ['IDLE', 'PENDING', 'STACK', 'URI', 'OPEN', 'MODEL', 'FOCUS', 'OTHER', 'SHOW',
     'WAIT_TAB', 'TAB_CHANGED', 'SHOW_REJECTED', 'SHOW_RETURNED', 'ACTIVATION_TIMEOUT',
+    'SHOW_THROW', 'NO_PANE', 'NO_PANE_AWAY', 'NO_PANE_VISIBLE', 'NO_PANE_BLUR',
+    'LOST_EDITOR', 'LOST_EDITOR_AWAY', 'LOST_EDITOR_VISIBLE', 'LOST_EDITOR_BLUR',
     'NATIVE', 'REVEALED', 'GONE', 'FAILED']) {
     p.f.product.exports = {get entryStage() { reads++; return value; }};
     const before = reads;
@@ -280,6 +284,7 @@ test('the installed extension cannot supply an unbounded error or claim success'
     assert.equal(reads, before + 1);
   }
   for (const value of [undefined, null, 'OPEN\n::error::private', 'show', 'C:\\private',
+    'NO_PANE_BLUR_VISIBLE', 'LOST_EDITOR_AWAY_AWAY', 'NO_PANE\n',
     {toString:() => 'SHOW'}, ['SHOW'], Symbol('SHOW')]) {
     p.f.product.exports = {entryStage:value};
     await assert.rejects(p.inspect(), {message:'NO_EDITOR_67'});

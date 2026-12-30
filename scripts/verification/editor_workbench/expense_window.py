@@ -18,7 +18,9 @@ TARGET = "linux-x64"
 DIRECTORY = f"{IDENTITY}-{VERSION}"
 ENTRY_STAGES = (
     "IDLE", "PENDING", "STACK", "URI", "OPEN", "MODEL", "FOCUS", "OTHER", "WAIT_TAB", "TAB_CHANGED",
-    "SHOW", "SHOW_REJECTED", "SHOW_RETURNED", "ACTIVATION_TIMEOUT", "NATIVE", "REVEALED", "GONE", "FAILED",
+    "SHOW", "SHOW_REJECTED", "SHOW_RETURNED", "ACTIVATION_TIMEOUT",
+    "SHOW_THROW", "NO_PANE", "NO_PANE_AWAY", "NO_PANE_VISIBLE", "NO_PANE_BLUR",
+    "LOST_EDITOR", "LOST_EDITOR_AWAY", "LOST_EDITOR_VISIBLE", "LOST_EDITOR_BLUR", "NATIVE", "REVEALED", "GONE", "FAILED",
 )
 STAGES = {
     "PROFILE", "ENV", "EXTENSION", "BUSY", "SESSION",
@@ -74,6 +76,74 @@ def verify_observation(doc, api_version, pins):
     # which could smuggle source text, paths or arbitrary variable values.
     require(json.dumps(doc, sort_keys=True) == json.dumps(expected, sort_keys=True), "OBSERVATION")
     return expected
+
+
+def renderer_hints(user_data):
+    """Inspect only the first window of this ephemeral, already stopped CI editor."""
+    def plain(info):
+        return not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+
+    def directory(path):
+        info = path.lstat()
+        return stat.S_ISDIR(info.st_mode) and plain(info)
+
+    markers = (
+        ("NO_SESSION", b"Unable to resolve the resource without a debug session"),
+        ("RESOLVE_CONTENT", b"Unable to resolve text model content for resource"),
+        ("RESOLVE_MODEL", b"Unable to resolve resource"),
+        ("MODEL_TYPE", b"Unexpected model for TextResourceEditorInput"),
+        ("OPEN_TEXT", b"Unable to open file as text"),
+        ("DUPLICATE", b"ModelService: Cannot add model because it already exists"),
+        ("URI", b"[UriError]"),
+        ("ASSERT", b"Assertion Failed"),
+        ("DISPOSED", b"Model is disposed"),
+        ("TYPE", b"TypeError:"),
+        ("RANGE", b"RangeError:"),
+        ("REFERENCE", b"ReferenceError:"),
+        ("MODULE", b"Module.bsl"),
+    )
+    logs = user_data / "logs"
+    try:
+        if not directory(user_data) or not directory(logs):
+            return "UNAVAILABLE"
+        sessions = []
+        for n, item in enumerate(logs.iterdir()):
+            if n >= 32:
+                return "LIMIT"
+            if re.fullmatch("[0-9]{8}T[0-9]{6}", item.name) and directory(item):
+                sessions.append(item)
+        if not sessions:
+            return "UNAVAILABLE"
+        first = max(sessions, key=lambda p: p.name) / "window1"
+        if not directory(first):
+            return "UNAVAILABLE"
+        path = first / "renderer.log"
+        info = path.lstat()
+        if not plain(info) or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 2**20:
+            return "UNAVAILABLE"
+        with path.open("rb") as stream:
+            if not os.path.samestat(info, os.fstat(stream.fileno())):
+                return "UNAVAILABLE"
+            raw = stream.read(2**20 + 1)
+        if len(raw) != info.st_size:
+            return "UNAVAILABLE"
+    except OSError:
+        return "UNAVAILABLE"
+    # A diagnostic hint is not proof of a specific editor failure. Nothing
+    # parsed from a renderer line can become an exception label or receipt.
+    errors = b"\n".join(line for line in raw.splitlines() if b"[error]" in line)
+    if not errors:
+        return "NO_ERRORS"
+    return ",".join(name for name, marker in markers if marker in errors) or "UNCLASSIFIED"
+
+
+def verify_closed_window(doc, api_version, pins, user_data):
+    try:
+        return verify_observation(doc, api_version, pins)
+    except Rejected as error:
+        if str(error).removeprefix("TIMEOUT_").startswith(("TAB_", "NO_EDITOR_")):
+            print("EXPENSE_RENDERER_HINTS=" + renderer_hints(user_data), flush=True)
+        raise
 
 
 def manifest():
@@ -216,8 +286,8 @@ def main():
     installed_tree = verify_install()
     status = run_editor(root, profile, pins)
     result = observation_path(profile, original, status)
-    observation = verify_observation(binding.decoded(checked(binding, result, 0o600, 4096)),
-                                     editor.PIN["api_version"], pins)
+    observation = verify_closed_window(binding.decoded(checked(binding, result, 0o600, 4096)),
+                                       editor.PIN["api_version"], pins, root / "user-data")
     require(commit == editor._editor(root / "editor", entries), "EDITOR")
     require(installed_tree == verify_install() and raw == binding.read(package, len(raw)), "INSTALLED")
     for path, (expected, mode) in bundle.items():

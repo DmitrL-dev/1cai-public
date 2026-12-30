@@ -26,6 +26,47 @@ def observed():
                 movements=0, stale_frame=True, stale_variables=True, terminated=True)
 
 
+def test_renderer_hints_are_bounded_separate_and_cannot_accept_a_tab(tmp_path, capsys):
+    session = tmp_path / "logs" / "20261201T100000" / "window1"
+    session.mkdir(parents=True)
+    log = session / "renderer.log"
+    log.write_bytes(b"[info] RangeError: ignored\n[error] TypeError: private /Module.bsl\n::error::secret\n")
+    stage = "TAB_EXACT_G1T1_NO_PANE_67"
+    with pytest.raises(window.Rejected, match="^" + stage + "$"):
+        window.verify_closed_window({"error": stage}, API, PINS, tmp_path)
+    assert capsys.readouterr().out == "EXPENSE_RENDERER_HINTS=TYPE,MODULE\n"
+    with pytest.raises(window.Rejected, match="^OBSERVER$"):
+        window.verify_closed_window({"error": stage + "\nprivate"}, API, PINS, tmp_path)
+    assert window.verify_closed_window(observed(), API, PINS, tmp_path) == observed()
+    assert capsys.readouterr().out == ""
+    log.write_bytes(b"[error] other failure")
+    assert window.renderer_hints(tmp_path) == "UNCLASSIFIED"
+    log.write_bytes(b"[info] Module.bsl")
+    assert window.renderer_hints(tmp_path) == "NO_ERRORS"
+    log.write_bytes(b"x" * (2**20 + 1))
+    assert window.renderer_hints(tmp_path) == "UNAVAILABLE"
+    (tmp_path / "logs" / "20261202T100000").mkdir()
+    assert window.renderer_hints(tmp_path) == "UNAVAILABLE"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Symlink and hardlink controls on Linux")
+def test_renderer_hints_reject_log_aliases(tmp_path):
+    logs = tmp_path / "logs"
+    window_dir = logs / "20261201T100000" / "window1"
+    window_dir.mkdir(parents=True)
+    actual = tmp_path / "other"
+    actual.write_bytes(b"[error] Unable to open file as text")
+    log = window_dir / "renderer.log"
+    log.symlink_to(actual)
+    assert window.renderer_hints(tmp_path) == "UNAVAILABLE"
+    log.unlink()
+    log.hardlink_to(actual)
+    assert window.renderer_hints(tmp_path) == "UNAVAILABLE"
+    (logs / "20261202T100000").mkdir()
+    (logs / "20261202T100000" / "window1").symlink_to(tmp_path, target_is_directory=True)
+    assert window.renderer_hints(tmp_path) == "UNAVAILABLE"
+
+
 def test_preserve_dap_request_provenance():
     receipt = observed()
     assert window.verify_observation(receipt, API, PINS) == receipt
@@ -69,6 +110,8 @@ def test_reject_false_or_unbound_dap_receipt(change):
     ("TAB_EXACT_G1T1_WAIT_TAB_71", "OBSERVER"), ("TAB_EXACT_G2T1_SHOW_67", "OBSERVER"),
     ("TAB_SLASH_G1T2_SHOW_67", "OBSERVER"), ("TAB_OTHER_G0T1_SHOW_67", "OBSERVER"),
     ("TAB_EXACT_G1T0_NOT_AUTHORIZED_67", "OBSERVER"), ("TAB_SLASH_G0T0_SHOW\n::error::x_67", "OBSERVER"),
+    ("TAB_SLASH_G1T0_LOST_EDITOR_VISIBLE_71", "OBSERVER"), ("NO_EDITOR_ENTRY_NO_PANE_BLUR_VISIBLE_67", "OBSERVER"),
+    ("TAB_EXACT_G1T1_SHOW_THROW_AWAY_67", "OBSERVER"), ("NO_EDITOR_ENTRY_NO_PANE_67_BLUR", "OBSERVER"),
     ("HIDDEN_67", "HIDDEN_67"), ("ORIGIN_67", "ORIGIN_67"), ("CARET_93", "CARET_93"),
     ("TIMEOUT_VIEWPORT_92", "TIMEOUT_VIEWPORT_92"), ("CLOSED_71", "CLOSED_71"),
     ("CLOSED_67", "OBSERVER"), ("NO_EDITOR_42", "OBSERVER"), ("CONTENT_/tmp", "OBSERVER"),
@@ -82,14 +125,16 @@ def test_only_bounded_diagnostics(label, code):
 
 @pytest.mark.parametrize("entry", [
     "IDLE", "PENDING", "STACK", "URI", "OPEN", "MODEL", "FOCUS", "OTHER", "WAIT_TAB", "TAB_CHANGED", "SHOW",
-    "SHOW_REJECTED", "SHOW_RETURNED", "ACTIVATION_TIMEOUT", "NATIVE", "REVEALED", "GONE", "FAILED",
+    "SHOW_REJECTED", "SHOW_RETURNED", "ACTIVATION_TIMEOUT",
+    "SHOW_THROW", "NO_PANE", "NO_PANE_AWAY", "NO_PANE_VISIBLE", "NO_PANE_BLUR",
+    "LOST_EDITOR", "LOST_EDITOR_AWAY", "LOST_EDITOR_VISIBLE", "LOST_EDITOR_BLUR", "NATIVE", "REVEALED", "GONE", "FAILED",
 ])
 def test_entry_diagnostic_always_rejects_the_observation(entry):
     labels = [f"NO_EDITOR_ENTRY_{entry}_67"]
     labels.extend(f"TAB_{path}_{active}_{entry}_67" for path in ("EXACT", "SLASH")
                   for active in ("G0T0", "G0T1", "G1T0", "G1T1"))
     for label in labels:
-        assert len(label) <= len("NO_EDITOR_ENTRY_ACTIVATION_TIMEOUT_67")
+        assert len(label) <= len("NO_EDITOR_ENTRY_LOST_EDITOR_VISIBLE_67")
         with pytest.raises(window.Rejected, match=f"^{label}$"):
             window.verify_observation({"error": label}, API, PINS)
 
@@ -181,3 +226,37 @@ def test_real_editor_uses_same_run_adapter_without_workspace_program():
     assert jobs["replay"]["outputs"]["peer_cut_sha256"] == "${{ steps.cli.outputs.peer_cut_sha256 }}"
     assert users["run"].index("sha256sum -c -") < users["run"].index("chmod 755") < users["run"].index("expense_users.py")
     assert '"$RENTGEN_PEER_CUT_SHA256" "$peer"' in users["run"]
+
+
+def test_upgrade_rebuilds_the_pinned_reader_and_publishes_only_synthetic_outputs():
+    import json
+
+    root = window.ROOT
+    workflow = yaml.safe_load((root / ".github/workflows/expense.yml").read_text("utf-8"))
+    job = workflow["jobs"]["independent"]
+    assert job["strategy"]["matrix"]["check"].count("upgrade") == 1
+    previous = job["env"]["EXPENSE_PREVIOUS_SHA"]
+    assert re.fullmatch("[0-9a-f]{40}", previous)
+    prior = json.loads((root / f"docs/product/evidence/expense-{previous[:7]}.json").read_bytes())
+    assert prior["source"] == previous and re.fullmatch("[0-9a-f]{64}", prior["local"]["cli"])
+    script = (root / "scripts/verification/expense_upgrade.py").read_text("utf-8")
+    assert re.findall(r'^PREVIOUS = "([0-9a-f]{40})"$', script, re.M) == [previous]
+    steps = [s for s in job["steps"] if s.get("if") == "matrix.check == 'upgrade'"]
+    checkout, build, publish = steps
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert checkout["with"] == {"ref": "${{ env.EXPENSE_PREVIOUS_SHA }}",
+                                 "path": "expense-previous", "persist-credentials": False}
+    assert build["env"]["EXPENSE_CURRENT_CLI_SHA256"] == "${{ needs.replay.outputs.cli_sha256 }}"
+    assert build["env"]["MANIFEST"] == "rust/posting-core/Cargo.toml"
+    commands = build["run"]
+    order = ["git -C expense-previous rev-parse HEAD", "cd expense-previous", "fetch --locked",
+             "build --locked --offline", "git diff --exit-code HEAD", 'sha256sum "$EXPENSE_PREVIOUS_CLI"',
+             "python -I -B scripts/verification/expense_upgrade.py", "node tests/gui/browser/expense-upgrade.mjs"]
+    offsets = [commands.index(step) for step in order]
+    assert offsets == sorted(offsets)
+    assert publish["uses"].startswith("actions/upload-artifact@")
+    assert publish["with"]["name"] == "expense-upgrade-linux" and publish["with"]["if-no-files-found"] == "error"
+    assert publish["with"]["path"].splitlines() == [
+        "output/expense/" + name for name in ("warehouse-upgrade.json", "upgrade-scenario.json",
+                                             "upgrade-comparison.json", "upgrade-browser.json", "upgrade.png")
+    ]

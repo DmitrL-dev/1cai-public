@@ -12,7 +12,7 @@ from threading import Event, Timer
 
 
 MODULE = Path("integrations/expense-bsl/ExpenseDemo/Forms/Check/Ext/Form/Module.bsl")
-SOURCE = {"name": "Module.bsl", "path": "Module.bsl", "sourceReference": 1}
+SOURCE = {"name": "Module.bsl", "path": "/Module.bsl", "sourceReference": 1}
 LINES = (89, 92, 93)
 MAX_BODY = 64 * 1024
 MAX_BYTES = 1024 * 1024
@@ -162,7 +162,7 @@ class Client:
                     assert integer(point, "line") == points[index]["line"]
                     self.breakpoints[point["line"]] = integer(point, "id")
             assert len(set(self.breakpoints.values())) == len(LINES)
-            for path in ("other.bsl", "module.bsl", "dir/Module.bsl", r"dir\Module.bsl"):
+            for path in ("Module.bsl", "//Module.bsl", "/module.bsl", "other.bsl", "module.bsl", "dir/Module.bsl", r"dir\Module.bsl"):
                 foreign = dict(self.source, path=path)
                 for command, args in (("setBreakpoints", {"breakpoints": []}),
                                       ("breakpointLocations", {"line": 89}),
