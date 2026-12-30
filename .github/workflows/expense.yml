@@ -8,6 +8,9 @@ on:
       - .github/workflows/expense.yml
       - rust/posting-core/**
       - integrations/expense-bsl/**
+      - integrations/expense-debug/**
+      - tests/unit/test_expense_debug_package.py
+      - LICENSE
       - tests/gui/browser/expense-offline.mjs
       - tests/gui/browser/expense-portable.mjs
       - tests/gui/browser/expense-debug.mjs
@@ -16,12 +19,25 @@ on:
       - tests/gui/browser/expense-correction.mjs
       - scripts/verification/expense_journal.py
       - scripts/verification/expense_correction.py
+      - scripts/verification/expense_dap.py
+      - scripts/verification/expense_users.py
+      - scripts/verification/editor_workbench/expense-window.cjs
+      - scripts/verification/editor_workbench/expense_window.py
+      - scripts/verification/editor_workbench/linux_*.py
+      - scripts/verification/editor_workbench/inputs.py
+      - scripts/verification/editor_workbench/archive.py
+      - scripts/verification/editor_workbench/run.py
+      - scripts/verification/owned_editor_binding.py
+      - tests/unit/test_expense_window.py
       - tests/gui/browser/package*.json
   pull_request:
     paths:
       - .github/workflows/expense.yml
       - rust/posting-core/**
       - integrations/expense-bsl/**
+      - integrations/expense-debug/**
+      - tests/unit/test_expense_debug_package.py
+      - LICENSE
       - tests/gui/browser/expense-offline.mjs
       - tests/gui/browser/expense-portable.mjs
       - tests/gui/browser/expense-debug.mjs
@@ -30,6 +46,16 @@ on:
       - tests/gui/browser/expense-correction.mjs
       - scripts/verification/expense_journal.py
       - scripts/verification/expense_correction.py
+      - scripts/verification/expense_dap.py
+      - scripts/verification/expense_users.py
+      - scripts/verification/editor_workbench/expense-window.cjs
+      - scripts/verification/editor_workbench/expense_window.py
+      - scripts/verification/editor_workbench/linux_*.py
+      - scripts/verification/editor_workbench/inputs.py
+      - scripts/verification/editor_workbench/archive.py
+      - scripts/verification/editor_workbench/run.py
+      - scripts/verification/owned_editor_binding.py
+      - tests/unit/test_expense_window.py
       - tests/gui/browser/package*.json
 
 permissions:
@@ -41,6 +67,7 @@ jobs:
     timeout-minutes: 20
     outputs:
       artifact_id: ${{ steps.offline.outputs.artifact-id }}
+      cli_sha256: ${{ steps.cli.outputs.sha256 }}
     env:
       MANIFEST: rust/posting-core/Cargo.toml
       CARGO_BUILD_JOBS: '2'
@@ -66,12 +93,14 @@ jobs:
           npm ci --prefix tests/gui/browser --ignore-scripts
           (cd tests/gui/browser && npx --no-install playwright install chromium)
       - name: Test reversals, conflicts, invalid inputs and the manual ledger
+        id: cli
         run: |
           set -euo pipefail
           cargo +1.92.0 test --locked --offline --manifest-path "$MANIFEST" --all-targets
           cargo +1.92.0 build --locked --offline --manifest-path "$MANIFEST" --release --bin rentgen-expense --example offline --example notices
           "$CARGO_TARGET_DIR/release/examples/notices" output/expense/NOTICES.txt
           install -m 755 "$CARGO_TARGET_DIR/release/rentgen-expense" output/expense/rentgen-expense
+          printf 'sha256=%s\n' "$(sha256sum output/expense/rentgen-expense | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           output/expense/rentgen-expense run rust/posting-core/fixtures/expense.json > output/expense/actual.json
           output/expense/rentgen-expense run-bsl rust/posting-core/fixtures/expense.json > "$RUNNER_TEMP/from-bsl.json"
           cmp output/expense/actual.json "$RUNNER_TEMP/from-bsl.json"
@@ -198,6 +227,72 @@ jobs:
           path: output/expense/
           if-no-files-found: error
 
+  independent:
+    needs: replay
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [dap, users, window]
+    env:
+      RENTGEN_CLI_SHA256: ${{ needs.replay.outputs.cli_sha256 }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12.10'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          artifact-ids: ${{ needs.replay.outputs.artifact_id }}
+          merge-multiple: true
+          path: output/expense
+      - name: Verify the exact executable before restoring its execute bit
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          [[ "$RENTGEN_CLI_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          cli=output/expense/rentgen-expense
+          test -f "$cli" && test ! -L "$cli" || exit 1
+          printf '%s  %s\n' "$RENTGEN_CLI_SHA256" "$cli" | sha256sum -c -
+          chmod 755 "$cli"
+      - name: Drive the Linux adapter through two pipes and reject invalid requests
+        if: matrix.check == 'dap'
+        run: |
+          python -I -B scripts/verification/expense_dap.py output/expense/rentgen-expense \
+            rust/posting-core/fixtures/expense.json 6 output/dap-linux.json
+      - name: Concurrent users, live revocation and recovery under distinct Linux UIDs
+        if: matrix.check == 'users'
+        run: |
+          set -euo pipefail
+          docker pull ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+          python -I -B scripts/verification/expense_users.py
+      - name: Build the Linux debugger from the exact CLI and dependency notices
+        if: matrix.check == 'window'
+        run: |
+          python -I -B integrations/expense-debug/build.py --platform linux-x64 \
+            --cli output/expense/rentgen-expense --notices output/expense/NOTICES.txt \
+            --sha256 "$RENTGEN_CLI_SHA256" --output output/expense-debug-linux-x64.vsix
+      - if: matrix.check == 'window'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: expense-debugger-linux-x64
+          path: output/expense-debug-linux-x64.vsix
+          if-no-files-found: error
+      - name: Install the exact VSIX then inspect its debug session in pinned VSCodium
+        if: matrix.check == 'window'
+        run: |
+          xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" \
+            python -I -B scripts/verification/editor_workbench/expense_window.py
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: expense-${{ matrix.check }}-linux
+          path: ${{ matrix.check == 'dap' && 'output/dap-linux.json' || matrix.check == 'users' && 'output/expense/warehouse-users.json' || 'output/expense-window.json' }}
+          if-no-files-found: error
+
   portable:
     needs: replay
     strategy:
@@ -301,6 +396,10 @@ jobs:
             output/expense/correction.png
             output/expense/correction-browser.json
           if-no-files-found: error
+      - if: matrix.engine == 'cli'
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12.10'
       - name: Reproduce the ledger and each BSL decision in the Windows CLI
         if: matrix.engine == 'cli'
         shell: pwsh
@@ -369,4 +468,34 @@ jobs:
             rust/posting-core/target/release/rentgen-expense.exe
             output/windows-cli.json
             output/NOTICES.txt
+          if-no-files-found: error
+      - name: Drive the Windows adapter through two pipes and reject invalid requests
+        if: matrix.engine == 'cli'
+        run: >
+          python -I -B scripts/verification/expense_dap.py
+          rust/posting-core/target/release/rentgen-expense.exe
+          rust/posting-core/fixtures/expense.json 6 output/dap-windows.json
+      - if: matrix.engine == 'cli'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: expense-dap-windows
+          path: output/dap-windows.json
+          if-no-files-found: error
+      - name: Package the Windows debugger using the verified Windows CLI
+        if: matrix.engine == 'cli'
+        shell: pwsh
+        run: |
+          $pinned = (Get-Content -Raw output/windows-cli.json | ConvertFrom-Json).cli
+          $cli = 'rust/posting-core/target/release/rentgen-expense.exe'
+          $package = 'output/expense-debug-win32-x64.vsix'
+          foreach ($dest in @($package, "$env:RUNNER_TEMP/second.vsix")) {
+            python -I -B integrations/expense-debug/build.py --platform win32-x64 --cli $cli --notices output/NOTICES.txt --sha256 $pinned --output $dest
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          if ((Get-FileHash $package).Hash -ne (Get-FileHash "$env:RUNNER_TEMP/second.vsix").Hash) { throw "Non-reproducible VSIX" }
+      - if: matrix.engine == 'cli'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: expense-debugger-win32-x64
+          path: output/expense-debug-win32-x64.vsix
           if-no-files-found: error

@@ -1065,6 +1065,10 @@
   let pendingRead = null;
   function dismissRead() {
     if (!pendingRead) return;
+    // WebKit may still need the file selection while reading the Blob.
+    // Never reset a later selection in response to the preceding request.
+    const input = byId("file");
+    if (input.files?.[0] === pendingRead.file) input.value = "";
     pendingRead = null;
     byId("open").disabled = false;
   }
@@ -1079,22 +1083,37 @@
   });
   byId("file").addEventListener("change", async event => {
     const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file || document.querySelector("dialog[open]")) return;
-    if (file.size > 256 * 1024) return notice("Сценарий должен быть не больше 256 КиБ.", true);
-    const request = {};
+    if (!file || document.querySelector("dialog[open]")) {
+      event.target.value = "";
+      return;
+    }
+    if (file.size > 256 * 1024) {
+      event.target.value = "";
+      return notice("Сценарий должен быть не больше 256 КиБ.", true);
+    }
+    const request = { file };
     pendingRead = request;
     byId("open").disabled = true;
+    let bytes;
+    try {
+      bytes = await file.arrayBuffer();
+    } catch {
+      if (pendingRead === request) {
+        dismissRead();
+        notice("Не удалось прочитать файл. Выберите его заново или вставьте текст через «JSON для BSL».", true);
+      }
+      return;
+    }
+    if (pendingRead !== request) return;
+    dismissRead();
+    if (bytes.byteLength !== file.size || bytes.byteLength > 256 * 1024) {
+      return notice("Размер файла изменился. Откройте сценарий заново.", true);
+    }
     let raw;
     try {
-      const bytes = await file.arrayBuffer();
-      if (pendingRead !== request) return;
       raw = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
     } catch {
-      if (pendingRead === request) notice("Не удалось прочитать файл. Нужен сценарий JSON в кодировке UTF-8.", true);
-      return;
-    } finally {
-      if (pendingRead === request) dismissRead();
+      return notice("Не удалось декодировать сценарий. Сохраните JSON в кодировке UTF-8.", true);
     }
     importScenario(raw);
   });

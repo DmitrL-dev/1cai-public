@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {readFileSync, writeFileSync} from "node:fs";
 import {resolve} from "node:path";
+import {networkInterfaces} from "node:os";
 import {pathToFileURL} from "node:url";
 
 const engine = process.argv[2];
@@ -172,8 +173,22 @@ async function exercise(page) {
   await expect(page.locator("#comparison")).toHaveAttribute("data-matched", "true");
   await page.click("#compare-close");
 
-  await page.setInputFiles("#file", savedPath);
-  await expect(history).toHaveCount(saved.commands.length);
+  // A real filesystem-backed file must be usable even after a failed read.
+  // A successful paste above must not count as opening the saved scenario.
+  await page.setInputFiles("#file", {
+    name: "invalid.json", mimeType: "application/json", buffer: Buffer.from([0x7b, 0xff, 0x7d]),
+  });
+  await expect(page.locator("#notice")).toContainText("UTF-8");
+  await expect(history).toHaveCount(steps.length);
+  await checkLedger(page, steps.at(-1));
+  await expect(page.locator("#file")).toHaveValue("");
+  for (let i = 0; i < 2; i++) {
+    await page.setInputFiles("#file", savedPath);
+    await expect(page.locator("#file")).toHaveValue("");
+    await expect(page.locator("#notice")).toContainText("Сценарий открыт");
+    await expect(history).toHaveCount(saved.commands.length);
+    await expect(page.locator("#open")).toBeEnabled();
+  }
   await expect(page.locator("#revision")).toHaveText("2");
   await checkLedger(page, {status: denied.status, movements: [], balances: saved.opening});
   await page.click("#replay");
@@ -196,12 +211,13 @@ async function exercise(page) {
     text_steps: steps.length, rejection_step: rejection, rejection_line: decision, full_fragment: true,
     latest_step: steps.length, trace_matched: true, reopened_steps: saved.commands.length,
     receipt_verified: true, changed_decision_refused: true,
-    correction_matched: true, correction_refused: true,
+    correction_matched: true, correction_refused: true, invalid_utf8_preserved: true, file_reopens: 2,
     replayed: true, posted_revision: 3, cable_milli: 119999,
   };
 }
 
-// The Linux WebKit offline emulation can refuse the file: navigation itself.
+// Linux WebKit offline emulation interferes with file: navigation and Blob reads.
+// Keep system isolation for the entire run, including the file chooser.
 // In that job the browser starts in an OS network namespace with only a down
 // loopback interface. Keep the real file URL, CSP and request assertions.
 const kernelOffline = engine === "webkit";
@@ -213,6 +229,7 @@ function verifyNetwork() {
   assert.deepEqual(names, ["lo"], "Expected a fresh network namespace");
   assert.equal(readFileSync("/proc/self/net/route", "ascii").trimEnd().split("\n").length, 1);
   assert.equal(readFileSync("/proc/self/net/if_inet6", "ascii").trim(), "");
+  assert.deepEqual(Object.values(networkInterfaces()).flat(), [], "Unexpected assigned address");
 }
 verifyNetwork();
 const url = pathToFileURL(file).href;
@@ -233,7 +250,7 @@ try {
   page.on("websocket", () => requests.push("websocket"));
   await page.goto(url);
   assert.equal(page.url(), url);
-  if (kernelOffline) await context.setOffline(true);
+  if (!kernelOffline) assert.equal(await page.evaluate(() => navigator.onLine), false);
   verifyNetwork();
   const checks = await exercise(page);
   verifyNetwork();
