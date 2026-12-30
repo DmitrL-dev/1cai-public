@@ -109,7 +109,7 @@ exports.run = async ({moduleRow,replace,problems}) => {
   };
   try {
     const paired=/^(?:reload|visible)-(?:[0-9]|1[01])$/.test(phase);
-    const switching=phase==='visible-switch';
+    const switching=phase==='visible-switch' || phase==='visible-late-edit';
     const reopening=phase==='nav-reopen' || paired;
     if (reopening || switching)
       publication=require('./publication.cjs').observePublication(vscode,probeStart);
@@ -159,6 +159,8 @@ exports.run = async ({moduleRow,replace,problems}) => {
       assert.equal(api.navigationStorage,'durable-v1');
       const {entry_ms,marks_us}=api.activationClock;
       report.companion_clock={entry_ms:entry_ms-Number(process.env.RENTGEN_START_MS),marks_us};
+      // Drain the late action even if the source was shown too early.
+      if (phase==='visible-late-edit') report.visible=await visible.observeResult();
       // An interruption can defer the initial show before it starts, or
       // abort it during the layout wait. Neither qualifies as an open.
       assert.equal(api.sourceRestoreStatus(),undefined);
@@ -173,7 +175,7 @@ exports.run = async ({moduleRow,replace,problems}) => {
         report.interruption=api.error;
       }
       report.checkpoint='visible-unsaved';
-      report.visible=await visible.observeResult();
+      report.visible ??= await visible.observeResult();
       report.dirty_before_reload=true;
       await mark('reload',()=>vscode.commands.executeCommand('rentgen.reloadWorkbench'));
       report.checkpoint='visible-recovered';

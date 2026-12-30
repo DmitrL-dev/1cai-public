@@ -10,7 +10,7 @@ import time
 
 
 NAVIGATION = ("nav-owner", "nav-peer", "nav-reopen")
-VISIBLE = tuple(f"visible-{i}" for i in range(12)) + ("visible-switch",)
+VISIBLE = tuple(f"visible-{i}" for i in range(12)) + ("visible-switch", "visible-late-edit")
 RELOADS = tuple(f"reload-{i}" for i in range(12)) + VISIBLE
 TRIALS = ("start", "resume", *NAVIGATION, *RELOADS)
 

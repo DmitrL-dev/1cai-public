@@ -52,6 +52,50 @@ struct Trace {
     source_events: Option<SourceEvents>,
 }
 
+// Require the independent editor callbacks, not just the expiry of the
+// witness timer or a final snapshot after recovery.
+fn late_edit(trace: &Trace, activated: u64) -> Option<()> {
+    let mut sources = trace
+        .events
+        .iter()
+        .filter(|e| e.kind == "opened" && e.model == Some(Model::RentgenView));
+    let opened = sources.next()?.us;
+    let first = opened + 1_100_000;
+    let index = trace
+        .events
+        .iter()
+        .position(|e| e.kind == "edit" && e.model == Some(Model::File))?;
+    let edit = &trace.events[index];
+    let active = trace.events[..index]
+        .iter()
+        .find(|e| e.kind == "active" && e.active == Some(Model::File))?;
+    if trace.truncated
+        || sources.next().is_some()
+        || ["focus", "visible", "tabs", "groups"]
+            .iter()
+            .any(|&k| !trace.subscriptions[k])
+        || !(first < active.us && edit.us < opened + 1_300_000 && edit.us < activated)
+        || active.dirty != Some(false)
+        || trace.events[index..]
+            .iter()
+            .any(|e| e.active != Some(Model::File) || e.dirty != Some(true))
+        || trace.events.iter().any(|e| {
+            e.focused != Some(true)
+                || e.view_visible != Some(false)
+                || e.active == Some(Model::RentgenView)
+                || e.tab == Some(Model::RentgenView)
+                || (e.us <= first
+                    && (e.active != Some(Model::None)
+                        || e.visible != Some(0)
+                        || e.tabs != Some(0)
+                        || e.tab != Some(Model::None)))
+        })
+    {
+        return None;
+    }
+    Some(())
+}
+
 // Missing optional APIs and unobserved callbacks are explicit. Never infer an
 // open time from the first snapshot of an already active or visible document.
 pub(super) fn project(phase: &str, host: &Value, diagnostic: bool) -> Option<Value> {
@@ -100,7 +144,7 @@ pub(super) fn project(phase: &str, host: &Value, diagnostic: bool) -> Option<Val
                     activated = Some(event.us);
                 } else if kind == "ready" {
                     if event.us != host["probe_ready_us"].as_u64()?
-                        || (phase == visible::SWITCH
+                        || (visible::interrupted(phase)
                             && event.us - activated? < host["reload_us"].as_u64()?)
                     {
                         return None;
@@ -127,7 +171,7 @@ pub(super) fn project(phase: &str, host: &Value, diagnostic: bool) -> Option<Val
             return None;
         }
     } else {
-        let expected = if phase == visible::SWITCH {
+        let expected = if visible::interrupted(phase) {
             "recovered"
         } else {
             "verified"
@@ -177,6 +221,9 @@ pub(super) fn project(phase: &str, host: &Value, diagnostic: bool) -> Option<Val
     {
         return None;
     }
+    if !diagnostic && phase == visible::LATE_EDIT {
+        late_edit(&trace, activated?)?;
+    }
     Some(clean)
 }
 
@@ -202,7 +249,7 @@ pub(super) fn failure(commit: &str, shell: &str, phase: &str, host: &Value) -> V
 
 #[cfg(test)]
 pub(super) fn fixture(phase: &str) -> Value {
-    let interrupted = phase == visible::SWITCH;
+    let interrupted = visible::interrupted(phase);
     let event = |kind: &str, us: u64| {
         json!({"us":us,"kind":kind,"model":null,"active":null,"visible":null,
             "view_visible":null,"dirty":null,"tabs":null,"tab":null,"focused":null})

@@ -401,19 +401,32 @@ fn section(tokens: &[Token<'_>], stack: &mut Vec<(bool, Section)>, in_body: bool
     Ok(())
 }
 
-pub(crate) fn inspect(bytes: &[u8], max_source: usize) -> Result<usize> {
+fn checked_source(bytes: &[u8], max_source: usize) -> Result<&str> {
     if bytes.len() > max_source {
         return Err(SOURCE_BYTES);
     }
-    let text = simdutf8::basic::from_utf8(bytes).map_err(|_| INVALID_UTF8)?;
-    Ok(parse(text)?.bodies.len())
+    simdutf8::basic::from_utf8(bytes).map_err(|_| INVALID_UTF8)
+}
+
+pub(crate) fn inspect(bytes: &[u8], max_source: usize) -> Result<usize> {
+    let input = tokenize_module(checked_source(bytes, max_source)?)?;
+    Ok(strict(&input)?.bodies.len())
 }
 
 pub(crate) fn layout(text: &str) -> std::result::Result<Layout<'_>, &'static str> {
-    parse(text).map_err(|e| e.code)
+    tokenize_module(text)
+        .and_then(|input| strict(&input))
+        .map_err(|e| e.code)
 }
 
-fn parse(text: &str) -> Result<Layout<'_>> {
+struct ModuleTokens<'a> {
+    text: &'a str,
+    tokens: Vec<Token<'a>>,
+    offsets: Vec<usize>,
+    crlf: bool,
+}
+
+fn tokenize_module(text: &str) -> Result<ModuleTokens<'_>> {
     let raw = text.strip_prefix('\u{feff}').unwrap_or(text).as_bytes();
     if memchr::memchr(0, raw).is_some() || memchr::memmem::find(raw, b"\xef\xbb\xbf").is_some() {
         return Err(NUL_OR_BOM);
@@ -437,13 +450,34 @@ fn parse(text: &str) -> Result<Layout<'_>> {
     {
         return Err(LINE_ENDINGS);
     }
-    let t = tokenize::<true>(text).map_err(|e| {
+    let tokens = tokenize::<true>(text).map_err(|e| {
         if e == Error::Capacity {
             TOKENS
         } else {
             UNTERMINATED_LITERAL
         }
     })?;
+    Ok(ModuleTokens {
+        text,
+        tokens,
+        offsets,
+        crlf: crlf != 0,
+    })
+}
+
+fn strict<'a>(input: &ModuleTokens<'a>) -> Result<Layout<'a>> {
+    boundaries(input, |_, _, _| false)
+}
+
+fn boundaries<'a>(
+    input: &ModuleTokens<'a>,
+    _skip_member: impl FnMut(usize, u32, usize) -> bool,
+) -> Result<Layout<'a>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut skip_member = _skip_member;
+    let text = input.text;
+    let t = input.tokens.as_slice();
+    let offsets = input.offsets.as_slice();
     let mut names = HashSet::new();
     let mut bodies = Vec::new();
     let mut open = None;
@@ -474,7 +508,7 @@ fn parse(text: &str) -> Result<Layout<'_>> {
             _ => {}
         }
         if v.text == "#" {
-            if depth != 0 || !line_start(&t, i) {
+            if depth != 0 || !line_start(t, i) {
                 return Err(PLACEMENT);
             }
             skip_until = i + 1;
@@ -506,8 +540,8 @@ fn parse(text: &str) -> Result<Layout<'_>> {
             if sections.last().is_some_and(|(inside, _)| *inside) {
                 return Err(SECTION);
             }
-            if !line_start(&t, i)
-                || !line_end(&t, i)
+            if !line_start(t, i)
+                || !line_end(t, i)
                 || v.line < start
                 || function
                     != matches!(
@@ -526,10 +560,16 @@ fn parse(text: &str) -> Result<Layout<'_>> {
         } else if declaration_prefix(v.text) == Some("") {
             if depth != 0
                 || open.is_some()
-                || (!line_start(&t, i)
-                    && !(line_start(&t, i - 1)
+                || (!line_start(t, i)
+                    && !(line_start(t, i - 1)
                         && matches!(t[i - 1].text.to_lowercase().as_str(), "async" | "асинх")))
             {
+                // Only a token already rejected by the strict check can take
+                // this native corpus branch. The product always uses strict().
+                #[cfg(not(target_arch = "wasm32"))]
+                if open.is_some_and(|(_, _, start)| skip_member(i, start, depth)) {
+                    continue;
+                }
                 let error = declaration_error!(if depth != 0 {
                     "declaration_depth"
                 } else if open.is_some() {
@@ -539,7 +579,7 @@ fn parse(text: &str) -> Result<Layout<'_>> {
                 });
                 #[cfg(not(target_arch = "wasm32"))]
                 let error =
-                    error.with_site(text, &offsets, &t, i, i, open.map(|(_, _, start)| start));
+                    error.with_site(text, offsets, t, i, i, open.map(|(_, _, start)| start));
                 return Err(error);
             }
             let id = t
@@ -548,7 +588,7 @@ fn parse(text: &str) -> Result<Layout<'_>> {
                 .ok_or_else(|| {
                     declaration_error!(declaration_gap(
                         text,
-                        &offsets,
+                        offsets,
                         v,
                         t.get(i + 1),
                         Expected::Name,
@@ -566,20 +606,20 @@ fn parse(text: &str) -> Result<Layout<'_>> {
                 .ok_or_else(|| {
                     declaration_error!(declaration_gap(
                         text,
-                        &offsets,
+                        offsets,
                         v,
                         t.get(i + 2),
                         Expected::OpenParen,
                     ))
                 })?;
             let mut last = paren.mate().ok_or(UNMATCHED_DELIMITER)?;
-            if !line_end(&t, last) {
+            if !line_end(t, last) {
                 last += 1;
                 let export = matches!(t[last].text.to_lowercase().as_str(), "export" | "экспорт");
-                if !export || !line_end(&t, last) {
+                if !export || !line_end(t, last) {
                     let error = declaration_error!({
                         let extra = last + usize::from(export);
-                        if t[extra].text == ";" && line_end(&t, extra) {
+                        if t[extra].text == ";" && line_end(t, extra) {
                             "declaration_semicolon"
                         } else if export {
                             "declaration_export_tail"
@@ -589,7 +629,7 @@ fn parse(text: &str) -> Result<Layout<'_>> {
                     });
                     #[cfg(not(target_arch = "wasm32"))]
                     let error =
-                        error.with_site(text, &offsets, &t, i, last + usize::from(export), None);
+                        error.with_site(text, offsets, t, i, last + usize::from(export), None);
                     return Err(error);
                 }
             }
@@ -614,6 +654,137 @@ fn parse(text: &str) -> Result<Layout<'_>> {
         text,
         bodies,
         directives,
-        crlf: crlf != 0,
+        crlf: input.crlf,
     })
+}
+
+// Native counterfactual only. Recognize a field on one physical line, never
+// a call named Procedure/Function, a split access or a possible header.
+#[cfg(not(target_arch = "wasm32"))]
+fn member(t: &[Token<'_>], i: usize, body_start: u32, depth: usize) -> bool {
+    let row = t[i].line;
+    if row < body_start {
+        return false;
+    }
+    let Some(next) = t.get(i + 1).filter(|v| v.line == row) else {
+        return false;
+    };
+    let name = |at: usize| {
+        t.get(at).is_some_and(|v| {
+            v.line == row
+                && v.ident()
+                && identifier(v.text)
+                && !super::keyword(&v.text.to_lowercase())
+        })
+    };
+    let receiver = match dot_receiver(t, i) {
+        "identifier" => i - 2,
+        "postfix" => {
+            // Require a named call or subscript, not a bare closing delimiter.
+            let Some(open) = t[i - 2].mate() else {
+                return false;
+            };
+            if open == 0 || (t[open].text == "[" && open + 1 == i - 2) {
+                return false;
+            }
+            open - 1
+        }
+        _ => return false,
+    };
+    if !name(receiver) {
+        return false;
+    }
+    match next.text {
+        // The '=' can also be a comparison. Require a simple operand start.
+        "=" => t.get(i + 2).is_some_and(|v| {
+            v.line == row
+                && (name(i + 2)
+                    || v.text.starts_with(['"', '\''])
+                    || v.text.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                    || matches!(
+                        v.text.to_lowercase().as_str(),
+                        "true"
+                            | "false"
+                            | "истина"
+                            | "ложь"
+                            | "undefined"
+                            | "неопределено"
+                            | "null"
+                    ))
+        }),
+        "." => name(i + 2),
+        "," => depth > 0,
+        ")" | "]" => next.mate().is_some_and(|open| open < receiver),
+        ";" => {
+            depth == 0
+                && receiver > 0
+                && t[receiver - 1].line == row
+                && matches!(
+                    t[receiver - 1].text.to_lowercase().as_str(),
+                    "=" | "return" | "возврат"
+                )
+        }
+        _ => false,
+    }
+}
+
+/// Native corpus counts and closed labels only. Neither layout can escape.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct MemberComparison {
+    pub strict: std::result::Result<usize, (&'static str, &'static str, Option<DeclarationSite>)>,
+    pub candidate: std::result::Result<usize, (&'static str, &'static str)>,
+    pub skipped: usize,
+}
+
+/// Independent boundary walks over the same bounded, immutable token stream.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn inspect_member_candidate(bytes: &[u8]) -> MemberComparison {
+    let input = match checked_source(bytes, crate::bsl_update::MAX_SOURCE).and_then(tokenize_module)
+    {
+        Ok(input) => input,
+        Err(e) => {
+            return MemberComparison {
+                strict: Err((e.code, e.reason, None)),
+                candidate: Err((e.code, e.reason)),
+                skipped: 0,
+            }
+        }
+    };
+    let original = strict(&input);
+    let mut skipped = 0;
+    let candidate = boundaries(&input, |i, start, depth| {
+        let found = member(&input.tokens, i, start, depth);
+        skipped += usize::from(found);
+        found
+    });
+    match (&original, &candidate) {
+        (Ok(a), Ok(b)) => {
+            // Same ordered headers and ends, byte/line spans and exact gaps.
+            // Use fixed failure messages to avoid printing any source data.
+            assert!(
+                skipped == 0
+                    && a.same_envelope(b)
+                    && a.bodies.iter().zip(&b.bodies).all(|(x, y)| {
+                        x.bytes == y.bytes && x.lines == y.lines && std::ptr::eq(x.name, y.name)
+                    }),
+                "member trial changed accepted boundaries"
+            );
+        }
+        (Ok(_), Err(_)) => panic!("member trial rejected an accepted module"),
+        (Err(a), Err(b)) if skipped == 0 => {
+            assert!(a.code == b.code && a.reason == b.reason && a.site == b.site);
+        }
+        (Err(a), _) => {
+            assert!(skipped > 0 && matches!(a.reason, "declaration_depth" | "declaration_nested"));
+        }
+    }
+    MemberComparison {
+        strict: original
+            .map(|layout| layout.bodies.len())
+            .map_err(|e| (e.code, e.reason, e.site.map(|site| *site))),
+        candidate: candidate
+            .map(|layout| layout.bodies.len())
+            .map_err(|e| (e.code, e.reason)),
+        skipped,
+    }
 }

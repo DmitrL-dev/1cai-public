@@ -140,7 +140,7 @@ sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", line_bufferin
 def execute(ctx, raw, platform, *, limits, operation_id):
     marker = Path(sys.argv[1])
     staging = marker.with_suffix(".tmp")
-    staging.write_text(json.dumps({"operation_id": operation_id}))
+    staging.write_text(json.dumps({"operation_id": operation_id}), encoding="utf-8")
     staging.replace(marker)
     Event().wait(60)
     raise AssertionError("Parent should terminate this process")
@@ -160,9 +160,19 @@ raise SystemExit(cli.main(arguments()))
         # The executor marker also proves no successful result has been produced.
         import time
         until = time.monotonic() + 5
-        while not marker.exists() and time.monotonic() < until:
-            time.sleep(0.01)
-        assert json.loads(marker.read_text()) == {"operation_id": identity["operation_id"]}
+        # On Windows the new name may already exist while replace() still
+        # holds a handle that prevents readers. Wait for readable bytes.
+        while True:
+            try:
+                entered = marker.read_text(encoding="utf-8")
+                break
+            except (FileNotFoundError, PermissionError) as error:
+                if isinstance(error, PermissionError) and sys.platform != "win32":
+                    raise
+                if process.poll() is not None or time.monotonic() >= until:
+                    raise
+                time.sleep(0.01)
+        assert json.loads(entered) == {"operation_id": identity["operation_id"]}
         assert process.poll() is None
     finally:
         if process.poll() is None:

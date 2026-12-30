@@ -1,7 +1,9 @@
 //! Offline benchmark. Only the generated inputs use synthetic source bindings.
 //! The corpus pass measures lexical eligibility alone, without inventing identities.
 #[cfg(not(target_arch = "wasm32"))]
-use rentgen_workbench_runtime::bsl_update::{inspect_layout_site, DeclarationSite};
+use rentgen_workbench_runtime::bsl_update::{
+    inspect_member_candidate, DeclarationSite, MemberComparison,
+};
 use rentgen_workbench_runtime::bsl_update::{preview, resolve};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -119,9 +121,10 @@ struct Coverage {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Coverage {
-    fn observe(&mut self, bytes: &[u8]) {
+    fn observe(&mut self, bytes: &[u8]) -> MemberComparison {
+        let comparison = inspect_member_candidate(bytes);
         self.modules += 1;
-        let status = match inspect_layout_site(bytes) {
+        let status = match comparison.strict {
             Ok(n) => {
                 self.blocks += n;
                 self.multiple_bodies += usize::from(n > 1);
@@ -141,6 +144,48 @@ impl Coverage {
             }
         };
         *self.outcomes.entry(status).or_default() += 1;
+        comparison
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default, serde::Serialize)]
+struct MemberCandidate {
+    modules: usize,
+    blocks: usize,
+    multiple_bodies: usize,
+    outcomes: BTreeMap<&'static str, usize>,
+    unchanged_boundaries: usize,
+    skipped_modules: usize,
+    skipped_members: usize,
+    transitions: BTreeMap<&'static str, BTreeMap<&'static str, usize>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl MemberCandidate {
+    fn observe(&mut self, comparison: MemberComparison) {
+        self.modules += 1;
+        self.skipped_members += comparison.skipped;
+        self.skipped_modules += usize::from(comparison.skipped > 0);
+        let (code, outcome) = match comparison.candidate {
+            Ok(n) => {
+                self.blocks += n;
+                self.multiple_bodies += usize::from(n > 1);
+                ("layout_only", "layout_only")
+            }
+            Err(error) => error,
+        };
+        *self.outcomes.entry(code).or_default() += 1;
+        // Include the whole strict cohort, even when the first keyword
+        // stayed ambiguous or a later check rejected the same module.
+        match comparison.strict {
+            Ok(_) => self.unchanged_boundaries += 1,
+            Err((_, reason @ ("declaration_depth" | "declaration_nested"), _)) => {
+                let row = self.transitions.entry(reason).or_default();
+                *row.entry(outcome).or_default() += 1;
+            }
+            Err(_) => {}
+        }
     }
 }
 
@@ -148,6 +193,7 @@ impl Coverage {
 fn corpus(dir: &Path) {
     let mut pending = vec![dir.to_owned()];
     let mut coverage = Coverage::default();
+    let mut members = MemberCandidate::default();
     while let Some(path) = pending.pop() {
         assert!(path.symlink_metadata().unwrap().is_dir());
         for entry in fs::read_dir(path).unwrap() {
@@ -163,10 +209,12 @@ fn corpus(dir: &Path) {
                 continue;
             }
             assert!(entry.metadata().unwrap().len() <= 16 * 1024 * 1024);
-            coverage.observe(&fs::read(&path).unwrap());
+            members.observe(coverage.observe(&fs::read(&path).unwrap()));
         }
     }
-    println!("{}", json!(coverage));
+    let mut report = json!(coverage);
+    report["member_candidate"] = json!(members);
+    println!("{report}");
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -207,6 +255,35 @@ fn corpus_reports_only_counts_and_fixed_labels() {
                     "shape":"before_equal","closing":"none","enclosing":"none","line":"comment","count":1}],
                 "declaration_depth":[{"scope":"module","keyword":"procedure_en","dot":"identifier",
                     "shape":"call","closing":"same_line","enclosing":"paren","line":"code","count":1}]
+            }
+        })
+    );
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn member_trial_counts_every_transition_without_names_or_text() {
+    let mut strict = Coverage::default();
+    let mut members = MemberCandidate::default();
+    for input in [
+        "Procedure Secret()\nEndProcedure",
+        "Procedure A()\nX.Procedure = Y.Function;\nEndProcedure\nFunction B()\nEndFunction",
+        "Procedure A()\nX.Function = \"Private/Path\";",
+        "Procedure A()\nCall(X.Function());\nEndProcedure",
+        "Procedure A()\nCall(X.Procedure);\nEndProcedure",
+        "Procedure A();\nEndProcedure",
+    ] {
+        members.observe(strict.observe(input.as_bytes()));
+    }
+    assert_eq!(
+        json!(members),
+        json!({
+            "modules":6,"blocks":4,"multiple_bodies":1,
+            "outcomes":{"layout_only":3,"BSL_UPDATE_LAYOUT":3},
+            "unchanged_boundaries":1,"skipped_modules":3,"skipped_members":4,
+            "transitions":{
+                "declaration_nested":{"layout_only":1,"body_end":1},
+                "declaration_depth":{"layout_only":1,"declaration_depth":1}
             }
         })
     );

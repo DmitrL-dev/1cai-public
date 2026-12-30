@@ -383,7 +383,7 @@ pub fn inspect_layout_diagnostic(
 
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
-pub use blocks::DeclarationSite;
+pub use blocks::{inspect_member_candidate, DeclarationSite, MemberComparison};
 
 /// Return the same first rejection with optional, fixed-label context from
 /// the very same parse. No positions or fragments of input leave the parser.

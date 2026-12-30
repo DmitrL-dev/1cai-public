@@ -312,7 +312,7 @@ fn companion_timing(host: &Value) -> Option<Value> {
 
 fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
     let reopening = phase == "nav-reopen" || pairs::before(phase).is_some();
-    let switching = phase == visible::SWITCH;
+    let switching = visible::interrupted(phase);
     let (flags, times): (&[&str], &[&str]) = match phase {
         "nav-owner" => (&["selection_published"], &["change_us"]),
         "nav-peer" => (
@@ -626,7 +626,7 @@ mod tests {
             json!({"schema":1,"mode":phase,"editor_process_id":7,"runtime":"actual_windows_process_tree",
             "credential_environment":"explicit_allowlist","cleanup_complete":true,"accepted":true,"peak_job_bytes":909}),
         );
-        if phase == "nav-reopen" || pairs::before(phase).is_some() || phase == visible::SWITCH {
+        if phase == "nav-reopen" || pairs::before(phase).is_some() || visible::interrupted(phase) {
             host["editor_publication"] = publication::fixture(phase);
         }
         (host, owner)
@@ -1067,6 +1067,84 @@ mod tests {
         assert_eq!(reduced["accepted"], false);
         assert!(reduced["opened_ms"].is_null());
         assert!(!reduced.to_string().contains("unpublished"));
+    }
+
+    #[test]
+    fn late_edit_requires_two_observations_inside_the_guard_and_before_recovery() {
+        let phase = visible::LATE_EDIT;
+        assert!(pairs::before(phase).is_none());
+        let (mut host, owner) = visible_input(phase);
+        host.as_object_mut().unwrap().retain(|key, _| {
+            (!key.starts_with("source_") || key == "source_sha256") && key != "recheck_us"
+        });
+        host["companion_clock"]
+            .as_object_mut()
+            .unwrap()
+            .remove("initial_read_us");
+        host["activation_ms"] = json!(6000);
+        host["probe_ready_us"] = json!(2_800_000);
+        host["interruption"] = json!("WORKBENCH_SHOW_UNCONFIRMED");
+        host["recovered"] = json!(true);
+        host["visible"] = json!({"entry_ms":5300,"empty_ms":6100,"opened_ms":7350,
+            "trigger_us":1_110_000,"switched_ms":8500,"edited_ms":8520,
+            "switched_us":1_150_000,"edited_us":1_170_000,"empty_until_trigger":true,
+            "reversed_selection_retained":true,"disk_unchanged":true,"source_shown":false,
+            "lost_focus":false,"layout_changed":false,"source_sha256":"a".repeat(64)});
+        let trace = &mut host["editor_publication"];
+        for signal in [
+            "opened", "active", "edit", "focus", "visible", "groups", "tabs",
+        ] {
+            trace["subscriptions"][signal] = json!(true);
+        }
+        let event = |kind, us: u64| {
+            let shown = us >= 2_500_000;
+            let editor = if shown { "file" } else { "none" };
+            let model = match kind {
+                "opened" => Some("rentgen-view"),
+                "edit" => Some("file"),
+                _ => None,
+            };
+            json!({"us":us,"kind":kind,"model":model,"active":editor,"tab":editor,
+                "tabs":u8::from(shown),"visible":u8::from(shown),"view_visible":false,
+                "focused":true,"dirty":shown.then_some(us >= 2_520_000)})
+        };
+        trace["events"] = json!([
+            event("entry", 0),
+            event("opened", 1_350_000),
+            event("active", 2_500_000),
+            event("edit", 2_520_000),
+            event("activated", 2_700_000),
+            event("ready", 2_800_000),
+            event("recovered", 2_802_000)
+        ]);
+        let output = project(phase, &host, &owner).unwrap();
+        assert_eq!(output["visible"]["edited_us"], 1_170_000);
+        assert!(output["visible"].get("visible_ms").is_none());
+        assert!(!output.to_string().contains("unpublished"));
+        for (path, value) in [
+            ("/visible/empty_ms", json!(7000)),
+            ("/visible/trigger_us", json!(1_100_000)),
+            ("/visible/switched_ms", json!(7500)),
+            ("/visible/switched_us", json!(1_180_000)),
+            ("/visible/edited_us", json!(1_300_000)),
+            ("/visible/edited_ms", json!(8600)),
+            ("/visible/reversed_selection_retained", json!(false)),
+            ("/visible/empty_until_trigger", json!(false)),
+            ("/visible/source_shown", json!(true)),
+            ("/editor_publication/events/1/tabs", json!(1)),
+            ("/editor_publication/events/2/us", json!(2_450_000)),
+            ("/editor_publication/events/3/us", json!(2_650_000)),
+            ("/editor_publication/events/3/dirty", json!(false)),
+            ("/editor_publication/events/3/model", json!("other")),
+            ("/editor_publication/events/3/view_visible", json!(true)),
+            ("/editor_publication/events/6/dirty", Value::Null),
+            ("/editor_publication/subscriptions/visible", json!(false)),
+            ("/interruption", json!("deferred")),
+        ] {
+            let mut invalid = host.clone();
+            *invalid.pointer_mut(path).unwrap() = value;
+            assert!(project(phase, &invalid, &owner).is_none(), "{path}");
+        }
     }
 
     #[test]

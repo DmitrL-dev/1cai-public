@@ -61,7 +61,7 @@ exports.activate = async context => {
 
 async function prepare(context, state) {
   const mode = process.env.RENTGEN_SHELL_TRIAL;
-  assert.match(mode, /^visible-(?:[0-9]|1[01]|switch)$/);
+  assert.match(mode, /^visible-(?:[0-9]|1[01]|switch|late-edit)$/);
   assert.equal(vscode.env.appName, 'Theia IDE');
   const root = path.join(process.env.RENTGEN_EDITOR_PROFILE, 'workspace');
   const end = Date.now() + 2500;
@@ -70,12 +70,13 @@ async function prepare(context, state) {
   assert.equal(workspace.isTrusted, true);
   assert.equal(workspace.workspaceFolders?.length, 1);
   assert.equal(path.resolve(workspace.workspaceFolders[0].uri.fsPath).toLowerCase(), root.toLowerCase());
-  const switching = mode === 'visible-switch';
+  const late = mode === 'visible-late-edit';
+  const switching = late || mode === 'visible-switch';
   state.stage = 'open-file';
   const open = name => workspace.openTextDocument(vscode.Uri.file(path.join(root, name)));
-  const first = await open('peer-navigation.bsl');
+  const first = late ? undefined : await open('peer-navigation.bsl');
   // Written and explicitly saved by nav-peer in this same workspace.
-  assert.equal(first.getText(), '// unsaved peer selection');
+  if (!late) assert.equal(first.getText(), '// unsaved peer selection');
   const input = switching ? await open('visible-switch.bsl') : undefined;
   const original = '// before switch', edited = '// unsaved switch';
   if (switching) {
@@ -83,12 +84,18 @@ async function prepare(context, state) {
     assert.equal(workspace.getConfiguration('files', input.uri).get('autoSave'), 'off');
   }
   state.stage = 'show-file';
-  const file = await show(first);
+  // In the late trial only the model is prepared. No widget may be visible
+  // until the delayed action triggered by the verified source open event.
+  const empty = () => win.state.focused && !win.activeTextEditor && !win.visibleTextEditors.length &&
+    win.tabGroups?.all?.every(group => group.tabs.length === 0);
+  const file = late ? undefined : await show(first);
   assert.ok(!workspace.textDocuments.some(source));
-  state.visible_ms = elapsed();
-  let target, current, edit;
+  if (late) assert.ok(empty());
+  state[late ? 'empty_ms' : 'visible_ms'] = elapsed();
+  let target, current, edit, opened;
+  const sinceOpen = () => Number((process.hrtime.bigint() - opened) / 1000n);
   const observe = editor => {
-    if (!target && editor !== file) state.layout_changed = true;
+    if (late ? !state.trigger_us && editor : !target && editor !== file) state.layout_changed = true;
     if (target && editor && editor !== file && editor.document !== (switching ? input : target))
       state.layout_changed = true;
     if (source(editor?.document)) state.source_shown = true;
@@ -97,6 +104,12 @@ async function prepare(context, state) {
       current = editor;
   };
   const switchAndEdit = async () => {
+    if (late) {
+      await new Promise(resolve => setTimeout(resolve, 1110));
+      state.trigger_us = sinceOpen();
+      assert.ok(state.trigger_us > 1100000 && state.trigger_us < 1300000 && empty() && !state.source_shown);
+      state.empty_until_trigger = true;
+    }
     state.stage = 'switch';
     assert.ok(!state.layout_changed && !state.lost_focus);
     const editor = await show(input, file);
@@ -104,18 +117,27 @@ async function prepare(context, state) {
     current ??= editor;
     assert.equal(current, editor);
     state.switched_ms = elapsed();
+    if (late) state.switched_us = sinceOpen();
     const range = new vscode.Range(input.positionAt(0), input.positionAt(original.length));
     state.stage = 'edit';
     assert.equal(await editor.edit(change => change.replace(range, edited)), true);
     assert.ok(input.isDirty && input.getText() === edited && active(editor));
     state.edited_ms = elapsed();
+    if (late) {
+      state.edited_us = sinceOpen();
+      editor.selection = new vscode.Selection(0, edited.length, 0, 0);
+    }
   };
   state.stage = 'events';
+  if (late) {
+    const changed = () => { if (!state.trigger_us && !empty()) state.layout_changed = true; };
+    context.subscriptions.push(win.tabGroups.onDidChangeTabs(changed), win.tabGroups.onDidChangeTabGroups(changed));
+  }
   context.subscriptions.push(
     win.onDidChangeWindowState(event => {if (!event.focused) state.lost_focus = true;}),
     win.onDidChangeActiveTextEditor(observe),
     win.onDidChangeVisibleTextEditors(editors => {
-      if (!target) state.layout_changed = true;
+      if (late ? !state.trigger_us && editors.length : !target) state.layout_changed = true;
       if (editors.some(editor => source(editor.document))) state.source_shown = true;
     }),
     workspace.onDidChangeTextDocument(event => {
@@ -123,9 +145,10 @@ async function prepare(context, state) {
     }),
     workspace.onDidOpenTextDocument(doc => {
       if (!source(doc)) return;
-      if (target || !active(file) || first.isDirty) state.layout_changed = true;
+      if (target || (late ? !empty() : !active(file) || first.isDirty)) state.layout_changed = true;
       if (target) return;
       target = doc;
+      opened = process.hrtime.bigint();
       state.stage = 'opened';
       state.opened_ms = elapsed();
       state.source_sha256 = createHash('sha256').update(doc.getText()).digest('hex');
@@ -142,6 +165,12 @@ async function prepare(context, state) {
       assert.equal(await fs.readFile(input.uri.fsPath, 'utf8'), original);
       state.disk_unchanged = true;
       assert.equal(current?.document, input);
+      if (late) {
+        const {anchor, active} = current.selection;
+        assert.ok(current.selections.length === 1 && anchor.line === 0 && anchor.character === edited.length &&
+          active.line === 0 && active.character === 0);
+        state.reversed_selection_retained = true;
+      }
     } else {
       assert.equal(current?.document, target);
       assert.ok(!target.isDirty);

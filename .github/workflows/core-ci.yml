@@ -798,7 +798,25 @@ jobs:
                . as $result | .rejected_by_reason as $by |
                {declaration_depth:4,declaration_nested:45,declaration_semicolon:32} as $expected |
                .declaration_sites as $sites |
-               keys == ["blocks","declaration_sites","modules","multiple_bodies","outcomes","rejected_by_reason"] and
+               .member_candidate as $c | $c.transitions as $tx |
+               ([$tx[] | .layout_only // 0] | add) as $gain |
+               keys == ["blocks","declaration_sites","member_candidate","modules","multiple_bodies","outcomes","rejected_by_reason"] and
+               ($c | keys == ["blocks","modules","multiple_bodies","outcomes","skipped_members","skipped_modules","transitions","unchanged_boundaries"]) and
+               ($tx | keys == ["declaration_depth","declaration_nested"]) and
+               all($tx | keys[]; . as $reason | ($tx[$reason] | counted) and
+                 (($tx[$reason] | keys) - ([$known[][]] + ["layout_only"]) | length == 0) and
+                 ([$tx[$reason][]] | add) == $expected[$reason]) and
+               $c.modules == .modules and $c.unchanged_boundaries == .outcomes.layout_only and
+               ([$c.blocks,$c.multiple_bodies,$c.skipped_modules,$c.skipped_members] |
+                 all(.[]; type == "number" and . >= 0 and . == floor)) and
+               $c.skipped_modules <= 49 and $c.skipped_members >= $c.skipped_modules and
+               $c.skipped_modules >= $gain and $c.blocks >= (.blocks + $gain) and
+               $c.multiple_bodies >= .multiple_bodies and $c.multiple_bodies <= (.multiple_bodies + $gain) and
+               ($c.outcomes | keys) == (.outcomes | keys) and $c.outcomes.layout_only == (.outcomes.layout_only + $gain) and
+               ([$c.outcomes[]] | add) == .modules and
+               all($known | keys[]; . as $code |
+                 ([$tx[] | to_entries[] | select(.key as $k | $known[$code] | index($k) != null) | .value] | add // 0) as $extra |
+                 $c.outcomes[$code] == ($result.outcomes[$code] + $extra - (if $code == "BSL_UPDATE_LAYOUT" then 49 else 0 end))) and
                .modules == 2109 and .outcomes.layout_only == 1892 and .multiple_bodies == 1522 and
                .blocks == 27422 and ([.outcomes[]] | add) == .modules and
                ([$by.BSL_UPDATE_LAYOUT | to_entries[] |

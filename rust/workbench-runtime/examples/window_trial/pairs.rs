@@ -214,7 +214,7 @@ impl Runner<'_> {
     }
 
     fn sample(&self, base: &Path, mode: &str, extension: &Path, launch: &mut Value) -> Value {
-        let historical = mode != visible::SWITCH && before(mode).unwrap();
+        let historical = !visible::interrupted(mode) && before(mode).unwrap();
         let files = inventory(extension);
         let settings = self.root.join("editor-user/User/settings.json");
         let private = base.join(mode);
@@ -257,7 +257,11 @@ impl Runner<'_> {
                 .as_str()
                 .filter(|s| s.len() < 64 && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'));
             let shell = if theia { "theia" } else { "codium" };
-            let suffix = if visible_start { "-visible" } else { "" };
+            let suffix = match mode {
+                visible::LATE_EDIT => "-late-edit",
+                _ if visible_start => "-visible",
+                _ => "",
+            };
             let diagnostic = publication::failure(self.commit, shell, mode, &host);
             save(
                 &self.root.join(format!(
@@ -275,7 +279,7 @@ impl Runner<'_> {
             read(&profile.join("scenario.json"))["original_sha256"]
         );
         assert_eq!(host["entry_hashes"], entries(&files));
-        if mode != visible::SWITCH {
+        if !visible::interrupted(mode) {
             assert_eq!(reduced["source_layout_ms"] == 0, !theia);
             assert_eq!(reduced["source_reload"]["start"]["open"], 1);
         }
@@ -553,19 +557,31 @@ pub(super) fn run(root: &Path, supervisor: &Path, commit: &str) {
                 .write_all(b"// before switch")
                 .unwrap();
             let original = digest(&input);
-            let switched = runner.sample(&base, visible::SWITCH, current, &mut trial.clone());
-            check();
-            assert_eq!(digest(&file), pinned);
-            assert_eq!(digest(&input), original);
-            report["scope"] = json!("theia-interrupted-visible-start-v1");
-            report["observations"] = json!([switched]);
             for field in ["control_entries", "control_source", "control_vsix_sha256"] {
                 report.as_object_mut().unwrap().remove(field);
             }
-            save(
-                &root.join("evidence/reload-pairs-theia-switch.json"),
-                &report,
-            );
+            for (mode, scope, suffix) in [
+                (
+                    visible::SWITCH,
+                    "theia-interrupted-visible-start-v1",
+                    "switch",
+                ),
+                (visible::LATE_EDIT, "theia-empty-late-edit-v1", "late-edit"),
+            ] {
+                let switched = runner.sample(&base, mode, current, &mut trial.clone());
+                check();
+                assert_eq!(digest(&file), pinned);
+                assert_eq!(digest(&input), original);
+                report["scope"] = json!(scope);
+                if mode == visible::LATE_EDIT {
+                    report["file_sha256"] = json!(original);
+                }
+                report["observations"] = json!([switched]);
+                save(
+                    &root.join(format!("evidence/reload-pairs-theia-{suffix}.json")),
+                    &report,
+                );
+            }
         }
     }
 }

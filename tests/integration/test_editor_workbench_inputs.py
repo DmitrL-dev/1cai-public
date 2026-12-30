@@ -562,7 +562,7 @@ def test_visible_start_uses_a_separate_durable_theia_profile(modules, tmp_path):
     inputs, _ = modules
     supervisor = inputs.load(HERE / "supervisor.py", "visible_theia_controls")
     launch = dict(editor="standalone.exe", shell="theia", durable=True)
-    for mode in [f"visible-{i}" for i in range(12)] + ["visible-switch"]:
+    for mode in [f"visible-{i}" for i in range(12)] + ["visible-switch", "visible-late-edit"]:
         command = supervisor.editor_command(launch, tmp_path, mode)
         assert command[1] == str(tmp_path / "profile/workspace")
         assert "--user-data-dir=" + str(tmp_path / mode / "trial-user") in command
@@ -570,7 +570,7 @@ def test_visible_start_uses_a_separate_durable_theia_profile(modules, tmp_path):
             supervisor.editor_command(dict(launch, durable=False), tmp_path, mode)
         with pytest.raises(ValueError, match="Theia"):
             supervisor.editor_command(dict(launch, shell="codium"), tmp_path, mode)
-    for mode in ("visible-12", "visible-01", "visible-../other", "visible-switch-0"):
+    for mode in ("visible-12", "visible-01", "visible-../other", "visible-switch-0", "visible-late-edit-0"):
         with pytest.raises(ValueError):
             supervisor.editor_command(launch, tmp_path, mode)
 
