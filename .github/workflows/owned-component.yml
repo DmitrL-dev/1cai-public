@@ -34,6 +34,15 @@ on:
       - tests/unit/test_owned_editor_binding.py
       - scripts/verification/owned_editor_binding.py
       - scripts/verification/owned_review_host.cjs
+      - scripts/verification/editor_workbench/linux_install.py
+      - scripts/verification/editor_workbench/linux_tree.py
+      - tests/unit/test_owned_linux_tree.py
+      - scripts/verification/editor_workbench/owned_window.py
+      - scripts/verification/editor_workbench/owned-window.cjs
+      - integrations/vscode-rentgen/lib/owned-review.cjs
+      - integrations/vscode-rentgen/test/owned-review.test.cjs
+      - tests/unit/test_owned_linux_editor_install.py
+      - tests/unit/test_owned_linux_window.py
       - integrations/vscode-rentgen/lib/core.cjs
       - integrations/vscode-rentgen/lib/rust-index.cjs
       - rust/workbench-index/Cargo.toml
@@ -55,7 +64,9 @@ permissions:
 
 jobs:
   linux:
-    runs-on: ubuntu-24.04
+    # Use the same unprivileged Chromium sandbox as the browser checks.
+    # Standalone comparisons retain their original Ubuntu 24.04 host.
+    runs-on: ${{ inputs.require_editor && 'ubuntu-22.04' || 'ubuntu-24.04' }}
     timeout-minutes: 40
     env:
       ZWORD_REVISION: 9c1c018516588125ae42fa8869b19bb490ae880b
@@ -128,6 +139,11 @@ jobs:
           install -m 600 "$out/rentgen_workbench_runtime.wasm" "$out/workbench.wasm"
           test "$(sha256sum "$out/workbench.wasm" | cut -d ' ' -f 1)" = "$wasm"
           printf 'RENTGEN_REVIEW_WASM_SHA256=%s\n' "$wasm" >> "$GITHUB_ENV"
+      - name: Exercise the private review protocol and refusals on this Linux module
+        working-directory: current
+        run: |
+          RENTGEN_TEST_WORKBENCH_WASM="$RUNNER_TEMP/owned-wasm/workbench.wasm" \
+            node --test integrations/vscode-rentgen/test/owned-review.test.cjs
       - name: Select the same two frozen libraries from separate retained Core snapshots
         working-directory: current
         shell: bash
@@ -289,7 +305,21 @@ jobs:
           ARCHIVE_ID: ${{ inputs.archive_id }}
           ARCHIVE_DIGEST: ${{ inputs.archive_digest }}
         run: python -I -B scripts/verification/owned_editor_binding.py verify
-      - name: Reauthorize both generations and return to the BSL call through Companion under Node
+      - name: Bind the Linux editor and install the same VSIX in a fresh private profile
+        if: inputs.require_editor
+        working-directory: current
+        env:
+          RENTGEN_EDITOR_BINDING: ${{ steps.verified_editor.outputs.binding }}
+        shell: bash
+        timeout-minutes: 9
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          command -v Xvfb
+          command -v xauth
+          command -v xvfb-run
+          python -I -B scripts/verification/editor_workbench/linux_install.py prepare
+      - name: Reauthorize both generations, restore the selection and withdraw access from all open hosts
         env:
           REQUIRE_EDITOR: ${{ inputs.require_editor && '1' || '0' }}
           RENTGEN_EDITOR_BINDING: ${{ steps.verified_editor.outputs.binding }}
@@ -304,6 +334,13 @@ jobs:
           (
             cd current
             python -B -m pytest -q --tb=short tests/unit/test_owned_editor_binding.py \
+              tests/unit/test_owned_linux_editor_install.py tests/unit/test_owned_linux_window.py \
+              tests/unit/test_owned_linux_tree.py
+            display=()
+            if [[ "$REQUIRE_EDITOR" == 1 ]]; then
+              display=(xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp")
+            fi
+            "${display[@]}" python -B -m pytest -q --tb=short \
               tests/unit/test_native_owned_review.py::test_readback_from_isolated_comparison
           )
           jq -e --slurpfile binding owned-archive-binding.json \
@@ -330,7 +367,21 @@ jobs:
                 $editor.linux_wasm_sha256==$wasm and
                 (.editor.linux_projection_sha256|type=="string" and test("^[a-f0-9]{64}$")) and
                 .editor.linux_projection_sha256==.editor.windows_projection_sha256 and
-                .editor.companion==(.companion+{wasm_sha256:$editor.windows_wasm_sha256})
+                .editor.companion==(.companion+{wasm_sha256:$editor.windows_wasm_sha256}) and
+                .editor.window.scope=="installed-owned-review-vscodium-linux-x64" and
+                .editor.window.install.vsix_sha256==$editor.vsix_sha256 and
+                .editor.window.install.archive_sha256=="c09d8ac8dd7f52b09ee159ee24b440541dfd8f937a0f6f88cc428c78e48ee1f2" and
+                .editor.window.wasm_sha256==$editor.windows_wasm_sha256 and
+                .editor.window.installed_bytes_rechecked==true and .editor.window.native_session==false and
+                .editor.window.process_tree_closed==true and
+                .editor.window.observation.api_version==.editor.window.install.api_version and
+                .editor.window.observation.companion_version==.editor.window.install.companion_version and
+                (.editor.window.observation | .active==true and .installed==true and .ownedReview==true
+                  and .source_sha256==$b.selection.caller_sha256 and .focus==[1,2,1] and .columns==[1,2]
+                  and .selections==[[8,27,8,17],[1,4,1,31],[8,27,8,17]] and
+                  (.review_lines_sha256|length)==8 and .revoked=="PROJECT_FORBIDDEN" and
+                  .retry=="PROJECT_FORBIDDEN" and .clean_open==[true,true] and
+                  (.concealed_sha256|length)==2 and .concealed_sha256[0]==.concealed_sha256[1])
               end) and
               ([.reopen_samples[]|[.trial,.mode]] == [range(1;7) as $i |
                 (if $i%2==1 then "explain","reopen" else "reopen","explain" end) | [$i,.]]) and
@@ -356,7 +407,8 @@ jobs:
              samples:[.samples[]|{trial,mode,ns,rss_bytes}]} +
              (if $editor == null then {} else
                 {editor:{binding:$editor,linux_projection_sha256:.editor.linux_projection_sha256,
-                  windows_projection_sha256:.editor.windows_projection_sha256,companion:.editor.companion}}
+                  windows_projection_sha256:.editor.windows_projection_sha256,companion:.editor.companion,
+                  window:.editor.window}}
               end)
           ' "$RUNNER_TEMP/review-result.json" > owned-review.json
           {
@@ -365,9 +417,11 @@ jobs:
               "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA"
             jq -r '.explanation | .location, "", .changed, "", .identical, "",
               (.limitations[] | "- " + .), "", .unconfirmed' owned-review.json
-            printf '\nCompanion под Node и WASM сверили вызов и восстановили выделение. После отзыва прав Core закрыл оба чтения. Графический редактор не запускался.\n'
+            printf '\nCompanion под Node и WASM сверили вызов и восстановили выделение. После отзыва прав Core закрыл оба чтения.\n'
             if [[ "$REQUIRE_EDITOR" == 1 ]]; then
-              printf '\nНа Linux совпали результаты двух модулей WASM. Один собран здесь, второй проверен в установленном редакторе Windows того же запуска.\n'
+              printf '\nНа Linux совпали результаты двух модулей WASM. В установленном VSCodium под Xvfb проверены обе вкладки, обратное выделение и скрытие текста после отзыва доступа. VSIX и модуль совпадают с проверенными в Windows.\n'
+            else
+              printf '\nГрафический редактор не запускался.\n'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7

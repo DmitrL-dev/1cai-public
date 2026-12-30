@@ -298,8 +298,9 @@ print(json.dumps({"result": data}))
 
 
 async def _companion_readback(source, runtime, ctx, config, pins, bound, reopen):
-    """Use independent Linux Node processes and withdraw access once for every open host."""
+    """Withdraw once for the Node hosts and, when requested, the installed editor."""
     import asyncio
+    from contextlib import nullcontext
     from dataclasses import asdict
 
     root = Path(os.environ["RENTGEN_OWNED_PAIR"]).parent / "owned-wasm"
@@ -354,7 +355,7 @@ async def _companion_readback(source, runtime, ctx, config, pins, bound, reopen)
 
     hosts, replies, projections = [], [], []
     try:
-        async with asyncio.timeout(60):
+        async with asyncio.timeout(240 if binding else 60):
             for folder, sha in modules:
                 host = await asyncio.create_subprocess_exec(
                     "node", source / "scripts/verification/owned_review_host.cjs", folder, sha,
@@ -364,23 +365,40 @@ async def _companion_readback(source, runtime, ctx, config, pins, bound, reopen)
                 await respond(host, "compare", lambda: dict(source=read(), report=compare()))
                 await respond(host, "return", back)
                 assert await host.stdout.readline() == b"reopen\n"
-            with ctx.state.transaction(Principal("owner", "local_os"), write=True) as tx:
-                revoke_membership(tx, ctx.principal)
-            for host, (_, sha) in zip(hosts, modules, strict=True):
-                await send(host, withdrawn())
-                host.stdin.close()
-                result = json.loads(await host.stdout.readline())
-                assert await host.stdout.read(1) == b"" and await host.wait() == 0
-                assert result["wasm_sha256"] == sha
-                projections.append(result.pop("projection_sha256"))
-                replies.append(result)
+            window_session = nullcontext()
+            if binding is not None:
+                from scripts.verification.editor_workbench.owned_window import open_window
+                window_session = open_window(root.parent, binding)
+            async with window_session as window:
+                if window is not None:
+                    await window.receive("source")
+                    await window.answer(dict(ref=ref, source=read(), pins=expected))
+                    await window.receive("compare")
+                    await window.answer(dict(source=read(), report=compare()))
+                    await window.receive("return")
+                    await window.answer(back())
+                    await window.receive("reopen")
+                with ctx.state.transaction(Principal("owner", "local_os"), write=True) as tx:
+                    revoke_membership(tx, ctx.principal)
+                if window is not None:
+                    await window.answer(withdrawn())
+                for host, (_, sha) in zip(hosts, modules, strict=True):
+                    await send(host, withdrawn())
+                    host.stdin.close()
+                    result = json.loads(await host.stdout.readline())
+                    assert await host.stdout.read(1) == b"" and await host.wait() == 0
+                    assert result["wasm_sha256"] == sha
+                    projections.append(result.pop("projection_sha256"))
+                    replies.append(result)
+                if window is not None:
+                    await window.finish(bound["explanation"], ref["raw_sha256"])
             if binding is None:
                 return dict(companion=replies[0])
             assert replies[1] == {**replies[0], "wasm_sha256": binding["windows_wasm_sha256"]}
             assert projections[0] == projections[1]
             return dict(companion=replies[0], editor=dict(
                 binding=binding, companion=replies[1], linux_projection_sha256=projections[0],
-                windows_projection_sha256=projections[1]))
+                windows_projection_sha256=projections[1], window=window.receipt))
     finally:
         for host in hosts:
             if host.returncode is None:

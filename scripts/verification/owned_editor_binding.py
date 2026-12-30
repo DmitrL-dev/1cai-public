@@ -17,7 +17,7 @@ MIB = 1024 * 1024
 LIMITS = {"origin.json": 4096, "acceptance.json": 2 * MIB, "wasm-build.json": 8192,
           "NOTICES.txt": 4 * MIB, "workbench.wasm": 4 * MIB}
 ARCHIVE_LIMIT = sum(LIMITS.values()) + 4096
-LIBRARIES = ("core.cjs", "core-versions.cjs", "rust-index.cjs", "bsl-result.cjs", "tests-result.cjs")
+LIBRARIES = ("core.cjs", "core-versions.cjs", "rust-index.cjs", "bsl-result.cjs", "tests-result.cjs", "owned-review.cjs")
 
 
 def require(condition):

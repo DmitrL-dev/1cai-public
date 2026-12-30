@@ -32,36 +32,36 @@ const selectedOwnerMode=process.env.RENTGEN_D10_OWNER_MODE;
 const coldOwnerBootstrap=selectedOwnerMode===undefined?null:createOwnerBootstrap();
 const importsUs=moduleClock();
 
+// Only independent flags belong here. Keep ready and profileLoaded outside
+// the batch so neither can expose a partially configured workbench.
+async function setContextFlags(flags) {
+  // A synchronous host exception must not strand earlier writes in flight.
+  const write = async (key,value) => vscode.commands.executeCommand('setContext','rentgen.'+key,value);
+  const entries = Object.entries(flags);
+  const results = await Promise.allSettled(entries.map(([key,value])=>write(key,value)));
+  const failure = results.find(result=>result.status==='rejected');
+  if (!failure) return;
+  // Undo positive flags only after the last reply, preserving the original error.
+  await Promise.allSettled(entries.filter(([,value])=>value).map(([key])=>write(key,false)));
+  throw failure.reason;
+}
+
 exports.activate = async context => {
   const activateUs=moduleClock();
   const initialSubscriptions = context.subscriptions.length;
   await vscode.commands.executeCommand('setContext', 'rentgen.ready', false);
   await vscode.commands.executeCommand('setContext', 'rentgen.profileLoaded', false);
-  await vscode.commands.executeCommand('setContext', 'rentgen.metadataAvailable', false);
-  await vscode.commands.executeCommand('setContext', 'rentgen.semanticAvailable', false);
-  await vscode.commands.executeCommand('setContext', 'rentgen.attachmentAvailable', false);
-  await vscode.commands.executeCommand('setContext', 'rentgen.attachmentReturnAvailable', false);
-  await vscode.commands.executeCommand('setContext', 'rentgen.attachmentEditAvailable', false);
-  await vscode.commands.executeCommand('setContext', 'rentgen.sourceBatchAvailable', false);
-  await vscode.commands.executeCommand('setContext', 'rentgen.revisionAvailable', false);
-  await vscode.commands.executeCommand('setContext', 'rentgen.retainedInputsAvailable', false);
-  await vscode.commands.executeCommand('setContext', 'rentgen.verifyInputsAvailable', false);
-  await vscode.commands.executeCommand('setContext', 'rentgen.breakpointReplayAvailable', false);
-  await vscode.commands.executeCommand('setContext', 'rentgen.bslUpdateAvailable', false);
-  await vscode.commands.executeCommand('setContext', 'rentgen.bslResolutionAvailable', false);
-  await vscode.commands.executeCommand('setContext', 'rentgen.gitBaseAvailable', false);
-  await vscode.commands.executeCommand('setContext', 'rentgen.gitPlanAvailable', false);
-  await vscode.commands.executeCommand('setContext', 'rentgen.gitReturnAvailable', false);
-  await vscode.commands.executeCommand('setContext', 'rentgen.repairAvailable', false);
-  await vscode.commands.executeCommand('setContext', 'rentgen.repairRunning', false);
-  await vscode.commands.executeCommand('setContext', 'rentgen.platformAvailable', false);
-  await vscode.commands.executeCommand('setContext', 'rentgen.platformRunning', false);
-  await vscode.commands.executeCommand('setContext', 'rentgen.editAvailable', false);
-  await vscode.commands.executeCommand('setContext', 'rentgen.bslAvailable', false);
-  await vscode.commands.executeCommand('setContext', 'rentgen.bslRunning', false);
+  await setContextFlags({
+    ownedReviewAvailable:false, metadataAvailable:false, semanticAvailable:false, attachmentAvailable:false,
+    attachmentReturnAvailable:false, attachmentEditAvailable:false, sourceBatchAvailable:false,
+    revisionAvailable:false, retainedInputsAvailable:false, verifyInputsAvailable:false,
+    breakpointReplayAvailable:false, bslUpdateAvailable:false, bslResolutionAvailable:false,
+    gitBaseAvailable:false, gitPlanAvailable:false, gitReturnAvailable:false,
+    repairAvailable:false, repairRunning:false, platformAvailable:false, platformRunning:false,
+    editAvailable:false, bslAvailable:false, bslRunning:false,
+    testsAvailable:false, testQualifyAvailable:false, testsRunning:false
+  });
   if (coldOwnerBootstrap) {
-    await vscode.commands.executeCommand('setContext', 'rentgen.testsAvailable', false);
-    await vscode.commands.executeCommand('setContext', 'rentgen.testQualifyAvailable', false);
     const refusal = error => Object.freeze({ready:false, error, owner:coldOwnerBootstrap.snapshot()});
     if (selectedOwnerMode !== 'cold-ready') return refusal('OWNER_MODE_INVALID');
     try {
@@ -73,6 +73,16 @@ exports.activate = async context => {
   }
   if (!vscode.workspace.isTrusted) return Object.freeze({ready: false, error: 'TRUST_REQUIRED'});
   const root = process.env.RENTGEN_EDITOR_PROFILE;
+  const owned = process.env.RENTGEN_OWNED_REVIEW_PROFILE;
+  const wasmSha256 = process.env.RENTGEN_OWNED_REVIEW_WASM;
+  if (owned !== undefined || wasmSha256 !== undefined) {
+    // A separate read-only session. No normal profile, discovery from the
+    // workspace, permission to spawn tools, or fallback to Windows commands.
+    if (root !== undefined || process.platform !== 'linux' || process.arch !== 'x64' ||
+        !owned || !wasmSha256 || vscode.workspace.workspaceFolders?.length || vscode.workspace.workspaceFile)
+      return Object.freeze({ready:false, error:'INVALID_OWNED_PROFILE'});
+    return require('./lib/owned-review.cjs').activateOwnedReview(vscode,context,{root:owned,wasmSha256});
+  }
   if (!root) return Object.freeze({ready: false, error: 'EDITOR_PROFILE_REQUIRED'});
   const contextsUs=moduleClock();
   let runner;
@@ -154,31 +164,29 @@ exports.activate = async context => {
     context.subscriptions.push(nativeClient);
     const platform = createPlatformUI(vscode,createPlatformService({root,config,rustIndex,client:nativeClient,
       trusted:()=>vscode.workspace.isTrusted,cancel:()=>nativeRunner?.dispose()}),views,context,nativeAvailable);
-    await vscode.commands.executeCommand('setContext','rentgen.metadataAvailable',navigation.supported);
-    await vscode.commands.executeCommand('setContext','rentgen.semanticAvailable',client.semanticAvailable);
-    await vscode.commands.executeCommand('setContext','rentgen.attachmentAvailable',!!rustIndex?.attachment);
-    await vscode.commands.executeCommand('setContext','rentgen.attachmentReturnAvailable',!!rustIndex?.attachment && !!rustIndex?.attachmentReturn);
-    await vscode.commands.executeCommand('setContext','rentgen.attachmentEditAvailable',repairAvailable && !!rustIndex?.attachmentEdit);
-    await vscode.commands.executeCommand('setContext','rentgen.sourceBatchAvailable',client.sourceBatchAvailable);
-    await vscode.commands.executeCommand('setContext','rentgen.revisionAvailable',!!rustIndex?.compareRevision);
-    await vscode.commands.executeCommand('setContext','rentgen.retainedInputsAvailable',
-      !!rustIndex?.compareRetainedInputs && !!(config.semantic?.module_source || config.semantic?.module_identity));
-    await vscode.commands.executeCommand('setContext','rentgen.verifyInputsAvailable',
-      !!rustIndex?.verifyRetainedInputs && !!config.semantic?.module_identity);
-    await vscode.commands.executeCommand('setContext','rentgen.breakpointReplayAvailable',
-      !!rustIndex?.compareBreakpoints && !!config.workbench_debug);
-    await vscode.commands.executeCommand('setContext','rentgen.bslUpdateAvailable',bslUpdateAvailable);
-    await vscode.commands.executeCommand('setContext','rentgen.gitBaseAvailable',!!gitBase);
-    await vscode.commands.executeCommand('setContext','rentgen.gitPlanAvailable',!!gitBase && !!rustIndex?.correlateGitFiles);
-    await vscode.commands.executeCommand('setContext','rentgen.gitReturnAvailable',!!gitBase && !!rustIndex?.correlateGitFiles && !!rustIndex?.navigateGitFiles);
-    await vscode.commands.executeCommand('setContext','rentgen.bslResolutionAvailable',
-      bslUpdateAvailable && !!rustIndex?.resolveBslUpdate);
-    await vscode.commands.executeCommand('setContext','rentgen.repairAvailable',repairAvailable);
-    await vscode.commands.executeCommand('setContext','rentgen.platformAvailable',nativeAvailable);
-    await vscode.commands.executeCommand('setContext','rentgen.editAvailable',repairAvailable);
-    await vscode.commands.executeCommand('setContext','rentgen.bslAvailable',nativeAvailable);
-    await vscode.commands.executeCommand('setContext','rentgen.testsAvailable',nativeAvailable);
-    await vscode.commands.executeCommand('setContext','rentgen.testQualifyAvailable',qualifyAvailable);
+    await setContextFlags({
+      metadataAvailable:navigation.supported,
+      semanticAvailable:client.semanticAvailable,
+      attachmentAvailable:!!rustIndex?.attachment,
+      attachmentReturnAvailable:!!rustIndex?.attachment && !!rustIndex?.attachmentReturn,
+      attachmentEditAvailable:repairAvailable && !!rustIndex?.attachmentEdit,
+      sourceBatchAvailable:client.sourceBatchAvailable,
+      revisionAvailable:!!rustIndex?.compareRevision,
+      retainedInputsAvailable:!!rustIndex?.compareRetainedInputs && !!(config.semantic?.module_source || config.semantic?.module_identity),
+      verifyInputsAvailable:!!rustIndex?.verifyRetainedInputs && !!config.semantic?.module_identity,
+      breakpointReplayAvailable:!!rustIndex?.compareBreakpoints && !!config.workbench_debug,
+      bslUpdateAvailable,
+      gitBaseAvailable:!!gitBase,
+      gitPlanAvailable:!!gitBase && !!rustIndex?.correlateGitFiles,
+      gitReturnAvailable:!!gitBase && !!rustIndex?.correlateGitFiles && !!rustIndex?.navigateGitFiles,
+      bslResolutionAvailable:bslUpdateAvailable && !!rustIndex?.resolveBslUpdate,
+      repairAvailable,
+      platformAvailable:nativeAvailable,
+      editAvailable:repairAvailable,
+      bslAvailable:nativeAvailable,
+      testsAvailable:nativeAvailable,
+      testQualifyAvailable:qualifyAvailable
+    });
     // Complete capability reads and UI setup before asking the shell for the
     // saved editor. Do not leave more CLI round trips after focus confirmation.
     await vscode.commands.executeCommand('setContext','rentgen.profileLoaded',true);

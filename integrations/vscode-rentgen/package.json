@@ -28,6 +28,10 @@
       {"view": "rentgen.drafts", "contents": "Сохранённые черновики появятся после подключения профиля Рентгена.", "when": "!rentgen.ready"}
     ],
     "commands": [
+      {"command":"rentgen.openOwnedSource","title":"Рентген: открыть учебный вызов компоненты","enablement":"rentgen.ownedReviewAvailable"},
+      {"command":"rentgen.compareOwnedComponent","title":"Рентген: сравнить версии учебной компоненты в Zword","enablement":"rentgen.ownedReviewAvailable && resourceScheme == rentgen-owned-source"},
+      {"command":"rentgen.returnToOwnedCall","title":"Рентген: вернуться из сравнения к вызову","enablement":"rentgen.ownedReviewAvailable && resourceScheme == rentgen-owned-review"},
+      {"command":"rentgen.reopenOwnedReview","title":"Рентген: повторно проверить доступ к сравнению","enablement":"rentgen.ownedReviewAvailable"},
       {"command":"rentgen.semanticSearch","title":"Рентген: найти объявление, вызовы и обработчики","icon":"$(references)","enablement":"rentgen.ready && rentgen.semanticAvailable"},
       {"command":"rentgen.revealAttachment","title":"Рентген: перейти к подключению внешней компоненты","enablement":"rentgen.ready && ((rentgen.attachmentAvailable && resourceScheme == rentgen-view && resourceExtname == .bsl) || (rentgen.attachmentEditAvailable && resourceScheme == file && resourceFilename == module.bsl))"},
       {"command":"rentgen.returnToComponentCall","title":"Рентген: вернуться к вызову внешней компоненты","enablement":"rentgen.ready && ((rentgen.attachmentReturnAvailable && resourceScheme == rentgen-view && resourceExtname == .bsl) || (rentgen.attachmentEditAvailable && resourceScheme == file && resourceFilename == module.bsl))"},
@@ -71,6 +75,10 @@
       {"command": "rentgen.cancelRepair", "title": "Рентген: остановить правку", "icon": "$(debug-stop)", "enablement": "rentgen.repairRunning"}
     ],
     "menus": {"commandPalette": [
+      {"command":"rentgen.openOwnedSource","when":"rentgen.ownedReviewAvailable"},
+      {"command":"rentgen.compareOwnedComponent","when":"rentgen.ownedReviewAvailable && resourceScheme == rentgen-owned-source"},
+      {"command":"rentgen.returnToOwnedCall","when":"rentgen.ownedReviewAvailable && resourceScheme == rentgen-owned-review"},
+      {"command":"rentgen.reopenOwnedReview","when":"rentgen.ownedReviewAvailable"},
       {"command":"rentgen.inspectRevision","when":"rentgen.revisionAvailable"},
       {"command":"rentgen.compareRetainedInputs","when":"rentgen.retainedInputsAvailable"},
       {"command":"rentgen.verifyRetainedInputs","when":"rentgen.verifyInputsAvailable"},
