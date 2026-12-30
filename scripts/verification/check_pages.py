@@ -111,30 +111,50 @@ def validate() -> None:
             assert 'id="expense"' in markup and 'СНИМОК РАБОТАЮЩЕЙ ФОРМЫ' in markup
             expense = markup.split('id="expense"', 1)[1].split('</section>', 1)[0].replace('\xa0', ' ')
             assert re.findall(r'Снимок сборки ([a-f0-9]{7})\.', expense) == ['a3a0226', 'ada1959', 'ada1959', '3fefeef']
-            evidence = 'docs/product/evidence/expense-8d787ed.json'
+            evidence = 'docs/product/evidence/expense-9fff05a.json'
             receipt = json.loads((ROOT / evidence).read_text(encoding='utf-8'))
-            assert receipt['source'] == '8d787ede0784f74a0fcd2005e7b25c665bce9f00' and receipt['run'] == 52788412692
+            assert receipt['source'] == '9fff05a404a8c5f84b6e3799afa828674c4030dc' and receipt['run'] == 52798264039
             assert receipt['workflow_passed'] is False and receipt['native_session'] is False
-            assert receipt['local']['html'] == 'fd24ab837ac703263f725afad28145d421c8a9c376fb4d6a1b9f531e4e5df59a'
-            assert receipt['browser_details']['print']['screenshot'] == CAPTURES['assets/expense-print-3fefeef.png'][1]
+            assert receipt['local']['html'] == '2d2c51cf69ed130d84ac47fef95842815dc55c29616b686520129422c2d2899a'
+            preview = receipt['browser_details']['print']
+            assert preview['screenshot'] == CAPTURES['assets/expense-print-3fefeef.png'][1]
+            assert preview['pdf']['pages'] == 1 and preview['pdf']['paper'] == 'A4'
+            pdf = receipt['print_pdf']
+            assert preview['long'] == {key: pdf[key] for key in (
+                'document', 'lines', 'totals', 'pages', 'scenario_sha256', 'pdf_sha256', 'form_sha256')}
+            assert (pdf['document'], pdf['lines'], pdf['totals'], pdf['pages'], pdf['paper']) == ('RN-LONG', 32, 32, 3, 'A4')
+            assert pdf['repeated_headers'] == 2
+            continued = receipt['transfer']['continued']
+            assert (continued['from_entries'], continued['entries'], continued['document']) == (11, 12, 'RN-003')
+            assert continued['closing_milli']['CABLE'] == 116250 and continued['closing_milli']['SOCKET'] == 37000
+            assert continued['restart_retry_identical'] is True and continued['source_unchanged'] is True
             assert receipt['portable']['expense-macOS-chromium-intel']['runner_label'] == 'macos-15-intel'
             assert receipt['unresolved'] == [
-                {'job': 163396180904, 'error': 'EXPENSE_WINDOW_SELECTION_67'},
-                {'job': 163396181231, 'error': 'EXPENSE_WINDOWS_SELECTION_67'},
-                {'job': 163396181058, 'platform': 'macos-26 Chromium', 'status': 'cancelled'},
+                {'job': 163430148031, 'error': 'EXPENSE_WINDOW_NO_EDITOR_67'},
+                {'job': 163430148153, 'error': 'EXPENSE_WINDOWS_NO_EDITOR_67'},
+                {'job': 163430148138, 'platform': 'macos-26 Chromium', 'status': 'cancelled'},
             ]
             for expected in (
                 'Форма не входит в опубликованные пакеты', 'Снимки получены в Chromium на Linux',
                 'rust/posting-core/fixtures/expense.json', 'после шага 6 по шаг 8 включительно',
                 'CABLE', 'Запрос к регистру', 'Было 107,5 м', 'выдали 7,5 м', 'вернули 12,5 м',
                 '112,5 м кабеля', 'По документам', 'Проведение · шаг 1', 'до начала периода',
-                'нажмите «Печатная форма»', 'действующая ревизия 3', 'одну страницу A4',
-                'В сборке 8d787ed', 'actions/runs/52788412692">прошли 10 из 13 заданий</a>',
+                'нажмите «Печатная форма»', 'действующая ревизия 3',
+                'ПЕЧАТНАЯ ФОРМА · RN-001</span>В Chromium на Linux этот пример занял одну страницу A4 в PDF. Снимок сборки 3fefeef.',
+                'RN-LONG', 'На трёх страницах A4 сохранились все 32 строки и 32 итога по товарам',
+                'При переносе таблиц повторились заголовки', 'rust/posting-core/TRANSFER.md',
+                'из полной копии и дополнения восстановили журнал на шаге 11',
+                'На шаге 12 по накладной RN-003 выдали 3,75 м кабеля и 3 розетки',
+                'Осталось 116,25 м кабеля и 37 розеток', 'ту же квитанцию без второго списания',
+                'Исходный журнал остался на шаге 11',
+                'В сборке 9fff05a', 'actions/runs/52798264039">прошли 10 из 13 заданий</a>',
                 'Chromium под Linux, Windows и macOS 15 (Intel)', 'Firefox и WebKit под Linux',
-                'Проверку Chromium под macOS 26 (ARM64) отменили',
+                'Проверку Chromium под macOS 26 (ARM64)',
+                'runs/52798264039/job/163430148138">отменили до запуска</a> из-за нехватки свободных машин',
                 'Под Linux и Windows VSCodium получил исходный текст модуля',
-                'Показ строки 67 в редакторе подтвердить не удалось', 'Клиент исходной платформы не запускали',
-                f'blob/main/{evidence}">Проверки и ограничения 8d787ed</a>',
+                'При последнем опросе на строке 67 в обоих окнах не было активного редактора',
+                'Клиент исходной платформы не запускали',
+                f'blob/main/{evidence}">Проверки и ограничения 9fff05a</a>',
                 'INDEPENDENT-RUNTIME.md', 'rust/posting-core/README.md',
             ):
                 assert expected in expense, f'Missing expense example or qualification: {expected}'

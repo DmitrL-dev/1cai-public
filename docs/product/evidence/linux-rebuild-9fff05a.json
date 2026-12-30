@@ -1,0 +1,931 @@
+{
+  "artifact": {
+    "id": 18260797634,
+    "name": "linux-rebuild-x64",
+    "bytes": 2525,
+    "sha256": "ce7fba8dc24c1700a987e74b326b7eca2a3d47617910e8582e504633916ee239"
+  },
+  "report": {
+    "builds": {
+      "raw-root": "1541c3990426b926395be0df1a68d21c9a20bbe92c02c701922570861a608ba5",
+      "mapped-root": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+      "raw-nested": "9bf939d3cf5c65d6f05b0173ff9a2e33fe60fffb8c8505e1fad91048b02741d5",
+      "mapped-nested": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018"
+    },
+    "files": 1024,
+    "snapshot": "97f8597d94933d683018c5079c05164df15a565cf69249911f92c763ccf4188a",
+    "read": "1ea335f85cd8a421a1ff55934a07392786573899c9602e375d0fdb102a318788",
+    "layout_samples": [
+      {
+        "checkout": "root",
+        "trial": 1,
+        "layout": "short",
+        "name": "previous",
+        "library": "1541c3990426b926395be0df1a68d21c9a20bbe92c02c701922570861a608ba5",
+        "calls": {
+          "startup": {
+            "ns": 712150262,
+            "rss_bytes": 39120896
+          },
+          "read": {
+            "ns": 1488612194,
+            "rss_bytes": 41590784
+          }
+        }
+      },
+      {
+        "checkout": "root",
+        "trial": 1,
+        "layout": "short",
+        "name": "after",
+        "library": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "calls": {
+          "startup": {
+            "ns": 678371897,
+            "rss_bytes": 39108608
+          },
+          "read": {
+            "ns": 1492420648,
+            "rss_bytes": 41533440
+          }
+        }
+      },
+      {
+        "checkout": "root",
+        "trial": 1,
+        "layout": "long",
+        "name": "after",
+        "library": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "calls": {
+          "startup": {
+            "ns": 669665686,
+            "rss_bytes": 38907904
+          },
+          "read": {
+            "ns": 1497912051,
+            "rss_bytes": 41803776
+          }
+        }
+      },
+      {
+        "checkout": "root",
+        "trial": 1,
+        "layout": "long",
+        "name": "previous",
+        "library": "1541c3990426b926395be0df1a68d21c9a20bbe92c02c701922570861a608ba5",
+        "calls": {
+          "startup": {
+            "ns": 671969211,
+            "rss_bytes": 38764544
+          },
+          "read": {
+            "ns": 1510855618,
+            "rss_bytes": 41926656
+          }
+        }
+      },
+      {
+        "checkout": "root",
+        "trial": 2,
+        "layout": "long",
+        "name": "previous",
+        "library": "1541c3990426b926395be0df1a68d21c9a20bbe92c02c701922570861a608ba5",
+        "calls": {
+          "startup": {
+            "ns": 686912845,
+            "rss_bytes": 38793216
+          },
+          "read": {
+            "ns": 1526406509,
+            "rss_bytes": 41955328
+          }
+        }
+      },
+      {
+        "checkout": "root",
+        "trial": 2,
+        "layout": "long",
+        "name": "after",
+        "library": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "calls": {
+          "startup": {
+            "ns": 677383358,
+            "rss_bytes": 38854656
+          },
+          "read": {
+            "ns": 1564535035,
+            "rss_bytes": 41930752
+          }
+        }
+      },
+      {
+        "checkout": "root",
+        "trial": 2,
+        "layout": "short",
+        "name": "after",
+        "library": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "calls": {
+          "startup": {
+            "ns": 668710596,
+            "rss_bytes": 39235584
+          },
+          "read": {
+            "ns": 1494393753,
+            "rss_bytes": 42287104
+          }
+        }
+      },
+      {
+        "checkout": "root",
+        "trial": 2,
+        "layout": "short",
+        "name": "previous",
+        "library": "1541c3990426b926395be0df1a68d21c9a20bbe92c02c701922570861a608ba5",
+        "calls": {
+          "startup": {
+            "ns": 681357646,
+            "rss_bytes": 39153664
+          },
+          "read": {
+            "ns": 1496410636,
+            "rss_bytes": 42237952
+          }
+        }
+      },
+      {
+        "checkout": "root",
+        "trial": 3,
+        "layout": "short",
+        "name": "after",
+        "library": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "calls": {
+          "startup": {
+            "ns": 667307795,
+            "rss_bytes": 39096320
+          },
+          "read": {
+            "ns": 1485636829,
+            "rss_bytes": 41472000
+          }
+        }
+      },
+      {
+        "checkout": "root",
+        "trial": 3,
+        "layout": "short",
+        "name": "previous",
+        "library": "1541c3990426b926395be0df1a68d21c9a20bbe92c02c701922570861a608ba5",
+        "calls": {
+          "startup": {
+            "ns": 664920022,
+            "rss_bytes": 39297024
+          },
+          "read": {
+            "ns": 1508915122,
+            "rss_bytes": 41447424
+          }
+        }
+      },
+      {
+        "checkout": "root",
+        "trial": 3,
+        "layout": "long",
+        "name": "previous",
+        "library": "1541c3990426b926395be0df1a68d21c9a20bbe92c02c701922570861a608ba5",
+        "calls": {
+          "startup": {
+            "ns": 676296615,
+            "rss_bytes": 38821888
+          },
+          "read": {
+            "ns": 1485611417,
+            "rss_bytes": 41918464
+          }
+        }
+      },
+      {
+        "checkout": "root",
+        "trial": 3,
+        "layout": "long",
+        "name": "after",
+        "library": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "calls": {
+          "startup": {
+            "ns": 672918355,
+            "rss_bytes": 38768640
+          },
+          "read": {
+            "ns": 1519232052,
+            "rss_bytes": 41811968
+          }
+        }
+      },
+      {
+        "checkout": "root",
+        "trial": 4,
+        "layout": "long",
+        "name": "after",
+        "library": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "calls": {
+          "startup": {
+            "ns": 678034639,
+            "rss_bytes": 38920192
+          },
+          "read": {
+            "ns": 1486498619,
+            "rss_bytes": 41811968
+          }
+        }
+      },
+      {
+        "checkout": "root",
+        "trial": 4,
+        "layout": "long",
+        "name": "previous",
+        "library": "1541c3990426b926395be0df1a68d21c9a20bbe92c02c701922570861a608ba5",
+        "calls": {
+          "startup": {
+            "ns": 659589949,
+            "rss_bytes": 38760448
+          },
+          "read": {
+            "ns": 1483986907,
+            "rss_bytes": 41959424
+          }
+        }
+      },
+      {
+        "checkout": "root",
+        "trial": 4,
+        "layout": "short",
+        "name": "previous",
+        "library": "1541c3990426b926395be0df1a68d21c9a20bbe92c02c701922570861a608ba5",
+        "calls": {
+          "startup": {
+            "ns": 663586760,
+            "rss_bytes": 39284736
+          },
+          "read": {
+            "ns": 1500275523,
+            "rss_bytes": 42242048
+          }
+        }
+      },
+      {
+        "checkout": "root",
+        "trial": 4,
+        "layout": "short",
+        "name": "after",
+        "library": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "calls": {
+          "startup": {
+            "ns": 668379679,
+            "rss_bytes": 39268352
+          },
+          "read": {
+            "ns": 1494064362,
+            "rss_bytes": 41553920
+          }
+        }
+      },
+      {
+        "checkout": "root",
+        "trial": 5,
+        "layout": "short",
+        "name": "previous",
+        "library": "1541c3990426b926395be0df1a68d21c9a20bbe92c02c701922570861a608ba5",
+        "calls": {
+          "startup": {
+            "ns": 681081873,
+            "rss_bytes": 39124992
+          },
+          "read": {
+            "ns": 1489366994,
+            "rss_bytes": 41373696
+          }
+        }
+      },
+      {
+        "checkout": "root",
+        "trial": 5,
+        "layout": "short",
+        "name": "after",
+        "library": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "calls": {
+          "startup": {
+            "ns": 666169375,
+            "rss_bytes": 39219200
+          },
+          "read": {
+            "ns": 1490180483,
+            "rss_bytes": 41566208
+          }
+        }
+      },
+      {
+        "checkout": "root",
+        "trial": 5,
+        "layout": "long",
+        "name": "after",
+        "library": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "calls": {
+          "startup": {
+            "ns": 673442594,
+            "rss_bytes": 38735872
+          },
+          "read": {
+            "ns": 1479428306,
+            "rss_bytes": 41926656
+          }
+        }
+      },
+      {
+        "checkout": "root",
+        "trial": 5,
+        "layout": "long",
+        "name": "previous",
+        "library": "1541c3990426b926395be0df1a68d21c9a20bbe92c02c701922570861a608ba5",
+        "calls": {
+          "startup": {
+            "ns": 675910461,
+            "rss_bytes": 38887424
+          },
+          "read": {
+            "ns": 1484533077,
+            "rss_bytes": 41947136
+          }
+        }
+      },
+      {
+        "checkout": "root",
+        "trial": 6,
+        "layout": "long",
+        "name": "previous",
+        "library": "1541c3990426b926395be0df1a68d21c9a20bbe92c02c701922570861a608ba5",
+        "calls": {
+          "startup": {
+            "ns": 666672589,
+            "rss_bytes": 38772736
+          },
+          "read": {
+            "ns": 1484682606,
+            "rss_bytes": 41869312
+          }
+        }
+      },
+      {
+        "checkout": "root",
+        "trial": 6,
+        "layout": "long",
+        "name": "after",
+        "library": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "calls": {
+          "startup": {
+            "ns": 670389548,
+            "rss_bytes": 38658048
+          },
+          "read": {
+            "ns": 1483697896,
+            "rss_bytes": 41771008
+          }
+        }
+      },
+      {
+        "checkout": "root",
+        "trial": 6,
+        "layout": "short",
+        "name": "after",
+        "library": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "calls": {
+          "startup": {
+            "ns": 679145962,
+            "rss_bytes": 39194624
+          },
+          "read": {
+            "ns": 1481274034,
+            "rss_bytes": 42205184
+          }
+        }
+      },
+      {
+        "checkout": "root",
+        "trial": 6,
+        "layout": "short",
+        "name": "previous",
+        "library": "1541c3990426b926395be0df1a68d21c9a20bbe92c02c701922570861a608ba5",
+        "calls": {
+          "startup": {
+            "ns": 674374516,
+            "rss_bytes": 39198720
+          },
+          "read": {
+            "ns": 1486728346,
+            "rss_bytes": 41517056
+          }
+        }
+      },
+      {
+        "checkout": "nested",
+        "trial": 1,
+        "layout": "short",
+        "name": "previous",
+        "library": "9bf939d3cf5c65d6f05b0173ff9a2e33fe60fffb8c8505e1fad91048b02741d5",
+        "calls": {
+          "startup": {
+            "ns": 683292800,
+            "rss_bytes": 39231488
+          },
+          "read": {
+            "ns": 1489288860,
+            "rss_bytes": 42188800
+          }
+        }
+      },
+      {
+        "checkout": "nested",
+        "trial": 1,
+        "layout": "short",
+        "name": "after",
+        "library": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "calls": {
+          "startup": {
+            "ns": 673536322,
+            "rss_bytes": 39100416
+          },
+          "read": {
+            "ns": 1512759090,
+            "rss_bytes": 41525248
+          }
+        }
+      },
+      {
+        "checkout": "nested",
+        "trial": 1,
+        "layout": "long",
+        "name": "after",
+        "library": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "calls": {
+          "startup": {
+            "ns": 667671748,
+            "rss_bytes": 38760448
+          },
+          "read": {
+            "ns": 1480925703,
+            "rss_bytes": 41922560
+          }
+        }
+      },
+      {
+        "checkout": "nested",
+        "trial": 1,
+        "layout": "long",
+        "name": "previous",
+        "library": "9bf939d3cf5c65d6f05b0173ff9a2e33fe60fffb8c8505e1fad91048b02741d5",
+        "calls": {
+          "startup": {
+            "ns": 670948601,
+            "rss_bytes": 38912000
+          },
+          "read": {
+            "ns": 1492204968,
+            "rss_bytes": 41828352
+          }
+        }
+      },
+      {
+        "checkout": "nested",
+        "trial": 2,
+        "layout": "long",
+        "name": "previous",
+        "library": "9bf939d3cf5c65d6f05b0173ff9a2e33fe60fffb8c8505e1fad91048b02741d5",
+        "calls": {
+          "startup": {
+            "ns": 665268570,
+            "rss_bytes": 38858752
+          },
+          "read": {
+            "ns": 1474456131,
+            "rss_bytes": 41803776
+          }
+        }
+      },
+      {
+        "checkout": "nested",
+        "trial": 2,
+        "layout": "long",
+        "name": "after",
+        "library": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "calls": {
+          "startup": {
+            "ns": 668565079,
+            "rss_bytes": 38731776
+          },
+          "read": {
+            "ns": 1520027712,
+            "rss_bytes": 41885696
+          }
+        }
+      },
+      {
+        "checkout": "nested",
+        "trial": 2,
+        "layout": "short",
+        "name": "after",
+        "library": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "calls": {
+          "startup": {
+            "ns": 670543664,
+            "rss_bytes": 39305216
+          },
+          "read": {
+            "ns": 1493052671,
+            "rss_bytes": 42246144
+          }
+        }
+      },
+      {
+        "checkout": "nested",
+        "trial": 2,
+        "layout": "short",
+        "name": "previous",
+        "library": "9bf939d3cf5c65d6f05b0173ff9a2e33fe60fffb8c8505e1fad91048b02741d5",
+        "calls": {
+          "startup": {
+            "ns": 693696913,
+            "rss_bytes": 39202816
+          },
+          "read": {
+            "ns": 1504195463,
+            "rss_bytes": 41414656
+          }
+        }
+      },
+      {
+        "checkout": "nested",
+        "trial": 3,
+        "layout": "short",
+        "name": "after",
+        "library": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "calls": {
+          "startup": {
+            "ns": 683834689,
+            "rss_bytes": 39206912
+          },
+          "read": {
+            "ns": 1488766845,
+            "rss_bytes": 41447424
+          }
+        }
+      },
+      {
+        "checkout": "nested",
+        "trial": 3,
+        "layout": "short",
+        "name": "previous",
+        "library": "9bf939d3cf5c65d6f05b0173ff9a2e33fe60fffb8c8505e1fad91048b02741d5",
+        "calls": {
+          "startup": {
+            "ns": 672018145,
+            "rss_bytes": 39141376
+          },
+          "read": {
+            "ns": 1489417613,
+            "rss_bytes": 41549824
+          }
+        }
+      },
+      {
+        "checkout": "nested",
+        "trial": 3,
+        "layout": "long",
+        "name": "previous",
+        "library": "9bf939d3cf5c65d6f05b0173ff9a2e33fe60fffb8c8505e1fad91048b02741d5",
+        "calls": {
+          "startup": {
+            "ns": 672341843,
+            "rss_bytes": 38776832
+          },
+          "read": {
+            "ns": 1495333165,
+            "rss_bytes": 41947136
+          }
+        }
+      },
+      {
+        "checkout": "nested",
+        "trial": 3,
+        "layout": "long",
+        "name": "after",
+        "library": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "calls": {
+          "startup": {
+            "ns": 676232165,
+            "rss_bytes": 38866944
+          },
+          "read": {
+            "ns": 1414201727,
+            "rss_bytes": 41955328
+          }
+        }
+      },
+      {
+        "checkout": "nested",
+        "trial": 4,
+        "layout": "long",
+        "name": "after",
+        "library": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "calls": {
+          "startup": {
+            "ns": 639381766,
+            "rss_bytes": 38916096
+          },
+          "read": {
+            "ns": 1440940554,
+            "rss_bytes": 41816064
+          }
+        }
+      },
+      {
+        "checkout": "nested",
+        "trial": 4,
+        "layout": "long",
+        "name": "previous",
+        "library": "9bf939d3cf5c65d6f05b0173ff9a2e33fe60fffb8c8505e1fad91048b02741d5",
+        "calls": {
+          "startup": {
+            "ns": 631823457,
+            "rss_bytes": 38772736
+          },
+          "read": {
+            "ns": 1439647136,
+            "rss_bytes": 41787392
+          }
+        }
+      },
+      {
+        "checkout": "nested",
+        "trial": 4,
+        "layout": "short",
+        "name": "previous",
+        "library": "9bf939d3cf5c65d6f05b0173ff9a2e33fe60fffb8c8505e1fad91048b02741d5",
+        "calls": {
+          "startup": {
+            "ns": 638768282,
+            "rss_bytes": 39264256
+          },
+          "read": {
+            "ns": 1432127588,
+            "rss_bytes": 42242048
+          }
+        }
+      },
+      {
+        "checkout": "nested",
+        "trial": 4,
+        "layout": "short",
+        "name": "after",
+        "library": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "calls": {
+          "startup": {
+            "ns": 630319823,
+            "rss_bytes": 39272448
+          },
+          "read": {
+            "ns": 1448999067,
+            "rss_bytes": 41598976
+          }
+        }
+      },
+      {
+        "checkout": "nested",
+        "trial": 5,
+        "layout": "short",
+        "name": "previous",
+        "library": "9bf939d3cf5c65d6f05b0173ff9a2e33fe60fffb8c8505e1fad91048b02741d5",
+        "calls": {
+          "startup": {
+            "ns": 632330115,
+            "rss_bytes": 39124992
+          },
+          "read": {
+            "ns": 1435814720,
+            "rss_bytes": 41439232
+          }
+        }
+      },
+      {
+        "checkout": "nested",
+        "trial": 5,
+        "layout": "short",
+        "name": "after",
+        "library": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "calls": {
+          "startup": {
+            "ns": 634912180,
+            "rss_bytes": 39190528
+          },
+          "read": {
+            "ns": 1437251143,
+            "rss_bytes": 42061824
+          }
+        }
+      },
+      {
+        "checkout": "nested",
+        "trial": 5,
+        "layout": "long",
+        "name": "after",
+        "library": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "calls": {
+          "startup": {
+            "ns": 635227544,
+            "rss_bytes": 38912000
+          },
+          "read": {
+            "ns": 1444151659,
+            "rss_bytes": 41734144
+          }
+        }
+      },
+      {
+        "checkout": "nested",
+        "trial": 5,
+        "layout": "long",
+        "name": "previous",
+        "library": "9bf939d3cf5c65d6f05b0173ff9a2e33fe60fffb8c8505e1fad91048b02741d5",
+        "calls": {
+          "startup": {
+            "ns": 636456885,
+            "rss_bytes": 38727680
+          },
+          "read": {
+            "ns": 1444136767,
+            "rss_bytes": 41758720
+          }
+        }
+      },
+      {
+        "checkout": "nested",
+        "trial": 6,
+        "layout": "long",
+        "name": "previous",
+        "library": "9bf939d3cf5c65d6f05b0173ff9a2e33fe60fffb8c8505e1fad91048b02741d5",
+        "calls": {
+          "startup": {
+            "ns": 640348360,
+            "rss_bytes": 38883328
+          },
+          "read": {
+            "ns": 1441251935,
+            "rss_bytes": 41734144
+          }
+        }
+      },
+      {
+        "checkout": "nested",
+        "trial": 6,
+        "layout": "long",
+        "name": "after",
+        "library": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "calls": {
+          "startup": {
+            "ns": 632324965,
+            "rss_bytes": 38739968
+          },
+          "read": {
+            "ns": 1440790652,
+            "rss_bytes": 41811968
+          }
+        }
+      },
+      {
+        "checkout": "nested",
+        "trial": 6,
+        "layout": "short",
+        "name": "after",
+        "library": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "calls": {
+          "startup": {
+            "ns": 633818963,
+            "rss_bytes": 39051264
+          },
+          "read": {
+            "ns": 1438410367,
+            "rss_bytes": 41562112
+          }
+        }
+      },
+      {
+        "checkout": "nested",
+        "trial": 6,
+        "layout": "short",
+        "name": "previous",
+        "library": "9bf939d3cf5c65d6f05b0173ff9a2e33fe60fffb8c8505e1fad91048b02741d5",
+        "calls": {
+          "startup": {
+            "ns": 637348324,
+            "rss_bytes": 39088128
+          },
+          "read": {
+            "ns": 1439929845,
+            "rss_bytes": 41443328
+          }
+        }
+      }
+    ],
+    "schema": 1,
+    "source": "9fff05a404a8c5f84b6e3799afa828674c4030dc",
+    "tree": "16ea9bba6d555f333570a6c8c0135931e55c18a4",
+    "run": "52798264120/1",
+    "recipe_sha256": "81e624c2d92452ac863423a2387e003da9ebc90e4bc3330b25085123e11ea1b2",
+    "rust": "rustc 1.92.0 (ded5c06cf 2025-12-08)",
+    "python": "Python 3.12.10",
+    "runner": "20261129.29.1",
+    "cost": [
+      {
+        "control": true,
+        "workspace": false,
+        "local_sources": 17,
+        "bytes": 3731464,
+        "checkout": 19,
+        "cargo": 58,
+        "mapped_source": 0,
+        "mapped_registry": 0,
+        "slot": "raw-root",
+        "sha256": "1541c3990426b926395be0df1a68d21c9a20bbe92c02c701922570861a608ba5",
+        "elapsed_ms": 38150,
+        "peak_rss_bytes": 597483520
+      },
+      {
+        "control": false,
+        "workspace": false,
+        "local_sources": 17,
+        "bytes": 3730048,
+        "checkout": 0,
+        "cargo": 0,
+        "mapped_source": 19,
+        "mapped_registry": 58,
+        "slot": "prefixes-nested",
+        "sha256": "cc1b0bff9cfa81c6ec5d04a5adda9f0c0f092981e193038d636ca017045a5d0f",
+        "elapsed_ms": 37950,
+        "peak_rss_bytes": 595537920
+      },
+      {
+        "control": false,
+        "workspace": true,
+        "local_sources": 22,
+        "bytes": 3730008,
+        "checkout": 0,
+        "cargo": 0,
+        "mapped_source": 9,
+        "mapped_registry": 58,
+        "slot": "mapped-nested",
+        "sha256": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "elapsed_ms": 38670,
+        "peak_rss_bytes": 596668416
+      },
+      {
+        "control": false,
+        "workspace": true,
+        "local_sources": 22,
+        "bytes": 3730008,
+        "checkout": 0,
+        "cargo": 0,
+        "mapped_source": 9,
+        "mapped_registry": 58,
+        "slot": "mapped-root",
+        "sha256": "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018",
+        "elapsed_ms": 38840,
+        "peak_rss_bytes": 597094400
+      },
+      {
+        "control": false,
+        "workspace": false,
+        "local_sources": 17,
+        "bytes": 3730040,
+        "checkout": 0,
+        "cargo": 0,
+        "mapped_source": 19,
+        "mapped_registry": 58,
+        "slot": "prefixes-root",
+        "sha256": "8234c33a99737b05b0dd590ffd8b30eecae09d148778a3acfd16330907feb80f",
+        "elapsed_ms": 41300,
+        "peak_rss_bytes": 598171648
+      },
+      {
+        "control": true,
+        "workspace": false,
+        "local_sources": 17,
+        "bytes": 3731616,
+        "checkout": 19,
+        "cargo": 58,
+        "mapped_source": 0,
+        "mapped_registry": 0,
+        "slot": "raw-nested",
+        "sha256": "9bf939d3cf5c65d6f05b0173ff9a2e33fe60fffb8c8505e1fad91048b02741d5",
+        "elapsed_ms": 41340,
+        "peak_rss_bytes": 596492288
+      }
+    ]
+  }
+}
