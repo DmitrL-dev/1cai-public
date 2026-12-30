@@ -107,10 +107,20 @@ def validate() -> None:
             assert 'Статические макеты' in markup and 'не снимки работающей IDE' in markup
             assert 'Новая среда ещё не входит' in markup
             assert 'id="expense"' in markup and 'СНИМОК РАБОТАЮЩЕЙ ФОРМЫ' in markup
-            assert 'Форма не входит в опубликованные пакеты' in markup
-            assert 'runs/52759898565' in markup and 'WebKit' in markup and 'Сверка с запуском' in markup
-            assert 'Проверки и ограничения 732e9f7' in markup
-            assert 'INDEPENDENT-RUNTIME.md' in markup and 'rust/posting-core/README.md' in markup
+            expense = markup.split('id="expense"', 1)[1].split('</section>', 1)[0].replace('\xa0', ' ')
+            assert re.findall(r'Снимок сборки ([a-f0-9]{7})\.', expense) == ['a3a0226', 'ada1959', 'ada1959']
+            for expected in (
+                'Форма не входит в опубликованные пакеты', 'Снимки получены в Chromium на Linux',
+                'rust/posting-core/fixtures/expense.json', 'после шага 6 по шаг 8 включительно',
+                'CABLE', 'Запрос к регистру', 'Было 107,5 м', 'выдали 7,5 м', 'вернули 12,5 м',
+                '112,5 м кабеля', 'По документам', 'Проведение · шаг 1', 'до начала периода',
+                'runs/52769213631', 'прошли 9 из 12 заданий', 'Chromium под Linux и Windows',
+                'Firefox и WebKit под Linux', 'Проверку на macOS отменили',
+                'открытие исходника не подтвердилось', 'Клиент исходной платформы не запускали',
+                'docs/product/evidence/expense-5a35f79.json', 'Проверки и ограничения 5a35f79',
+                'INDEPENDENT-RUNTIME.md', 'rust/posting-core/README.md',
+            ):
+                assert expected in expense, f'Missing expense example or qualification: {expected}'
             images = [attrs for tag, attrs in doc.els if tag == 'img' and attrs.get('src', '').endswith('.png')]
             assert [attrs['src'] for attrs in images] == list(PNG_SIZES), 'Expected the actual form before both IDE concepts'
             for attrs in images:

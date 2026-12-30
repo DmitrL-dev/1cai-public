@@ -110,6 +110,72 @@ def test_product_name_boundaries():
     assert not _has_platform_name('1cv8.exe /1cai-public/ href="/1c/" xmlns="http://v8.1c.ru/8.3/MDClasses"')
 
 
+# The dev20 / 0.1.21 candidates already refer to source 2a30f48. Keep this
+# snapshot fixed so even a newly filled gap in the version series is checked.
+RECORDED_RELEASES = {
+    "core": {f"0.1.0.dev{n}" for n in (7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19, 20)},
+    "companion": {f"0.1.{n}" for n in (4, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 20, 21)},
+}
+# Preserve link labels and the prose around code spans and named dependencies.
+NOTE_MARKUP = re.compile(
+    r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|(?<=\])(?:\([^)]*\)|\[[^\]]*\])|^ {0,3}\[[^\]]+\]:\s*\S+"
+)
+EXTERNAL_NAMES = re.compile(
+    r"\b(?:1[C\u0421]:(?:Напарник|EDT)|SonarQube 1C BSL Community plugin|"
+    r"1c-(?:meta|syntax|company)|vscode-1c-platform-tools)\b", re.I
+)
+
+
+def _release_note_violations(releases):
+    for component, recorded in RECORDED_RELEASES.items():
+        for path in sorted((releases / component).glob("*/RELEASE_NOTES.md")):
+            if path.parent.name in recorded:
+                continue
+            fence = None
+            for number, line in enumerate(path.read_text("utf-8-sig").splitlines(), 1):
+                if fence:
+                    if re.fullmatch(fence + fence[0] + "*", line.strip()):
+                        fence = None
+                    continue
+                opening = re.match(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})", line)
+                if opening:
+                    fence = opening[1]
+                    continue
+                visible = EXTERNAL_NAMES.sub(" ", NOTE_MARKUP.sub(" ", line))
+                if _has_platform_name(visible):
+                    yield f"{path.relative_to(releases).as_posix()}:{number}"
+
+
+def test_release_note_boundaries(tmp_path):
+    notes = {
+        "core/0.1.0.dev20": "1С",
+        "companion/0.1.21": "1C",
+        "core/0.1.0.dev21": (
+            "```powershell\nGet-Item C:/1c/\n```\n"
+            "`1С`, 1cv8.exe, 1cai-public, [EDT](../1c/docs.md), 1С:Напарник\n"
+            "[Рентген для 1С](https://example.org/1c/)\n"
+        ),
+        "companion/0.1.22": (
+            "~~~\n1C\n~~~\n[SonarQube 1C BSL Community plugin][1c]\n[1c]: ../1c/docs.md\n"
+            "1C:EDT MCP и Rentgen for 1C"
+        ),
+        "core/0.1.0.dev18": "## Пакет 1САИ",
+    }
+    for directory, text in notes.items():
+        (tmp_path / directory).mkdir(parents=True)
+        (tmp_path / directory / "RELEASE_NOTES.md").write_text(text, encoding="utf-8")
+    assert list(_release_note_violations(tmp_path)) == [
+        "core/0.1.0.dev18/RELEASE_NOTES.md:1",
+        "core/0.1.0.dev21/RELEASE_NOTES.md:5",
+        "companion/0.1.22/RELEASE_NOTES.md:6",
+    ]
+
+
+def test_new_release_notes():
+    violations = list(_release_note_violations(ROOT / "releases"))
+    assert not violations, violations
+
+
 def _companion_labels(archive):
     # Read the rendered gallery fields and decoded strings seen by VS Code.
     # Command IDs, license notices and administrator-supplied profile names

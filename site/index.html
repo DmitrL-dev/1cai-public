@@ -151,14 +151,15 @@
       <a href="assets/expense-debug-ada1959.png" aria-label="Открыть код и значения переменных на строке 93 в полном размере">
         <img src="assets/expense-debug-ada1959.png" width="1120" height="774" loading="lazy" alt="Шаг 6, событие 25. На строке 93 возвращается INSUFFICIENT_STOCK. Рядом со стеком показаны запрошенное количество, остаток и ноль движений.">
       </a>
-      <figcaption><span>СНИМОК РАБОТАЮЩЕЙ ФОРМЫ · ШАГ 6</span>В примере из десяти команд нужен кабель длиной 110 м, а доступно 107,5 м. Отладчик показывает тысячные доли метра. До отказа движений по RN-002 нет.</figcaption>
+      <figcaption><span>СНИМОК РАБОТАЮЩЕЙ ФОРМЫ · ШАГ 6</span>Нужно 110 м кабеля, а доступно 107,5 м. Отладчик показывает тысячные доли метра. До отказа движений по RN-002 нет. Снимок сборки ada1959.</figcaption>
     </figure>
   </details>
-  <p class="nextgen-disclosure">Снимки получены в Chromium на Linux. В сборке 732e9f7 сохранённый JSON дважды открыли в Chromium под Windows и Linux, а также в Firefox и WebKit под Linux. Два пользователя Linux запросили последние 5 м кабеля. Товар получил один из них. Сверка с запуском в исходной среде ещё впереди.</p>
+  <p class="nextgen-disclosure"><strong>Откуда взялись 112,5 м кабеля?</strong> В <a href="https://github.com/DmitrL-dev/1cai-public/blob/main/rust/posting-core/fixtures/expense.json">примере из десяти шагов</a> откройте «Обороты склада». Задайте период после шага 6 по шаг 8 включительно. Выберите CABLE и нажмите «Запрос к регистру». Было 107,5 м, на шаге 7 выдали 7,5 м, а на шаге 8 вернули 12,5 м. Нажмите «По документам», затем «Проведение · шаг 1» в строке возврата. Откроется исходная выдача по RN-001 до начала периода.</p>
+  <p class="nextgen-disclosure">Снимки получены в Chromium на Linux. В сборке 5a35f79 <a href="https://github.com/DmitrL-dev/1cai-public/actions/runs/52769213631">прошли 9 из 12 заданий</a>. Запрос проверили в Chromium под Linux и Windows, а также в Firefox и WebKit под Linux. Проверку на macOS отменили. В окнах отладки под Linux и Windows открытие исходника не подтвердилось. Клиент исходной платформы не запускали.</p>
   <div class="expense-links">
     <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/rust/posting-core/README.md">Как открыть накладную и повторить пример</a>
     <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/INDEPENDENT-RUNTIME.md">План замены платформы</a>
-    <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/actions/runs/52759898565">Проверки и ограничения 732e9f7</a>
+    <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/evidence/expense-5a35f79.json">Проверки и ограничения 5a35f79</a>
   </div>
 </section>
 <section class="nextgen-section shell section" id="nextgen" aria-labelledby="nextgen-title">
