@@ -591,3 +591,119 @@ fn evaluate(header: &[u8], payload: &[u8], resolution: Option<&Resolution>) -> R
     result["module_inputs"] = json!({"base":base_id,"draft":draft_id,"upstream":next_id});
     Ok(result)
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod member_edits {
+    use super::*;
+
+    const A_FIELD: &str = "X.Procedure = 1;\n";
+    const A_VALUE: &str = "X.Value = 1;\nY = 3;\n";
+    const B_FIELD: &str = "X.Процедура = 2;\n";
+    const B_VALUE: &str = "X.Value = 2;\n";
+
+    fn pair(a: &str, b: &str) -> String {
+        format!("Procedure A()\n{a}EndProcedure\nProcedure B()\n{b}EndProcedure")
+    }
+
+    // Unlike the comment experiment, each version can independently pass strict parsing.
+    fn read<'a>(text: &'a str, members: &[usize]) -> Layout<'a> {
+        let (comparison, gained) = blocks::compare_members(text.as_bytes());
+        assert_eq!(comparison.candidate, Ok(2));
+        assert_eq!(comparison.skipped, members.len());
+        assert_eq!(
+            gained.as_ref().map(|g| g.member_body),
+            members.first().copied()
+        );
+        if members.is_empty() {
+            assert_eq!(comparison.strict, Ok(2));
+            layout(text).unwrap()
+        } else {
+            assert!(matches!(
+                comparison.strict,
+                Err((LAYOUT, "declaration_nested", _))
+            ));
+            assert!(matches!(layout(text), Err(LAYOUT)));
+            gained.unwrap().layout
+        }
+    }
+
+    #[test]
+    fn a_member_can_move_between_bodies_in_either_edit_order() {
+        let first = pair(A_FIELD, B_VALUE);
+        let second = pair(A_VALUE, B_FIELD);
+        let neither = pair(A_VALUE, B_VALUE);
+        let both = pair(A_FIELD, B_FIELD);
+        // Independent UTF-8 byte and line spans. A changes height, B changes alphabet.
+        for (from, base, expected, bytes, lines) in [
+            (0, &first, &second, [[14, 34], [61, 87]], [[2, 4], [6, 7]]),
+            (1, &second, &first, [[14, 31], [58, 71]], [[2, 3], [5, 6]]),
+        ] {
+            let mut docs = [
+                read(base, &[from]),
+                read(&neither, &[]),
+                read(&both, &[0, 1]),
+            ];
+            for keep in [from, 1 - from] {
+                let (actions, changed) = decide_all(&docs).unwrap();
+                assert_eq!(changed, 2);
+                assert!(actions[keep] == Action::KeepCurrent);
+                assert!(actions[1 - keep] == Action::TakeUpstream);
+                let candidate = assemble(&docs, &actions).unwrap();
+                assert_eq!(candidate.as_bytes(), expected.as_bytes());
+                let result = read(&candidate, &[1 - from]);
+                assert!(docs[0].same_envelope(&result));
+                for (i, body) in result.bodies.iter().enumerate() {
+                    assert_eq!(body.name, ["A", "B"][i]);
+                    assert_eq!(body.bytes, bytes[i]);
+                    assert_eq!(body.lines, lines[i]);
+                }
+                docs.swap(1, 2);
+            }
+        }
+    }
+
+    #[test]
+    fn removing_the_last_member_conflicts_with_editing_its_body() {
+        let base = pair(A_VALUE, B_FIELD);
+        let current = pair(A_VALUE, B_VALUE);
+        let upstream = pair(A_FIELD, "X.Процедура = 3;\n");
+        let docs = [
+            read(&base, &[1]),
+            read(&current, &[]),
+            read(&upstream, &[0, 1]),
+        ];
+        let (actions, changed) = decide_all(&docs).unwrap();
+        assert_eq!(changed, 2);
+        assert!(actions == [Action::TakeUpstream, Action::Conflict]);
+        assert_eq!(assemble(&docs, &actions), Err(INVALID));
+    }
+
+    #[test]
+    fn a_member_change_does_not_authorize_header_or_directive_changes() {
+        let base = pair(A_FIELD, B_VALUE);
+        let current = pair(A_VALUE, B_VALUE);
+        let both = pair(A_FIELD, B_FIELD);
+        for upstream in [
+            both.replace("B()", "B(Arg)"),
+            pair(A_FIELD, &format!("#If Client Then\n{B_FIELD}#EndIf\n")),
+        ] {
+            let docs = [
+                read(&base, &[0]),
+                read(&current, &[]),
+                read(&upstream, &[0, 1]),
+            ];
+            assert!(matches!(decide_all(&docs), Err(LAYOUT)));
+        }
+    }
+
+    #[test]
+    fn the_first_member_cannot_hide_an_invalid_second_body() {
+        for b in ["X.Procedure();\n", "Procedure Nested()\nEndProcedure\n"] {
+            let input = pair(A_FIELD, b);
+            let (comparison, gained) = blocks::compare_members(input.as_bytes());
+            assert_eq!(comparison.skipped, 1);
+            assert_eq!(comparison.candidate, Err((LAYOUT, "declaration_nested")));
+            assert!(gained.is_none());
+        }
+    }
+}
