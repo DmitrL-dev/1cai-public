@@ -26,7 +26,12 @@ fn location(path: &Path, writing: bool) -> Result<(File, &OsStr)> {
     let bytes = name.as_bytes();
     if bytes == b"-"
         || bytes == b"history.json"
-        || (writing && bytes == b"access.json")
+        || (writing
+            && matches!(
+                bytes,
+                b"access.json" | b"transfer.json" | b"checkpoint.json" | b"publication.json"
+            ))
+        || bytes.starts_with(b".expense-transfer-")
         || bytes.starts_with(b".pending-")
         || bytes.starts_with(b".expense-init-")
         || bytes.starts_with(b".expense-backup-")

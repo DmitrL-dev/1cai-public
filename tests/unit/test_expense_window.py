@@ -1,6 +1,9 @@
 """Receipt checks only. Launch the editor in the independent expense workflow."""
 from pathlib import Path
 import re
+import subprocess
+import sys
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -48,11 +51,66 @@ def test_reject_false_or_unbound_dap_receipt(change):
 
 @pytest.mark.parametrize("label, code", [
     ("TIMEOUT_FOCUS_71", "TIMEOUT_FOCUS_71"), ("STACK_93", "STACK_93"),
+    ("BREAKPOINT_RETURN", "BREAKPOINT_RETURN"), ("TIMEOUT_BREAKPOINT_RETURN", "TIMEOUT_BREAKPOINT_RETURN"),
     ("STACK_93\n::error::unexpected", "OBSERVER"), ({"details": 1}, "OBSERVER"),
 ])
 def test_only_bounded_diagnostics(label, code):
     with pytest.raises(window.Rejected, match="^" + code + "$"):
         window.verify_observation({"error": label}, API, PINS)
+
+
+@pytest.mark.parametrize("error,label", [
+    (subprocess.TimeoutExpired("private", 120), "INSTALL_TIMEOUT"),
+    (subprocess.CalledProcessError(124, "private"), "INSTALL_TIMEOUT"),
+    (subprocess.CalledProcessError(125, "private"), "INSTALL"),
+    (subprocess.CalledProcessError(1, "private"), "INSTALL"),
+])
+def test_installer_expiry_is_distinct_from_a_failed_install(error, label):
+    def fail(root, package, *, settings):
+        raise error
+
+    with pytest.raises(window.Rejected, match="^" + label + "$"):
+        window.install_editor(SimpleNamespace(_install=fail), None, None)
+
+
+@pytest.mark.parametrize("status,label", [(124, "TREE_TIMEOUT"), (125, "TREE"), (-9, "TREE"), (1, "TREE")])
+def test_tree_failure_takes_precedence_even_with_a_result(tmp_path, status, label):
+    original = tmp_path.lstat()
+    for present in (False, True):
+        if present:
+            (tmp_path / "observation.json").write_bytes(b"{}")
+        with pytest.raises(window.Rejected, match="^" + label + "$"):
+            window.observation_path(tmp_path, original, status)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux directory identity and private mode")
+def test_clean_exit_still_requires_one_observation_in_the_original_profile(tmp_path):
+    profile = tmp_path / "profile"
+    profile.mkdir(mode=0o700)
+    original = profile.lstat()
+    with pytest.raises(window.Rejected, match="^NO_OBSERVATION$"):
+        window.observation_path(profile, original, 0)
+    result = profile / "observation.json"
+    result.write_bytes(b"{}")
+    assert window.observation_path(profile, original, 0) == result
+    profile.rename(tmp_path / "previous")
+    profile.mkdir(mode=0o700)
+    result.write_bytes(b"{}")
+    with pytest.raises(window.Rejected, match="^PROFILE$"):
+        window.observation_path(profile, original, 0)
+
+
+def test_local_vsix_install_uses_id_and_version_but_keeps_the_target_pin():
+    assert window.DIRECTORY == "rentgen.expense-debug-0.0.1"
+    assert window.TARGET == "linux-x64"
+
+
+def test_only_known_verifier_lines_reach_diagnostics():
+    try:
+        window.require(False, "sensitive path")
+    except window.Rejected as error:
+        assert re.fullmatch(r"expense_window line [1-9][0-9]*", window.failure_site(error))
+    assert window.failure_site(OSError("sensitive path")) == "observer"
 
 
 def test_real_editor_uses_same_run_adapter_without_workspace_program():
@@ -80,3 +138,8 @@ def test_real_editor_uses_same_run_adapter_without_workspace_program():
     script = (root / "scripts/verification/expense_users.py").read_text("utf-8")
     pinned, = re.findall(r'^IMAGE = "(ubuntu@sha256:[0-9a-f]{64})"$', script, re.M)
     assert "docker pull " + pinned in commands
+    users, = [step for step in job["steps"] if "expense_users.py" in step.get("run", "")]
+    assert users["env"]["RENTGEN_PEER_CUT_SHA256"] == "${{ needs.replay.outputs.peer_cut_sha256 }}"
+    assert jobs["replay"]["outputs"]["peer_cut_sha256"] == "${{ steps.cli.outputs.peer_cut_sha256 }}"
+    assert users["run"].index("sha256sum -c -") < users["run"].index("chmod 755") < users["run"].index("expense_users.py")
+    assert '"$RENTGEN_PEER_CUT_SHA256" "$peer"' in users["run"]

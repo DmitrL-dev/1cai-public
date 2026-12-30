@@ -15,10 +15,10 @@ VERIFIERS = "scripts/verification/editor_workbench"
 IDENTITY = "rentgen.expense-debug"
 VERSION = "0.0.1"
 TARGET = "linux-x64"
-DIRECTORY = f"{IDENTITY}-{VERSION}-{TARGET}"
+DIRECTORY = f"{IDENTITY}-{VERSION}"
 STAGES = {
     "PROFILE", "ENV", "EXTENSION", "BUSY", "SESSION",
-    "WORKSPACE", "START", "STEP_OVER", "BREAKPOINT", "CONTINUE", "BACK", "STALE",
+    "WORKSPACE", "START", "STEP_OVER", "BREAKPOINT", "BREAKPOINT_RETURN", "CONTINUE", "BACK", "STALE",
     "STALE_SCOPES", "STALE_VARIABLES", "END", "ADAPTER_ERROR", "DAP_PROTOCOL",
     *("DAP_" + cmd for cmd in ("SOURCE", "STACKTRACE", "LAUNCH", "STOPPED", "TERMINATED",
                                "NEXT", "CONTINUE", "STEPBACK", "STEPOUT", "SETBREAKPOINTS",
@@ -82,6 +82,18 @@ def checked(binding, path, mode, limit):
     return binding.read(path, limit)
 
 
+def install_editor(editor, root, package):
+    try:
+        editor._install(root, package, settings={
+            "debug.openDebug": "openOnDebugBreak", "debug.focusEditorOnBreak": True,
+            "debug.confirmOnExit": "never",
+        })
+    except subprocess.TimeoutExpired:
+        raise Rejected("INSTALL_TIMEOUT") from None
+    except subprocess.CalledProcessError as error:
+        raise Rejected("INSTALL_TIMEOUT" if error.returncode == 124 else "INSTALL") from None
+
+
 def run_editor(root, profile, pins):
     require(os.environ.get("DISPLAY") and os.environ.get("XAUTHORITY"), "DISPLAY")
     env = dict(PATH="/usr/bin:/bin", HOME=str(root / "home"), TMPDIR=str(root / "tmp"),
@@ -105,6 +117,18 @@ def run_editor(root, profile, pins):
             except subprocess.TimeoutExpired:
                 proc.kill()
             raise Rejected("TREE_TIMEOUT") from None
+
+
+def observation_path(profile, original, status):
+    # linux_tree reports its own deadline as 124. A missing result must not
+    # hide a failed process tree, nor can a leftover file override that failure.
+    require(status != 124, "TREE_TIMEOUT")
+    require(status == 0, "TREE")
+    info = profile.lstat()
+    require(os.path.samestat(info, original) and stat.S_ISDIR(info.st_mode)
+            and info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o700, "PROFILE")
+    require([path.name for path in profile.iterdir()] == ["observation.json"], "NO_OBSERVATION")
+    return profile / "observation.json"
 
 
 def main():
@@ -146,6 +170,7 @@ def main():
     for name in ("xdg", "profile", "observer"):
         (root / name).mkdir(mode=0o700)
     profile = root / "profile"
+    original = profile.lstat()
     bundle = {
         # Only the installed VSIX supplies the CLI and the scenario.
         root / "observer/expense-window.cjs": (observer, 0o400),
@@ -163,13 +188,10 @@ def main():
     editor._download(archive)
     entries = editor._inventory(archive, root / "editor")
     commit = editor._editor(root / "editor", entries)
-    editor._install(root, package, settings={
-        "debug.openDebug": "openOnDebugBreak", "debug.focusEditorOnBreak": True,
-        "debug.confirmOnExit": "never",
-    })
+    install_editor(editor, root, package)
 
     def verify_install():
-        files = editor.installed_extension(root / "extensions", raw, IDENTITY, VERSION, TARGET)
+        files = editor.installed_extension(root / "extensions", raw, IDENTITY, VERSION)
         require(files["bin/rentgen-expense"]["sha256"] == pins["cli_sha256"] and
                 files["data/expense.json"]["sha256"] == pins["scenario_sha256"], "PAYLOAD")
         extension = root / "extensions" / DIRECTORY
@@ -180,11 +202,9 @@ def main():
 
     installed_tree = verify_install()
     status = run_editor(root, profile, pins)
-    result = profile / "observation.json"
-    require(result.is_file(), "NO_OBSERVATION")
+    result = observation_path(profile, original, status)
     observation = verify_observation(binding.decoded(checked(binding, result, 0o600, 4096)),
                                      editor.PIN["api_version"], pins)
-    require(status == 0, "TREE")
     require(commit == editor._editor(root / "editor", entries), "EDITOR")
     require(installed_tree == verify_install() and raw == binding.read(package, len(raw)), "INSTALLED")
     for path, (expected, mode) in bundle.items():
@@ -202,11 +222,23 @@ def main():
                      native_session=False))
 
 
+def failure_site(error):
+    # Expose the innermost trusted verifier line without leaking arguments,
+    # local paths, exception values or third-party module names.
+    site = "observer"
+    for frame, line in traceback.walk_tb(error.__traceback__):
+        source = Path(frame.f_code.co_filename)
+        if source.parent == HERE and source.name in (
+            "expense_window.py", "linux_install.py", "run.py", "archive.py",
+        ):
+            site = f"{source.stem} line {line}"
+    return site
+
+
 if __name__ == "__main__":
     try:
         main()
     except Rejected as error:
         raise SystemExit("EXPENSE_WINDOW_" + str(error)) from None
     except Exception as error:
-        entries = [line for frame, line in traceback.walk_tb(error.__traceback__) if frame.f_globals is globals()]
-        raise SystemExit(f"EXPENSE_WINDOW_FAILED {type(error).__name__} line {entries[-1]}") from None
+        raise SystemExit(f"EXPENSE_WINDOW_FAILED {type(error).__name__} {failure_site(error)}") from None

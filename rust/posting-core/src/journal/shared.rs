@@ -5,7 +5,7 @@ use super::{
     access, apply_locked, channel, correction, directory, pinned, History, Locked, Operation,
     RequestScope, Result, CORRUPT, MAX_OPERATION, UNSAFE,
 };
-use rentgen_posting_core::{application, correction::Correction, ledger::valid_code};
+use rentgen_posting_core::{application, correction::Correction, ledger::valid_code, query};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::ffi::OsStr;
@@ -18,6 +18,11 @@ use std::path::Path;
 enum Request {
     Report {},
     Attest {},
+    Query {
+        // Give the query decoder the original JSON, including duplicate
+        // members and exact number tokens that a Value could normalize.
+        request: String,
+    },
     Apply {
         operation: Operation,
     },
@@ -64,6 +69,10 @@ fn check_id(history: &History, scope: RequestScope, id: &str, pair: bool) -> Res
     Ok(())
 }
 
+fn scenario_bytes(history: &History) -> Result<Vec<u8>> {
+    serde_json::to_vec(&history.report()?.scenario).map_err(|_| CORRUPT)
+}
+
 fn serve_locked(lock: &Locked, history: History, uid: u32, raw: &[u8]) -> Result<Value> {
     let warehouse = &history.initial.warehouse;
     access::authorize(lock, warehouse, uid, false)?;
@@ -75,9 +84,12 @@ fn serve_locked(lock: &Locked, history: History, uid: u32, raw: &[u8]) -> Result
     let output = match request {
         Request::Report {} => serde_json::to_value(history.report()?),
         Request::Attest {} => {
-            let scenario = history.report()?.scenario;
-            let bytes = serde_json::to_vec(&scenario).map_err(|_| CORRUPT)?;
+            let bytes = scenario_bytes(&history)?;
             serde_json::to_value(application::attest(&bytes)?)
+        }
+        Request::Query { request } => {
+            let bytes = scenario_bytes(&history)?;
+            serde_json::to_value(query::execute(&bytes, request.as_bytes())?)
         }
         Request::Apply { operation } => {
             check_id(&history, scope, &operation.request_id, false)?;
@@ -176,11 +188,71 @@ mod tests {
     }
 
     #[test]
+    fn query_envelope_preserves_inner_tokens_and_counts_towards_the_wire_limit() {
+        let raw = r#"{"after":1.00e+0,"after":9007199254740993}"#;
+        let mut wire = serde_json::to_vec(&json!({"action":"query","request":raw})).unwrap();
+        wire.resize(MAX_OPERATION, b' ');
+        let Ok(Request::Query { request }) = parse(&wire) else {
+            panic!("Expected a query envelope");
+        };
+        assert_eq!(request, raw);
+        wire.push(b' ');
+        assert!(matches!(parse(&wire), Err("INVALID_REQUEST")));
+    }
+
+    #[test]
+    fn query_reads_only_the_authorized_projection_and_never_writes_history() {
+        use std::fs;
+        use std::os::unix::fs::MetadataExt;
+
+        let case = Case::create();
+        let dir = case.store();
+        let file = directory(&dir).unwrap();
+        let root = pinned(&file);
+        let issue = serde_json::from_str(include_str!("../../fixtures/issue.json")).unwrap();
+        crate::journal::apply(&dir, issue).unwrap();
+        let grants = json!({"warehouse":"SKLAD-01","members":[
+            {"uid":23001,"role":"read"}, {"uid":23002,"role":"post"}
+        ]});
+        access::replace(&dir, OsStr::new("0"), grants.to_string().as_bytes()).unwrap();
+        let history = dir.join("history.json");
+        let original = fs::read(&history).unwrap();
+        let inode = fs::metadata(&history).unwrap().ino();
+        let raw = r#"{"schema":"rentgen.expense.query/1","after":0,"through":1,
+            "text":"ВЫБРАТЬ Расход ИЗ Обороты ГДЕ Товар = &Товар","parameters":{"Товар":"CABLE"}}"#;
+        let run = |uid, request: &str| {
+            let body = json!({"action":"query","request":request});
+            handle(&root, uid, body.to_string().as_bytes())
+        };
+        let expected = json!({
+            "schema":"rentgen.expense.rows/1","warehouse":"SKLAD-01",
+            "table":"Обороты","after":0,"through":1,
+            "columns":[{"name":"Расход","kind":"milli"}],"rows":[[12500]]
+        });
+        for uid in [23001, 23002] {
+            assert_eq!(run(uid, raw).unwrap(), expected);
+        }
+        let syntax = raw.replace("Расход", "*");
+        assert_eq!(run(23001, &syntax), Err("INVALID_QUERY_SYNTAX"));
+        let duplicate = raw.replacen('{', r#"{"after":0,"#, 1);
+        assert_eq!(run(23001, &duplicate), Err("INVALID_QUERY"));
+        policy(&dir, "1", None);
+        for request in [raw, &syntax, &duplicate] {
+            assert_eq!(run(23001, request), Err("ACCESS_DENIED"));
+        }
+        assert_eq!(fs::metadata(&history).unwrap().ino(), inode);
+        assert_eq!(fs::read(&history).unwrap(), original);
+    }
+
+    #[test]
     fn callers_cannot_choose_a_peer_a_path_or_an_administrative_action() {
         for request in [
             r#"{"action":"report","uid":23001}"#,
             r#"{"action":"report","action":"report"}"#,
             r#"{"action":"report","path":"elsewhere"}"#,
+            r#"{"action":"query","request":"{}","path":"elsewhere"}"#,
+            r#"{"action":"query","request":"{}","request":"{}"}"#,
+            r#"{"action":"query","request":{}}"#,
             r#"{"action":"access","members":[]}"#,
             r#"{"action":"backup"}"#,
             r#"{"action":"apply","operation":["A","B",["cancel","D",1,[]]]}"#,

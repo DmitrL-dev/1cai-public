@@ -23,6 +23,8 @@ mod backup;
 mod channel;
 mod correction;
 mod shared;
+mod transfer;
+mod transfer_publish;
 
 type Result<T> = std::result::Result<T, &'static str>;
 const CORRUPT: &str = "CORRUPT_HISTORY";
@@ -260,7 +262,28 @@ fn lock_new(path: &Path) -> Result<Locked> {
 
 fn init(dir: &Path, initial: History) -> Result<()> {
     let (parent, name) = parent_and_name(dir)?;
-    let root = pinned(&parent);
+    let (tmp, lock) = prepare_new(&parent, name, &initial)?;
+    if let Err(error) = publish_new(&parent, &tmp, name) {
+        // Only a newly created, unpublished copy is safe to discard.
+        let path = pinned(&parent).join(&tmp);
+        let meta = lock.dir.metadata().map_err(|_| STORAGE)?;
+        if fs::symlink_metadata(&path).is_ok_and(|check| {
+            check.is_dir() && (meta.dev(), meta.ino()) == (check.dev(), check.ino())
+        }) {
+            let _ = fs::remove_file(pinned(&lock.dir).join("history.json"));
+            let _ = fs::remove_dir(path);
+        }
+        return Err(error);
+    }
+    #[cfg(test)]
+    tests::interrupt("published");
+    parent.sync_all().map_err(|_| "COMMIT_UNKNOWN")
+}
+
+// Return the lock with the prepared directory. The caller decides when to
+// publish it, without allowing another writer between preparation and rename.
+fn prepare_new(parent: &File, name: &OsStr, initial: &History) -> Result<(OsString, Locked)> {
+    let root = pinned(parent);
     ensure_absent(&root, name)?;
     for suffix in 0..128 {
         let tmp = format!(".expense-init-{}-{suffix}", std::process::id());
@@ -274,27 +297,14 @@ fn init(dir: &Path, initial: History) -> Result<()> {
             Err(_) => return Err(STORAGE),
         }
         let lock = lock_new(&path)?;
-        lock.write(&initial)?;
+        lock.write(initial)?;
         let target = lock.dir.metadata().map_err(|_| STORAGE)?;
         if !fs::symlink_metadata(&path).is_ok_and(|info| {
             info.is_dir() && (target.dev(), target.ino()) == (info.dev(), info.ino())
         }) {
             return Err(UNSAFE);
         }
-        if let Err(error) = publish_new(&parent, OsStr::new(&tmp), name) {
-            // Only this newly created, unpublished copy can be discarded.
-            let meta = lock.dir.metadata().map_err(|_| STORAGE)?;
-            if fs::symlink_metadata(&path).is_ok_and(|check| {
-                check.is_dir() && (meta.dev(), meta.ino()) == (check.dev(), check.ino())
-            }) {
-                let _ = fs::remove_file(pinned(&lock.dir).join("history.json"));
-                let _ = fs::remove_dir(path);
-            }
-            return Err(error);
-        }
-        #[cfg(test)]
-        tests::interrupt("published");
-        return parent.sync_all().map_err(|_| "COMMIT_UNKNOWN");
+        return Ok((tmp.into(), lock));
     }
     Err(STORAGE)
 }
@@ -329,6 +339,11 @@ fn snapshot(dir: &Path) -> Result<Vec<u8>> {
 
 pub(super) fn execute(args: &[OsString]) -> Result<()> {
     match args {
+        [cmd, dir, scenario, report, run, pin, through] if cmd == "transfer" => {
+            let (input, plan) = super::transfer_plan(scenario, report, run)?;
+            let through = super::position(through, 0, "INVALID_STEP")?;
+            super::print(transfer_publish::execute(Path::new(dir), &plan, &input, pin, through)?)
+        }
         [cmd, dir, revision, input] if cmd == "access" => {
             let raw = super::read(input, MAX_OPERATION, "INVALID_ACCESS")?;
             super::print(access::replace(Path::new(dir),revision,&raw)?)
@@ -370,13 +385,18 @@ pub(super) fn execute(args: &[OsString]) -> Result<()> {
         [cmd, dir, after, through] if cmd == "register" => {
             super::show_register(&snapshot(Path::new(dir))?, after, through)
         }
+        [cmd, dir, input] if cmd == "query" => {
+            let request = super::read(input, MAX_OPERATION, "INVALID_QUERY")?;
+            let scenario = snapshot(Path::new(dir))?;
+            super::print(rentgen_posting_core::query::execute(&scenario, &request)?)
+        }
         [cmd, dir, file] if cmd == "backup" => {
             super::print(backup::create(Path::new(dir), Path::new(file))?)
         }
         [cmd, dir, file, sha256] if cmd == "restore" => {
             super::print(backup::restore(Path::new(dir), Path::new(file), sha256)?)
         }
-        _ => Err("USAGE: journal init DIR INPUT | apply DIR OPERATION | attest DIR | correct DIR REQUEST_ID SCENARIO_SHA256 INPUT | report DIR | export DIR | register DIR AFTER THROUGH | backup DIR FILE | restore NEW_DIR FILE TRUSTED_SHA256 | access DIR EXPECTED_REVISION INPUT | permissions DIR | serve DIR CHANNEL CONNECTIONS | call CHANNEL OWNER_UID INPUT"),
+        _ => Err("USAGE: journal init DIR INPUT | apply DIR OPERATION | attest DIR | correct DIR REQUEST_ID SCENARIO_SHA256 INPUT | report DIR | export DIR | register DIR AFTER THROUGH | query DIR INPUT | transfer NEW_DIR SCENARIO REPORT RUN_ID TRUSTED_PLAN_SHA256 THROUGH | backup DIR FILE | restore NEW_DIR FILE TRUSTED_SHA256 | access DIR EXPECTED_REVISION INPUT | permissions DIR | serve DIR CHANNEL CONNECTIONS | call CHANNEL OWNER_UID INPUT"),
     }
 }
 

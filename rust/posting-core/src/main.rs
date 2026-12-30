@@ -64,9 +64,31 @@ fn show_register(input: &[u8], after: &OsStr, through: &OsStr) -> Result<(), &'s
     )?)
 }
 
+fn transfer_plan(
+    scenario: &OsStr,
+    report: &OsStr,
+    run: &OsStr,
+) -> Result<(Vec<u8>, rentgen_posting_core::transfer::Plan), &'static str> {
+    if scenario == "-" || report == "-" {
+        return Err("USAGE: rentgen-expense --help");
+    }
+    let input = read(scenario, MAX_SCENARIO, "INVALID_SCENARIO")?;
+    let observed = read(report, MAX_REPORT, "INVALID_REPORT")?;
+    let plan = rentgen_posting_core::transfer::plan(
+        &input,
+        &observed,
+        run.to_str().ok_or("INVALID_RUN_ID")?,
+    )?;
+    Ok((input, plan))
+}
+
 fn execute() -> Result<bool, &'static str> {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     match args.as_slice() {
+        [action, scenario, report, run] if action == "transfer-plan" => {
+            print(transfer_plan(scenario, report, run)?.1)?;
+            Ok(true)
+        }
         [action, rest @ ..] if action == "journal" => {
             #[cfg(target_os = "linux")]
             {
@@ -127,6 +149,13 @@ fn execute() -> Result<bool, &'static str> {
             )?;
             Ok(true)
         }
+        [action, path, query] if action == "query" && !(path == "-" && query == "-") => {
+            print(rentgen_posting_core::query::execute(
+                &read(path, MAX_SCENARIO, "INVALID_SCENARIO")?,
+                &read(query, MAX_OPERATION, "INVALID_QUERY")?,
+            )?)?;
+            Ok(true)
+        }
         [action, path] if action == "run-bsl" || action == "explain-bsl" => {
             let inspected = bsl::inspect(&read(path, MAX_SCENARIO, "INVALID_SCENARIO")?)?;
             if action == "run-bsl" {
@@ -147,9 +176,15 @@ fn execute() -> Result<bool, &'static str> {
         }
         [arg] if arg == "--help" || arg == "-h" => {
             println!("rentgen-expense dap <scenario.json> STEP");
+            println!("rentgen-expense query <scenario.json|-> <query.json|->");
+            println!("rentgen-expense transfer-plan SCENARIO REPORT RUN_ID");
+            #[cfg(target_os = "linux")]
+            println!("rentgen-expense journal transfer NEW_DIR SCENARIO REPORT RUN_ID TRUSTED_PLAN_SHA256 THROUGH");
             println!("rentgen-expense correct <scenario.json|-> <change.json|->");
             println!("rentgen-expense describe\nrentgen-expense attest <scenario.json|->\nrentgen-expense verify-receipt <scenario.json|-> <receipt.json|->");
             println!("rentgen-expense run <scenario.json|->\nrentgen-expense run-bsl <scenario.json|->\nrentgen-expense explain-bsl <scenario.json|->\nrentgen-expense debug-bsl <scenario.json|-> STEP\nrentgen-expense register <scenario.json|-> AFTER THROUGH\nrentgen-expense compare <scenario.json|-> <report.json|->");
+            #[cfg(target_os = "linux")]
+            println!("rentgen-expense journal query DIR <query.json|->");
             #[cfg(target_os = "linux")]
             println!("rentgen-expense journal access DIR EXPECTED_REVISION <policy.json|->\nrentgen-expense journal permissions DIR\nrentgen-expense journal serve DIR CHANNEL CONNECTIONS\nrentgen-expense journal call CHANNEL OWNER_UID <request.json|->");
             #[cfg(target_os = "linux")]

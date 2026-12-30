@@ -17,10 +17,12 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "output/expense"
 CLI = OUT / "rentgen-expense"
+PEER_CUT = OUT / "peer-cut"
 FIXTURES = ROOT / "rust/posting-core/fixtures"
 IMAGE = "ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09"
 OWNER, ALICE, BOB, GROUP = 22101, 22102, 22103, 22200
-STOCK, LINK = "/box/stock", "/box/link"
+PRIVATE, LINK = "/box/private", "/box/link"
+STOCK = f"{PRIVATE}/stock"
 TIMEOUT = 15
 
 
@@ -28,9 +30,17 @@ def command(container, uid, *args):
     return ["docker", "exec", "--user", f"{uid}:{GROUP}", "-i", container, *args]
 
 
+def check_directories(container, uid, parent_mode):
+    paths = (PRIVATE, STOCK, LINK)
+    meta = subprocess.check_output(command(container, uid, "stat", "-c", "%u:%g:%a", *paths),
+                                   stdin=subprocess.DEVNULL, timeout=TIMEOUT)
+    expected = [f"{OWNER}:{GROUP}:{mode}".encode() for mode in (parent_mode, "700", "710")]
+    assert meta.splitlines() == expected, "unexpected directory UID, GID or permissions"
+
+
 @contextmanager
 def sandbox():
-    # Only the executable crosses the mount boundary. The finite lifetime and
+    # Only the two executables cross the mount boundary. The finite lifetime and
     # --rm also cover an interrupted runner that cannot reach the finally block.
     container = subprocess.check_output([
         "docker", "run", "--detach", "--rm", "--pull=never", "--name", f"expense-users-{uuid4().hex}",
@@ -38,11 +48,14 @@ def sandbox():
         "--security-opt=no-new-privileges", "--read-only",
         "--tmpfs", "/box:rw,nosuid,nodev,noexec,mode=1777,size=16m",
         "--mount", f"type=bind,src={CLI},dst=/rentgen-expense,readonly",
+        "--mount", f"type=bind,src={PEER_CUT},dst=/peer-cut,readonly",
         IMAGE, "sleep", "300",
     ], timeout=30, text=True).strip()
     assert re.fullmatch("[0-9a-f]{64}", container)
     try:
-        subprocess.run(command(container, OWNER, "mkdir", "-m", "0710", LINK),
+        # Temporarily allow traversal to exercise the journal's own 0700 mode.
+        # The channel keeps 0710 once the private parent is sealed.
+        subprocess.run(command(container, OWNER, "mkdir", "-m", "0710", PRIVATE, LINK),
                        stdin=subprocess.DEVNULL, check=True, timeout=TIMEOUT)
         yield container
     finally:
@@ -51,8 +64,8 @@ def sandbox():
 
 
 @contextmanager
-def journal(container, uid, *args):
-    with subprocess.Popen(command(container, uid, "/rentgen-expense", "journal", *args),
+def child(container, uid, *args):
+    with subprocess.Popen(command(container, uid, *args),
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
         try:
             yield proc
@@ -61,33 +74,64 @@ def journal(container, uid, *args):
                 proc.kill()
 
 
-def invoke(container, uid, *args, body=b"", together=None):
+def invoke(container, uid, *args, body=b""):
     data = body if isinstance(body, bytes) else json.dumps(body).encode()
-    with journal(container, uid, *args) as proc:
-        if together is not None:
-            together.wait(timeout=TIMEOUT)
+    with child(container, uid, "/rentgen-expense", "journal", *args) as proc:
         out, err = proc.communicate(data, timeout=TIMEOUT)
         return proc.returncode, out, err
 
 
+def wait_marker(proc, marker):
+    deadline = time.monotonic() + TIMEOUT
+    ready = b""
+    while ready != marker:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([proc.stdout], [], [], remaining)[0]:
+            raise TimeoutError(f"missing marker {marker!r}")
+        part = os.read(proc.stdout.fileno(), len(marker) - len(ready))
+        if not part:
+            _, err = proc.communicate(timeout=TIMEOUT)
+            raise AssertionError(("exited before marker", marker, proc.returncode, err[:80]))
+        ready += part
+        assert marker.startswith(ready), "invalid synchronization marker"
+
+
 @contextmanager
-def serve(container, count, *, stock=STOCK):
-    with journal(container, OWNER, "serve", stock, LINK, str(count)) as proc:
-        deadline = time.monotonic() + TIMEOUT
-        ready = b""
-        while ready != b"READY\n":
-            remaining = deadline - time.monotonic()
-            if remaining <= 0 or not select.select([proc.stdout], [], [], remaining)[0]:
-                raise TimeoutError("journal serve did not become ready")
-            part = os.read(proc.stdout.fileno(), 6 - len(ready))
-            if not part:
-                _, err = proc.communicate(timeout=TIMEOUT)
-                raise AssertionError(("journal serve exited before READY", proc.returncode, err[:80]))
-            ready += part
-            assert b"READY\n".startswith(ready), "invalid journal serve greeting"
+def synchronized(container, uid, marker, *args, release=None):
+    with child(container, uid, *args) as proc:
+        wait_marker(proc, marker)
         yield
-        out, err = proc.communicate(timeout=TIMEOUT)
+        out, err = proc.communicate(release, timeout=TIMEOUT)
         assert (proc.returncode, out, err) == (0, b"", b""), (proc.returncode, err[:80])
+
+
+def serve(container, count, *, stock=STOCK):
+    return synchronized(container, OWNER, b"READY\n", "/rentgen-expense", "journal",
+                        "serve", stock, LINK, str(count))
+
+
+def cut(container, mode):
+    return synchronized(container, ALICE, b"CUT\n", "/peer-cut", mode, release=b"+")
+
+
+def contender(container, uid, together):
+    with child(container, uid, "/peer-cut", "race") as proc:
+        wait_marker(proc, b"CONNECTED\n")
+        # The listener gives the first connection five seconds to deliver EOF.
+        # Both complete requests are in the socket buffers before either '+'.
+        together.wait(timeout=3)
+        out, err = proc.communicate(b"+", timeout=TIMEOUT)
+        assert proc.returncode == 0 and not err, (proc.returncode, err[:80])
+        # Remove only the server's envelope. Compare the original inner bytes
+        # to a fresh journal call under this UID after the competing writes.
+        assert out.startswith(b'{"ok":{') and out.endswith(b'}}\n')
+        return 0, out[len(b'{"ok":'):-2] + b"\n", err
+
+
+def exact_rows(reply, expected):
+    # journal call prints a serde_json::Value with ordered object keys.
+    wire = json.dumps(expected, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+    assert reply == (0, wire + b"\n", b""), "unexpected query reply"
 
 
 def success(reply):
@@ -104,20 +148,35 @@ def receipt(request_id, position, step):
     return dict(schema="rentgen.expense.receipt/1", request_id=request_id, position=position, step=step)
 
 
-def exercise(container):
+def turnover(columns):
+    request = dict(schema="rentgen.expense.query/1", after=0, through=1,
+                   text=f"ВЫБРАТЬ {columns} ИЗ Обороты ГДЕ Товар = &Товар", parameters={"Товар": "CABLE"})
+    return dict(action="query", request=json.dumps(request, ensure_ascii=False))
+
+
+def exercise(container, peer_digest):
     opening = json.loads((FIXTURES / "opening.json").read_bytes())
     issue = json.loads((FIXTURES / "issue.json").read_bytes())
     change = json.loads((FIXTURES / "correction.json").read_bytes())
     warehouse = opening["warehouse"]
     report, attest = {"action": "report"}, {"action": "attest"}
     order = dict(action="apply", operation=dict(issue, request_id="ORDER"))
+    query = turnover("Товар, НачальныйОстаток, Расход, Возврат, КонечныйОстаток")
+    invalid_query = turnover("*")
+    expected_rows = dict(
+        schema="rentgen.expense.rows/1", warehouse=warehouse, table="Обороты", after=0, through=1,
+        columns=[dict(name="Товар", kind="sku"), dict(name="НачальныйОстаток", kind="milli"),
+                 dict(name="Расход", kind="milli"), dict(name="Возврат", kind="milli"),
+                 dict(name="КонечныйОстаток", kind="milli")],
+        rows=[["CABLE", 120000, 12500, 0, 107500]],
+    )
     revisions = []
 
     def owner(action, *args, body=b"", stock=STOCK):
         return success(invoke(container, OWNER, action, stock, *args, body=body))
 
-    def call(uid, request, together=None):
-        return invoke(container, uid, "call", LINK, str(OWNER), "-", body=request, together=together)
+    def call(uid, request):
+        return invoke(container, uid, "call", LINK, str(OWNER), "-", body=request)
 
     def access(previous, roles, *, uid=OWNER, error=None, stock=STOCK):
         members = [dict(uid=key, role=role) for key, role in roles.items()]
@@ -140,10 +199,14 @@ def exercise(container):
     access(1, {BOB: "admin"}, error="INVALID_ACCESS")
     access(1, {BOB: "post"}, uid=BOB, error="UNSAFE_JOURNAL")
     for uid in (ALICE, BOB):
+        check_directories(container, uid, "710")
         refused(invoke(container, uid, "report", STOCK), "UNSAFE_JOURNAL")
+    subprocess.run(command(container, OWNER, "chmod", "0700", PRIVATE),
+                   stdin=subprocess.DEVNULL, check=True, timeout=TIMEOUT)
+    check_directories(container, OWNER, "700")
 
     # Verify read access and both write restrictions against the same base.
-    with serve(container, 10):
+    with serve(container, 14):
         assert success(call(BOB, report)) == initial
         refused(call(BOB, order))
         refused(call(ALICE, dict(order, uid=BOB)), "INVALID_REQUEST")
@@ -153,6 +216,15 @@ def exercise(container):
         first, = before["trace"]["steps"]
         assert success(original) == receipt("U22102:ORDER", 1, first)
         assert first["balances"][0] == dict(sku="CABLE", milli=107500)
+        # Both roles see the same interval. A hidden filter must expose
+        # neither its name nor its bound value in the projected response.
+        snapshot = owner("backup", f"{PRIVATE}/before-query.json")
+        for uid in (BOB, ALICE):
+            exact_rows(call(uid, query), expected_rows)
+        exact_rows(call(BOB, turnover("Расход")), dict(
+            expected_rows, columns=[dict(name="Расход", kind="milli")], rows=[[12500]]))
+        refused(call(BOB, invalid_query), "INVALID_QUERY_SYNTAX")
+        assert owner("backup", f"{PRIVATE}/after-query.json") == snapshot
         proof = success(call(BOB, attest))
         assert proof == owner("attest")
         base = proof["scenario_sha256"]
@@ -185,17 +257,17 @@ def exercise(container):
         post=receipt("U22102:FIX-P", 3, steps[2]),
     )
 
-    # Release both stdin streams together. Either UID may win the last five metres.
+    # Release both connected clients together. Either UID may win the last five metres.
     requests = {}
     for uid, document in ((ALICE, "RN-002"), (BOB, "RN-003")):
         post = dict(op="post", document=document, expected_revision=0, lines=[dict(sku="CABLE", milli=5000)])
         requests[uid] = dict(action="apply", operation=dict(warehouse=warehouse, request_id="LAST", command=post))
-    with serve(container, 15):
+    with serve(container, 18):
         assert success(call(BOB, report)) == corrected
         access(1, {BOB: "post", ALICE: "post"})
         together = Barrier(2)
         with ThreadPoolExecutor(max_workers=2) as pool:
-            jobs = {uid: pool.submit(call, uid, request, together) for uid, request in requests.items()}
+            jobs = {uid: pool.submit(contender, container, uid, together) for uid in requests}
             replies = {uid: job.result() for uid, job in jobs.items()}
         results = {uid: success(reply) for uid, reply in replies.items()}
         ordered = sorted(results, key=lambda uid: results[uid]["position"])
@@ -217,11 +289,12 @@ def exercise(container):
         # Revoke on this live listener. Even malformed input and old receipts
         # must hit the new access policy before parsing or replay.
         access(2, {BOB: "post"})
-        for request in (b"{", report, order, fix):
+        for request in (b"{", report, order, fix, query, invalid_query):
             refused(call(ALICE, request))
         assert success(call(BOB, report)) == final
         original_policy = access(3, {BOB: "post", ALICE: "read"})
         assert success(call(ALICE, report)) == final
+        exact_rows(call(ALICE, query), expected_rows)
         refused(call(ALICE, order))
         refused(call(ALICE, fix))
 
@@ -238,7 +311,7 @@ def exercise(container):
 
     # Restore the journal to a fresh directory. The owner must explicitly
     # authorize local users again before serving even the original receipts.
-    saved, restored = "/box/warehouse.json", "/box/restored"
+    saved, restored = f"{PRIVATE}/warehouse.json", f"{PRIVATE}/restored"
     assert owner("permissions") == original_policy
     backup = owner("backup", saved)
     assert backup["entries"] == 5 and backup["warehouse"] == warehouse
@@ -255,16 +328,52 @@ def exercise(container):
             assert call(uid, requests[uid]) == replies[uid]
         assert success(call(BOB, report)) == final
     assert owner("report", stock=restored) == final
-    assert owner("backup", "/box/replayed.json", stock=restored) == backup
+    assert owner("backup", f"{PRIVATE}/replayed.json", stock=restored) == backup
     assert owner("permissions") == original_policy
+
+    # Repeat just the first order on an independent journal. The first run
+    # above gave us the exact receipt and backup of this one-entry history.
+    isolated = f"{PRIVATE}/disconnect"
+    assert owner("init", "-", body=opening, stock=isolated) == initial
+    access(0, {BOB: "read", ALICE: "post"}, stock=isolated)
+    empty = owner("backup", f"{PRIVATE}/empty.json", stock=isolated)
+    assert empty["entries"] == 0
+    with serve(container, 4, stock=isolated):
+        # CUT means that the client has disabled replies and sent EOF.
+        # This listener processes connections in order, so Bob's report
+        # proves the previous request finished before we inspect the bytes.
+        with cut(container, "truncated"):
+            assert success(call(BOB, report)) == initial
+        assert owner("backup", f"{PRIVATE}/truncated.json", stock=isolated) == empty
+        with cut(container, "complete"):
+            assert success(call(BOB, report)) == before
+    committed = owner("backup", f"{PRIVATE}/committed.json", stock=isolated)
+    assert committed == snapshot and committed["entries"] == 1
+
+    with serve(container, 5, stock=isolated):
+        assert call(ALICE, order) == original
+        access(1, {BOB: "read"}, stock=isolated)
+        refused(call(ALICE, report))
+        refused(call(ALICE, order))
+        cancel = json.loads((FIXTURES / "cancel.json").read_bytes())
+        refused(call(ALICE, dict(action="apply", operation=cancel)))
+        assert success(call(BOB, report)) == before
+    assert owner("backup", f"{PRIVATE}/retried.json", stock=isolated) == committed
     return dict(
         access_revisions=revisions, stale_access_refused=True, direct_access_refused=True,
         forged_uid_refused=True, read_only_enforced=True, live_revocation=True, read_regrant=True,
+        query=dict(read_and_post_match=True, projection_only=True, syntax_refused=True,
+                   history_unchanged=True, revoked_before_parse=True, read_regrant=True),
         correction=dict(rejected_milli=121000, posted_milli=115000, revision=steps[2]["revision"]),
+        contention_connected_before_eof=len(replies),
         contention=[dict(request_id=results[uid]["request_id"], position=results[uid]["position"],
                          status=results[uid]["step"]["status"]) for uid in ordered],
         closing_cable_milli=tail[-1]["balances"][0]["milli"], retries_identical=True,
         reopened=True, owner_steps=len(final["trace"]["steps"]),
+        disconnect=dict(peer_cut_sha256=peer_digest, truncated_unchanged=True, listener_survived=True,
+                        committed_before_retry=committed["entries"], restarted_retry_identical=True,
+                        revoked_read_refused=True, revoked_retry_refused=True, revoked_write_refused=True,
+                        final_history_unchanged=True),
         recovery=dict(entries=backup["entries"], restored=True, policy_absent=True,
                       serve_without_policy_refused=True, new_policy_revision=new_policy["revision"],
                       both_uid_retries_identical=True, correction_retry_identical=True,
@@ -279,9 +388,13 @@ def main():
     assert all(re.fullmatch("[1-9][0-9]*", value) for value in (run, attempt))
     assert CLI.is_file() and not CLI.is_symlink()
     digest = hashlib.sha256(CLI.read_bytes()).hexdigest()
+    assert PEER_CUT.is_file() and not PEER_CUT.is_symlink()
+    peer_digest = hashlib.sha256(PEER_CUT.read_bytes()).hexdigest()
+    assert peer_digest == os.environ["RENTGEN_PEER_CUT_SHA256"]
     with sandbox() as container:
-        controls = exercise(container)
+        controls = exercise(container, peer_digest)
     assert hashlib.sha256(CLI.read_bytes()).hexdigest() == digest
+    assert hashlib.sha256(PEER_CUT.read_bytes()).hexdigest() == peer_digest
     record = dict(schema=1, source=source, run=run, attempt=attempt, cli=digest, image=IMAGE,
                   scope="synthetic-linux-warehouse-users", controls=controls, native_session=False)
     with (OUT / "warehouse-users.json").open("x", encoding="utf-8") as handle:

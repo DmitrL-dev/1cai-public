@@ -468,6 +468,7 @@
   // A freshly calculated scenario starts with the full interval.
   function clearRegister() {
     register = null;
+    resetQuery();
     registerBalances.replaceChildren();
     registerMovements.replaceChildren();
     byId("register-result").hidden = true;
@@ -480,6 +481,8 @@
     link.dataset[origin ? "origin" : "step"] = step;
     link.addEventListener("click", () => {
       const entry = byId("history").querySelector('button[data-step="' + step + '"]');
+      if (!entry) return;
+      if (queryDialog.open) queryDialog.close();
       registerDialog.close();
       inspect(step - 1);
       entry.focus();
@@ -489,6 +492,8 @@
   }
 
   function showProductMovements(sku) {
+    if (queryContext && (queryContext.sku !== sku || queryContext.after !== register.after ||
+        queryContext.through !== register.through)) resetQuery();
     byId("register-product").textContent = sku;
     for (const row of registerBalances.rows) row.dataset.selected = row.dataset.sku === sku;
     const movements = register.movements.filter(move => move.sku === sku);
@@ -618,6 +623,197 @@
     throughStep.value = String(report.scenario.commands.length);
     updateRegister();
   });
+
+  const queryDialog = byId("query-dialog");
+  const queryEditor = byId("query-editor");
+  const queryParams = byId("query-params");
+  const queryError = byId("query-error");
+  const queryBody = byId("query-body");
+  const queryErrors = new Map([
+    ["INVALID_QUERY", "Проверьте JSON параметров. Нужен объект без повторяющихся ключей. Весь запрос должен занимать до 16 КиБ."],
+    ["QUERY_TOO_LARGE", "Сократите текст запроса до 4 КиБ и 128 слов и знаков."],
+    ["INVALID_QUERY_SYNTAX", "Проверьте порядок слов ВЫБРАТЬ, ИЗ, ГДЕ и УПОРЯДОЧИТЬ ПО. Перечислите поля через запятую."],
+    ["UNKNOWN_QUERY_TABLE", "Выберите таблицу Обороты или Движения."],
+    ["UNKNOWN_QUERY_FIELD", "В выбранной таблице нет такого поля. Сверьтесь со списком полей в справке."],
+    ["DUPLICATE_QUERY_FIELD", "Укажите каждое поле только один раз в списке полей, условиях или сортировке."],
+    ["INVALID_QUERY_PARAMETER", "Для каждого условия задайте одноимённый параметр с подходящим типом. Уберите лишние параметры."],
+    ["INVALID_QUERY_OPERATOR", "Проверьте знак сравнения. Для текста доступны = и <>. По полю ОтменяетШаг отбор недоступен."],
+    ["INVALID_RANGE", "Вернитесь к оборотам и выберите интервал в пределах истории."],
+    ["INVALID_SCENARIO", "Не удалось прочитать сценарий. Проверьте данные склада и историю."],
+    ["REGISTER_MISMATCH", "Движения склада расходятся с историей. Повторите расчёт сценария."],
+    ["OUTPUT_TOO_LARGE", "Результат слишком большой. Сократите интервал или выберите меньше полей."],
+    ["QUERY_RESULT_MISMATCH", "Ответ не соответствует выбранному регистру или формату таблицы. Результат скрыт."],
+  ]);
+  let queryContext = null;
+
+  function clearQueryResult() {
+    queryError.hidden = byId("query-empty").hidden = byId("query-result").hidden = true;
+    queryError.textContent = byId("query-count").textContent = "";
+    delete queryError.dataset.error;
+    byId("query-columns").replaceChildren();
+    queryBody.replaceChildren();
+  }
+
+  function resetQuery() {
+    clearQueryResult();
+    queryContext = null;
+    queryEditor.value = queryParams.value = "";
+    byId("query-product").textContent = byId("query-period").textContent = "";
+    byId("query-help").open = false;
+  }
+
+  function queryFailure(code) {
+    clearQueryResult();
+    queryError.dataset.error = queryErrors.has(code) ? code : "QUERY_FAILED";
+    queryError.textContent = queryErrors.get(code) || "Не удалось выполнить запрос. Повторите расчёт сценария.";
+    queryError.hidden = false;
+    queryError.scrollIntoView({ block: "nearest" });
+  }
+
+  // Match a column to its wire type and the corresponding verified register field.
+  const queryFields = {
+    Обороты: {
+      Товар: ["sku", "sku"], НачальныйОстаток: ["milli", "opening_milli", "Начальный остаток"],
+      Расход: ["milli", "issued_milli"], Возврат: ["milli", "returned_milli"],
+      КонечныйОстаток: ["milli", "closing_milli", "Конечный остаток"],
+    },
+    Движения: {
+      Шаг: ["step", "step"], Документ: ["document", "document"], Ревизия: ["revision", "revision"],
+      Действие: ["action", "op"], Товар: ["sku", "sku"], Количество: ["milli", "delta_milli"],
+      ОтменяетШаг: ["origin", "reverses_step", "Отменяет шаг"],
+    },
+  };
+
+  function checkedColumns(data) {
+    if (data?.schema !== "rentgen.expense.rows/1" || data.warehouse !== register.warehouse ||
+        data.after !== register.after || data.through !== register.through ||
+        typeof data.table !== "string" || !Object.hasOwn(queryFields, data.table) ||
+        !Array.isArray(data.columns) || !data.columns.length || data.columns.length > 7 ||
+        !Array.isArray(data.rows)) return null;
+    const fields = queryFields[data.table];
+    const records = data.table === "Обороты" ? register.balances : register.movements;
+    if (data.rows.length > records.length) return null;
+    const columns = [];
+    for (const column of data.columns) {
+      const name = column?.name;
+      if (typeof name !== "string" || !Object.hasOwn(fields, name)) return null;
+      const [kind, key, label = name] = fields[name];
+      if (column.kind !== kind || columns.some(item => item.key === key)) return null;
+      columns.push({ kind, key, label });
+    }
+    // Projections may repeat. Each displayed row, including its history links,
+    // must be backed by a distinct record. Rust owns filtering and ordering.
+    const available = new Map();
+    for (const record of records) {
+      const key = JSON.stringify(columns.map(column => record[column.key]));
+      available.set(key, (available.get(key) || 0) + 1);
+    }
+    for (const row of data.rows) {
+      if (!Array.isArray(row) || row.length !== columns.length ||
+          !row.every(value => value === null || typeof value === "string" || Number.isSafeInteger(value))) return null;
+      const key = JSON.stringify(row);
+      const remaining = available.get(key);
+      if (!remaining) return null;
+      available.set(key, remaining - 1);
+    }
+    return columns;
+  }
+
+  function queryCell(cell, { kind, key, label }, value, sku) {
+    cell.dataset.label = label;
+    cell.dataset.kind = kind;
+    if (value === null) cell.textContent = "—";
+    else if (kind === "step" || kind === "origin") {
+      const link = historyLink(value, kind === "origin");
+      if (kind === "origin" && value <= register.after) {
+        const group = document.createElement("span");
+        group.append(link, element("span", "до интервала", "sku"));
+        cell.append(group);
+      } else cell.append(link);
+    } else if (kind === "milli") {
+      const credit = key === "delta_milli" && value > 0;
+      cell.dataset.milli = value;
+      cell.dataset.credit = credit;
+      cell.textContent = (credit ? "+" : "") + quantity(value) + (sku ? " " + product(sku).unit : "");
+    } else if (kind === "action") cell.textContent = value === "post" ? "Проведение" : "Отмена";
+    else if (kind === "revision") cell.textContent = value;
+    else cell.append(element("code", value));
+  }
+
+  function showQuery(data, columns) {
+    if (!data.rows.length) {
+      byId("query-empty").hidden = false;
+      return byId("query-empty").scrollIntoView({ block: "nearest" });
+    }
+    const skuIndex = columns.findIndex(column => column.kind === "sku");
+    byId("query-columns").replaceChildren(...columns.map(({ label, kind }) => {
+      const header = element("th", label);
+      header.scope = "col";
+      header.dataset.kind = kind;
+      return header;
+    }));
+    queryBody.replaceChildren(...data.rows.map(values => {
+      const row = document.createElement("tr");
+      columns.forEach((column, i) => queryCell(row.insertCell(), column, values[i], values[skuIndex]));
+      return row;
+    }));
+    const count = data.rows.length;
+    const noun = { one: "строка", few: "строки", many: "строк" }[new Intl.PluralRules("ru").select(count)];
+    byId("query-count").textContent = data.table + " · " + count + " " + noun;
+    byId("query-result").hidden = false;
+    queryBody.closest(".query-table").scrollTo(0, 0);
+    byId("query-result").scrollIntoView({ block: "nearest" });
+  }
+
+  function executeQuery() {
+    if (!register || !queryContext) return;
+    clearQueryResult();
+    try {
+      const { after, through } = queryContext;
+      const request = JSON.stringify({ schema: "rentgen.expense.query/1", after, through, text: queryEditor.value });
+      // Preserve duplicate keys, numeric tokens and invalid JSON for the Rust decoder.
+      const raw = request.slice(0, -1) + ',"parameters":' + queryParams.value + '}';
+      const response = window.expenseQuery(report.scenario, raw);
+      if (response?.ok !== true) return queryFailure(response?.error);
+      const columns = checkedColumns(response.result);
+      if (!columns) return queryFailure("QUERY_RESULT_MISMATCH");
+      showQuery(response.result, columns);
+    } catch {
+      queryFailure();
+    }
+  }
+
+  function queryExample(documents) {
+    queryEditor.value = documents ?
+      "ВЫБРАТЬ Шаг, Документ, Ревизия, Действие,\n        Товар, Количество, ОтменяетШаг\nИЗ Движения\nГДЕ Товар = &Товар\nУПОРЯДОЧИТЬ ПО Шаг" :
+      "ВЫБРАТЬ Товар, НачальныйОстаток, Расход, Возврат, КонечныйОстаток\nИЗ Обороты\nГДЕ Товар = &Товар";
+    queryParams.value = JSON.stringify({ Товар: queryContext.sku }, null, 2);
+    executeQuery();
+  }
+
+  byId("query-open").addEventListener("click", () => {
+    const sku = registerBalances.querySelector("input:checked")?.value;
+    if (!registerDialog.open || !register || !sku) return;
+    if (!queryContext) {
+      queryContext = { after: register.after, through: register.through, sku };
+      byId("query-period").textContent = register.warehouse + " · " + byId("register-period").textContent;
+      byId("query-product").textContent = sku;
+      queryExample(false);
+    }
+    openDialog(queryDialog, "query-title");
+  });
+  byId("query-balances").addEventListener("click", () => queryExample(false));
+  byId("query-documents").addEventListener("click", () => queryExample(true));
+  byId("query-execute").addEventListener("click", executeQuery);
+  for (const field of [queryEditor, queryParams]) {
+    field.addEventListener("input", clearQueryResult);
+    field.addEventListener("keydown", event => {
+      if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) ||
+          event.altKey || event.shiftKey || event.isComposing || event.defaultPrevented) return;
+      event.preventDefault();
+      if (!event.repeat) executeQuery();
+    });
+  }
 
   const inspection = byId("inspect-dialog");
   const sourceArea = byId("inspect-source");

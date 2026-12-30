@@ -4,12 +4,26 @@ import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {readFileSync, writeFileSync} from "node:fs";
 import {resolve} from "node:path";
-import {networkInterfaces} from "node:os";
+import {machine, networkInterfaces} from "node:os";
 import {pathToFileURL} from "node:url";
 
 const engine = process.argv[2];
 const engines = new Map([["chromium", chromium], ["firefox", firefox], ["webkit", webkit]]);
 assert.ok(process.argv.length === 3 && engines.has(engine), "Expected chromium, firefox or webkit");
+// This profile exercises only the standalone HTML on a hosted Apple Silicon runner.
+const macProfile = process.platform === "darwin" || process.env.RUNNER_OS === "macOS" ||
+  process.env.HOST_LABEL === "macos-15";
+if (macProfile) {
+  assert.equal(engine, "chromium");
+  assert.equal(process.env.GITHUB_ACTIONS, "true");
+  assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
+  assert.equal(process.env.HOST_LABEL, "macos-15");
+  assert.equal(process.env.RUNNER_OS, "macOS");
+  assert.equal(process.env.RUNNER_ARCH, "ARM64");
+  assert.equal(process.platform, "darwin");
+  assert.equal(process.arch, "arm64");
+  assert.equal(machine(), "arm64");
+}
 const output = resolve("output");
 const artifact = name => resolve(output, "expense", name);
 const fixture = name => resolve("rust/posting-core/fixtures", name);
@@ -39,6 +53,11 @@ assert.equal(hash(Buffer.from(embedded[1], "base64")), receipt.wasm);
 const explanation = JSON.parse(verified(artifact("explanation.json"), receipt.explanation));
 const recording = JSON.parse(verified(artifact("debug.json"), receipt.debug));
 const register = JSON.parse(verified(artifact("register.json"), receipt.register));
+const queryInput = verified(fixture("query.json"), receipt.query_input);
+const query = JSON.parse(verified(artifact("query.json"), receipt.query));
+const request = JSON.parse(queryInput);
+assert.deepEqual([request.after, request.through, request.parameters], [6, 8, {Товар: "CABLE"}]);
+assert.deepEqual(query.rows, [["CABLE", 107500, 7500, 12500, 112500]]);
 const model = JSON.parse(verified(artifact("application.json"), receipt.application));
 const attestation = verified(artifact("replay-receipt.json"), receipt.replay_receipt);
 const proof = JSON.parse(attestation);
@@ -93,6 +112,108 @@ async function checkLedger(page, step) {
   }
 }
 
+async function checkQuery(page, target) {
+  const ask = raw => page.evaluate(([data, text]) => window.expenseQuery(data, text), [expected.scenario, raw]);
+  const refused = [
+    [{...request, parameters: {Документ: "RN-001"}}, "INVALID_QUERY_PARAMETER"],
+    [{...request, text: "ВЫБРАТЬ Товар ИЗ Архив", parameters: {}}, "UNKNOWN_QUERY_TABLE"],
+  ];
+  const empty = {...request, parameters: {Товар: "FUSE"}};
+  assert.deepEqual(await ask(queryInput), {ok: true, result: query});
+  for (const [input, error] of refused) {
+    assert.deepEqual(await ask(JSON.stringify(input)), {ok: false, error});
+  }
+  assert.deepEqual(await ask(JSON.stringify(empty)), {ok: true, result: {...query, rows: []}});
+
+  const registerDialog = page.locator("#register-dialog");
+  const dialog = page.locator("#query-dialog");
+  const rows = page.locator("#query-body tr");
+  const draft = () => page.locator("#invoice input, #invoice select").evaluateAll(fields =>
+    fields.map(field => [field.value, field.disabled]));
+  const before = await draft();
+  const checkRange = async () => {
+    await expect(registerDialog).toBeVisible();
+    await expect(page.locator("#register-after")).toHaveValue("6");
+    await expect(page.locator("#register-through")).toHaveValue("8");
+    await expect(page.locator("#register-period")).toHaveText("Шаги 7–8");
+    await expect(page.locator('#register-balances input[value="CABLE"]')).toBeChecked();
+  };
+  const checkResult = async count => {
+    await expect(dialog).toBeVisible();
+    await expect(page.locator("#query-product")).toHaveText("CABLE");
+    await expect(page.locator("#query-result")).toBeVisible();
+    await expect(page.locator("#query-error")).toBeHidden();
+    await expect(page.locator("#query-empty")).toBeHidden();
+    await expect(rows).toHaveCount(count);
+    for (let i = 0; i < count; i++) await expect(rows.nth(i)).toBeVisible();
+  };
+  const checkDocuments = async () => {
+    await checkResult(2);
+    for (const [index, step, document, delta] of [[0, 7, "RN-002", -7500], [1, 8, "RN-001", 12500]]) {
+      const row = rows.nth(index);
+      await expect(row.locator("button[data-step]")).toHaveAttribute("data-step", String(step));
+      await expect(row).toContainText(document);
+      await expect(row.locator("td[data-milli]")).toHaveAttribute("data-milli", String(delta));
+    }
+    await expect(rows.first().locator("button[data-origin]")).toHaveCount(0);
+    await expect(rows.last().locator("button[data-origin]")).toHaveAttribute("data-origin", "1");
+  };
+
+  await page.click("#register-open");
+  await page.selectOption("#register-after", "6");
+  await page.selectOption("#register-through", "8");
+  await checkRange();
+  await page.click("#query-open");
+  await checkResult(1);
+  await expect(page.locator("#query-editor")).toHaveValue(request.text);
+  assert.deepEqual(JSON.parse(await page.inputValue("#query-params")), request.parameters);
+  await expect(rows).toContainText("CABLE");
+  const amounts = await rows.locator("td[data-milli]").evaluateAll(cells => cells.map(cell => Number(cell.dataset.milli)));
+  assert.deepEqual(amounts, query.rows[0].slice(1));
+  // A rejected request must never present stale rows or claim a successful empty selection.
+  for (const [input, code] of [...refused, [empty, null]]) {
+    await page.fill("#query-editor", input.text);
+    await page.fill("#query-params", JSON.stringify(input.parameters));
+    await page.click("#query-execute");
+    await expect(rows).toHaveCount(0);
+    await expect(page.locator("#query-result")).toBeHidden();
+    await expect(page.locator("#query-empty")).toBeVisible({visible: !code});
+    await expect(page.locator("#query-error")).toBeVisible({visible: Boolean(code)});
+    if (code) await expect(page.locator("#query-error")).toHaveAttribute("data-error", code);
+  }
+  await page.click("#query-documents");
+  await checkDocuments();
+  const text = await page.inputValue("#query-editor");
+  const parameters = await page.inputValue("#query-params");
+  assert.deepEqual(JSON.parse(parameters), request.parameters);
+  await rows.locator('button[data-step="8"]').click();
+  await expect(dialog).toBeHidden();
+  await expect(registerDialog).toBeHidden();
+  await expect(target).toHaveAttribute("aria-current", "step");
+  await expect(target).toBeFocused();
+  await checkLedger(page, steps[7]);
+
+  await page.click("#register-open");
+  await checkRange();
+  await page.click("#query-open");
+  await expect(page.locator("#query-editor")).toHaveValue(text);
+  await expect(page.locator("#query-params")).toHaveValue(parameters);
+  await checkDocuments();
+  await page.click("#query-close");
+  await expect(dialog).toBeHidden();
+  await checkRange();
+  await page.click("#register-close");
+  await expect(target).toHaveAttribute("aria-current", "step");
+  assert.deepEqual(await draft(), before);
+  await page.click("#copy-open");
+  assert.deepEqual(JSON.parse(await page.inputValue("#scenario-json")), expected.scenario);
+  await page.click("#copy-close");
+  return {
+    query_matched: true, query_parameter_refused: true, query_table_refused: true, query_empty_distinct: true,
+    query_documents_matched: true, query_step_8_opened: true, query_context_restored: true,
+  };
+}
+
 async function exercise(page) {
   const history = page.locator("#history button");
   const entry = n => page.locator("#history button[data-step='" + n + "']");
@@ -132,6 +253,7 @@ async function exercise(page) {
   await verify(JSON.stringify(changed), false);
   await expect(result).toHaveAttribute("data-error", "RECEIPT_MISMATCH");
   await page.click("#receipt-close");
+  const queryChecks = await checkQuery(page, entry(8));
   for (const [i, step] of steps.entries()) {
     const row = entry(i + 1);
     await row.click();
@@ -182,15 +304,26 @@ async function exercise(page) {
   await expect(history).toHaveCount(steps.length);
   await checkLedger(page, steps.at(-1));
   await expect(page.locator("#file")).toHaveValue("");
+  let fileReopens = 0;
   for (let i = 0; i < 2; i++) {
+    if (i === 1) {
+      // Leave the last step without editing the saved scenario. Clearing the
+      // file input alone would leave this earlier posting selected.
+      await entry(1).click();
+      await expect(entry(1)).toHaveAttribute("aria-current", "step");
+      await expect(entry(saved.commands.length)).toHaveAttribute("aria-current", "false");
+      await checkLedger(page, steps[0]);
+    }
     await page.setInputFiles("#file", savedPath);
     await expect(page.locator("#file")).toHaveValue("");
     await expect(page.locator("#notice")).toContainText("Сценарий открыт");
     await expect(history).toHaveCount(saved.commands.length);
     await expect(page.locator("#open")).toBeEnabled();
+    await expect(entry(saved.commands.length)).toHaveAttribute("aria-current", "step");
+    await expect(page.locator("#revision")).toHaveText("2");
+    await checkLedger(page, {status: denied.status, movements: [], balances: saved.opening});
+    fileReopens++;
   }
-  await expect(page.locator("#revision")).toHaveText("2");
-  await checkLedger(page, {status: denied.status, movements: [], balances: saved.opening});
   await page.click("#replay");
   await expect(page.locator("#notice")).toContainText("Сценарий повторён");
   await expect(history).toHaveCount(saved.commands.length);
@@ -211,7 +344,8 @@ async function exercise(page) {
     text_steps: steps.length, rejection_step: rejection, rejection_line: decision, full_fragment: true,
     latest_step: steps.length, trace_matched: true, reopened_steps: saved.commands.length,
     receipt_verified: true, changed_decision_refused: true,
-    correction_matched: true, correction_refused: true, invalid_utf8_preserved: true, file_reopens: 2,
+    ...queryChecks,
+    correction_matched: true, correction_refused: true, invalid_utf8_preserved: true, file_reopens: fileReopens,
     replayed: true, posted_revision: 3, cable_milli: 119999,
   };
 }
@@ -240,6 +374,18 @@ const requests = [];
 const pageErrors = [];
 let page;
 try {
+  if (macProfile) {
+    // Inspect the launched Chromium without storing its arguments or profile path.
+    const session = await browser.newBrowserCDPSession();
+    try {
+      const {arguments: flags} = await session.send("Browser.getBrowserCommandLine");
+      const unsafe = new Set(["--no-sandbox", "--disable-gpu-sandbox", "--single-process"]);
+      assert.ok(flags.length > 0, "Missing Chromium command line");
+      assert.ok(!flags.some(flag => unsafe.has(flag.split("=")[0])), "Unexpected Chromium sandbox override");
+    } finally {
+      await session.detach();
+    }
+  }
   const context = await browser.newContext({offline: !kernelOffline, serviceWorkers: "block", locale: "ru-RU"});
   context.on("request", request => {
     if (request.url() !== url) requests.push(request.resourceType());
@@ -254,14 +400,21 @@ try {
   verifyNetwork();
   const checks = await exercise(page);
   verifyNetwork();
+  if (macProfile) {
+    assert.equal(page.url(), url);
+    assert.equal(context.pages().length, 1);
+    assert.equal(await page.evaluate(() => navigator.onLine), false);
+  }
   assert.deepEqual(requests, []);
   assert.deepEqual(pageErrors, []);
   const report = {
     schema: 1, scope: "expense-portable", source, run, attempt, platform: process.platform,
+    ...(macProfile ? {arch: process.arch, runner_label: process.env.HOST_LABEL, sandbox_flags_checked: true} : {}),
     isolation: kernelOffline ? "linux-netns" : "browser-offline",
     engine, browser: browser.version(), html: receipt.html, wasm: receipt.wasm,
     client_module: receipt.client_module, explanation: receipt.explanation, debug: receipt.debug,
     register: receipt.register, saved: savedHash,
+    query_input: receipt.query_input, query: receipt.query,
     application: receipt.application, replay_receipt: receipt.replay_receipt,
     corrected: receipt.corrected, correction_journal: receipt.correction_journal,
     native_session: false, offline: true, requests, page_errors: pageErrors, checks,

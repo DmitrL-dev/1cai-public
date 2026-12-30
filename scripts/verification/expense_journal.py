@@ -57,6 +57,9 @@ def main():
     expected = json.loads((FIXTURE / "expected.json").read_bytes())
     scenario = json.loads((FIXTURE / "expense.json").read_bytes())
     assert scenario == expected["scenario"] and len(scenario["commands"]) == 10
+    query_file = FIXTURE / "query.json"
+    request = json.loads(query_file.read_bytes())
+    assert (request["after"], request["through"]) == (6, 8)
     initial = {**scenario, "commands": []}
     assert initial == json.loads((FIXTURE / "opening.json").read_bytes())
     history = []
@@ -77,12 +80,26 @@ def main():
                 "position": i, "step": expected["trace"]["steps"][i - 1],
             }
             history.append((op, reply))
+            if i == request["through"] - 1:
+                # The exact same request becomes valid once step eight exists.
+                prefix = digest(path / "history.json")
+                read = ["journal", "query", path, "-"]
+                assert invoke(read, request) == (2, b"", b"INVALID_RANGE\n")
+                assert digest(path / "history.json") == prefix
+                invalid = dict(request, through=i, text=request["text"] + ";")
+                assert invoke(read, invalid) == (2, b"", b"INVALID_QUERY_SYNTAX\n")
+                assert digest(path / "history.json") == prefix
         frozen = digest(path / "history.json")
+        rows = invoke(["journal", "query", path, query_file])
+        assert success(rows)["rows"] == [["CABLE", 107500, 7500, 12500, 112500]]
+        assert digest(path / "history.json") == frozen
         for op, original in reversed(history):
             assert invoke(["journal", "apply", path, "-"], op) == original
         assert digest(path / "history.json") == frozen
         assert success(invoke(["journal", "report", path])) == expected
-        assert success(invoke(["journal", "export", path])) == scenario
+        exported = success(invoke(["journal", "export", path]))
+        assert exported == scenario
+        assert invoke(["query", "-", query_file], exported) == rows
 
         # Unlike a scenario export, an offline recovery must retain every
         # request identity, including the old business rejections.
@@ -100,6 +117,7 @@ def main():
         assert invoke(restore) == invoke(backup_command) == (2, b"", b"ALREADY_EXISTS\n")
         for op, original in reversed(history):
             assert invoke(["journal", "apply", restored, "-"], op) == original
+        assert invoke(["journal", "query", restored, "-"], request) == rows
         assert digest(restored / "history.json") == digest(path / "history.json") == frozen
         recovered = success(invoke(["journal", "export", restored]))
         assert recovered == scenario
@@ -154,6 +172,9 @@ def main():
             "initializations": len(created), "created": len(winners),
             "steps": len(history), "retried": len(history),
             "register_sha256": digest(OUT / "register.json"),
+            "query_input_sha256": digest(query_file), "query_sha256": hashlib.sha256(rows[1]).hexdigest(),
+            "query_checks": dict(export_match=True, restored_match=True, syntax_refused=True,
+                                 future_range_refused=True, unchanged_history=True),
             "recovery": dict(backup=receipt, restored_history=frozen, identical_retries=len(history),
                              wrong_pin_refused=True, no_replacement=True, embedded_bsl_matched=True),
             "unchanged_history": frozen, "contention": contention,

@@ -15,11 +15,21 @@ on:
       - tests/gui/browser/expense-portable.mjs
       - tests/gui/browser/expense-debug.mjs
       - tests/gui/browser/expense-register.mjs
+      - tests/gui/browser/expense-query.mjs
       - tests/gui/browser/expense-receipt.mjs
       - tests/gui/browser/expense-correction.mjs
       - scripts/verification/expense_journal.py
       - scripts/verification/expense_correction.py
       - scripts/verification/expense_dap.py
+      - scripts/verification/expense_query_cost.py
+      - scripts/verification/expense_transfer.py
+      - tests/unit/test_expense_query_cost.py
+      - tests/unit/test_expense_windows.py
+      - scripts/verification/editor_workbench/expense_windows.py
+      - scripts/verification/editor_workbench/expense-window.test.cjs
+      - scripts/verification/editor_workbench/supervisor.py
+      - rentgen_core/native_process.py
+      - rentgen_core/errors.py
       - scripts/verification/expense_users.py
       - scripts/verification/editor_workbench/expense-window.cjs
       - scripts/verification/editor_workbench/expense_window.py
@@ -42,11 +52,21 @@ on:
       - tests/gui/browser/expense-portable.mjs
       - tests/gui/browser/expense-debug.mjs
       - tests/gui/browser/expense-register.mjs
+      - tests/gui/browser/expense-query.mjs
       - tests/gui/browser/expense-receipt.mjs
       - tests/gui/browser/expense-correction.mjs
       - scripts/verification/expense_journal.py
       - scripts/verification/expense_correction.py
       - scripts/verification/expense_dap.py
+      - scripts/verification/expense_query_cost.py
+      - scripts/verification/expense_transfer.py
+      - tests/unit/test_expense_query_cost.py
+      - tests/unit/test_expense_windows.py
+      - scripts/verification/editor_workbench/expense_windows.py
+      - scripts/verification/editor_workbench/expense-window.test.cjs
+      - scripts/verification/editor_workbench/supervisor.py
+      - rentgen_core/native_process.py
+      - rentgen_core/errors.py
       - scripts/verification/expense_users.py
       - scripts/verification/editor_workbench/expense-window.cjs
       - scripts/verification/editor_workbench/expense_window.py
@@ -68,6 +88,7 @@ jobs:
     outputs:
       artifact_id: ${{ steps.offline.outputs.artifact-id }}
       cli_sha256: ${{ steps.cli.outputs.sha256 }}
+      peer_cut_sha256: ${{ steps.cli.outputs.peer_cut_sha256 }}
     env:
       MANIFEST: rust/posting-core/Cargo.toml
       CARGO_BUILD_JOBS: '2'
@@ -97,9 +118,11 @@ jobs:
         run: |
           set -euo pipefail
           cargo +1.92.0 test --locked --offline --manifest-path "$MANIFEST" --all-targets
-          cargo +1.92.0 build --locked --offline --manifest-path "$MANIFEST" --release --bin rentgen-expense --example offline --example notices
+          cargo +1.92.0 build --locked --offline --manifest-path "$MANIFEST" --release --bin rentgen-expense --example offline --example notices --example peer_cut
           "$CARGO_TARGET_DIR/release/examples/notices" output/expense/NOTICES.txt
           install -m 755 "$CARGO_TARGET_DIR/release/rentgen-expense" output/expense/rentgen-expense
+          install -m 755 "$CARGO_TARGET_DIR/release/examples/peer_cut" output/expense/peer-cut
+          printf 'peer_cut_sha256=%s\n' "$(sha256sum output/expense/peer-cut | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           printf 'sha256=%s\n' "$(sha256sum output/expense/rentgen-expense | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           output/expense/rentgen-expense run rust/posting-core/fixtures/expense.json > output/expense/actual.json
           output/expense/rentgen-expense run-bsl rust/posting-core/fixtures/expense.json > "$RUNNER_TEMP/from-bsl.json"
@@ -116,8 +139,25 @@ jobs:
             all(.events[]; .stack == [{function:"ПрименитьКоманду",line:.line},{function:"РассчитатьШаги",line:48}])
           ' output/expense/debug.json
           output/expense/rentgen-expense register rust/posting-core/fixtures/expense.json 0 10 > output/expense/register.json
-          output/expense/rentgen-expense describe > output/expense/application.json
+          output/expense/rentgen-expense query rust/posting-core/fixtures/expense.json rust/posting-core/fixtures/query.json > output/expense/query.json
+          jq -e --slurpfile register output/expense/register.json '
+            .schema == "rentgen.expense.rows/1" and .table == "Обороты" and
+            .warehouse == $register[0].warehouse and .after == 6 and .through == 8 and
+            ([.columns[].name] == ["Товар","НачальныйОстаток","Расход","Возврат","КонечныйОстаток"]) and
+            ([.columns[].kind] == ["sku","milli","milli","milli","milli"]) and
+            .rows == [["CABLE",107500,7500,12500,112500]]
+          ' output/expense/query.json
           output/expense/rentgen-expense attest rust/posting-core/fixtures/expense.json > output/expense/replay-receipt.json
+          output/expense/rentgen-expense transfer-plan rust/posting-core/fixtures/expense.json \
+            rust/posting-core/fixtures/expected.json SYNTH > output/expense/transfer-plan.json
+          jq -e --slurpfile attestation output/expense/replay-receipt.json '
+            .schema == "rentgen.expense.transfer/1" and .run_id == "SYNTH" and
+            .warehouse == "SKLAD-01" and .steps == 10 and .rejected == 5 and
+            .products == 4 and .documents == 2 and .movements == 12 and
+            .reversals == [[8,1],[10,7]] and .attestation == $attestation[0] and
+            (.history_sha256 | test("^[0-9a-f]{64}$"))
+          ' output/expense/transfer-plan.json
+          output/expense/rentgen-expense describe > output/expense/application.json
           output/expense/rentgen-expense verify-receipt rust/posting-core/fixtures/expense.json output/expense/replay-receipt.json \
             | jq -e '. == {matched:true}'
           jq -e --slurpfile expected rust/posting-core/fixtures/expected.json '
@@ -234,7 +274,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [dap, users, window]
+        check: [dap, users, window, query-cost, transfer]
     env:
       RENTGEN_CLI_SHA256: ${{ needs.replay.outputs.cli_sha256 }}
     steps:
@@ -259,6 +299,12 @@ jobs:
           test -f "$cli" && test ! -L "$cli" || exit 1
           printf '%s  %s\n' "$RENTGEN_CLI_SHA256" "$cli" | sha256sum -c -
           chmod 755 "$cli"
+      - name: Reconcile 64 movements and compare the query to full register reads
+        if: matrix.check == 'query-cost'
+        run: python -I -B scripts/verification/expense_query_cost.py
+      - name: Resume the transfer after a reversal, publish once and recover the latest copy
+        if: matrix.check == 'transfer'
+        run: python -I -B scripts/verification/expense_transfer.py
       - name: Drive the Linux adapter through two pipes and reject invalid requests
         if: matrix.check == 'dap'
         run: |
@@ -266,10 +312,24 @@ jobs:
             rust/posting-core/fixtures/expense.json 6 output/dap-linux.json
       - name: Concurrent users, live revocation and recovery under distinct Linux UIDs
         if: matrix.check == 'users'
+        env:
+          RENTGEN_PEER_CUT_SHA256: ${{ needs.replay.outputs.peer_cut_sha256 }}
         run: |
           set -euo pipefail
+          [[ "$RENTGEN_PEER_CUT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          peer=output/expense/peer-cut
+          test -f "$peer" && test ! -L "$peer" || exit 1
+          printf '%s  %s\n' "$RENTGEN_PEER_CUT_SHA256" "$peer" | sha256sum -c -
+          chmod 755 "$peer"
           docker pull ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
           python -I -B scripts/verification/expense_users.py
+      - if: matrix.check == 'window'
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.15.0'
+      - name: Verify the observer binds its own fresh profile
+        if: matrix.check == 'window'
+        run: node --test scripts/verification/editor_workbench/expense-window.test.cjs
       - name: Build the Linux debugger from the exact CLI and dependency notices
         if: matrix.check == 'window'
         run: |
@@ -290,7 +350,12 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: expense-${{ matrix.check }}-linux
-          path: ${{ matrix.check == 'dap' && 'output/dap-linux.json' || matrix.check == 'users' && 'output/expense/warehouse-users.json' || 'output/expense-window.json' }}
+          path: >-
+            ${{ matrix.check == 'dap' && 'output/dap-linux.json' ||
+                matrix.check == 'users' && 'output/expense/warehouse-users.json' ||
+                matrix.check == 'query-cost' && 'output/query-cost.json' ||
+                matrix.check == 'transfer' && 'output/expense-transfer.json' ||
+                'output/expense-window.json' }}
           if-no-files-found: error
 
   portable:
@@ -300,6 +365,8 @@ jobs:
       matrix:
         include:
           - os: windows-2022
+            engine: chromium
+          - os: macos-15
             engine: chromium
           - os: ubuntu-22.04
             engine: firefox
@@ -344,8 +411,12 @@ jobs:
         shell: bash
         env:
           ENGINE: ${{ matrix.engine }}
+          HOST_LABEL: ${{ matrix.os }}
         run: |
           set -euo pipefail
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            [[ "$HOST_LABEL" == macos-15 && "$(sw_vers -productVersion)" == 15.* && "$(uname -m)" == arm64 ]]
+          fi
           if [[ "$ENGINE" == webkit ]]; then
             unshare --user --map-current-user --net -- node tests/gui/browser/expense-portable.mjs "$ENGINE"
           else
@@ -357,6 +428,9 @@ jobs:
       - name: Reconcile turnover, reversals and the visible warehouse ledger
         if: ${{ !cancelled() && matrix.engine == 'chromium' && runner.os == 'Linux' }}
         run: node tests/gui/browser/expense-register.mjs
+      - name: Project and sort register rows, reopen a posting outside the interval
+        if: ${{ !cancelled() && matrix.engine == 'chromium' && runner.os == 'Linux' }}
+        run: node tests/gui/browser/expense-query.mjs
       - name: Recalculate the typed receipt and reject a changed decision or model
         if: ${{ !cancelled() && matrix.engine == 'chromium' && runner.os == 'Linux' }}
         run: node tests/gui/browser/expense-receipt.mjs
@@ -371,6 +445,7 @@ jobs:
             output/portable-failure.png
             output/expense/debug-failure.png
             output/expense/register-failure.png
+            output/expense/query-failure.png
             output/expense/receipt-failure.png
             output/expense/correction-failure.png
           if-no-files-found: ignore
@@ -391,6 +466,8 @@ jobs:
             output/expense/debug-browser.json
             output/expense/register.png
             output/expense/register-browser.json
+            output/expense/query.png
+            output/expense/query-browser.json
             output/expense/receipt.png
             output/expense/receipt-browser.json
             output/expense/correction.png
@@ -432,6 +509,9 @@ jobs:
           assert run("explain-bsl") == (golden / "explanation.json").read_bytes()
           assert run("debug-bsl", "6") == (golden / "debug.json").read_bytes()
           assert run("register", "0", "10") == (golden / "register.json").read_bytes()
+          query_input = Path("fixtures/query.json")
+          assert run("query", query_input) == (golden / "query.json").read_bytes()
+          assert run("transfer-plan", "fixtures/expected.json", "SYNTH") == (golden / "transfer-plan.json").read_bytes()
           app = subprocess.run([exe, "describe"], capture_output=True, check=True, timeout=20)
           assert app.stdout == (golden / "application.json").read_bytes() and not app.stderr
           assert run("attest") == (golden / "replay-receipt.json").read_bytes()
@@ -453,6 +533,8 @@ jobs:
                      attempt=os.environ["GITHUB_RUN_ATTEMPT"], platform="windows-x64",
                      cli=sha(exe), report=sha(golden/"actual.json"), explanation=sha(golden/"explanation.json"),
                      notices=sha(out/"NOTICES.txt"), debug=sha(golden/"debug.json"), register=sha(golden/"register.json"),
+                     query_input=sha(query_input), query=sha(golden/"query.json"),
+                     transfer_plan=sha(golden/"transfer-plan.json"),
                      replay_receipt=sha(golden/"replay-receipt.json"), application=sha(golden/"application.json"),
                      change_sha256=sha(change), prefix_sha256=sha(before),
                      corrected_sha256=sha(golden/"corrected.json"), correction_refused=True,
@@ -498,4 +580,16 @@ jobs:
         with:
           name: expense-debugger-win32-x64
           path: output/expense-debug-win32-x64.vsix
+          if-no-files-found: error
+      - name: Verify the Windows observer and private profile guards
+        if: matrix.engine == 'cli'
+        run: node --test scripts/verification/editor_workbench/expense-window.test.cjs
+      - name: Install the Windows VSIX and inspect the session in pinned VSCodium
+        if: matrix.engine == 'cli'
+        run: python -I -B scripts/verification/editor_workbench/expense_windows.py
+      - if: matrix.engine == 'cli'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: expense-window-windows
+          path: output/expense-window-windows.json
           if-no-files-found: error

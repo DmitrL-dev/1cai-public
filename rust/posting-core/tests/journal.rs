@@ -274,6 +274,60 @@ fn checksum(raw: &[u8]) -> String {
 }
 
 #[test]
+fn query_sees_the_complete_correction_even_when_its_receipt_is_lost() {
+    let ws = Workspace::new();
+    ws.init();
+    ws.apply(&post("REQ-1", "D-1"));
+    let proof = parse(&success(ws.call(&["journal", "attest", DIR], b"")));
+    let base = proof["scenario_sha256"].as_str().unwrap();
+    let correct = ["journal", "correct", DIR, "FIX", base, "-"];
+    let change = json!({
+        "warehouse":"W-1", "document":"D-1", "expected_revision":1,
+        "lines":[{"sku":"CABLE", "milli":600}]
+    })
+    .to_string();
+    let query = ["journal", "query", DIR, "-"];
+    let movements = |through: usize| {
+        serde_json::to_vec(&json!({
+            "schema":"rentgen.expense.query/1", "after":1, "through":through,
+            "text":"ВЫБРАТЬ Шаг, Действие, Количество, ОтменяетШаг ИЗ Движения",
+            "parameters":{}
+        }))
+        .unwrap()
+    };
+
+    // No reader can receive the receipt. Hold back the final byte and EOF
+    // so the first query runs strictly before the writer can commit.
+    let original = fs::read(ws.history()).unwrap();
+    let mut writer = ws.spawn(&correct);
+    drop(writer.stdout.take().unwrap());
+    let mut input = writer.stdin.take().unwrap();
+    input
+        .write_all(change.strip_suffix('}').unwrap().as_bytes())
+        .unwrap();
+    ws.reject(&query, &movements(2), "INVALID_RANGE");
+    assert_eq!(fs::read(ws.history()).unwrap(), original);
+    input.write_all(b"}").unwrap();
+    drop(input);
+    let lost = writer.wait_with_output().unwrap();
+    assert_eq!(lost.status.code(), Some(2));
+    assert_eq!(lost.stderr, b"WRITE_FAILED\n");
+
+    // Inspect the committed pair before retrying, so the retry cannot mask
+    // a missing replacement posting or a second cancellation.
+    let committed = fs::read(ws.history()).unwrap();
+    let result = parse(&success(ws.call(&query, &movements(3))));
+    assert_eq!(
+        result["rows"],
+        json!([[2, "cancel", 1000, 1], [3, "post", -600, null]])
+    );
+    let retry = parse(&success(ws.call(&correct, change.as_bytes())));
+    assert_eq!(retry["cancel"]["position"], 2);
+    assert_eq!(retry["post"]["position"], 3);
+    assert_eq!(fs::read(ws.history()).unwrap(), committed);
+}
+
+#[test]
 fn restored_copy_replays_old_success_and_rejection_before_accepting_new_work() {
     let ws = Workspace::new();
     ws.init();

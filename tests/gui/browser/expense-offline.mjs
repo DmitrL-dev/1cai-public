@@ -34,6 +34,21 @@ const workbook = readFileSync(resolve(output, "Workbook.bsl"), "utf8");
 const explanation = JSON.parse(readFileSync(resolve(output, "explanation.json"), "utf8"));
 const recording = JSON.parse(readFileSync(resolve(output, "debug.json"), "utf8"));
 const register = JSON.parse(readFileSync(resolve(output, "register.json"), "utf8"));
+const queryInput = readFileSync(resolve(fixtures, "query.json"));
+const queryBytes = readFileSync(resolve(output, "query.json"));
+const query = JSON.parse(queryBytes);
+assert.deepEqual(execFileSync(cli, ["query", resolve(fixtures, "expense.json"), "-"],
+  {input: queryInput, timeout: 10000}), queryBytes);
+// The cancellation at step 8 restores the original issue from step 1.
+assert.deepEqual(query, {
+  schema: "rentgen.expense.rows/1", warehouse: "SKLAD-01", table: "Обороты", after: 6, through: 8,
+  columns: [
+    {name: "Товар", kind: "sku"}, {name: "НачальныйОстаток", kind: "milli"},
+    {name: "Расход", kind: "milli"}, {name: "Возврат", kind: "milli"},
+    {name: "КонечныйОстаток", kind: "milli"},
+  ],
+  rows: [["CABLE", 107500, 7500, 12500, 112500]],
+});
 const clientModule = readFileSync(resolve("integrations/expense-bsl/ExpenseDemo/Forms/Check/Ext/Form/Module.bsl"));
 const appBytes = readFileSync(resolve(output, "application.json"));
 const replayBytes = readFileSync(resolve(output, "replay-receipt.json"));
@@ -327,6 +342,15 @@ await openOffline("fixture", 1024, 820, async page => {
   assert.deepEqual(await page.evaluate(data => window.expenseInspect(data), expected.scenario), {ok: true, ...explanation});
   assert.deepEqual(await page.evaluate(data => window.expenseDebug(data, 6), expected.scenario), {ok: true, ...recording});
   assert.deepEqual(await page.evaluate(data => window.expenseRegister(data, 0, 10), expected.scenario), {ok: true, register});
+  const ask = raw => page.evaluate(([data, text]) => window.expenseQuery(data, text), [expected.scenario, raw]);
+  const request = JSON.parse(queryInput);
+  const replace = fields => JSON.stringify({...request, ...fields});
+  assert.deepEqual(await ask(queryInput.toString("utf8")), {ok: true, result: query});
+  assert.deepEqual(await ask(replace({parameters: {Документ: "RN-001"}})),
+    {ok: false, error: "INVALID_QUERY_PARAMETER"});
+  assert.deepEqual(await ask(replace({text: "ВЫБРАТЬ Товар ИЗ Архив", parameters: {}})),
+    {ok: false, error: "UNKNOWN_QUERY_TABLE"});
+  assert.deepEqual(await ask(replace({parameters: {Товар: "FUSE"}})), {ok: true, result: {...query, rows: []}});
   for (const range of [[null, 1], ["1", 2], [0, 2.5], [0, 11], [2, 1], [-1, 1], [0, 266]]) {
     assert.deepEqual(await page.evaluate(([data, pair]) => window.expenseRegister(data, ...pair), [expected.scenario, range]),
       {ok: false, error: "INVALID_RANGE"});
@@ -342,7 +366,8 @@ await openOffline("fixture", 1024, 820, async page => {
   await page.click("#compare");
   await expect(page.locator("#comparison")).toHaveAttribute("data-matched", "true");
   await page.click("#compare-close");
-  return {steps: 10, cli_matched: true, manual_report_matched: true, decisions: explanation.decisions};
+  return {steps: 10, cli_matched: true, manual_report_matched: true, decisions: explanation.decisions,
+    query_matched: true, query_parameter_refused: true, query_table_refused: true, query_empty_distinct: true};
 });
 
 // Exercise the exact HTML extracted from the BSL module in a new page with
@@ -458,6 +483,7 @@ const receipt = {
   explanation: hash(readFileSync(resolve(output, "explanation.json"))),
   debug: hash(readFileSync(resolve(output, "debug.json"))),
   register: hash(readFileSync(resolve(output, "register.json"))),
+  query_input: hash(queryInput), query: hash(queryBytes),
   application: hash(appBytes), replay_receipt: hash(replayBytes),
   correction_journal: hash(correctionBytes), prefix: hash(prefix), change: hash(change), corrected: hash(corrected),
   scenario: hash(scenario), expected: hash(readFileSync(resolve(fixtures, "expected.json"))),

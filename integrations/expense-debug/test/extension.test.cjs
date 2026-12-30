@@ -20,8 +20,10 @@ const command = 'rentgenExpense.debugDemo';
 const registration = () => ({dispose() {}});
 
 async function fixture(t, options = {}) {
-  const root = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'expense debug-'));
-  t.after(() => fs.rm(root, {recursive:true, force:true}));
+  const profile = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'expense debug-'));
+  t.after(() => fs.rm(profile, {recursive:true, force:true}));
+  const root = path.join(profile, 'extensions', 'rentgen.expense-debug-0.0.1');
+  await fs.mkdir(root, {recursive:true});
   const cli = path.join(root, 'bin', windows ? 'rentgen-expense.exe' : 'rentgen-expense');
   const input = path.join(root, 'data', 'expense.json');
   const manifest = path.join(root, 'inputs.json');
@@ -84,13 +86,32 @@ async function fixture(t, options = {}) {
   const context = {subscriptions:[], extensionMode:1, extensionPath:root,
     extensionUri:{scheme:'file', fsPath:root}, extension:{id:'rentgen.expense-debug', packageJSON:pkg},
     ...options.context};
+  options.adjustPaths?.(context, root);
   const extension = {};
   load(extension, name => name === 'vscode' ? api : require(name), root,
-    {platform:system, arch:options.arch ?? 'x64'});
+    {platform:system, arch:options.arch ?? 'x64', env:{
+      PATH:path.join(profile, 'other'), RENTGEN_EXPENSE_PROFILE:path.join(profile, 'observer'),
+      RENTGEN_EXPENSE_EXTENSION:path.join(profile, 'other'), RENTGEN_EXPENSE_CLI_SHA256:sha('other')
+    }});
   await extension.activate(context);
   t.after(() => context.subscriptions.reverse().forEach(item => item.dispose()));
   return Object.assign(f, {api, workspace, debug});
 }
+
+test('only Windows drive case may differ from the installed directory', async t => {
+  const f = await fixture(t, {adjustPaths(context, root) {
+    const drive = root[0] === root[0].toUpperCase() ? root[0].toLowerCase() : root[0].toUpperCase();
+    context.extensionUri.fsPath = context.extensionPath = drive + root.slice(1);
+  }});
+  assert.equal(await f.run(), true);
+  for (const other of [root => root + path.sep + '.', root => root.replace('expense-debug', 'Expense-Debug')]) {
+    const mismatch = await fixture(t, {adjustPaths(context, root) {
+      context.extensionUri.fsPath = other(root);
+    }});
+    assert.equal(await mismatch.run(), false);
+    assert.equal(mismatch.adapters.length, 0);
+  }
+});
 
 test('one local command, no declarative program, task, variable or workspace setting', () => {
   assert.equal(pkg.publisher + '.' + pkg.name, 'rentgen.expense-debug');
@@ -127,6 +148,56 @@ for (const early of [false, true]) test('fixed adapter and a single-use launch, 
     assert.notEqual(f.requests[0].rentgenTicket, f.requests[1].rentgenTicket);
     assert.equal(f.adapters.length, 2);
   });
+
+for (const delayed of [false, true]) test('the editor accepts launch before descriptor completion, delayed factory = ' + delayed,
+  {timeout:10000}, async t => {
+    const f = await fixture(t);
+    const snapshot = () => Promise.all([f.cli, f.input, f.manifest].map(async file =>
+      [sha(await fs.readFile(file)), (await fs.stat(file)).mode]));
+    const before = await snapshot();
+    const original = f.debug.startDebugging;
+    let completed;
+    f.debug.startDebugging = async (folder, request) => {
+      const session = {id:'accepted', type, configuration:f.resolve(folder, request)};
+      const issue = async () => {
+        if (delayed) await new Promise(resolve => setImmediate(resolve));
+        await f.descriptor(session);
+        f.started(session);
+        f.debug.activeDebugSession = session;
+      };
+      completed = issue().then(() => true, () => false);
+      return true;
+    };
+    assert.equal(await f.run(), true);
+    assert.equal(await completed, true);
+    assert.equal(await f.run(), false);
+    const prior = f.debug.activeDebugSession;
+    f.debug.activeDebugSession = undefined;
+    f.ended(prior);
+    await assert.rejects(f.descriptor(prior));
+    f.debug.startDebugging = original;
+    assert.equal(await f.run(), true);
+    assert.equal(f.adapters.length, 2);
+    assert.deepEqual(await snapshot(), before);
+  });
+
+test('termination revokes an accepted launch while waiting for its descriptor', {timeout:5000}, async t => {
+  const f = await fixture(t);
+  const original = f.debug.startDebugging;
+  let session;
+  f.debug.startDebugging = async (folder, request) => {
+    session = {id:'closed', type, configuration:f.resolve(folder, request)};
+    f.started(session);
+    setImmediate(() => f.ended(session));
+    return true;
+  };
+  assert.equal(await f.run(), false);
+  await assert.rejects(f.descriptor(session));
+  assert.equal(f.adapters.length, 0);
+  assert.deepEqual(f.stopped, []);
+  f.debug.startDebugging = original;
+  assert.equal(await f.run(), true);
+});
 
 test('no launch.json, caller parameters or substituted adapter', async t => {
   const f = await fixture(t);

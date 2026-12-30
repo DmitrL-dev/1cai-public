@@ -211,9 +211,11 @@ def _vsix(path, expected_sha):
     return raw, metadata["version"]
 
 
-def installed_extension(extensions, raw, identity, version, target=None):
+def installed_extension(extensions, raw, identity, version):
+    # The 1.135.0 local VSIX installer creates ExtensionKey(id, version).
+    # Only a gallery install puts a target platform in the directory name.
     _plain(extensions)
-    name = identity + "-" + version + ("-" + target if target else "")
+    name = identity + "-" + version
     for entry in extensions.iterdir():
         if entry.name == name:
             continue

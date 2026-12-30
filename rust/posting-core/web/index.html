@@ -239,6 +239,7 @@
         <span>Проведений <strong id="register-posted"></strong></span>
         <span>Отмен <strong id="register-cancelled"></strong></span>
         <span>Отказов <strong id="register-rejected"></strong></span>
+        <button type="button" id="query-open" aria-haspopup="dialog">Запрос к регистру</button>
       </div>
       <div class="register-table register-totals">
         <table aria-label="Обороты по товарам">
@@ -264,6 +265,57 @@
             <th scope="col">Исходное проведение</th>
           </tr></thead>
           <tbody id="register-movements"></tbody>
+        </table>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="query-dialog" aria-labelledby="query-title" aria-describedby="query-period">
+    <div class="register-heading">
+      <div>
+        <h2 id="query-title" tabindex="-1">Запрос к регистру</h2>
+        <p id="query-period"></p>
+      </div>
+      <button type="button" id="query-close" data-close>К оборотам</button>
+    </div>
+    <div class="query-examples" role="group" aria-label="Вставить и выполнить пример">
+      <span>Примеры для <code id="query-product"></code></span>
+      <button type="button" id="query-balances">Обороты</button>
+      <button type="button" id="query-documents">По документам</button>
+    </div>
+    <div class="query-fields">
+      <label>Текст запроса
+        <textarea id="query-editor" rows="6" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="query-help"></textarea>
+      </label>
+      <label>Параметры в JSON
+        <textarea id="query-params" rows="6" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="query-help"></textarea>
+      </label>
+    </div>
+    <div class="query-toolbar">
+      <button type="button" id="query-execute" class="primary" aria-keyshortcuts="Control+Enter Meta+Enter">Выполнить</button>
+      <span id="query-shortcut">Ctrl + Enter</span>
+      <span>Только чтение</span>
+    </div>
+    <details id="query-help">
+      <summary>Поля, отбор и порядок строк</summary>
+      <p><strong>Обороты</strong> · Товар, НачальныйОстаток, Расход, Возврат, КонечныйОстаток.</p>
+      <p><strong>Движения</strong> · Шаг, Документ, Ревизия, Действие, Товар, Количество, ОтменяетШаг.</p>
+      <p>В <code>ГДЕ</code> используйте одноимённый параметр. Например, для <code>Количество &lt; &amp;Количество</code>
+        задайте <code>{"Количество": 0}</code>. Количества в параметрах указаны в тысячных долях.
+        Для отбора без параметров уберите <code>ГДЕ</code> и оставьте <code>{}</code>.</p>
+      <p>Связывайте условия через <code>И</code>. Для текста доступны <code>=</code> и <code>&lt;&gt;</code>,
+        для чисел также <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>.
+        Действие принимает значения <code>post</code> и <code>cancel</code>. По полю ОтменяетШаг отбор недоступен.</p>
+      <p>Для сортировки добавьте <code>УПОРЯДОЧИТЬ ПО Шаг УБЫВ, Товар ВОЗР</code>.
+        Чтобы открыть документ, включите в выборку Шаг или ОтменяетШаг.</p>
+    </details>
+    <p id="query-error" role="alert" data-tone="error" hidden></p>
+    <p id="query-empty" role="status" hidden>По заданным условиям строк нет.</p>
+    <div id="query-result" hidden>
+      <h3 id="query-count" role="status"></h3>
+      <div class="query-table" tabindex="0" role="region" aria-labelledby="query-count">
+        <table aria-labelledby="query-count">
+          <thead><tr id="query-columns"></tr></thead>
+          <tbody id="query-body"></tbody>
         </table>
       </div>
     </div>

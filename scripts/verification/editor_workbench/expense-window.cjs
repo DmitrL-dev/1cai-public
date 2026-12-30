@@ -8,12 +8,12 @@ const path = require('node:path');
 const {setTimeout: delay} = require('node:timers/promises');
 const {debug, window, workspace} = vscode;
 const type = 'rentgen-expense';
+const windows = process.platform === 'win32';
 const root = process.env.RENTGEN_EXPENSE_PROFILE;
 const cli = process.env.RENTGEN_EXPENSE_CLI_SHA256;
 const scenario = process.env.RENTGEN_EXPENSE_SCENARIO_SHA256;
 const source = process.env.RENTGEN_EXPENSE_SOURCE_SHA256;
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-const command = id => vscode.commands.executeCommand(id);
 const config = Object.freeze({type, request:'launch', name:'Расходная накладная · шаг 6',
   stopOnEntry:true, sourceSha256:source, scenarioSha256:scenario});
 let stage = 'PROFILE';
@@ -22,18 +22,119 @@ function check(value) {
   if (!value) throw new Error(stage);
 }
 
-async function privateRoot() {
-  check(process.platform === 'linux' && process.arch === 'x64' && process.getuid() !== 0);
-  check(path.isAbsolute(root) && root !== __dirname && await fs.realpath(root) === root);
-  const dir = await fs.lstat(root);
-  check(dir.isDirectory() && dir.uid === process.getuid() && (dir.mode & 0o7777) === 0o700);
+function local(value) {
+  check(typeof value === 'string' && !value.includes('\0') && path.isAbsolute(value) &&
+    path.resolve(value) === value);
+  if (windows) {
+    check(/^[a-z]:\\/i.test(value) && !/[:"<>|?*\x00-\x1f]/.test(value.slice(2)) &&
+      !/[. ](?:\\|$)/.test(value));
+  }
+  return value;
+}
+
+function samePath(actual, expected) {
+  local(actual);
+  local(expected);
+  check(windows ? path.relative(expected, actual) === '' : actual === expected);
+}
+
+function sameFile(a, b) {
+  return a.dev === b.dev && a.ino === b.ino;
+}
+
+async function directory(expected, ...aliases) {
+  for (const other of aliases) samePath(other, expected);
+  const info = await fs.lstat(expected, {bigint:true});
+  check(info.isDirectory() && !info.isSymbolicLink() && info.ino !== 0n);
+  const real = await fs.realpath(expected);
+  samePath(real, expected);
+  for (const other of new Set([real, ...aliases])) {
+    const actual = await fs.lstat(other, {bigint:true});
+    check(actual.isDirectory() && !actual.isSymbolicLink() && sameFile(info, actual));
+  }
+  return info;
+}
+
+function extensionPaths(item) {
+  const uri = item.extensionUri;
+  check(uri.scheme === 'file' && !uri.authority && !uri.query && !uri.fragment);
+  return [item.extensionPath, uri.fsPath];
+}
+
+// Derive every target from this development extension. Never use an environment
+// variable alone to select a profile, an installed debugger or a window to quit.
+function layout(context) {
+  check(process.arch === 'x64' && (windows || (process.platform === 'linux' && process.getuid() !== 0)));
+  check(context.extensionMode === vscode.ExtensionMode.Development &&
+    context.extension.id === 'rentgen.expense-window-observer');
+  const base = path.dirname(local(__dirname));
+  const temp = path.dirname(base);
+  if (windows) {
+    check(/^rg-ed-[a-f0-9]{12}$/.test(path.basename(base)) && temp !== path.parse(temp).root);
+    samePath(process.env.RENTGEN_EXPENSE_RUNNER_TEMP, temp);
+  } else check(path.basename(base) === 'expense-codium');
+  samePath(__dirname, path.join(base, 'observer'));
+  const user = path.join(base, windows ? 'editor-user' : 'user-data');
+  const storage = context.globalStorageUri;
+  check(['file','vscode-userdata'].includes(storage.scheme) && !storage.authority &&
+    !storage.query && !storage.fragment);
+  const relative = path.relative(user, local(storage.fsPath));
+  check(!path.isAbsolute(relative) && !relative.split(path.sep).includes('..') &&
+    path.basename(relative) === context.extension.id);
+  return {base, user};
+}
+
+// Ownership of the window is independent of permission to write a result.
+// A bad output directory must never redirect a write or keep our own window up.
+async function privateWindow(context, original) {
+  const {base, user} = layout(context);
+  const temp = path.dirname(base);
+  const ancestors = [];
+  for (let dir = path.dirname(temp); path.dirname(dir) !== dir; dir = path.dirname(dir)) ancestors.unshift(dir);
+  for (const dir of ancestors) await directory(dir);
+  const dirs = {
+    temp:await directory(temp, windows ? process.env.RENTGEN_EXPENSE_RUNNER_TEMP : temp),
+    base:await directory(base),
+    observer:await directory(__dirname, ...extensionPaths(context)),
+    user:await directory(user)
+  };
+  if (!windows) {
+    for (const info of [dirs.base, dirs.observer]) {
+      check(info.uid === BigInt(process.getuid()) && (info.mode & 0o7777n) === 0o700n);
+    }
+  }
+  if (original) check(Object.keys(dirs).every(key => sameFile(dirs[key], original[key])));
+  return dirs;
+}
+
+async function privateRoot(context, original) {
+  const expected = path.join(path.dirname(__dirname), 'profile');
+  samePath(root, expected);
+  const dirs = await privateWindow(context, original);
+  const info = await directory(expected, root);
+  if (!windows) check(info.uid === BigInt(process.getuid()) && (info.mode & 0o7777n) === 0o700n);
+  if (original?.profile) check(sameFile(info, original.profile));
+  check((await fs.readdir(root)).length === 0);
+  return {...dirs, profile:info};
+}
+
+async function installed(product) {
+  check(product?.id === 'rentgen.expense-debug' && product.packageJSON.version === '0.0.1');
+  const extensions = path.join(path.dirname(__dirname), 'extensions');
+  await directory(extensions);
+  await directory(path.join(extensions, 'rentgen.expense-debug-0.0.1'),
+    process.env.RENTGEN_EXPENSE_EXTENSION, ...extensionPaths(product));
 }
 
 const launchCommand = 'rentgenExpense.debugDemo';
 
-function emptyWindow() {
+function localBlankWindow() {
   return vscode.env.uiKind === vscode.UIKind.Desktop && !vscode.env.remoteName &&
-    workspace.isTrusted === true && !workspace.workspaceFile && !workspace.workspaceFolders?.length;
+    !workspace.workspaceFile && !workspace.workspaceFolders?.length;
+}
+
+function emptyWindow() {
+  return localBlankWindow() && workspace.isTrusted === true;
 }
 
 function allowed(value) {
@@ -130,14 +231,26 @@ function tracker(state) {
   };
 }
 
+function live(state) {
+  check(!state.failure && !state.closed && emptyWindow());
+}
+
+function request(state, cmd, args) {
+  live(state);
+  check(debug.activeDebugSession?.id === state.session.id);
+  return state.session.customRequest(cmd, args);
+}
+
 async function wait(state, read, optionalMs) {
   const end = Date.now() + (optionalMs ?? 8000);
   do {
-    check(!state.failure && !state.closed && emptyWindow());
+    live(state);
     const value = read();
     if (value) return value;
     await delay(25);
   } while (Date.now() < end);
+  // An adapter error during the last poll is not an optional timeout.
+  live(state);
   check(optionalMs !== undefined);
 }
 
@@ -203,8 +316,8 @@ async function inspect(state, index, line, reason) {
   let values = await wait(state, loaded, 1200);
   const method = values ? 'ide' : 'custom';
   if (!values) {
-    const {scopes} = await state.session.customRequest('scopes', {frameId:top.id});
-    await state.session.customRequest('variables', {variablesReference:scopes[0].variablesReference});
+    const {scopes} = await request(state, 'scopes', {frameId:top.id});
+    await request(state, 'variables', {variablesReference:scopes[0].variablesReference});
     values = await wait(state, loaded);
   }
   const locals = new Map();
@@ -225,10 +338,14 @@ async function inspect(state, index, line, reason) {
     frame:top.id, reference:values.reference};
 }
 
-async function setBreakpoint(state) {
+async function setBreakpoint(state, command) {
   stage = 'BREAKPOINT';
+  live(state);
   const editor = window.activeTextEditor;
-  check(editor?.document === state.doc && state.doc.languageId === 'rentgen-expense-bsl');
+  const frame = state.stops[1].frames[0];
+  check(editor?.document === state.doc && state.doc.languageId === 'rentgen-expense-bsl' &&
+    active(state, frame) && visible(state.doc.uri, 71) === state.doc);
+  const previous = editor.selection;
   const where = new vscode.Position(92, 0);
   editor.selection = new vscode.Selection(where, where);
   editor.revealRange(editor.selection);
@@ -240,6 +357,22 @@ async function setBreakpoint(state) {
   check(state.breakpoint);
   await wait(state, () => debug.breakpoints.some(item => item.enabled && item.location?.range.start.line === 92 &&
     item.location.uri.toString() === state.doc.uri.toString()));
+  // Toggle uses the current line. Undo that cursor movement before continue,
+  // so only the workbench can bring the selection back to the breakpoint.
+  stage = 'BREAKPOINT_RETURN';
+  check(window.activeTextEditor === editor && active(state, frame));
+  let returned = editor.selection.active.line === previous.active.line;
+  const listener = window.onDidChangeTextEditorSelection(event => {
+    if (event.textEditor === editor && event.selections.length === 1 &&
+        event.selections[0].active.line === previous.active.line) returned = true;
+  });
+  try {
+    if (!returned) editor.selection = previous;
+    editor.revealRange(previous);
+    await wait(state, () => returned && visible(state.doc.uri, 71) === state.doc && active(state, frame));
+  } finally {
+    listener.dispose();
+  }
   return 'ide';
 }
 
@@ -249,8 +382,14 @@ async function run(state, subscriptions) {
   check([cli,scenario,source].every(value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)));
   const product = vscode.extensions.getExtension('rentgen.expense-debug');
   stage = 'EXTENSION';
-  check(product && product.extensionPath === process.env.RENTGEN_EXPENSE_EXTENSION &&
-    product.packageJSON.version === '0.0.1' && product.extensionUri.scheme === 'file');
+  await installed(product);
+  live(state);
+  check(!debug.activeDebugSession && !debug.breakpoints.length);
+  function command(id) {
+    live(state);
+    check(state.session ? debug.activeDebugSession?.id === state.id : !debug.activeDebugSession);
+    return vscode.commands.executeCommand(id);
+  }
   function bind(session) {
     check(!state.failure && !state.closed && emptyWindow() && session.type === type && !session.workspaceFolder &&
       !session.parentSession && allowed(session.configuration) && (!state.id || session.id === state.id));
@@ -269,13 +408,17 @@ async function run(state, subscriptions) {
       check(!state.session);
       state.session = session;
     } catch {
+      state.foreign = true;
       state.failure ??= 'SESSION';
     }
   }));
   subscriptions.push(debug.onDidTerminateDebugSession(session => {
     if (session.id === state.id) state.ended = true;
   }));
-  subscriptions.push(workspace.onDidChangeWorkspaceFolders(() => { state.failure ??= 'WORKSPACE'; }));
+  subscriptions.push(workspace.onDidChangeWorkspaceFolders(() => {
+    state.foreign = true;
+    state.failure ??= 'WORKSPACE';
+  }));
 
   stage = 'START';
   check(await command(launchCommand) === true);
@@ -286,7 +429,7 @@ async function run(state, subscriptions) {
   stage = 'STEP_OVER';
   await command('workbench.action.debug.stepOver');
   seen.push(await inspect(state, 1, 71, 'step'));
-  const breakpoint = await setBreakpoint(state);
+  const breakpoint = await setBreakpoint(state, command);
   stage = 'CONTINUE';
   await command('workbench.action.debug.continue');
   seen.push(await inspect(state, 2, 93, 'breakpoint'));
@@ -299,7 +442,7 @@ async function run(state, subscriptions) {
   state.probe = {scopes:seen[2].frame, variables:seen[2].reference};
   for (const [cmd, key] of [['scopes','frameId'], ['variables','variablesReference']]) {
     stage = 'STALE_' + cmd.toUpperCase();
-    const rejected = await state.session.customRequest(cmd, {[key]:state.probe[cmd]}).then(() => false, () => true);
+    const rejected = await request(state, cmd, {[key]:state.probe[cmd]}).then(() => false, () => true);
     check(rejected);
     await wait(state, () => state.refused.has(cmd));
   }
@@ -307,6 +450,7 @@ async function run(state, subscriptions) {
   await command('workbench.action.debug.stepOut');
   await wait(state, () => state.terminated && state.disconnected && state.ended && !debug.activeDebugSession);
   await wait(state, () => state.cleanExit, 1000);
+  check(!debug.activeDebugSession);
   const last = seen[2].locals;
   return {schema:1, installed:true, command:launchCommand, second_start_refused:true,
     language:state.doc.languageId, breakpoint_command:'editor.debug.action.toggleBreakpoint',
@@ -320,8 +464,16 @@ async function run(state, subscriptions) {
     stale_variables:state.refused.has('variables'), terminated:state.terminated};
 }
 
-async function record() {
-  const state = {stops:[], refused:new Set()};
+async function boundedCleanup(operation) {
+  let timer;
+  try {
+    await Promise.race([operation, new Promise(resolve => { timer = setTimeout(resolve, 2000); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function record(state) {
   const subscriptions = [];
   let timer, result;
   try {
@@ -334,25 +486,46 @@ async function record() {
   } finally {
     clearTimeout(timer);
     state.closed = true;
-    for (const disposable of subscriptions.reverse()) disposable.dispose();
+    for (const disposable of subscriptions.reverse()) {
+      try { disposable.dispose(); } catch { state.failure ??= 'SESSION'; }
+    }
     if (state.session && !state.ended) {
-      await Promise.race([debug.stopDebugging(state.session).then(undefined, () => {}), delay(2000)]);
+      try {
+        await boundedCleanup(debug.stopDebugging(state.session));
+      } catch {
+        state.failure ??= 'SESSION';
+      }
     }
   }
-  await privateRoot();
-  await fs.writeFile(path.join(root, 'observation.json'), JSON.stringify(result) + '\n', {flag:'wx',mode:0o600});
+  return result;
+}
+
+function mayQuit(state) {
+  return !state.foreign && localBlankWindow() && !workspace.textDocuments?.some(doc => doc.isDirty) &&
+    (!debug.activeDebugSession || (state.session && debug.activeDebugSession.id === state.session.id));
 }
 
 async function observe(context) {
-  check(context.extensionMode === vscode.ExtensionMode.Development && context.extensionPath === __dirname &&
-    context.extension.id === 'rentgen.expense-window-observer');
-  await privateRoot();
-  const owned = emptyWindow() && !debug.activeDebugSession;
+  const state = {stops:[], refused:new Set()};
+  const owner = await privateWindow(context);
   try {
-    await record();
+    if (!mayQuit(state)) {
+      state.foreign = true;
+      return;
+    }
+    const profile = await privateRoot(context, owner);
+    const result = await record(state);
+    await privateRoot(context, profile);
+    if (!emptyWindow()) state.failure ??= 'WORKSPACE';
+    if (debug.activeDebugSession) state.failure ??= 'SESSION';
+    const observation = state.failure && !result.error ? {error:state.failure} : result;
+    await fs.writeFile(path.join(root, 'observation.json'), JSON.stringify(observation) + '\n',
+      {flag:'wx',mode:0o600});
   } finally {
-    // Loading the observer in a project must never close a user's window.
-    if (owned && emptyWindow()) await command('workbench.action.quit');
+    if (mayQuit(state)) {
+      await privateWindow(context, owner);
+      if (mayQuit(state)) await boundedCleanup(vscode.commands.executeCommand('workbench.action.quit'));
+    }
   }
 }
 

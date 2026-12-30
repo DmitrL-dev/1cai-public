@@ -29,12 +29,20 @@ function check(ok) {
   if (!ok) throw new Error(INVALID);
 }
 
+function ownPath(value) {
+  // file: URIs may lowercase the drive letter. Preserve the exact rest of
+  // the path, including case-sensitive directories on Windows.
+  if (typeof value !== 'string') return false;
+  if (!WINDOWS) return value === __dirname;
+  return /^[a-z]:\\/i.test(__dirname) && value.slice(1) === __dirname.slice(1) &&
+    value.charAt(0).toLowerCase() === __dirname.charAt(0).toLowerCase();
+}
+
 function installed(context) {
   return context.extensionMode === vscode.ExtensionMode.Production && context.extension.id === ID &&
-    context.extension.packageJSON.version === '0.0.1' && context.extensionPath === __dirname &&
+    context.extension.packageJSON.version === '0.0.1' && ownPath(context.extensionPath) &&
     context.extensionUri.scheme === 'file' && !context.extensionUri.authority &&
-    path.relative(__dirname, context.extensionUri.fsPath) === '' &&
-    (!WINDOWS || /^[a-z]:\\/i.test(__dirname));
+    ownPath(context.extensionUri.fsPath);
 }
 
 async function directory(dir) {
@@ -103,6 +111,26 @@ function refused(text) {
   return false;
 }
 
+function cancel(start) {
+  if (!start) return;
+  start.cancelled = true;
+  start.notify?.();
+}
+
+// A positive startDebugging reply and the asynchronous descriptor factory
+// can complete in either order. Only wait for a request already authorized by
+// this command. Losing the window or session immediately revokes the grant.
+function waitForDescriptor(start) {
+  return new Promise(resolve => {
+    const timer = setTimeout(() => cancel(start), 8000);
+    start.notify = () => {
+      clearTimeout(timer);
+      delete start.notify;
+      resolve();
+    };
+  });
+}
+
 exports.activate = async context => {
   const add = item => context.subscriptions.push(item);
   const sessions = new Set();
@@ -137,24 +165,24 @@ exports.activate = async context => {
     sessions.add(session.id);
     if (pending) {
       if (pending.resolved && belongs(pending, session)) pending.id = session.id;
-      else pending.cancelled = true;
+      else cancel(pending);
     }
   }));
   add(debug.onDidTerminateDebugSession(session => {
     sessions.delete(session.id);
     if (pending?.id === session.id) {
-      pending.cancelled = true;
       pending.ended = true;
+      cancel(pending);
     }
     if (running?.id === session.id) running = undefined;
   }));
   add(workspace.onDidChangeWorkspaceFolders(() => {
-    if (pending) pending.cancelled = true;
+    cancel(pending);
     stopOwned(pending || running);
   }));
   add({dispose() {
     disposed = true;
-    if (pending) pending.cancelled = true;
+    cancel(pending);
   }});
 
   add(debug.registerDebugConfigurationProvider(TYPE, {
@@ -177,14 +205,16 @@ exports.activate = async context => {
       start.claimed = true;
       start.id = session.id;
       try {
-        await verify(pins);
-      } catch {
-        throw new Error(INVALID);
+        await verify(pins).catch(() => { throw new Error(INVALID); });
+        // Workspace, session and authorization may change while hashing.
+        if (pending !== start || !belongs(start, session) || blocked(session.id)) throw new Error(COMMAND_ONLY);
+        const adapter = new vscode.DebugAdapterExecutable(CLI, ['dap', SCENARIO, '6'], {cwd:__dirname});
+        start.session = session;
+        return adapter;
+      } finally {
+        if (start.session) start.notify?.();
+        else cancel(start);
       }
-      // Workspace, session and authorization may change while hashing.
-      if (pending !== start || !belongs(start, session) || blocked(session.id)) throw new Error(COMMAND_ONLY);
-      start.session = session;
-      return new vscode.DebugAdapterExecutable(CLI, ['dap', SCENARIO, '6'], {cwd:__dirname});
     }
   }));
 
@@ -203,6 +233,7 @@ exports.activate = async context => {
       if (start.cancelled || changed) return refused(changed || BUSY);
       start.armed = true;
       const ok = await debug.startDebugging(undefined, {...start.config, rentgenTicket:start.ticket});
+      if (ok && start.resolved && !start.session && !start.cancelled) await waitForDescriptor(start);
       if (!ok || !start.session || start.cancelled || blocked(start.id)) return refused(FAILED);
       running = start;
       return true;

@@ -7,7 +7,9 @@ pub mod correction;
 pub mod history;
 pub mod ledger;
 pub mod model;
+pub mod query;
 pub mod register;
+pub mod transfer;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 

@@ -38,6 +38,15 @@ fn public_error(code: &str) -> &'static str {
         "STALE_REVISION",
         "HISTORY_FULL",
         "INVALID_OPERATION",
+        "INVALID_QUERY",
+        "INVALID_QUERY_SYNTAX",
+        "INVALID_QUERY_PARAMETER",
+        "INVALID_QUERY_OPERATOR",
+        "UNKNOWN_QUERY_FIELD",
+        "UNKNOWN_QUERY_TABLE",
+        "DUPLICATE_QUERY_FIELD",
+        "QUERY_TOO_LARGE",
+        "INVALID_RANGE",
         "INVALID_CORRECTION",
         "INVALID_REQUEST_ID",
         "INVALID_SCENARIO_HASH",
@@ -469,11 +478,22 @@ mod tests {
             encode(Err("STALE_SCENARIO")),
             br#"{"error":"STALE_SCENARIO"}"#
         );
+        for private in [
+            "REGISTER_MISMATCH",
+            "OUTPUT_TOO_LARGE",
+            "INVALID_QUERY: secret",
+        ] {
+            assert_eq!(encode(Err(private)), br#"{"error":"SERVICE_UNAVAILABLE"}"#);
+        }
         let over = Value::String("x".repeat(MAX_REPORT));
         assert_eq!(encode(Ok(over)), br#"{"error":"COMMIT_UNKNOWN"}"#);
         for (reply, expected) in [
             (encode(Ok(value.clone())), Ok(value)),
             (encode(Err("ACCESS_DENIED")), Err("ACCESS_DENIED")),
+            (
+                encode(Err("INVALID_QUERY_SYNTAX")),
+                Err("INVALID_QUERY_SYNTAX"),
+            ),
             (Vec::new(), Err(UNKNOWN)),
             (br#"{"ok":0}{"ok":1}"#.to_vec(), Err(UNKNOWN)),
             (
