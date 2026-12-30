@@ -252,7 +252,8 @@ pub(super) fn owned_selection(
 }
 
 #[pyfunction]
-#[pyo3(signature = (old, new, profile, changed, identical, *, explain=false))]
+#[allow(clippy::too_many_arguments)] // Preserve the original PyO3 call and add one keyword-only option.
+#[pyo3(signature = (old, new, profile, changed, identical, *, explain=false, binding=None))]
 pub(super) fn owned_review(
     py: Python<'_>,
     old: PyRef<'_, archive::Binding>,
@@ -261,7 +262,8 @@ pub(super) fn owned_review(
     changed: &[u8],
     identical: &[u8],
     explain: bool,
+    binding: Option<archive::ReviewBinding>,
 ) -> PyResult<String> {
-    old.review(&new, profile, changed, identical, explain)
+    old.review(&new, profile, changed, identical, explain, binding)
         .map_err(|error| invalid(py, error))
 }

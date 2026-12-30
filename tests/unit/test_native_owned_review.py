@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sys
+from uuid import uuid4
 
 import pytest
 
@@ -16,6 +17,7 @@ from test_semantic_core import native
 import test_native_owned_component as own
 
 PROFILE = "9c1c018516588125ae42fa8869b19bb490ae880b"
+TOOLS = ("1" * 64, "2" * 64)
 pytestmark = [native, pytest.mark.skipif(
     not os.getenv("RENTGEN_OWNED_DELIVERY"), reason="Hosted owned Linux fixture required")]
 
@@ -37,9 +39,10 @@ def project_pair(tmp_path, monkeypatch, make_generation):
                     rows=[dict(old=item, new=item, basis="name", **{"class": view})])
 
     def review(before=pins[0], after=pins[1], profile=PROFILE, changed=None, identical=None,
-               cancelled=lambda: False, explain=False):
-        return runtime.owned_review(
+               cancelled=lambda: False, explain=False, tool_pins=None, expect_review_id=None, host=runtime):
+        return host.owned_review(
             ctx, config, before, after, **own.review_options(), cancelled=cancelled, profile=profile, explain=explain,
+            tool_pins=tool_pins, expect_review_id=expect_review_id,
             changed=changed if changed is not None else json.dumps(page("changed", "days")).encode(),
             identical=identical if identical is not None else json.dumps(page("identical", "fee")).encode())
 
@@ -142,10 +145,71 @@ def test_owned_review_rejects_foreign_reordered_incomplete_or_oversized_observat
             assert error.value.code == code
 
 
-@pytest.mark.parametrize("reason", ["cancel", "revoked", "layers"])
-@pytest.mark.parametrize("explain", [False, True])
-def test_owned_review_checks_authority_after_native_projection(project_pair, monkeypatch, reason, explain):
+def test_review_id_is_private_to_the_project_tools_and_exact_replies(project_pair, tmp_path):
+    from contextlib import closing
+    import sqlite3
+
+    _, _, page, review = project_pair
+    plain = review()
+    assert "review_id" not in plain
+    pinned = review(tool_pins=TOOLS)
+    key = pinned.pop("review_id")
+    assert pinned == plain and len(key) == 64 and bytes.fromhex(key).hex() == key
+    assert all(pin not in json.dumps(pinned) for pin in TOOLS)
+    assert review(tool_pins=TOOLS, expect_review_id=key, explain=True) == dict(review(explain=True), review_id=key)
+
+    # Same registrations and catalog, different registry scope. The destination
+    # is a real SQLite backup, not a simulated identity.
+    other = tmp_path / "peer.sqlite3"
+    with closing(sqlite3.connect(tmp_path / "registry.sqlite3")) as src, closing(sqlite3.connect(other)) as dst:
+        src.backup(dst)
+    peer = local.LocalRuntime(other)
+    assert review(host=peer, tool_pins=TOOLS)["review_id"] != key
+    for change in [
+        dict(host=peer),
+        dict(tool_pins=("3" * 64, TOOLS[1])),
+        dict(tool_pins=(TOOLS[0], "3" * 64)),
+        dict(tool_pins=TOOLS[::-1]),
+        dict(expect_review_id="0" * 64),
+        dict(changed=json.dumps(page("changed", "days")).encode() + b" "),
+        dict(identical=json.dumps(page("identical", "fee")).encode() + b" "),
+    ]:
+        with pytest.raises(CoreError) as error:
+            review(**(dict(tool_pins=TOOLS, expect_review_id=key) | change))
+        assert error.value.code == "SOURCE_REF_MISMATCH"
+    for pins in (None, (), (TOOLS[0],), ("A" * 64, TOOLS[1]), (TOOLS[0], None)):
+        with pytest.raises(CoreError) as error:
+            review(tool_pins=pins, expect_review_id=key)
+        assert error.value.code == "INVALID_QUERY_OPTIONS"
+
+
+def publish_later(g, make_generation):
+    later = make_generation(source_format="designer_xml", extra={"next.xml": b"<next/>"})
+    later.path.rename(g.root / later.catalog.generation_relpath)
+    with g.state.transaction(g.owner, write=True) as tx:
+        tx.commit_publication(expected_head=tx.get_project_head(), catalog=later.catalog,
+                              layers=tx.get_snapshot_layers(g.snapshot.snapshot_id), operation_id=str(uuid4()))
+
+
+def test_new_publication_blocks_return_to_the_previous_comparison(project_pair, make_generation):
     g, _, _, review = project_pair
+    key = review(tool_pins=TOOLS)["review_id"]
+    publish_later(g, make_generation)
+    with pytest.raises(CoreError) as error:
+        review(tool_pins=TOOLS, expect_review_id=key)
+    assert error.value.code == "SOURCE_REF_MISMATCH"
+    assert review()["comparison"]  # The original historical read keeps its contract.
+
+
+@pytest.mark.parametrize("mode,reason", [
+    (mode, reason) for mode in ("plain", "explain", "reopen") for reason in ("cancel", "revoked", "layers")
+] + [("reopen", "publication")])
+def test_owned_review_checks_authority_after_native_projection(project_pair, monkeypatch, make_generation, reason, mode):
+    g, _, _, review = project_pair
+    explain = mode != "plain"
+    options = {}
+    if mode == "reopen":
+        options = dict(tool_pins=TOOLS, expect_review_id=review(tool_pins=TOOLS)["review_id"])
     original = local._semantic_module
     finished = False
 
@@ -162,6 +226,8 @@ def test_owned_review_checks_authority_after_native_projection(project_pair, mon
                 assert json.loads(result)["comparison"]
                 assert ("explanation" in json.loads(result)) == explain
                 finished = True
+                if reason == "publication":
+                    publish_later(g, make_generation)
                 if reason == "revoked":
                     with g.state.transaction(g.owner, write=True) as tx:
                         revoke_membership(tx, g.principal)
@@ -176,8 +242,9 @@ def test_owned_review_checks_authority_after_native_projection(project_pair, mon
 
     monkeypatch.setattr(local, "_semantic_module", instrument)
     with pytest.raises(CoreError) as error:
-        review(cancelled=lambda: finished and reason == "cancel", explain=explain)
+        review(cancelled=lambda: finished and reason == "cancel", explain=explain, **options)
     assert finished and error.value.code == {
+        "publication": "SOURCE_REF_MISMATCH",
         "cancel": "OPERATION_INTERRUPTED", "revoked": "PROJECT_FORBIDDEN", "layers": "SNAPSHOT_CORRUPT"}[reason]
 
 
@@ -197,9 +264,11 @@ options["callsite"] = tuple(options["callsite"])
 options["template_pin"] = tuple(options["template_pin"])
 observation = json.loads((folder.parent / "review-input.json").read_bytes())
 changed, identical = [page.encode() for page in observation["observations"]]
-if sys.argv[4] in ("review", "explain"):
+if sys.argv[4] in ("review", "explain", "reopen"):
+    if sys.argv[4] == "reopen":
+        options.update(tool_pins=tuple(spec["tools"]), expect_review_id=sys.argv[5])
     data = api.owned_review(ctx, config, *spec["pins"], profile=observation["profile"],
-                            changed=changed, identical=identical, explain=sys.argv[4] == "explain", **options)
+                            changed=changed, identical=identical, explain=sys.argv[4] != "review", **options)
 else:
     assert sys.argv[4] == "separate"
     data = [api.owned_archive(ctx, snap, config, archive_sha256=archive, binary_sha256=binary, **options)
@@ -227,7 +296,8 @@ def test_readback_from_isolated_comparison(tmp_path):
         pins.append((value["snapshot"], value["archive_sha256"], value["selected"]["sha256"]))
     lib = Path(os.environ["RENTGEN_SEMANTIC_MODULE"])
     assert own.digest(lib.read_bytes()) == proof["semantic_sha256"]
-    spec = dict(module=proof["semantic_sha256"], project=PROJECT, pins=pins, options=own.review_options())
+    tools = (own.digest((root / "engine/zword").read_bytes()), own.digest((root / "case/probe").read_bytes()))
+    spec = dict(module=proof["semantic_sha256"], project=PROJECT, pins=pins, options=own.review_options(), tools=tools)
     with (folder / "review-params.json").open("x") as stream:
         json.dump(spec, stream)
     source = Path(__file__).resolve().parents[2]
@@ -265,18 +335,39 @@ def test_readback_from_isolated_comparison(tmp_path):
     options = dict(**own.review_options(), profile=PROFILE, changed=changed, identical=identical)
     assert runtime.owned_review(ctx, config, *pins, **options) == review
     assert runtime.owned_review(ctx, config, *pins, **options, explain=True) == outputs["explain"]
-    for explain in (False, True):
+    bound = runtime.owned_review(ctx, config, *pins, **options, tool_pins=tools, explain=True)
+    review_id = bound["review_id"]
+    assert bound == dict(outputs["explain"], review_id=review_id)
+    assert len(review_id) == 64 and bytes.fromhex(review_id).hex() == review_id
+    # Fresh Core processes recompute the ID from the retained inputs.
+    # Initial issuance, analyzer startup and tool file I/O are outside these pairs.
+    paired = []
+    for trial in range(1, 7):
+        for mode in (("explain", "reopen") if trial % 2 else ("reopen", "explain")):
+            cost, result = measure([sys.executable, "-I", "-B", "-X", "utf8", "-c", TRIAL,
+                                    source, folder, lib, mode, review_id], tmp_path)
+            assert result == (bound if mode == "reopen" else outputs["explain"])
+            paired.append(dict(trial=trial, mode=mode, **cost))
+    reopen = dict(tool_pins=tools, expect_review_id=review_id, explain=True)
+    for swapped in (tools[::-1], (tools[0], proof["semantic_sha256"])):
+        with pytest.raises(CoreError) as stale:
+            runtime.owned_review(ctx, config, *pins, **options, tool_pins=swapped, expect_review_id=review_id)
+        assert stale.value.code == "SOURCE_REF_MISMATCH"
+    variants = [{}, dict(explain=True), reopen]
+    for extra in variants:
         with pytest.raises(CoreError) as cancelled:
-            runtime.owned_review(ctx, config, *pins, **options, cancelled=lambda: True, explain=explain)
+            runtime.owned_review(ctx, config, *pins, **options, cancelled=lambda: True, **extra)
         assert cancelled.value.code == "OPERATION_INTERRUPTED"
     with ctx.state.transaction(Principal("owner", "local_os"), write=True) as tx:
         revoke_membership(tx, ctx.principal)
-    for explain in (False, True):
+    for extra in variants:
         with pytest.raises(CoreError) as revoked:
-            runtime.owned_review(ctx, config, *pins, **options, explain=explain)
+            runtime.owned_review(ctx, config, *pins, **options, **extra)
         assert revoked.value.code == "PROJECT_FORBIDDEN"
     with (root / "review-result.json").open("x", encoding="ascii") as stream:
         json.dump(dict(schema=1, sides=proof["sides"], comparison=review["comparison"], explanation=note,
+                       engine_sha256=tools[0], probe_sha256=tools[1], review_id=review_id,
+                       tool_mismatch=stale.value.code, reopen_samples=paired,
                        semantic_sha256=proof["semantic_sha256"], zword=PROFILE,
                        cancelled=cancelled.value.code, revoked=revoked.value.code,
                        runtime_observed=review["runtime_observed"], analyzer_started=review["analyzer_started"],

@@ -245,9 +245,11 @@ config = (Path(sys.argv[4]), sys.argv[5], None)
 manifest, archive, callsite, declaration = json.loads(sys.argv[6])
 options = {"template_pin": tuple(declaration), "callsite": tuple(callsite)}
 try:
-    if sys.argv[7] == "duplicate_review":
+    if sys.argv[7] in {"duplicate_review", "unsupported_reopen"}:
         # An unsupported operation must be refused before interpreting the pair.
         pin = (sys.argv[8], archive[1], archive[3])
+        if sys.argv[7] == "unsupported_reopen":
+            options.update(tool_pins=("1" * 64, "2" * 64), expect_review_id="3" * 64)
         reply = runtime.owned_review(ctx, config, pin, pin, archive=archive[0], manifest_sha256=archive[2],
                                      profile="", changed=b"", identical=b"", **options)
     elif sys.argv[7] in {"archive", "prior_archive"}:
@@ -255,7 +257,7 @@ try:
     else:
         reply = runtime.owned_component(ctx, sys.argv[8], config, *manifest, **options)
 except CoreError as error:
-    if sys.argv[7] != "duplicate_review":
+    if sys.argv[7] not in {"duplicate_review", "unsupported_reopen"}:
         raise
     reply = {"refused": error.code}
 print(json.dumps({"result": reply}))
@@ -318,6 +320,8 @@ def template_pairs(tmp_path, apps, roots, monkeypatch, make_generation):
             assert invoke(flags, "archive")[1] == outputs["archive"]
             previous = invoke(flags, "duplicate_review")[1]
             assert previous == {"refused": "SOURCE_REF_MISMATCH"}
+            reopen = invoke(flags, "unsupported_reopen")[1]
+            assert reopen == {"refused": "SEMANTIC_MODULE_UNAVAILABLE"}
         old_path = Path(os.environ["RENTGEN_CHECKPOINT_LEGACY_MODULE"]).resolve(strict=True)
         old_digest = sha256(old_path.read_bytes()).hexdigest()
         assert old_digest not in {apps[name][1][3] for name in ("previous", "after")}
@@ -334,6 +338,7 @@ def template_pairs(tmp_path, apps, roots, monkeypatch, make_generation):
     return dict(files=len(g.contents), snapshot=snapshot, binary=digest(binary), samples=rows,
                 payload=digest(payload), manifest=digest(SINGLE), archive_bytes=len(payload),
                 legacy_source=os.environ["LEGACY"], legacy_library=old_digest, previous_review=previous["refused"],
+                previous_reopen=reopen["refused"],
                 old_module=dict(declaration_unchanged=True, archive_unchanged=True, review=legacy["refused"]),
                 outputs={k: stable_hash(v) for k, v in outputs.items()})
 

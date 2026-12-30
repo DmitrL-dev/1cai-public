@@ -98,8 +98,9 @@ class LocalRuntime:
                                  archive_sha256=archive_sha256)
 
     def owned_review(self, ctx, config, old, new, *, archive, manifest_sha256, callsite, template_pin,
-                     profile, changed, identical, cancelled=lambda: False, explain=False):
-        """Reopen two owned archives for a local static comparison. No analyzer launch."""
+                     profile, changed, identical, cancelled=lambda: False, explain=False,
+                     tool_pins=None, expect_review_id=None):
+        """Read two owned archives. Only a trusted local adapter supplies the engine and probe pins."""
         import json
         from .capabilities import require_operation
 
@@ -115,15 +116,25 @@ class LocalRuntime:
             checkpoint()
             with ctx.state.transaction(ctx.principal) as tx:
                 tx.require_all({"project:read"})
-                return tuple((tx.get_snapshot(key), tx.get_snapshot_layers(key)) for key in (left, right))
+                records = tuple((tx.get_snapshot(key), tx.get_snapshot_layers(key)) for key in (left, right))
+                head = tx.get_project_head() if tool_pins is not None else None
+                if head is not None and head.snapshot != records[1][0].snapshot:
+                    raise CoreError("SOURCE_REF_MISMATCH", "Comparison target is no longer current")
+                return records, head
 
         before = binding()
+        if expect_review_id is not None and (tool_pins is None or type(expect_review_id) is not str):
+            raise CoreError("INVALID_QUERY_OPTIONS", "Expected pinned tools and a comparison ID")
+        if tool_pins is not None and (type(tool_pins) is not tuple or len(tool_pins) != 2
+                                      or not all(type(pin) is str for pin in tool_pins)):
+            raise CoreError("INVALID_QUERY_OPTIONS", "Expected the trusted comparison tools")
         registration = self.registry.get(ctx.project_id)
         if not self.registry_path.is_absolute() or registration.state_root != ctx.state.path.parent:
             raise CoreError("SOURCE_REF_MISMATCH", "Project registration changed")
         module = _semantic_module(*config[:2])
         if (getattr(module, "OWNED_REVIEW_SCHEMA", None) != 1
                 or (explain and getattr(module, "OWNED_EXPLANATION_SCHEMA", None) != 1)
+                or (tool_pins is not None and getattr(module, "OWNED_REOPEN_SCHEMA", None) != 1)
                 or not callable(getattr(module, "owned_selection", None))
                 or not callable(getattr(module, "owned_review", None))):
             raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Archive comparison requires a compatible module")
@@ -139,6 +150,10 @@ class LocalRuntime:
         second = reopen(right, new_zip, new_binary)
         checkpoint()
         options = {} if explain is False else {"explain": explain}
+        if tool_pins is not None:
+            head = before[1]
+            options["binding"] = (str(self.registry_path), (head.revision, head.source_revision),
+                                  (*tool_pins, config[1]), expect_review_id)
         report = json.loads(module.owned_review(first, second, profile, changed, identical, **options))
         if self.registry.get(ctx.project_id) != registration:
             raise CoreError("SOURCE_REF_MISMATCH", "Project registration changed")

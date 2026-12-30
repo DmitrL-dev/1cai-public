@@ -294,6 +294,7 @@ jobs:
                 (.legacy_library | test("^[0-9a-f]{64}$")) and
                 ([$lib, $previous, .legacy_library] | unique | length) == 3 and
                 .previous_review == "SOURCE_REF_MISMATCH" and
+                .previous_reopen == "SEMANTIC_MODULE_UNAVAILABLE" and
                 .old_module == {"declaration_unchanged":true,"archive_unchanged":true,"review":"SEMANTIC_MODULE_UNAVAILABLE"} and
                 all((.snapshot,.binary,.payload,.manifest,.outputs.unpacked,.outputs.archive); test("^[0-9a-f]{64}$")) and
                 .outputs.unpacked != .outputs.archive and .archive_bytes > 0 and .archive_bytes <= 2097152 and

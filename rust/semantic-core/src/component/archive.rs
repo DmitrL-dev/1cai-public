@@ -9,12 +9,16 @@ use rentgen_platform_research::{
 };
 use rentgen_workbench_runtime::{
     digest,
-    semantic::{hash, Capture, Failure, Result},
+    semantic::{hash, hex, scope, Capture, Failure, Result},
 };
 use serde_json::{json, Value};
 
 const PAYLOAD: &str = "CommonTemplates/Delivery/Ext/Template.bin";
 const ARCHIVE_LIMIT: usize = 2 * MAX_BYTES;
+
+// Private Core inputs only. Registry, head and source revisions, the operator's
+// engine/adapter/Core pins, and (only for a reopen) the original comparison ID.
+pub(crate) type ReviewBinding = (String, (u64, u64), (String, String, String), Option<String>);
 
 // Only a completed capture can produce this internal handle. It has no
 // public constructor, no payload bytes and no authority to reopen a file.
@@ -54,6 +58,7 @@ impl Binding {
         changed: &[u8],
         identical: &[u8],
         explain: bool,
+        binding: Option<ReviewBinding>,
     ) -> Result<String> {
         if changed.len() > MAX_REPLY || identical.len() > MAX_REPLY {
             return Err(Failure::Limit);
@@ -86,6 +91,32 @@ impl Binding {
             "comparison":pages, "runtime_observed":false, "analyzer_started":false,
             "call_to_export_confirmed":false
         });
+        if let Some((registry, revisions, (engine, adapter, module), expected)) = binding {
+            for pin in [&engine, &adapter, &module] {
+                hash(pin).map_err(|_| Failure::InvalidQuery)?;
+            }
+            // The base report already includes the ordered snapshots, exact
+            // call, declaration, archive, selections, profile and both views.
+            // Bind the original private bytes too, even when a changed field
+            // is intentionally omitted from the presentation.
+            let key = serde_json::to_vec(&(
+                "rentgen-owned-review-v1",
+                scope(&registry, &self.project),
+                revisions,
+                (engine, adapter, module),
+                View::Changed.listing_arguments(),
+                View::Identical.listing_arguments(),
+                digest(changed),
+                digest(identical),
+                &report,
+            ))
+            .map_err(|_| Failure::InvalidSource)?;
+            let id = hex(digest(&key));
+            if expected.as_ref().is_some_and(|saved| saved != &id) {
+                return Err(Failure::RefMismatch);
+            }
+            report["review_id"] = Value::String(id);
+        }
         if explain {
             report["explanation"] = self.explain(&pages)?;
         }
