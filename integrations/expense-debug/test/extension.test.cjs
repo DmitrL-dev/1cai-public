@@ -361,6 +361,69 @@ for (const early of [true,false]) test('reveal the verified debug URI once at th
   assert.deepEqual(f.messages, []);
 });
 
+test('a cold workbench can register debug documents after the first stop', async t => {
+  const f = await entryFixture(t);
+  assert.equal(await f.run(), true);
+  const state = entry(f, f.session);
+  const open = f.workspace.openTextDocument;
+  let attempts = 0;
+  f.workspace.openTextDocument = async uri => {
+    assert.equal(uri, state.uri);
+    if (!attempts++) {
+      f.frameChanged();
+      throw new Error('debug provider pending');
+    }
+    return open(uri);
+  };
+  await f.frameChanged();
+  assert.equal(attempts, 2);
+  assert.equal(state.requests.length, 1);
+  assert.equal(state.shown.length, 1);
+  assert.deepEqual(f.messages, []);
+});
+
+test('retry a transient thread-only focus only for the initial frame', async t => {
+  for (const offset of [0,4]) {
+    const f = await entryFixture(t);
+    assert.equal(await f.run(), true);
+    const state = entry(f, f.session);
+    const request = f.session.customRequest;
+    const top = f.debug.activeStackItem;
+    f.session.customRequest = async (...args) => {
+      f.debug.activeStackItem = {session:f.session,threadId:1};
+      f.session.customRequest = request;
+      return request(...args);
+    };
+    await f.frameChanged();
+    assert.deepEqual(state.opened, []);
+    f.debug.activeStackItem = {...top,frameId:top.frameId+offset};
+    await f.frameChanged();
+    await f.focusChanged();
+    assert.equal(state.shown.length, offset ? 0 : 1);
+    assert.equal(state.requests.length, offset ? 1 : 2);
+  }
+});
+
+test('do not retry after the session or authority changes during a missing-provider failure', async t => {
+  for (const change of [f => f.ended(f.session), f => { f.workspace.isTrusted = false; },
+    f => { f.debug.activeStackItem.frameId++; }]) {
+    const f = await entryFixture(t);
+    assert.equal(await f.run(), true);
+    const state = entry(f, f.session);
+    let attempts = 0;
+    f.workspace.openTextDocument = async () => {
+      attempts++;
+      change(f);
+      throw new Error('resolution pending');
+    };
+    await f.frameChanged();
+    await f.focusChanged();
+    assert.equal(attempts, 1);
+    assert.deepEqual(state.shown, []);
+    assert.deepEqual(f.messages, []);
+  }
+});
+
 test('reject a foreign source, wrong URI, unverified text and invalid coordinates', async t => {
   for (const [opened, change] of [
     [0,s => { s.source.path = '/tmp/Module.bsl'; }],

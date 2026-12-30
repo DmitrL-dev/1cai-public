@@ -202,6 +202,10 @@ function tracker(state) {
         check(index < 2 && moduleSource(frame.source) && Number.isSafeInteger(frame.id));
         stop.frames[index] = structuredClone(frame);
       });
+      if (seq === stop.entryRequest) {
+        check(body.stackFrames.length === 1);
+        stop.entryFrame = stop.frames[0];
+      }
     } else if (cmd === 'scopes' || cmd === 'variables') {
       const id = cmd === 'scopes' ? args.frameId : args.variablesReference;
       if (success) {
@@ -227,7 +231,12 @@ function tracker(state) {
         }
         state.sourceRequest ??= seq;
       }
-      pending.set(seq, {cmd, args, stop:state.stops.at(-1)});
+      const stop = state.stops.at(-1);
+      // Observe the first one-frame lookup separately from normal paging.
+      // The workbench may also reveal the source without such a lookup.
+      if (cmd === 'stackTrace' && state.stops.length === 1 && args?.threadId === 1 &&
+          (args.startFrame ?? 0) === 0 && args.levels === 1) stop.entryRequest ??= seq;
+      pending.set(seq, {cmd, args, stop});
     },
     onDidSendMessage(message) {
       try { receive(message); } catch {
@@ -263,8 +272,10 @@ async function wait(state, read, optionalMs) {
     if (value) return value;
     await delay(25);
   } while (Date.now() < end);
-  // An adapter error during the last poll is not an optional timeout.
+  // The final delay can deliver either an adapter failure or the awaited event.
   live(state);
+  const value = read();
+  if (value) return value;
   check(optionalMs !== undefined);
 }
 
@@ -274,19 +285,42 @@ function active(state, frame) {
     item.threadId === 1 && item.frameId === frame.id;
 }
 
-function moduleUri(uri) {
+function modulePath(uri) {
   // URI paths can have a leading slash. The DAP label itself never does.
-  return uri?.scheme === 'debug' && !uri.authority && !uri.fragment && !!uri.query &&
+  return uri?.scheme === 'debug' && !uri.authority && !uri.fragment &&
     (uri.path === moduleName || uri.path === '/' + moduleName);
 }
 
-function visible(uri, line) {
+function moduleUri(uri, id) {
+  return modulePath(uri) && typeof id === 'string' && id.length > 0 &&
+    uri.query === 'session=' + id + '&ref=1';
+}
+
+function visible(state, line) {
   const editor = window.activeTextEditor;
   const actual = editor?.document.uri;
-  return moduleUri(actual) && actual.query === uri.query &&
+  return moduleUri(actual, state.id) &&
     window.visibleTextEditors.includes(editor) &&
     editor.selections.length === 1 && editor.selection.active.line + 1 === line &&
     editor.visibleRanges.some(range => range.contains(editor.selection.active)) && editor.document;
+}
+
+function entryStage(stop) {
+  if (!stop.entryRequest) return 'ENTRY_STACK_REQUEST_67';
+  if (!stop.entryFrame) return 'ENTRY_STACK_REPLY_67';
+  if (stop.entryFrame.column === 0) return 'ENTRY_COLUMN_67';
+  return 'SOURCE_REQUEST_67';
+}
+
+async function entrySource(state, stop) {
+  // One deadline for observing source. The stack lookup only diagnoses a
+  // missing request. It is never a prerequisite for an automatic IDE reveal.
+  await wait(state, () => {
+    stage = entryStage(stop);
+    return state.sourceRequest;
+  });
+  stage = 'SOURCE_REPLY_67';
+  await wait(state, () => state.content);
 }
 
 async function inspect(state, index, line, reason) {
@@ -302,17 +336,21 @@ async function inspect(state, index, line, reason) {
   await wait(state, () => active(state, top));
   stage = 'URI_' + line;
   const uri = debug.asDebugSourceUri(top.source, state.session);
-  check(moduleUri(uri));
+  check(modulePath(uri));
+  stage = 'URI_QUERY_' + line;
+  check(moduleUri(uri, state.id));
   if (index === 0) {
     // The installed extension or workbench opens the source. Never request it
     // here. Later stops must retain this same unchanged document.
-    stage = 'SOURCE_REQUEST_67';
-    await wait(state, () => state.sourceRequest);
-    stage = 'SOURCE_REPLY_67';
-    await wait(state, () => state.content);
+    await entrySource(state, stop);
   }
-  stage = 'SELECTION_' + line;
-  const doc = await wait(state, () => visible(uri, line));
+  const doc = await wait(state, () => {
+    stage = 'SELECTION_' + line;
+    const selected = visible(state, line);
+    if (!selected && index === 0 && !workspace.textDocuments.some(
+      doc => !doc.isClosed && moduleUri(doc.uri, state.id))) stage = 'OPEN_67';
+    return selected;
+  });
   stage = 'TEXT_' + line;
   // Monaco can consume the leading UTF-8 signature. The wire hash above
   // always covers it and all original line endings, including the last LF.
@@ -355,7 +393,7 @@ async function inspect(state, index, line, reason) {
   if (index < 2) check(!locals.has('Проведение') && !locals.has('Пара.Ключ'));
   else check(locals.get('Проведение') === true && locals.get('Пара.Ключ') === 'CABLE' &&
     locals.get('Пара.Значение') === 110000 && locals.get('Остатки[Пара.Ключ]') === 107500);
-  check(active(state, top) && visible(uri, line) === doc && !doc.isDirty &&
+  check(active(state, top) && visible(state, line) === doc && !doc.isDirty &&
     doc.version === state.version && state.stops.length === index + 1);
   return {line:top.line, caller:caller.line, reason:stop.reason, method, locals,
     frame:top.id, reference:values.reference};
@@ -367,12 +405,12 @@ async function setBreakpoint(state, command) {
   const editor = window.activeTextEditor;
   const frame = state.stops[1].frames[0];
   check(editor?.document === state.doc && state.doc.languageId === 'rentgen-expense-bsl' &&
-    active(state, frame) && visible(state.doc.uri, 71) === state.doc);
+    active(state, frame) && visible(state, 71) === state.doc);
   const previous = editor.selection;
   const where = new vscode.Position(92, 0);
   editor.selection = new vscode.Selection(where, where);
   editor.revealRange(editor.selection);
-  await wait(state, () => visible(state.doc.uri, 93));
+  await wait(state, () => visible(state, 93));
   await command('editor.debug.action.toggleBreakpoint');
   // The visible IDE breakpoint must be verified by the installed debugger.
   // A custom setBreakpoints call could hide a broken editor-to-source mapping.
@@ -392,7 +430,7 @@ async function setBreakpoint(state, command) {
   try {
     if (!returned) editor.selection = previous;
     editor.revealRange(previous);
-    await wait(state, () => returned && visible(state.doc.uri, 71) === state.doc && active(state, frame));
+    await wait(state, () => returned && visible(state, 71) === state.doc && active(state, frame));
   } finally {
     listener.dispose();
   }

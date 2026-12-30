@@ -376,7 +376,7 @@ jobs:
         include:
           - os: windows-2022
             engine: chromium
-          - os: macos-15
+          - os: macos-26
             engine: chromium
           - os: macos-15-intel
             engine: chromium
@@ -429,7 +429,7 @@ jobs:
           if [[ "$RUNNER_OS" == macOS ]]; then
             [[ "$(sw_vers -productVersion)" == 15.* ]]
             case "$HOST_LABEL" in
-              macos-15)       [[ "$RUNNER_ARCH" == ARM64 && "$(uname -m)" == arm64 ]] ;;
+              macos-26)       [[ "$RUNNER_ARCH" == ARM64 && "$(uname -m)" == arm64 ]] ;;
               macos-15-intel) [[ "$RUNNER_ARCH" == X64 && "$(uname -m)" == x86_64 ]] ;;
               *) exit 1 ;;
             esac

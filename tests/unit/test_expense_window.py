@@ -52,9 +52,14 @@ def test_reject_false_or_unbound_dap_receipt(change):
 @pytest.mark.parametrize("label, code", [
     ("TIMEOUT_FOCUS_71", "TIMEOUT_FOCUS_71"), ("STACK_93", "STACK_93"),
     ("BREAKPOINT_RETURN", "BREAKPOINT_RETURN"), ("TIMEOUT_BREAKPOINT_RETURN", "TIMEOUT_BREAKPOINT_RETURN"),
+    ("ENTRY_STACK_REQUEST_67", "ENTRY_STACK_REQUEST_67"), ("ENTRY_STACK_REPLY_67", "ENTRY_STACK_REPLY_67"),
+    ("ENTRY_COLUMN_67", "ENTRY_COLUMN_67"), ("OPEN_67", "OPEN_67"),
+    ("URI_QUERY_67", "URI_QUERY_67"), ("TIMEOUT_URI_QUERY_92", "TIMEOUT_URI_QUERY_92"),
     ("SOURCE_REQUEST_67", "SOURCE_REQUEST_67"), ("SOURCE_REPLY_67", "SOURCE_REPLY_67"),
     ("TIMEOUT_SOURCE_REPLY_67", "TIMEOUT_SOURCE_REPLY_67"), ("DAP_SOURCE", "DAP_SOURCE"),
     ("SOURCE_REQUEST_93", "OBSERVER"), ("SOURCE_67", "OBSERVER"),
+    ("ENTRY_STACK_REPLY_71", "OBSERVER"), ("OPEN_93", "OBSERVER"),
+    ("URI_QUERY_67?session=other&ref=1", "OBSERVER"),
     ("STACK_93\n::error::unexpected", "OBSERVER"), ({"details": 1}, "OBSERVER"),
 ])
 def test_only_bounded_diagnostics(label, code):
@@ -125,7 +130,8 @@ def test_real_editor_uses_same_run_adapter_without_workspace_program():
     probe = (window.HERE / "expense-window.cjs").read_text("utf-8")
     assert all(name not in probe for name in ("DebugAdapterExecutable", "startDebugging(",
                                                "registerDebugConfigurationProvider", "openTextDocument(",
-                                               "showTextDocument(", "request(state, 'source'"))
+                                               "showTextDocument(", "request(state, 'source'",
+                                               "request(state, 'stackTrace'", "registerTextDocumentContentProvider"))
     assert "command(launchCommand)" in probe
     root = Path(__file__).resolve().parents[2]
     assert root == window.ROOT

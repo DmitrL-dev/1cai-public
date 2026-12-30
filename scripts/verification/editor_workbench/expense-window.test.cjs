@@ -10,8 +10,8 @@ const path = require('node:path');
 const {compileFunction} = require('node:vm');
 const filename = path.join(__dirname, 'expense-window.cjs');
 const load = compileFunction(readFileSync(filename, 'utf8') +
-  '\nreturn {layout, privateRoot, installed, wait, request, sameFile, observe, moduleSource, moduleUri, tracker};',
-  ['exports','require','__dirname','process'], {filename});
+  '\nreturn {layout, privateRoot, installed, wait, request, sameFile, observe, moduleSource, moduleUri, tracker, inspect};',
+  ['exports','require','__dirname','process','Date'], {filename});
 
 function fixture(temp, platform = process.platform, options = {}) {
   const windows = platform === 'win32';
@@ -24,7 +24,7 @@ function fixture(temp, platform = process.platform, options = {}) {
   const env = {RENTGEN_EXPENSE_PROFILE:profile, RENTGEN_EXPENSE_RUNNER_TEMP:temp,
     RENTGEN_EXPENSE_EXTENSION:extension, ...options.env};
   const api = {ExtensionMode:{Development:2}, env:{uiKind:1}, UIKind:{Desktop:1},
-    workspace:{isTrusted:true}, debug:{}};
+    workspace:{isTrusted:true, textDocuments:[]}, window:{visibleTextEditors:[]}, debug:{}};
   const id = 'rentgen.expense-window-observer';
   const context = {extensionMode:2, extension:{id}, extensionPath:observer,
     extensionUri:{scheme:'file', fsPath:observer},
@@ -33,18 +33,18 @@ function fixture(temp, platform = process.platform, options = {}) {
     extensionPath:extension, extensionUri:{scheme:'file', fsPath:extension}};
   const guards = load({}, name => name === 'vscode' ? api : name === 'node:path' ? paths : require(name),
     options.observer ?? observer, {platform, arch:options.arch ?? 'x64', env,
-      getuid:windows ? undefined : process.getuid});
+      getuid:windows ? undefined : process.getuid}, options.clock ?? Date);
   return {base, observer, profile, user, extension, context, product, api, ...guards};
 }
 
 const content = '\uFEFFМодуль\n';
 const checksum = createHash('sha256').update(content).digest('hex');
 
-function sourceProbe() {
-  const f = fixture('D:\\Runner', 'win32', {env:{RENTGEN_EXPENSE_SOURCE_SHA256:checksum}});
+function sourceProbe(clock) {
+  const f = fixture('D:\\Runner', 'win32', {env:{RENTGEN_EXPENSE_SOURCE_SHA256:checksum}, clock});
   const state = {stops:[]};
   const probe = f.tracker(state);
-  return {f, state,
+  return {f, state, probe,
     send(seq, ref = 1) {
       probe.onWillReceiveMessage({type:'request', seq, command:'source', arguments:{sourceReference:ref}});
     },
@@ -63,10 +63,70 @@ test('the virtual module uses one exact DAP label and a debug URI', () => {
     assert.equal(f.moduleSource({...value, ...change}), false);
   }
   const uri = {scheme:'debug', path:'Module.bsl', query:'session=one&ref=1'};
-  assert.equal(f.moduleUri(uri), true);
-  assert.equal(f.moduleUri({...uri, path:'/Module.bsl'}), true);
+  assert.equal(f.moduleUri(uri, 'one'), true);
+  assert.equal(f.moduleUri({...uri, path:'/Module.bsl'}, 'one'), true);
   for (const change of [{scheme:'file'}, {path:''}, {path:'/other/Module.bsl'}, {authority:'host'},
-    {query:''}, {fragment:'other'}]) assert.equal(f.moduleUri({...uri, ...change}), false);
+    {query:''}, {fragment:'other'}, {query:'session=two&ref=1'}, {query:'session=one&ref=2'},
+    {query:'ref=1&session=one'}, {query:'session=one&ref=1&ref=1'}])
+    assert.equal(f.moduleUri({...uri, ...change}, 'one'), false);
+});
+
+function entryProbe() {
+  // Advance through the first polling interval without waiting for a real IDE.
+  let now = 0;
+  const sample = sourceProbe({now:() => (now += 9000)});
+  const {f, state, probe} = sample;
+  const source = {name:'Module.bsl', path:'Module.bsl', sourceReference:1, checksums:[{algorithm:'SHA256', checksum}]};
+  const top = {id:5, name:'ПрименитьКоманду', source, line:67, column:1};
+  const caller = {id:6, name:'РассчитатьШаги', source, line:48, column:1};
+  state.stops.push({reason:'entry', frames:[top, caller]});
+  state.id = 'one';
+  state.session = {id:state.id};
+  const uri = {scheme:'debug', path:'Module.bsl', query:'session=one&ref=1'};
+  f.api.debug.asDebugSourceUri = () => uri;
+  f.api.debug.activeDebugSession = state.session;
+  f.api.debug.activeStackItem = {session:state.session, threadId:1, frameId:top.id};
+  return {...sample, uri, top, caller,
+    inspect:() => f.inspect(state, 0, 67, 'entry'),
+    stack(seq, startFrame = 0, levels = 1) {
+      probe.onWillReceiveMessage({type:'request', command:'stackTrace', seq, arguments:{threadId:1, startFrame, levels}});
+    },
+    frames(seq, ...stackFrames) {
+      probe.onDidSendMessage({type:'response', command:'stackTrace', request_seq:seq, success:true,
+        body:{totalFrames:2, stackFrames}});
+    }};
+}
+
+test('missing source distinguishes top-frame lookup, matching reply and zero column', async () => {
+  const p = entryProbe();
+  p.stack(1, 1);
+  p.frames(1, p.caller);
+  await assert.rejects(p.inspect(), /ENTRY_STACK_REQUEST_67/);
+  p.stack(2);
+  p.stack(3, 0, 2);
+  p.frames(3, p.top, p.caller);
+  await assert.rejects(p.inspect(), /ENTRY_STACK_REPLY_67/);
+  p.frames(2, {...p.top, column:0});
+  await assert.rejects(p.inspect(), /ENTRY_COLUMN_67/);
+  const valid = entryProbe();
+  valid.stack(1);
+  valid.frames(1, valid.top);
+  await assert.rejects(valid.inspect(), /SOURCE_REQUEST_67/);
+});
+
+test('automatic source does not require a one-frame lookup or an observer request', async () => {
+  const p = entryProbe();
+  p.send(1);
+  await assert.rejects(p.inspect(), /SOURCE_REPLY_67/);
+  p.reply(1);
+  const other = {...p.uri, query:'session=other&ref=1'};
+  p.f.api.workspace.textDocuments.push({uri:other});
+  await assert.rejects(p.inspect(), /OPEN_67/);
+  p.f.api.workspace.textDocuments.push({uri:p.uri});
+  await assert.rejects(p.inspect(), /SELECTION_67/);
+  p.f.api.debug.asDebugSourceUri = () => other;
+  await assert.rejects(p.inspect(), /URI_QUERY_67/);
+  assert.equal(p.state.failure, undefined);
 });
 
 test('only a matching reply completes the first observed source request', () => {
@@ -236,6 +296,10 @@ test('a final optional poll cannot suppress a failure or issue a late request', 
     assert.throws(() => f.request(state, 'scopes', {}), /PROFILE/);
   }
   assert.equal(await f.wait({}, () => false, 0), undefined);
+  let delivered;
+  const pending = f.wait({}, () => delivered, 0);
+  delivered = 'last poll';
+  assert.equal(await pending, delivered);
   f.api.debug.activeDebugSession = {id:'other'};
   assert.throws(() => f.request({session:{id:'own'}}, 'variables', {}), /PROFILE/);
 });

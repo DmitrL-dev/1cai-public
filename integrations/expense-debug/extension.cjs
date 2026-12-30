@@ -161,6 +161,22 @@ exports.activate = async context => {
     void Promise.resolve(debug.stopDebugging(start.session)).catch(() => refused(FAILED));
   }
 
+  // Workbench debug documents can be unavailable during a cold launch.
+  // Only retry resolution of this exact URI. A returned document, even a bad
+  // one, goes through verification exactly once. Never retry a display request.
+  async function openEntry(uri, current) {
+    for (const delay of [0, 80, 160, 320, 640, 1000, 1000, 1000, 1000]) {
+      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+      if (!current()) return;
+      try {
+        return await workspace.openTextDocument(uri);
+      } catch {
+        if (!current()) return;
+      }
+    }
+    throw new Error(FAILED);
+  }
+
   // Only the first active frame of our launch may open the virtual module.
   // The adapter owns its coordinates. Subsequent navigation belongs to the IDE.
   async function showEntry(start, frameId, current) {
@@ -180,8 +196,8 @@ exports.activate = async context => {
       (value.path === source.name || value.path === '/' + source.name) &&
       value.query === 'session=' + session.id + '&ref=1';
     check(same(uri));
-    const doc = await workspace.openTextDocument(uri);
-    if (!current()) return;
+    const doc = await openEntry(uri, current);
+    if (!current() || !doc) return;
     check(same(doc.uri) && !doc.isClosed && !doc.isDirty && doc.languageId === 'rentgen-expense-bsl');
     // The text model can strip the single UTF-8 signature from the wire text.
     const text = doc.getText();
@@ -201,18 +217,33 @@ exports.activate = async context => {
   function revealEntry() {
     const start = running;
     const frameId = debug.activeStackItem?.frameId;
-    if (!start || start.entrySeen || !Number.isSafeInteger(frameId)) return;
+    if (!start || start.entrySeen || start.openingEntry || !Number.isSafeInteger(frameId)) return;
+    const permitted = () => running === start && !start.stopping && !blocked(start.id) &&
+      debug.activeDebugSession?.id === start.id;
     const current = () => {
       const item = debug.activeStackItem;
-      return running === start && !start.stopping && !blocked(start.id) &&
-        debug.activeDebugSession?.id === start.id && item?.session.id === start.id &&
-        item.threadId === 1 && item.frameId === frameId;
+      return permitted() && item?.session.id === start.id && item.threadId === 1 && item.frameId === frameId;
     };
     if (!current()) return;
-    start.entrySeen = true;
+    // The host can momentarily report only a thread while populating the
+    // active stack. Allow the same initial frame to return, never a later stop.
+    start.entryFrame ??= frameId;
+    if (start.entryFrame !== frameId) {
+      start.entrySeen = true;
+      delete start.previousEditor;
+      return;
+    }
+    start.openingEntry = true;
     return showEntry(start, frameId, current).catch(() => {
       if (current()) refused('Не удалось открыть проверенный исходник учебной накладной.');
-    }).finally(() => { delete start.previousEditor; });
+    }).finally(() => {
+      start.openingEntry = false;
+      const item = debug.activeStackItem;
+      if (permitted() && (!item || (item.session.id === start.id && item.threadId === 1 &&
+          item.frameId === undefined))) return;
+      start.entrySeen = true;
+      delete start.previousEditor;
+    });
   }
   add(debug.onDidChangeActiveStackItem(revealEntry));
   add(debug.onDidChangeActiveDebugSession(revealEntry));

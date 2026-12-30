@@ -12,7 +12,7 @@ const engines = new Map([["chromium", chromium], ["firefox", firefox], ["webkit"
 assert.ok(process.argv.length === 3 && engines.has(engine), "Expected chromium, firefox or webkit");
 // Both Mac profiles exercise the same Linux-built HTML in hosted Chromium.
 const macHosts = new Map([
-  ["macos-15", ["ARM64", "arm64", "arm64"]],
+  ["macos-26", ["ARM64", "arm64", "arm64"]],
   ["macos-15-intel", ["X64", "x64", "x86_64"]],
 ]);
 const macProfile = process.platform === "darwin" || process.env.RUNNER_OS === "macOS" ||
