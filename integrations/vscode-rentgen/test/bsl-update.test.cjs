@@ -75,7 +75,19 @@ function ui(rustIndex, upstream=incoming, beforeReturn=()=>{}, joint=false, git=
   const document={uri:{scheme:'rentgen-view',authority:'draft'},version:1,getText:()=>display(current)};
   const host={doc:document,views:{revisionBinding:()=>({ref:before,receipt}),contextVersion:()=>17,
     selectedSnapshot:()=>before.snapshot}};
-  const vscode={Uri:{from:v=>v},window:{activeTextEditor:{document},
+  class EventEmitter {
+    listeners=new Set();
+    event=fn=>{this.listeners.add(fn);return {dispose:()=>this.listeners.delete(fn)};};
+    fire(value){for(const fn of this.listeners)fn(value);}
+    dispose(){this.listeners.clear();}
+  }
+  class CancellationTokenSource {
+    token={isCancellationRequested:false};
+    cancel(){this.token.isCancellationRequested=true;}
+    dispose(){}
+  }
+  const opened=new EventEmitter(),changed=new EventEmitter(),closed=new EventEmitter(),refresh=[];
+  const vscode={EventEmitter,CancellationTokenSource,Uri:{from:v=>v},window:{activeTextEditor:{document},
     showErrorMessage:msg=>errors.push(msg),showInformationMessage:msg=>notes.push(msg),showWarningMessage:msg=>warnings.push(msg)},
     commands:{registerCommand(name,fn){
         if(name==='rentgen.previewBslUpdate') host.compare=fn;
@@ -88,7 +100,9 @@ function ui(rustIndex, upstream=incoming, beforeReturn=()=>{}, joint=false, git=
         return {dispose(){}};
       },
       executeCommand(name,...args){assert.equal(name,'vscode.diff');diffs.push(args);}},
-    workspace:{isTrusted:true,registerTextDocumentContentProvider(scheme,p){assert.equal(scheme,'rentgen-bsl-update');host.provider=p;return {dispose(){}};},
+    workspace:{isTrusted:true,textDocuments:[],onDidOpenTextDocument:opened.event,
+      onDidChangeTextDocument:changed.event,onDidCloseTextDocument:closed.event,
+      registerTextDocumentContentProvider(scheme,p){assert.equal(scheme,'rentgen-bsl-update');host.provider=p;return {dispose(){}};},
       async openTextDocument(uri){
         const get=host.provider.provideTextDocumentContent;
         for(const bad of [{query:'other'},{fragment:'other'},{authority:'other'},{path:'/other'}])
@@ -96,12 +110,18 @@ function ui(rustIndex, upstream=incoming, beforeReturn=()=>{}, joint=false, git=
         const text=get(uri);
         assert.throws(()=>get(uri),/UNKNOWN_VIEW_HANDLE/);
         host.right=text;
-        return {uri,getText:()=>display(text)};
+        const doc={uri,isClosed:false,text:display(text),getText:()=>doc.text,lineAt:()=>({text:doc.text}),
+          get lineCount(){return doc.text.split('\n').length;}};
+        if(host.beforeOpen)await host.beforeOpen();
+        vscode.workspace.textDocuments.push(doc);
+        opened.fire(doc);
+        return doc;
       }}};
   const client=createClient(config,{trusted:()=>vscode.workspace.isTrusted,execute:async(exe,args)=>{
     assert.equal(exe,cfg.python);
     const cmd=args[3], selected=args[args.indexOf('--snapshot')+1];
     calls.push(cmd);
+    if(host.denied)return {code:1,stdout:Buffer.from(JSON.stringify({error:{code:host.denied}}))};
     const first=selected===before.snapshot.snapshot_id, item=first?before:ref('b',upstream);
     let result;
     if(cmd==='project-head') result={project_id,source_revision:1,revision:15,snapshot:snapshot('b')};
@@ -127,7 +147,13 @@ function ui(rustIndex, upstream=incoming, beforeReturn=()=>{}, joint=false, git=
   }});
   const gitBase=createGitBase(vscode,context,{config,client,views:host.views,rustIndex});
   const ready=createBslUpdate(vscode,context,{config,client,views:host.views,rustIndex,gitBase});
-  return Object.assign(host,{vscode,calls,diffs,errors,notes,warnings,ready,context});
+  if(ready)host.provider.onDidChange(uri=>refresh.push(uri));
+  async function refuse(code='PROJECT_FORBIDDEN') {
+    host.denied=code;
+    try {await assert.rejects(client.head(),{message:code});}
+    finally {delete host.denied;}
+  }
+  return Object.assign(host,{vscode,calls,diffs,errors,notes,warnings,ready,context,refuse,refresh,opened,changed,closed});
 }
 
 test('the same Git proof describes a selection or accompanies a concrete read-only BSL plan',{skip:!wasm},async t=>{
@@ -331,6 +357,94 @@ test('real Rust preview, one-shot read-only document, bound heads and exact expe
   assert.deepEqual(f.calls,['project-head','source-read','semantic-query','source-read','semantic-query','draft-get','project-head']);
   assert(!JSON.stringify(plan).includes('комментарий'));
   assert.equal(plan.write_allowed,false);
+});
+
+const withheld='Документ недоступен. После восстановления доступа откройте его заново.';
+test('a denied Core read withdraws old comparisons without consuming a fresh delivery',{skip:!wasm},async t=>{
+  const f=ui(await runtime(t));
+  const get=f.provider.provideTextDocumentContent;
+  const models=f.vscode.workspace.textDocuments;
+  await f.compare();
+  await f.compare();
+  const [old,dirty]=models;
+  // A language change must not orphan a still-open comparison.
+  f.closed.fire(old);
+  f.opened.fire(old);
+  dirty.isDirty=true;
+  const original=dirty.getText();
+  const alias={...old.uri,path:'/different.bsl'};
+  models.push({uri:alias},{uri:{...old.uri,scheme:'file'}});
+  await f.refuse('SNAPSHOT_NOT_FOUND');
+  assert.deepEqual(f.refresh,[]);
+  await f.refuse();
+  assert.deepEqual(f.refresh,[old.uri]);
+  assert.equal(dirty.getText(),original);
+  assert.throws(()=>get(dirty.uri),/UNKNOWN_VIEW_HANDLE/);
+  assert.throws(()=>get(alias),/UNKNOWN_VIEW_HANDLE/);
+  const reads=f.calls.length;
+  old.text=get(f.refresh.shift());
+  assert.equal(old.getText(),withheld);
+  f.changed.fire({document:old});
+  assert.deepEqual(f.refresh,[]);
+  assert.equal(f.calls.length,reads);
+  const open=f.vscode.workspace.openTextDocument;
+  f.vscode.workspace.openTextDocument=uri=>{
+    assert.equal(get(old.uri),withheld);
+    return open(uri);
+  };
+  await f.compare();
+  const fresh=models.at(-1);
+  assert.notEqual(fresh.uri.authority,old.uri.authority);
+  assert.equal(fresh.getText(),original);
+  assert.throws(()=>get(fresh.uri),/UNKNOWN_VIEW_HANDLE/);
+  dirty.isDirty=false;
+  f.changed.fire({document:dirty});
+  assert.deepEqual(f.refresh,[dirty.uri]);
+  assert.equal(get(f.refresh[0]),withheld);
+  f.closed.fire({uri:alias});
+  assert.equal(get(old.uri),withheld);
+  old.isClosed=true;
+  f.closed.fire(old);
+  assert.throws(()=>get(old.uri),/UNKNOWN_VIEW_HANDLE/);
+});
+
+test('refusal during delivery, model publication or diff suppresses late results',{skip:!wasm},async t=>{
+  const engine=await runtime(t);
+  for(const when of ['pending','open','diff']) {
+    const f=ui(engine);
+    if(when==='pending')f.vscode.workspace.openTextDocument=async uri=>{
+      await f.refuse();
+      f.provider.provideTextDocumentContent(uri);
+    };
+    if(when==='open')f.beforeOpen=()=>f.refuse('PROJECT_ACCESS_UNAVAILABLE');
+    if(when==='diff')f.vscode.commands.executeCommand=async name=>{
+      assert.equal(name,'vscode.diff');
+      await f.refuse();
+    };
+    await assert.rejects(f.compare(),{message:when==='pending'?'UNKNOWN_VIEW_HANDLE':'PROJECT_ACCESS_UNAVAILABLE'});
+    assert.deepEqual(f.notes,[]);
+    assert.deepEqual(f.diffs,[]);
+    if(when==='pending')assert.deepEqual(f.refresh,[]);
+    else {
+      const [model]=f.vscode.workspace.textDocuments;
+      assert.deepEqual(f.refresh,[model.uri]);
+      assert.equal(f.provider.provideTextDocumentContent(model.uri),withheld);
+    }
+  }
+});
+
+test('revocation cancels a conflict picker with source hints and ignores a late choice',{skip:!wasm},async t=>{
+  const f=ui(await runtime(t),base.replace('X = 1','X = 3'));
+  f.vscode.window.showQuickPick=async (items,options,token)=>{
+    assert.match(items[1].description,/X = 100/);
+    assert.equal(token.isCancellationRequested,false);
+    await f.refuse();
+    assert.equal(token.isCancellationRequested,true);
+    return items[1];
+  };
+  await assert.rejects(f.resolve(),/PROJECT_ACCESS_UNAVAILABLE/);
+  assert.deepEqual(f.diffs,[]);
+  assert.equal(f.right,undefined);
 });
 
 test('joint reads preserve the full plan, conflict and both head checks in five calls',{skip:!wasm},async t=>{

@@ -6,6 +6,7 @@ const {isDeepStrictEqual} = require('node:util');
 const {sourceRef,draftText} = require('./core.cjs');
 const {sameDisplay,readModule} = require('./revision-ui.cjs');
 const {gitMessages} = require('./git-base.cjs');
+const {registerView} = require('./view-revocation.cjs');
 const scheme = 'rentgen-bsl-update';
 const messages = {
   ...gitMessages,
@@ -53,22 +54,27 @@ function pickerText(text) {
 
 function createBslUpdate(vscode, context, {config,views,client,rustIndex,gitBase}) {
   if (!config.semantic?.module_identity || !rustIndex?.previewBslUpdate) return false;
-  let active = false, disposed = false, pending;
+  let active = false, disposed = false, pending, picker;
   const checkTrust = () => {
     if (disposed || !vscode.workspace.isTrusted) throw new Error('TRUST_REQUIRED');
   };
-  context.subscriptions.push({dispose() { disposed=true; pending=undefined; }},
-    vscode.workspace.registerTextDocumentContentProvider(scheme,{
-      provideTextDocumentContent(uri) {
-        checkTrust();
-        const item=pending;
-        if (!item || uri.scheme!==scheme || item.uri.authority!==uri.authority ||
-            item.uri.path!==uri.path || uri.query || uri.fragment) throw new Error('UNKNOWN_VIEW_HANDLE');
-        item.check();
-        pending=undefined;
-        return item.text;
-      },
-    }));
+  function invalidate() {
+    pending=undefined;
+    picker?.cancel();
+  }
+  context.subscriptions.push({dispose() { disposed=true; invalidate(); }});
+  const readGeneration=registerView(vscode,context,{
+    scheme,client,rustIndex,onRefusal:invalidate,
+    read(uri,publish) {
+      checkTrust();
+      const item=pending;
+      if (!item || uri.scheme!==scheme || item.uri.authority!==uri.authority ||
+          item.uri.path!==uri.path || uri.query || uri.fragment) throw new Error('UNKNOWN_VIEW_HANDLE');
+      item.check();
+      pending=undefined;
+      return publish(item.text);
+    },
+  });
 
   async function read(doc,check,resolution,forPicker=false) {
     const {receipt,ref:original}=views.revisionBinding(doc.uri);
@@ -116,10 +122,15 @@ function createBslUpdate(vscode, context, {config,views,client,rustIndex,gitBase
       const items=[{label:'Отменить разбор без результата'},
         option('current','Оставить тело из черновика v'+plan.inputs.draft.revision),
         option('upstream','Взять тело из снимка '+plan.inputs.upstream.snapshot.slice(0,12))];
-      const selected=await vscode.window.showQuickPick(items,{
-        title:row.name+' · конфликт '+(index+1)+' из '+plan.conflicts.length,
-        placeHolder:'Показано первое отличие. Выберите тело целиком для просмотра без записи.',
-        ignoreFocusOut:true});
+      // Conflict hints contain source lines. Withdraw our own prompt too.
+      let selected;
+      picker=new vscode.CancellationTokenSource();
+      try {
+        selected=await vscode.window.showQuickPick(items,{
+          title:row.name+' · конфликт '+(index+1)+' из '+plan.conflicts.length,
+          placeHolder:'Показано первое отличие. Выберите тело целиком для просмотра без записи.',
+          ignoreFocusOut:true},picker.token);
+      } finally { picker.dispose(); picker=undefined; }
       check();
       if (!selected || selected===items[0]) return null;
       if (selected!==items[1] && selected!==items[2]) throw new Error('BSL_UPDATE_DECISION');
@@ -132,9 +143,13 @@ function createBslUpdate(vscode, context, {config,views,client,rustIndex,gitBase
     checkTrust();
     const doc=vscode.window.activeTextEditor?.document;
     if (doc?.uri.scheme!=='rentgen-view' || doc.isDirty) throw new Error('BSL_UPDATE_DRAFT');
-    const version=doc.version, generation=views.contextVersion();
-    const check=() => {
+    const version=doc.version, generation=views.contextVersion(), access=readGeneration();
+    const checkAccess=() => {
       checkTrust();
+      if (access!==readGeneration()) throw new Error('PROJECT_ACCESS_UNAVAILABLE');
+    };
+    const check=() => {
+      checkAccess();
       if (doc.isClosed || doc.version!==version || doc.isDirty ||
           vscode.window.activeTextEditor?.document!==doc || views.contextVersion()!==generation)
         throw new Error('EDIT_BUFFER_CHANGED');
@@ -177,7 +192,7 @@ function createBslUpdate(vscode, context, {config,views,client,rustIndex,gitBase
       (proof?' · Git '+(pins.draft_commit ? pins.draft_commit.slice(0,12)+' ← ' : '')+
         pins.base_commit.slice(0,12)+' → '+pins.tip_commit.slice(0,12):'');
     await vscode.commands.executeCommand('vscode.diff',doc.uri,uri,title,{preview:false});
-    checkTrust();
+    checkAccess();
     if (conflict) {
       const names=plan.conflicts.slice(0,4).map(row=>row.name+' (стр. '+row.current.lines[0]+')').join(', ');
       void vscode.window.showWarningMessage('Конфликтов в блоках BSL — '+plan.conflicts.length+'. '+names+

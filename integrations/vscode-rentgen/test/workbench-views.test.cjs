@@ -11,7 +11,7 @@ const ref = selected => ({snapshot:selected,layer_id:'base',relative_path:'Commo
 const receipt = revision => ({project_id:project,draft_id:'00000000-0000-4000-8000-000000000002',revision,
   source_ref:ref(snapshot('a')),title:'Manual',proposal_content_id:'d'.repeat(64)});
 function memory() {let value;return {get:()=>value,update:async(_,next)=>{value=next;},value:()=>value};}
-function fixture(storage=memory(),rustIndex=null,editRevision=null,layoutTrial) {
+function fixture(storage=memory(),rustIndex=null,editRevision=null,layoutTrial,retainModels=false) {
   const commands=new Map(),shown=[],comparisons=[],panels=new Map(),context={subscriptions:[]};
   const state={head:snapshot('a'),headReads:0,sourceReads:[],draftReads:[],denied:null};
   let provider,closed;
@@ -37,14 +37,117 @@ function fixture(storage=memory(),rustIndex=null,editRevision=null,layoutTrial) 
         vscode.window.activeTextEditor={document:doc};
         return vscode.window.activeTextEditor;
       },showErrorMessage(){},showInputBox:async()=>undefined,showQuickPick:async()=>undefined}};
+  const opened=new EventEmitter(), changed=new EventEmitter(), refresh=[];
+  if (retainModels) Object.assign(vscode.workspace,{textDocuments:[],
+    onDidOpenTextDocument:opened.event,onDidChangeTextDocument:changed.event});
   let trusted=true;
   const workbench=createWorkbenchState(storage,config);
   const views=createViews(vscode,client,context,{workbench,projectId:project,trusted:()=>trusted,rustIndex,editRevision,layoutTrial});
+  if (retainModels) provider.onDidChange(uri=>refresh.push(uri));
   return {views,client,state,vscode,commands,shown,comparisons,storage,context,panels,workbench,
+    models:{opened,changed,refresh},
     read:uri=>provider.provideTextDocumentContent(uri),close:uri=>closed({uri}),
     reject:(name,code='PROJECT_FORBIDDEN')=>failures.fire([name,code]),
     trust:value=>{trusted=value;},dispose:()=>context.subscriptions.slice().reverse().forEach(item=>item.dispose())};
 }
+
+function retainedViews() {
+  const f=fixture(memory(),{clear(){},resetHandles(){},readRefused:(name,code)=>
+    name==='source-read' && ['PROJECT_FORBIDDEN','PROJECT_ACCESS_UNAVAILABLE'].includes(code)},null,undefined,true);
+  const {opened,changed,refresh}=f.models, docs=f.vscode.workspace.textDocuments;
+  function publish(uri,text,isDirty=false) {
+    const doc={uri,text,isDirty,isClosed:false,lineCount:1,lineAt:()=>({text:doc.text})};
+    docs.push(doc);
+    opened.fire(doc);
+    return doc;
+  }
+  async function replace(doc) {
+    assert.equal(refresh.shift(),doc.uri);
+    doc.text=await f.read(doc.uri);
+    changed.fire({document:doc});
+    assert.equal(doc.text,'Документ недоступен. После восстановления доступа откройте его заново.');
+  }
+  return {...f,publish,replace,refresh,changed};
+}
+
+test('a read refusal redacts visible and hidden models once without reading, writing or moving focus',async()=>{
+  const f=retainedViews();
+  await f.views.initialize();
+  const [uri]=await f.views.openSourceRef(ref(snapshot('a')));
+  const source=f.publish(uri,f.shown[0].text);
+  const saved=await f.views.draftDocument(receipt(3));
+  const draft=f.publish(saved.uri,await f.read(saved.uri));
+  const foreign=f.publish({...uri,scheme:'file'},'local',true);
+  const alias=f.publish({...uri,query:'other'},'unrelated');
+  const unrelated=f.publish({...uri,path:'/other.bsl'},'private');
+  const active={document:foreign};
+  f.vscode.window.activeTextEditor=active;
+  f.vscode.window.visibleTextEditors=[active,{document:draft}];
+  const pin=f.storage.value();
+  f.reject('draft-save');
+  f.reject('source-read','SNAPSHOT_NOT_FOUND');
+  assert.deepEqual(f.refresh,[]);
+  f.reject('source-read');
+  assert.deepEqual(f.refresh,[uri,saved.uri]);
+  const reads=f.state.draftReads.length;
+  f.state.denied=new Error('PROJECT_FORBIDDEN');
+  await f.replace(source);
+  await f.replace(draft);
+  assert.equal(f.state.draftReads.length,reads);
+  assert.deepEqual(f.refresh,[]);
+  assert.equal(f.vscode.window.activeTextEditor,active);
+  assert.deepEqual([foreign.text,alias.text,unrelated.text],['local','unrelated','private']);
+  assert.equal(foreign.isDirty,true);
+  for(const name of ['reloadWorkbench','resetWorkbench'])
+    await assert.rejects(f.commands.get('rentgen.'+name)(),/PROJECT_FORBIDDEN/);
+  assert.equal(f.storage.value(),pin);
+  f.state.denied=null;
+  await f.commands.get('rentgen.reloadWorkbench')();
+  assert.equal(f.vscode.window.activeTextEditor,active);
+  for(const model of [source,draft]) {
+    assert.equal(await f.read(model.uri),model.text);
+    assert.throws(()=>f.views.revisionBinding(model.uri),/UNKNOWN_VIEW_HANDLE/);
+  }
+  const fresh=await f.views.draftDocument(receipt(3));
+  assert.notEqual(fresh.uri.authority,saved.uri.authority);
+  assert.equal(await f.read(fresh.uri),'saved 3');
+  f.close(alias.uri);
+  assert.equal(await f.read(source.uri),source.text);
+  source.isClosed=true;
+  f.close(source.uri);
+  await assert.rejects(f.read(uri),/UNKNOWN_VIEW_HANDLE/);
+});
+
+test('old provider replies arriving after reset cannot repopulate a model or displace the new grant',async()=>{
+  const f=retainedViews();
+  await f.views.initialize();
+  const exact=ref(snapshot('a'));
+  const [old]=await f.views.openSourceRef(exact);
+  const pendingText=f.shown[0].text;
+  f.reject('source-read','PROJECT_ACCESS_UNAVAILABLE');
+  await assert.rejects(f.read(old),/UNKNOWN_VIEW_HANDLE/);
+  await f.commands.get('rentgen.resetWorkbench')();
+  const [fresh]=await f.views.openSourceRef(exact);
+  const current=f.publish(fresh,f.shown[1].text);
+  const delayed=f.publish(old,pendingText);
+  await f.replace(delayed);
+  delayed.text=pendingText;
+  f.changed.fire({document:delayed});
+  await f.replace(delayed);
+  assert.deepEqual(f.refresh,[]);
+  assert.equal(await f.read(fresh),pendingText);
+  assert.deepEqual(f.views.revisionBinding(fresh).ref,exact);
+  current.isDirty=true;
+  f.reject('source-read');
+  assert.deepEqual(f.refresh,[]);
+  await assert.rejects(f.read(fresh),/UNKNOWN_VIEW_HANDLE/);
+  current.isDirty=false;
+  f.changed.fire({document:current});
+  await f.replace(current);
+  f.dispose();
+  await assert.rejects(f.read(fresh),/TRUST_REQUIRED/);
+});
+
 test('read refusal drops cached rows, document bindings and delayed replies without touching the user buffer or saved pin',async()=>{
   const engine={clear(){},resetHandles(){},readRefused:(name,code)=>name==='draft-get'&&code==='PROJECT_FORBIDDEN'};
   const f=fixture(memory(),engine);

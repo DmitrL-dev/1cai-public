@@ -342,6 +342,7 @@ async function checkGitReturn(scenario,plan,row,report) {
 }
 
 async function checkUpdates(api,cli,scenario,expected,report) {
+  const comparisons=[];
   // A third owned capture keeps the first pair's single-file delta intact.
   const file=path.join(scenario.source,scenario.update_ref.relative_path);
   assert.equal(sha(await fs.readFile(file)),scenario.update_ref.raw_sha256);
@@ -516,6 +517,7 @@ async function checkUpdates(api,cli,scenario,expected,report) {
     assert.equal(opened().length,1);
     assert.equal(opened()[0].getText(),text);
     assert.equal(opened()[0].isDirty,false);
+    comparisons.push(opened()[0]);
     assert.equal(left.isDirty,false);
     return proof;
   }
@@ -543,6 +545,7 @@ async function checkUpdates(api,cli,scenario,expected,report) {
     const docs=vscode.workspace.textDocuments.filter(d=>d.uri.scheme==='rentgen-bsl-update' && !before.has(d.uri.toString()));
     assert.equal(docs.length,1);
     assert.equal(docs[0].isDirty,false);
+    comparisons.push(docs[0]);
     assert.equal(left.isDirty,false);
     if (index===0) {
       assert.equal(plan.status,'preview');
@@ -565,6 +568,7 @@ async function checkUpdates(api,cli,scenario,expected,report) {
       assert.equal(newPreviews().length,1);
       assert.equal(newPreviews()[0].getText(),merged);
       assert.equal(newPreviews()[0].isDirty,false);
+      comparisons.push(newPreviews()[0]);
       assert.equal(left.isDirty,false);
       report.git_proof={plan_id:plan.plan_id,comparison_id:bound.comparison_id,evidence_id:bound.evidence_id,
         file_plan_id:files.correlation.plan_id,file_evidence_id:files.correlation.evidence_id,
@@ -607,6 +611,7 @@ async function checkUpdates(api,cli,scenario,expected,report) {
       assert.equal(shown.length,1);
       assert.equal(shown[0].isDirty,false);
       assert.equal(shown[0].getText(),expectedText);
+      comparisons.push(shown[0]);
       assert.equal(left.getText(),item.text);
       assert.equal(left.isDirty,false);
       report.bsl_update_resolution=true;
@@ -622,6 +627,7 @@ async function checkUpdates(api,cli,scenario,expected,report) {
       assert.equal(right.length,1);
       assert.equal(right[0].isDirty,false);
       assert.equal(right[0].getText(),expectedText);
+      comparisons.push(right[0]);
       report.git_proof.resolution_id=decision.plan_id;
       report.git_proof.resolution_comparison_id=bound.comparison_id;
       const local=await savedSide(left,decision,expectedText,request);
@@ -637,6 +643,7 @@ async function checkUpdates(api,cli,scenario,expected,report) {
   assert.equal(await fs.readFile(file,'utf8'),incoming);
   assert.equal(sha(await fs.readFile(path.join(scenario.source,scenario.module))),expected.current_source_sha256);
   report.bsl_update_read_only=true;
+  return comparisons;
 }
 
 async function semanticLookup(api, scenario, scanned) {
@@ -900,7 +907,7 @@ async function phaseOne(api, config, scenario, root, report) {
       proposal_content_id: prepared.content_id}, current_source_sha256: sha(Buffer.from(scenario.later))});
 }
 
-async function checkReadRecovery(api,config,scenario,expected,root,report) {
+async function checkReadRecovery(api,config,scenario,expected,root,report,comparisons) {
   checkpoint(report,'restart.read-grant');
   const cli=cliFor(config);
   const head=await cli('project-head');
@@ -909,22 +916,60 @@ async function checkReadRecovery(api,config,scenario,expected,root,report) {
   const source=(await api.sources()).find(r=>r.ref?.relative_path===scenario.module && r.ref.layer_id==='base');
   assert.deepEqual(source.ref,scenario.ref);
   await vscode.commands.executeCommand('rentgen.openSelection',source.token);
-  const previous=vscode.window.activeTextEditor.document.uri;
+  const sourceModel=vscode.window.activeTextEditor.document;
+  const previous=sourceModel.uri;
   assert.deepEqual(api.revisionBinding(previous).ref,scenario.ref);
+  assert.equal(sha(Buffer.from(sourceModel.getText())),scenario.original_sha256);
   await api.refreshDrafts();
   const draft=(await api.drafts()).find(r=>r.receipt?.draft_id===expected.manual.draft_id);
   const history=(await api.history(draft.token)).find(r=>r.receipt?.revision===expected.manual.revision);
   assert.deepEqual(history.receipt,expected.manual);
   const oldDraft=await api.draftDocument(expected.manual);
+  const draftModel=await vscode.workspace.openTextDocument(oldDraft.uri);
+  await vscode.window.showTextDocument(draftModel,{preview:false,viewColumn:vscode.ViewColumn.Active});
+  const displayed=text=>text.replace(/\r\n/g,'\n');
+  assert.equal(displayed(draftModel.getText()),displayed(oldDraft.text));
+  assert.deepEqual(api.revisionBinding(draftModel.uri).receipt,expected.manual);
   const saved=api.workbenchSnapshot();
   assert.deepEqual(saved.selection,{kind:'source',ref:scenario.ref});
   const file=path.join(scenario.workspace,'owned-read-recovery.txt');
   await fs.writeFile(file,'initial\n',{flag:'wx'});
   const doc=await vscode.workspace.openTextDocument(vscode.Uri.file(file));
-  const editor=await vscode.window.showTextDocument(doc,{preview:false});
+  const editor=await vscode.window.showTextDocument(doc,{preview:false,viewColumn:vscode.ViewColumn.Beside});
   assert.equal(await editor.edit(edit=>edit.insert(doc.positionAt(0),'local ')),true);
+  const version=doc.version;
+  const visible=model=>vscode.window.visibleTextEditors.some(view=>view.document===model);
+  // Only observe models whose actual contents were verified by checkUpdates.
+  const updates=comparisons.filter(model=>!model.isClosed);
+  assert.ok(updates.length>0);
+  const models=[sourceModel,draftModel,...updates];
+  const withheld='Документ недоступен. После восстановления доступа откройте его заново.';
+  for(const model of updates) {
+    assert.equal(model.uri.scheme,'rentgen-bsl-update');
+    assert.notEqual(model.getText(),withheld);
+  }
+  const layout=()=>{
+    assert.equal(visible(sourceModel),false);
+    assert.equal(visible(draftModel),true);
+    for(const model of models) {
+      assert.ok(vscode.workspace.textDocuments.includes(model));
+      assert.ok(!model.isClosed && !model.isDirty);
+    }
+  };
+  layout();
+  const blocked=async()=>{
+    for(const model of models) {
+      assert.equal(model.getText(),withheld);
+      assert.throws(()=>api.revisionBinding(model.uri),/UNKNOWN_VIEW_HANDLE/);
+      const cached=await vscode.workspace.openTextDocument(model.uri);
+      assert.equal(cached,model);
+      assert.equal(cached.getText(),withheld);
+    }
+  };
   const intact=async()=>{
-    assert.equal(vscode.window.activeTextEditor?.document,doc);
+    assert.equal(vscode.window.activeTextEditor,editor);
+    assert.equal(editor.document,doc);
+    assert.equal(doc.version,version);
     assert.equal(doc.isDirty,true);
     assert.equal(doc.getText(),'local initial\n');
     assert.equal(await fs.readFile(file,'utf8'),'initial\n');
@@ -957,6 +1002,18 @@ async function checkReadRecovery(api,config,scenario,expected,root,report) {
   try {
     assert.equal(removed.after,null);
     await assert.rejects(api.draftDocument(expected.manual),/PROJECT_FORBIDDEN/);
+    // The content provider invalidates models asynchronously. Observe real
+    // documents, including the background tab, before restoring membership.
+    const until=Date.now()+5000;
+    while (models.some(model=>model.getText()!==withheld) && Date.now()<until)
+      await new Promise(resolve=>setTimeout(resolve,25));
+    layout();
+    assert.equal(sourceModel.getText(),withheld);
+    report.fixture_source_redacted=true;
+    assert.equal(draftModel.getText(),withheld);
+    report.fixture_draft_redacted=true;
+    for(const model of updates) assert.equal(model.getText(),withheld);
+    report.fixture_bsl_update_redacted=true;
     assert.equal(api.ready,false);
     assert.equal(api.error,'PROJECT_FORBIDDEN');
     assert.equal(api.selectedSnapshot(),null);
@@ -967,6 +1024,7 @@ async function checkReadRecovery(api,config,scenario,expected,root,report) {
     for(const uri of [previous,oldDraft.uri])assert.throws(()=>api.revisionBinding(uri),/UNKNOWN_VIEW_HANDLE/);
     for(const name of ['reloadWorkbench','resetWorkbench'])
       await assert.rejects(vscode.commands.executeCommand('rentgen.'+name),/PROJECT_FORBIDDEN/);
+    await blocked();
     await intact();
     report.fixture_read_revoked=true;
   } finally {
@@ -985,6 +1043,7 @@ async function checkReadRecovery(api,config,scenario,expected,root,report) {
   assert.equal(api.ready,true);
   assert.equal(api.error,undefined);
   assert.deepEqual(api.workbenchSnapshot(),saved);
+  await blocked();
   await intact();
   report.fixture_dirty_preserved=true;
   assert.equal(await doc.save(),true);
@@ -999,6 +1058,11 @@ async function checkReadRecovery(api,config,scenario,expected,root,report) {
   assert.notEqual(recovered.uri.authority,oldDraft.uri.authority);
   assert.deepEqual(recovered.receipt,expected.manual);
   assert.equal(recovered.text,oldDraft.text);
+  const freshDraft=await vscode.workspace.openTextDocument(recovered.uri);
+  assert.equal(displayed(freshDraft.getText()),displayed(oldDraft.text));
+  await blocked();
+  assert.equal(vscode.window.activeTextEditor?.document,opened);
+  report.fixture_stale_views_blocked=true;
   report.fixture_read_reopened=true;
 }
 
@@ -1145,8 +1209,8 @@ async function phaseTwo(api, config, scenario, root, report) {
   report.edt_identity = true;
   report.edt_navigation = true;
   checkpoint(report,'restart.bsl-updates');
-  await checkUpdates(api,cli,scenario,expected,report);
-  await checkReadRecovery(api,config,scenario,expected,root,report);
+  const comparisons=await checkUpdates(api,cli,scenario,expected,report);
+  await checkReadRecovery(api,config,scenario,expected,root,report,comparisons);
 }
 
 exports.run = async () => {

@@ -17,6 +17,8 @@ from inputs import PINS, bind_checkout, digest, download, load, require, save
 
 HERE = Path(__file__).resolve().parent
 MAX_COMPANION_DELTA_ENTRIES = 32
+REDACTION_FLAGS = {"fixture_source_redacted", "fixture_draft_redacted",
+                   "fixture_bsl_update_redacted", "fixture_stale_views_blocked"}
 PHASE_FLAGS = {
     "peer": {"rust_navigation", "peer_overlap", "stale_refused"},
     "first": {"cancelled_before_edit", "rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
@@ -25,7 +27,7 @@ PHASE_FLAGS = {
     "restart": {"bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "retained_inputs_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "unlinked_reopened", "unlinked_delta", "rust_delta", "edt_navigation", "edt_identity", "descriptor_reopened", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
                 "historical_draft_restored", "reconciled_unobserved_commit", "inspect_did_not_repeat_save",
                 "historical_bsl_bound", "bsl_unknown_reopened", "source_unchanged",
-                "fixture_read_revoked", "fixture_read_reopened", "fixture_dirty_preserved", "git_return_dirty"},
+                "fixture_read_revoked", "fixture_read_reopened", "fixture_dirty_preserved", "git_return_dirty"} | REDACTION_FLAGS,
 }
 PHASE_CHECKPOINTS = {"environment", "activation", "initial-inventories", "final-inventories", "complete",
     "peer.open", "peer.conflict", "first.snapshot", "first.metadata", "first.forged-handle", "first.navigation", "first.cancel", "first.manual-draft", "first.bsl",
@@ -180,6 +182,7 @@ def reduce_phase(value):
     else:
         require("open_us" not in value, "Unexpected open timings")
     if value["phase"] == "restart":
+        allowed.update(REDACTION_FLAGS)
         ids = value.get("retained_inputs")
         require(type(ids) is dict and set(ids) == {"base", "upstream", "draft", "addon", "addon_upstream"}
                 and all(type(item) is str and re.fullmatch("[0-9a-f]{64}", item) for item in ids.values())
