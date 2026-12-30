@@ -1,8 +1,13 @@
 """Keep the active product labels separate from external platform identifiers."""
 from html import unescape
+from io import BytesIO
+import json
 from pathlib import Path
 import re
+from runpy import run_path
 from unittest import skipUnless
+from xml.etree import ElementTree
+from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -59,7 +64,7 @@ SURFACES = (
     "integrations/expense-bsl/ExpenseDemo/**/*.xml", "integrations/expense-bsl/ExpenseDemo/**/*.bsl",
 )
 LINK = re.compile(r"""https?://[^\s<>"']+|\b(?:href|src|srcset)\s*=\s*(?:"[^"]*"|'[^']*')""", re.I)
-PLATFORM = re.compile(r"(?:\b|(?<=[а-яё]))1[C\u0421](?:ai|аи)?(?:\b|(?=[а-яё]))", re.I)
+PLATFORM = re.compile(r"(?:\b|(?<=[а-яё]))1[C\u0421](?:ai|аи|enterprise)?(?:\b|(?=[а-яё]))", re.I)
 # Preserve historical evidence locations and previously published deep links.
 LEGACY_PATH = re.compile(
     r"`C:/1cAI/output/product-readiness-2026-09-08(?:/(?:open-codium-qwen4b|open-editor-acceptance)\.json)?`"
@@ -88,6 +93,8 @@ def _has_platform_name(line):
 def test_product_name_boundaries():
     assert _has_platform_name("<title>Рентген для 1С</title>")
     assert _has_platform_name('content="1C:Enterprise"')
+    assert _has_platform_name("Rentgen for 1CEnterprise")
+    assert _has_platform_name(json.loads(r'"Check draft with 1\u0043"'))
     assert _has_platform_name('<a href="/1c/">1&#x421;</a>')
     assert _has_platform_name('[1С](GUIDE.md#native-1c)')
     assert _has_platform_name("fast parallel BSL code scanner for 1cAI.")
@@ -101,6 +108,46 @@ def test_product_name_boundaries():
     assert not _has_platform_name('import "1cai/bsl-scan/internal/scanner"')
     assert not _has_platform_name('[Платформа](GUIDE.md#native-1c)')
     assert not _has_platform_name('1cv8.exe /1cai-public/ href="/1c/" xmlns="http://v8.1c.ru/8.3/MDClasses"')
+
+
+def _companion_labels(archive):
+    # Read the rendered gallery fields and decoded strings seen by VS Code.
+    # Command IDs, license notices and administrator-supplied profile names
+    # are not labels authored by the extension.
+    manifest = ElementTree.fromstring(archive.read("extension.vsixmanifest"))
+    for field in ("DisplayName", "Description", "Tags", "Categories"):
+        element = manifest.find(f"{{*}}Metadata/{{*}}{field}")
+        assert element is not None, field
+        yield f"extension.vsixmanifest:{field}", "".join(element.itertext())
+
+    package = json.loads(archive.read("extension/package.json"))
+    for field in ("displayName", "description"):
+        yield f"package.json:{field}", package[field]
+    for feature, options in package["capabilities"].items():
+        if "description" in options:
+            yield feature, options["description"]
+    ui = package["contributes"]
+    for command in ui["commands"]:
+        for field in ("title", "shortTitle", "category"):
+            if field in command:
+                yield f"{command['command']}:{field}", command[field]
+    for views in ui["views"].values():
+        for view in views:
+            yield view["id"], view["name"]
+    for welcome in ui["viewsWelcome"]:
+        yield f"{welcome['view']}:welcome", welcome["contents"]
+    for name in archive.namelist():
+        if re.fullmatch(r"extension/package\.nls(?:\.[\w-]+)?\.json", name):
+            for key, text in json.loads(archive.read(name)).items():
+                yield f"{name}:{key}", text
+
+
+@skipUnless((ROOT / ".git").exists(), "Requires the full source checkout")
+def test_companion_vsix_labels():
+    build = run_path(str(ROOT / "integrations/vscode-rentgen/build.py"))
+    with ZipFile(BytesIO(build["build_bytes"]())) as archive:
+        violations = [field for field, text in _companion_labels(archive) if _has_platform_name(text)]
+    assert not violations, violations
 
 
 @skipUnless((ROOT / ".git").exists(), "Requires the full source checkout")
