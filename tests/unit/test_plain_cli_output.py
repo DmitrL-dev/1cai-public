@@ -1,6 +1,8 @@
 """Linux source CLI with private retained files, synthetic graph and real memberships."""
 import base64
+from contextlib import redirect_stderr
 from dataclasses import asdict, replace
+from io import StringIO
 import json
 import sys
 
@@ -20,7 +22,10 @@ PATH = ["source-read", "--layer", "base", "--path", MODULE]
 @pytest.fixture
 def plain(tmp_path, monkeypatch, capsys, make_generation, request):
     extra = {"Данные.xml": b"x" * (1600 * 1024)} if getattr(request, "param", None) == "large" else {}
-    generation = make_generation(extra=extra)
+    # Only the synthetic graph builder writes progress. Keep its own channel
+    # separate from the CLI under test, including a publication during encoding.
+    with redirect_stderr(StringIO()):
+        generation = make_generation(extra=extra)
     registry = ProjectRegistry.create(tmp_path / "registry.sqlite3")
     with _sqlite.transaction(registry.path, write=True) as db:
         db.execute("INSERT INTO projects VALUES (?,?,?,?)", (
@@ -147,8 +152,9 @@ def test_later_head_keeps_original_head_and_explicit_reference_valid(plain, tmp_
         return select(self, principal, selection, snapshot_id)
 
     def advance():
-        _publish(dict(state=generation.state, principal=generation.owner, project_id=PROJECT),
-                 generation.contents | {MODULE: later})
+        with redirect_stderr(StringIO()):
+            _publish(dict(state=generation.state, principal=generation.owner, project_id=PROJECT),
+                     generation.contents | {MODULE: later})
 
     monkeypatch.setattr(ContextResolver, "_select", observe)
     ids = after_encoding(monkeypatch, advance)

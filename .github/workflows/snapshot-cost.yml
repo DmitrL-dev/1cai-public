@@ -63,7 +63,12 @@ jobs:
             git -C "$checkout" diff --exit-code HEAD --
           done
           test "$(git rev-parse HEAD^{tree})" = "$(git -C current rev-parse HEAD^{tree})"
-          rustup toolchain install 1.92.0 --profile minimal
+          # Retry provisioning only. A failed sample must stay failed.
+          for attempt in 1 2 3; do
+            if rustup toolchain install 1.92.0 --profile minimal; then break; fi
+            if (( attempt == 3 )); then exit 1; fi
+            sleep "$((attempt * 5))"
+          done
           file=rust/semantic-core/ci/linux_build.rs
           cmp "$file" "current/$file"
           rustc +1.92.0 --edition=2021 --test "$file" -o "$RUNNER_TEMP/check-build"
@@ -203,7 +208,12 @@ jobs:
           test "$(git -C ../control rev-parse HEAD)" = "$CONTROL"
           test "$(git -C ../previous rev-parse HEAD)" = "$PREVIOUS"
           test -f ../control/rentgen_core/cli.py
-          rustup toolchain install 1.92.0 --profile minimal
+          # Retry provisioning only. A failed sample must stay failed.
+          for attempt in 1 2 3; do
+            if rustup toolchain install 1.92.0 --profile minimal; then break; fi
+            if (( attempt == 3 )); then exit 1; fi
+            sleep "$((attempt * 5))"
+          done
           host="$(rustc +1.92.0 -vV | sed -n 's/^host: //p')"
           if [[ "$expected" == arm64 ]]; then expected=aarch64; fi
           test "${host%%-*}" = "$expected"
