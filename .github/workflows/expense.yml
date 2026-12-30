@@ -12,6 +12,8 @@ on:
       - tests/unit/test_expense_debug_package.py
       - LICENSE
       - tests/gui/browser/expense-offline.mjs
+      - tests/gui/browser/expense-impact.mjs
+      - tests/gui/browser/expense-upgrade.mjs
       - tests/gui/browser/expense-portable.mjs
       - tests/gui/browser/expense-debug.mjs
       - tests/gui/browser/expense-register.mjs
@@ -34,6 +36,7 @@ on:
       - rentgen_core/native_process.py
       - rentgen_core/errors.py
       - scripts/verification/expense_users.py
+      - scripts/verification/expense_upgrade.py
       - scripts/verification/editor_workbench/expense-window.cjs
       - scripts/verification/editor_workbench/expense_window.py
       - scripts/verification/editor_workbench/linux_*.py
@@ -52,6 +55,8 @@ on:
       - tests/unit/test_expense_debug_package.py
       - LICENSE
       - tests/gui/browser/expense-offline.mjs
+      - tests/gui/browser/expense-impact.mjs
+      - tests/gui/browser/expense-upgrade.mjs
       - tests/gui/browser/expense-portable.mjs
       - tests/gui/browser/expense-debug.mjs
       - tests/gui/browser/expense-register.mjs
@@ -74,6 +79,7 @@ on:
       - rentgen_core/native_process.py
       - rentgen_core/errors.py
       - scripts/verification/expense_users.py
+      - scripts/verification/expense_upgrade.py
       - scripts/verification/editor_workbench/expense-window.cjs
       - scripts/verification/editor_workbench/expense_window.py
       - scripts/verification/editor_workbench/linux_*.py
@@ -288,9 +294,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [dap, users, window, query-cost, transfer]
+        check: [dap, users, window, query-cost, transfer, upgrade]
     env:
       RENTGEN_CLI_SHA256: ${{ needs.replay.outputs.cli_sha256 }}
+      EXPENSE_PREVIOUS_SHA: fb8fb4132b10bf5d191af803559473aed2564e1b
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -387,10 +394,66 @@ jobs:
               backup_unchanged:true
             }
           ' output/expense/warehouse-users.json
-      - if: matrix.check == 'window'
+      - if: matrix.check == 'window' || matrix.check == 'upgrade'
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24.15.0'
+      - name: Get the previous v2 journal reader by full source revision
+        if: matrix.check == 'upgrade'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: expense-previous
+          ref: ${{ env.EXPENSE_PREVIOUS_SHA }}
+          persist-credentials: false
+      - name: Restore each copy separately and verify the transition to line corrections
+        if: matrix.check == 'upgrade'
+        env:
+          EXPENSE_CURRENT_CLI_SHA256: ${{ needs.replay.outputs.cli_sha256 }}
+          CARGO_BUILD_JOBS: '2'
+          CARGO_INCREMENTAL: '0'
+          MANIFEST: rust/posting-core/Cargo.toml
+        run: |
+          set -euo pipefail
+          test "$(git -C expense-previous rev-parse HEAD)" = "$EXPENSE_PREVIOUS_SHA"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/expense-prior-target"
+          rustup toolchain install 1.92.0 --profile minimal
+          (
+            cd expense-previous
+            cargo +1.92.0 fetch --locked --manifest-path "$MANIFEST"
+            cargo +1.92.0 build --locked --offline --release --manifest-path "$MANIFEST" --bin rentgen-expense
+            git diff --exit-code HEAD
+          )
+          export EXPENSE_PREVIOUS_CLI="$CARGO_TARGET_DIR/release/rentgen-expense"
+          test -f "$EXPENSE_PREVIOUS_CLI" && test ! -L "$EXPENSE_PREVIOUS_CLI" || exit 1
+          chmod 755 "$EXPENSE_PREVIOUS_CLI"
+          EXPENSE_PREVIOUS_CLI_SHA256="$(sha256sum "$EXPENSE_PREVIOUS_CLI" | cut -d' ' -f1)"
+          export EXPENSE_PREVIOUS_CLI_SHA256
+          docker pull ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+          python -I -B scripts/verification/expense_upgrade.py
+          jq -e '
+            .schema == 1 and .scope == "synthetic-expense-upgrade-linux" and
+            .source == env.GITHUB_SHA and .run == env.GITHUB_RUN_ID and .attempt == env.GITHUB_RUN_ATTEMPT and
+            .cli == env.EXPENSE_CURRENT_CLI_SHA256 and .previous_cli == env.EXPENSE_PREVIOUS_CLI_SHA256 and
+            .previous_source == env.EXPENSE_PREVIOUS_SHA and .previous_cli != .cli and
+            .native_session == false and .base_entries == 1 and .current_entries == 3 and
+            .missing_steps == [2,3] and .reversals == [[2,1],[2,1]] and
+            .closing_milli == {CABLE:5000, SOCKET:36000, SWITCH:24000, DUCT:75000} and
+            (.controls | length == 21 and all(.[]; . == true))
+          ' output/expense/warehouse-upgrade.json
+          npm ci --prefix tests/gui/browser --ignore-scripts
+          (cd tests/gui/browser && npx --no-install playwright install chromium)
+          node tests/gui/browser/expense-upgrade.mjs
+      - if: matrix.check == 'upgrade'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: expense-upgrade-linux
+          path: |
+            output/expense/warehouse-upgrade.json
+            output/expense/upgrade-scenario.json
+            output/expense/upgrade-comparison.json
+            output/expense/upgrade-browser.json
+            output/expense/upgrade.png
+          if-no-files-found: error
       - name: Verify the observer binds its own fresh profile
         if: matrix.check == 'window'
         run: node --test integrations/expense-debug/test/extension.test.cjs scripts/verification/editor_workbench/expense-window.test.cjs
@@ -411,7 +474,8 @@ jobs:
         run: |
           xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" \
             python -I -B scripts/verification/editor_workbench/expense_window.py
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      - if: matrix.check != 'upgrade'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: expense-${{ matrix.check }}-linux
           path: >-

@@ -295,6 +295,7 @@
     clearComparison();
     clearRegister();
     clearReceipt();
+    resetImpact();
     const steps = report.trace.steps;
     byId("step-count").textContent = steps.length + " / 64";
     byId("empty").hidden = steps.length > 0;
@@ -577,6 +578,174 @@
       } else receiptError(result?.error);
     }
     receiptResult.scrollIntoView({ block: "nearest" });
+  });
+
+  // Read-only view. The scenario has no request IDs, access policy or backup
+  // bytes. Even a matching comparison only confirms the steps and turnover.
+  const impactDialog = byId("impact-dialog");
+  const impactAfter = byId("impact-after");
+  const impactFile = byId("impact-file");
+  const impactResult = byId("impact-result");
+  let impactRead;
+
+  function resetImpact() {
+    impactRead = null;
+    impactFile.value = "";
+    for (const name of ["steps", "balances", "movements", "base-pin", "current-pin", "detail", "count"])
+      byId("impact-" + name).replaceChildren();
+    byId("impact-content").hidden = byId("impact-pins").hidden = byId("impact-empty").hidden = true;
+    byId("impact-trace").open = byId("impact-pins").open = false;
+    impactResult.textContent = "";
+    delete impactResult.dataset.state;
+  }
+
+  function impactMessage(state, message) {
+    impactResult.dataset.state = state;
+    impactResult.textContent = message;
+  }
+
+  function impactBalance(item) {
+    const row = document.createElement("tr");
+    const current = item.closing_milli;
+    const restored = item.opening_milli;
+    const delta = restored - current;
+    const { name, unit } = product(item.sku);
+    row.dataset.sku = item.sku;
+    row.dataset.current = current;
+    row.dataset.return = restored;
+    const label = element("th", name);
+    label.scope = "row";
+    label.append(element("span", name === item.sku ? unit : item.sku + " · " + unit, "sku"));
+    row.append(label);
+    row.insertCell().textContent = quantity(current);
+    row.insertCell().textContent = quantity(restored);
+    const difference = row.insertCell();
+    difference.dataset.sign = Math.sign(delta);
+    difference.textContent = (delta > 0 ? "+" : "") + quantity(delta);
+    return row;
+  }
+
+  function impactMovement(move) {
+    const row = document.createElement("tr");
+    row.dataset.step = move.step;
+    row.dataset.sku = move.sku;
+    row.dataset.milli = move.delta_milli;
+    row.dataset.origin = move.reverses_step ?? "";
+    const fields = [move.step, move.document, move.sku,
+      (move.delta_milli > 0 ? "+" : "") + quantity(move.delta_milli) + " " + product(move.sku).unit,
+      move.reverses_step ?? "—"];
+    for (const value of fields) row.insertCell().textContent = value;
+    return row;
+  }
+
+  function impactStep(step) {
+    const row = document.createElement("li");
+    row.value = step.step;
+    row.dataset.step = step.step;
+    row.dataset.document = step.document;
+    row.dataset.status = step.status;
+    const action = step.op === "post" ? "Проведение" : "Отмена";
+    row.append(element("code", step.document), element("span", action + " · рев. " + step.revision));
+    if (step.status !== "OK") row.append(element("strong", "Отказ · " + (reasons[step.status] || step.status), "error"));
+    return row;
+  }
+
+  function renderImpact(view, fromFile) {
+    resetImpact();
+    impactAfter.value = String(view.base_entries);
+    if (fromFile) {
+      byId("impact-base-pin").textContent = view.base_sha256;
+      byId("impact-current-pin").textContent = view.current_sha256;
+      byId("impact-pins").hidden = false;
+      impactMessage("verified", "Шаги и обороты совпали с отчётом. Сами копии и актуальность журнала не проверялись.");
+    } else {
+      impactMessage("preview", "Расчёт по открытому сценарию. Для этого шага может не быть резервной копии.");
+    }
+    if (view.status === "identical") {
+      byId("impact-empty").hidden = false;
+      return;
+    }
+    const data = view.register;
+    byId("impact-count").textContent = view.missing.length === 1 ? "шаг " + view.current_entries :
+      "шаги " + (view.base_entries + 1) + "–" + view.current_entries;
+    byId("impact-steps").replaceChildren(...view.missing.map(impactStep));
+    byId("impact-balances").replaceChildren(...data.balances.map(impactBalance));
+    byId("impact-movements").replaceChildren(...data.movements.map(impactMovement));
+    const trace = byId("impact-trace");
+    byId("impact-detail").textContent = "Движения по накладным · " + data.movements.length;
+    trace.hidden = !data.movements.length;
+    byId("impact-content").hidden = false;
+    for (const table of impactDialog.querySelectorAll("table")) {
+      const headings = table.tHead.rows[0].cells;
+      for (const cell of table.tBodies[0].querySelectorAll("td"))
+        cell.dataset.label = headings[cell.cellIndex].textContent;
+    }
+    for (const box of impactDialog.querySelectorAll(".impact-table, #impact-steps")) box.scrollTop = 0;
+  }
+
+  function showImpact() {
+    const result = window.expenseImpact(report.scenario, Number(impactAfter.value));
+    if (result.ok) renderImpact(result.preview, false);
+    else {
+      resetImpact();
+      impactMessage("error", "Не удалось рассчитать остатки. Выберите другой шаг.");
+    }
+  }
+
+  byId("impact-open").addEventListener("click", () => {
+    const count = report.scenario.commands.length;
+    byId("impact-warehouse").textContent = report.scenario.warehouse;
+    byId("impact-current").textContent = count ? "Сейчас на шаге " + count : "Начало истории";
+    impactAfter.replaceChildren(...Array.from({length: count + 1}, (_, i) =>
+      new Option(i ? "После шага " + i : "До первого шага", i)));
+    impactAfter.value = String(Math.max(0, count - 1));
+    byId("impact-import").disabled = typeof File === "undefined" || !File.prototype.arrayBuffer;
+    showImpact();
+    openDialog(impactDialog, "impact-title");
+  });
+  impactAfter.addEventListener("change", showImpact);
+  impactDialog.addEventListener("close", () => {
+    if (impactDialog.open) return;
+    resetImpact();
+    if (document.activeElement === document.body) byId("impact-open").focus();
+  });
+  byId("impact-import").addEventListener("click", () => impactFile.click());
+  impactFile.addEventListener("change", async () => {
+    const file = impactFile.files?.[0];
+    if (!file || !impactDialog.open) return;
+    // Keep the file selection until WebKit has read the blob. Do not let
+    // a delayed result survive a range change, a newer import or a close.
+    const request = { report };
+    impactRead = request;
+    const current = () => impactRead === request && request.report === report && impactDialog.open;
+    const fail = message => {
+      if (!current()) return;
+      resetImpact();
+      impactMessage("error", message);
+    };
+    if (file.size > 1048576) return fail("Размер отчёта превышает 1 МиБ.");
+    byId("impact-content").hidden = byId("impact-pins").hidden = byId("impact-empty").hidden = true;
+    impactMessage("pending", "Сверяем шаги и обороты…");
+    let text;
+    try {
+      const bytes = await file.arrayBuffer();
+      if (!current()) return;
+      if (bytes.byteLength !== file.size) return fail("Размер отчёта изменился. Откройте его заново.");
+      text = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(bytes);
+    } catch {
+      return fail("Не удалось прочитать файл. Нужен отчёт в кодировке UTF-8.");
+    }
+    // Hand the original text to Rust. JSON.parse would lose duplicate keys.
+    let result;
+    try {
+      result = window.expenseVerifyComparison(report.scenario, text);
+    } catch {
+      return fail("Не удалось сверить отчёт. Откройте сценарий и отчёт заново.");
+    }
+    if (!result.ok) return fail(result.error === "COMPARISON_MISMATCH" ?
+      "Отчёт не совпадает с открытой историей. Проверьте склад, шаги и остатки." :
+      "Выберите отчёт сравнения копий в формате JSON. Открывать сами копии здесь нельзя.");
+    renderImpact(result.comparison, true);
   });
 
   const registerDialog = byId("register-dialog");

@@ -1,13 +1,14 @@
 //! Warehouse turnover between two positions of a freshly replayed scenario.
-use crate::model::{Command, Step};
+use crate::model::{Command, Report, Step};
 use crate::{replay, MAX_REPORT};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub(crate) const SCHEMA: &str = "rentgen.expense.register/1";
 const MISMATCH: &str = "REGISTER_MISMATCH";
 
-#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Register {
     pub schema: String,
     pub warehouse: String,
@@ -21,7 +22,8 @@ pub struct Register {
     pub movements: Vec<Movement>,
 }
 
-#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Balance {
     pub sku: String,
     pub opening_milli: i64,
@@ -30,7 +32,8 @@ pub struct Balance {
     pub closing_milli: i64,
 }
 
-#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Movement {
     pub step: usize,
     pub document: String,
@@ -168,7 +171,15 @@ impl Register {
 /// Select commands after the lower boundary and up to the upper boundary inclusive.
 /// Step numbers remain absolute, including links to postings before the interval.
 pub fn query(input: &[u8], after: usize, through: usize) -> Result<Register, &'static str> {
-    let report = replay(input)?;
+    from_replay(&replay(input)?, after, through)
+}
+
+// Only a freshly computed replay may supply the trace and opening balances.
+pub(crate) fn from_replay(
+    report: &Report,
+    after: usize,
+    through: usize,
+) -> Result<Register, &'static str> {
     let scenario = &report.scenario;
     if after > through || through > scenario.commands.len() {
         return Err("INVALID_RANGE");

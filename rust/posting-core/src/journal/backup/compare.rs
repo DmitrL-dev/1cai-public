@@ -1,29 +1,6 @@
 //! Read-only preview of what a return to an earlier full backup would omit.
 use super::*;
-use rentgen_posting_core::register;
-
-#[derive(Debug, Serialize)]
-pub(in crate::journal) struct Comparison {
-    schema: &'static str,
-    warehouse: String,
-    base_sha256: String,
-    current_sha256: String,
-    base_entries: usize,
-    current_entries: usize,
-    status: &'static str,
-    missing: Vec<Missing>,
-    register: Option<register::Register>,
-}
-
-#[derive(Debug, Serialize)]
-struct Missing {
-    step: usize,
-    document: String,
-    op: String,
-    revision: u32,
-    status: String,
-    posted: bool,
-}
+use rentgen_posting_core::backup_impact::{self, Comparison};
 
 pub(in crate::journal) fn inspect(
     base: &Path,
@@ -52,40 +29,11 @@ pub(in crate::journal) fn inspect(
         return Err("BACKUP_REVERSED");
     }
 
-    let (status, register) = if current_entries == base_entries {
-        ("identical", None)
-    } else {
-        // Replay the whole scenario so reversals can point before the boundary.
-        let input = serde_json::to_vec(&report.scenario).map_err(|_| CORRUPT_BACKUP)?;
-        let window = register::query(&input, base_entries, current_entries)?;
-        ("extended", Some(window))
-    };
-    let missing = report
-        .trace
-        .steps
-        .into_iter()
-        .enumerate()
-        .skip(base_entries)
-        .map(|(index, step)| Missing {
-            step: index + 1,
-            document: step.document,
-            op: step.op,
-            revision: step.revision,
-            status: step.status,
-            posted: step.posted,
-        })
-        .collect();
-    Ok(Comparison {
-        schema: "rentgen.expense.backup-comparison/1",
-        warehouse: current.initial.warehouse,
-        base_sha256: base_pin.to_str().ok_or("INVALID_SHA256")?.into(),
-        current_sha256: current_pin.to_str().ok_or("INVALID_SHA256")?.into(),
-        base_entries,
-        current_entries,
-        status,
-        missing,
-        register,
-    })
+    let input = serde_json::to_vec(&report.scenario).map_err(|_| CORRUPT_BACKUP)?;
+    backup_impact::preview(&input, base_entries)?.with_pins(
+        base_pin.to_str().ok_or("INVALID_SHA256")?,
+        current_pin.to_str().ok_or("INVALID_SHA256")?,
+    )
 }
 
 #[cfg(test)]

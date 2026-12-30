@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "output/expense"
 CLI = OUT / "rentgen-expense"
 PEER_CUT = OUT / "peer-cut"
+GUEST_CLI, GUEST_PREVIOUS = "/rentgen-expense", "/rentgen-expense-previous"
 FIXTURES = ROOT / "rust/posting-core/fixtures"
 IMAGE = "ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09"
 OWNER, ALICE, BOB, GROUP = 22101, 22102, 22103, 22200
@@ -39,16 +40,17 @@ def check_directories(container, uid, parent_mode):
 
 
 @contextmanager
-def sandbox():
+def sandbox(*, previous_cli=None):
     # Only the two executables cross the mount boundary. The finite lifetime and
     # --rm also cover an interrupted runner that cannot reach the finally block.
+    second, guest = (PEER_CUT, "/peer-cut") if previous_cli is None else (previous_cli, GUEST_PREVIOUS)
     container = subprocess.check_output([
         "docker", "run", "--detach", "--rm", "--pull=never", "--name", f"expense-users-{uuid4().hex}",
         "--user", f"{OWNER}:{GROUP}", "--network=none", "--cap-drop=ALL",
         "--security-opt=no-new-privileges", "--read-only",
         "--tmpfs", "/box:rw,nosuid,nodev,noexec,mode=1777,size=16m",
-        "--mount", f"type=bind,src={CLI},dst=/rentgen-expense,readonly",
-        "--mount", f"type=bind,src={PEER_CUT},dst=/peer-cut,readonly",
+        "--mount", f"type=bind,src={CLI},dst={GUEST_CLI},readonly",
+        "--mount", f"type=bind,src={second},dst={guest},readonly",
         IMAGE, "sleep", "300",
     ], timeout=30, text=True).strip()
     assert re.fullmatch("[0-9a-f]{64}", container)
@@ -74,9 +76,9 @@ def child(container, uid, *args):
                 proc.kill()
 
 
-def invoke(container, uid, *args, body=b""):
+def invoke(container, uid, *args, body=b"", cli=GUEST_CLI):
     data = body if isinstance(body, bytes) else json.dumps(body).encode()
-    with child(container, uid, "/rentgen-expense", "journal", *args) as proc:
+    with child(container, uid, cli, "journal", *args) as proc:
         out, err = proc.communicate(data, timeout=TIMEOUT)
         return proc.returncode, out, err
 
@@ -105,8 +107,8 @@ def synchronized(container, uid, marker, *args, release=None):
         assert (proc.returncode, out, err) == (0, b"", b""), (proc.returncode, err[:80])
 
 
-def serve(container, count, *, stock=STOCK):
-    return synchronized(container, OWNER, b"READY\n", "/rentgen-expense", "journal",
+def serve(container, count, *, stock=STOCK, cli=GUEST_CLI):
+    return synchronized(container, OWNER, b"READY\n", cli, "journal",
                         "serve", stock, LINK, str(count))
 
 
@@ -428,7 +430,7 @@ def quantity_history(owner, stock, opening, issue, request, backup):
     cancel = dict(op="cancel", document=document, expected_revision=1, lines=[])
     post = dict(op="post", document=document, expected_revision=2, lines=lines)
     # Reconstruct the complete pinned backup independently, including the
-    # owner entry and both new scoped keys. No raw journal leaves the container.
+    # original issue and both new scoped keys. No raw journal leaves the container.
     key = f"Q{BOB}:{request['request_id']}"
     history = dict(schema="rentgen.expense.history/3", initial=opening, entries=[
         issue, dict(issue, request_id=f"{key}-C", command=cancel), dict(issue, request_id=f"{key}-P", command=post)])

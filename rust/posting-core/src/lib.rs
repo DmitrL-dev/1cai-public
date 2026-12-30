@@ -2,6 +2,7 @@
 //! The supplied trace is only compared. It never supplies a starting balance.
 
 pub mod application;
+pub mod backup_impact;
 pub mod bsl;
 pub mod correction;
 pub mod history;

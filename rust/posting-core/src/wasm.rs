@@ -1,6 +1,6 @@
 //! A single synchronous buffer exchange. JavaScript never allocates or frees Rust
 //! objects. It can write the requested number of bytes before exactly one call.
-use crate::{application, bsl, compare, replay, MAX_REPORT, MAX_SCENARIO};
+use crate::{application, backup_impact, bsl, compare, replay, MAX_REPORT, MAX_SCENARIO};
 use serde_json::json;
 use std::sync::Mutex;
 
@@ -71,6 +71,13 @@ pub extern "C" fn expense_execute(kind: u32, split: usize) -> usize {
                 [step] => crate::print_form::issue(scenario, usize::from(*step))
                     .map(|form| json!({"ok":true, "print_form":form})),
                 _ => Err("INVALID_STEP"),
+            },
+            10 => backup_impact::verify(scenario, report)
+                .map(|comparison| json!({"ok":true, "comparison":comparison})),
+            11 => match report {
+                [after] => backup_impact::preview(scenario, usize::from(*after))
+                    .map(|preview| json!({"ok":true, "preview":preview})),
+                _ => Err("INVALID_RANGE"),
             },
             _ => Err("INVALID_SCENARIO"),
         }

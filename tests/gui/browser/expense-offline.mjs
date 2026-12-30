@@ -1,6 +1,7 @@
 // Separate from the installed Core browser suite. No server, no network and
 // no substitute for the library compiled into this exact offline document.
 import {chromium, expect} from "@playwright/test";
+import {exerciseImpact} from "./expense-impact.mjs";
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
@@ -427,10 +428,16 @@ await openOffline("workbook-html", 1280, 970, async page => {
   await frame.locator("#replace-confirm").click();
   await expect(frame.locator("#copy-dialog")).not.toBeVisible();
   await expect(frame.locator("#history button")).toHaveCount(10);
-  for (const name of ["inspect", "register"]) {
+  for (const name of ["inspect", "register", "impact"]) {
     const open = frame.locator("#" + name + "-open");
     await open.press("Enter");
     await expect(frame.locator("#" + name + "-title")).toBeFocused();
+    if (name === "impact") {
+      await frame.locator("#impact-after").selectOption("6");
+      await expect(frame.locator("#impact-result")).toHaveAttribute("data-state", "preview");
+      await expect(frame.locator("#impact-steps li")).toHaveCount(4);
+      await expect(frame.locator('#impact-movements tr[data-step="8"][data-origin="1"]')).toHaveCount(2);
+    }
     await page.keyboard.press("Escape");
     await expect(frame.locator("#" + name + "-dialog")).toBeHidden();
     await expect(open).toBeFocused();
@@ -447,7 +454,7 @@ await openOffline("workbook-html", 1280, 970, async page => {
   await frame.locator("#compare").click();
   await expect(frame.locator("#comparison")).toHaveAttribute("data-matched", "true");
   return {steps: 10, text_transfer: true, native_session: false, html: hash(unpacked),
-    sandbox: "allow-scripts", focus_checked: ["replace", "inspect", "register", "compare"], local_actions: ["new-key", "post-key", "new-click", "post-click"]};
+    sandbox: "allow-scripts", focus_checked: ["replace", "inspect", "register", "impact", "compare"], local_actions: ["new-key", "post-key", "new-click", "post-click"]};
 });
 
 await openOffline("narrow", 360, 800, async (page, fits) => {
@@ -479,6 +486,14 @@ for (const name of ["no-js", "no-wasm"]) {
       await expect(page.locator(selector)).toBeHidden();
     }
     return {steps: 0, warning_visible: true, actions_hidden: true};
+  });
+}
+
+for (const [name, width, height] of [["impact", 1280, 940], ["impact-narrow", 360, 800]]) {
+  await openOffline(name, width, height, async page => {
+    const summary = await exerciseImpact(page);
+    const screenshot = await page.screenshot({path: resolve(output, name + ".png"), animations: "disabled"});
+    return {...summary, screenshot: hash(screenshot)};
   });
 }
 

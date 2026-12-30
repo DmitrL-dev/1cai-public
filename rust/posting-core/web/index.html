@@ -112,9 +112,10 @@
         </table>
       </section>
       <section class="paper history" aria-labelledby="history-title">
-        <div class="section-head">
+        <div class="section-head history-heading">
           <h2 id="history-title">История</h2>
           <span class="count" id="step-count"></span>
+          <button type="button" class="link" id="impact-open" aria-haspopup="dialog">Что изменится при возврате?</button>
           <button class="link" id="replay"><svg aria-hidden="true"><use href="#repeat"></use></svg>Повторить сценарий</button>
         </div>
         <p id="empty" class="hint">Здесь появятся проведения, отмены и отказы.</p>
@@ -416,6 +417,56 @@
       <button id="compare-close" data-close>Закрыть</button>
       <button id="compare" class="primary">Сверить</button>
     </div>
+  </dialog>
+  <dialog id="impact-dialog" aria-labelledby="impact-title" aria-describedby="impact-help">
+    <div class="impact-head">
+      <div>
+        <h2 id="impact-title" tabindex="-1">Что изменится при возврате?</h2>
+        <div class="impact-info"><code id="impact-warehouse"></code> · <span id="impact-current"></span></div>
+      </div>
+      <button type="button" id="impact-close" data-close>Закрыть</button>
+    </div>
+    <p id="impact-help">Можно выбрать шаг или открыть отчёт сравнения копий до 1 МиБ. История и черновики останутся без изменений.</p>
+    <div class="impact-tools">
+      <label>Состояние склада<select id="impact-after"></select></label>
+      <button type="button" id="impact-import"><svg aria-hidden="true"><use href="#folder"></use></svg>Сверить отчёт JSON</button>
+      <input id="impact-file" type="file" hidden accept=".json,application/json" aria-label="Отчёт сравнения копий">
+    </div>
+    <p id="impact-result" role="status" aria-atomic="true"></p>
+    <p id="impact-empty" hidden>Все шаги сохранятся. Остатки не изменятся.</p>
+    <div id="impact-content" hidden>
+      <div class="impact-columns">
+        <section>
+          <h3 id="impact-stock">Остатки при возврате</h3>
+          <div class="impact-table" tabindex="0" role="region" aria-labelledby="impact-stock">
+            <table aria-labelledby="impact-stock">
+              <thead><tr><th scope="col">Товар</th><th scope="col">Сейчас</th><th scope="col">Станет</th><th scope="col">Разница</th></tr></thead>
+              <tbody id="impact-balances"></tbody>
+            </table>
+          </div>
+        </section>
+        <section>
+          <h3 id="impact-omitted">Из истории уйдут <span id="impact-count"></span></h3>
+          <ol id="impact-steps" tabindex="0" aria-labelledby="impact-omitted"></ol>
+        </section>
+      </div>
+      <details id="impact-trace">
+        <summary id="impact-detail"></summary>
+        <p>Знаки показывают движения в текущей истории. При возврате эти движения исчезнут.</p>
+        <div class="impact-table" tabindex="0" role="region" aria-label="Движения за исключаемые шаги">
+          <table aria-label="Движения по шагам">
+            <thead><tr><th scope="col">Шаг</th><th scope="col">Накладная</th><th scope="col">Товар</th><th scope="col">Движение</th><th scope="col">Отмена шага</th></tr></thead>
+            <tbody id="impact-movements"></tbody>
+          </table>
+        </div>
+      </details>
+    </div>
+    <details id="impact-pins" hidden>
+      <summary>Контрольные суммы из отчёта</summary>
+      <p>Форма не читает резервные копии. Сверьте SHA-256 с сохранёнными отдельно значениями.</p>
+      <div>Ранняя копия <code id="impact-base-pin"></code></div>
+      <div>Текущая копия <code id="impact-current-pin"></code></div>
+    </details>
   </dialog>
   <script>/*RENTGEN_HOST*/</script>
   <script>/*RENTGEN_APP*/</script>

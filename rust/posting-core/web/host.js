@@ -21,6 +21,10 @@
     if (scenario.length > 262144) return {ok: false, error: "INVALID_SCENARIO"};
     if (action === 1 && (typeof observed !== "string" || observed.length > 1048576))
       return {ok: false, error: "INVALID_REPORT"};
+    if (action === 10 && (typeof observed !== "string" || observed.length > 1048576))
+      return {ok: false, error: "INVALID_COMPARISON"};
+    if (action === 11 && (!Number.isInteger(observed) || observed < 0 || observed > 64))
+      return {ok: false, error: "INVALID_RANGE"};
     if (action === 6 && (typeof observed !== "string" || observed.length > 65536))
       return {ok: false, error: "INVALID_RECEIPT"};
     if (action === 7 && (typeof observed !== "string" || observed.length > 16384))
@@ -32,11 +36,12 @@
     if (action === 4 && (!observed.every(n => Number.isInteger(n) && n >= 0 && n <= 64)
         || observed[0] > observed[1])) return {ok: false, error: "INVALID_RANGE"};
     let report = new Uint8Array();
-    if (action === 1 || action === 6 || action === 7 || action === 8) report = encode.encode(observed);
+    if (action === 1 || action === 6 || action === 7 || action === 8 || action === 10) report = encode.encode(observed);
     if (action === 7 && report.length > 16384) return {ok: false, error: "INVALID_CORRECTION"};
     if (action === 8 && report.length > 16384) return {ok: false, error: "INVALID_QUERY"};
     if (action === 6 && report.length > 65536) return {ok: false, error: "INVALID_RECEIPT"};
-    if (action === 3 || action === 9) report = Uint8Array.of(observed);
+    if (action === 10 && report.length > 1048576) return {ok: false, error: "INVALID_COMPARISON"};
+    if (action === 3 || action === 9 || action === 11) report = Uint8Array.of(observed);
     if (action === 4) report = Uint8Array.from(observed);
     if (report.length > 1048576) return {ok: false, error: "INVALID_REPORT"};
     const size = scenario.length + report.length;
@@ -58,6 +63,8 @@
   window.expenseRegister = (scenario, after, through) => call(JSON.stringify(scenario), [after, through], 4);
   window.expensePrintForm = (scenario, step) => call(JSON.stringify(scenario), step, 9);
   window.expenseQuery = (scenario, raw) => call(JSON.stringify(scenario), raw, 8);
+  window.expenseImpact = (scenario, after) => call(JSON.stringify(scenario), after, 11);
+  window.expenseVerifyComparison = (scenario, raw) => call(JSON.stringify(scenario), raw, 10);
   window.expenseAttest = scenario => call(JSON.stringify(scenario), null, 5);
   window.expenseVerifyReceipt = (scenario, raw) => call(JSON.stringify(scenario), raw, 6);
   window.expenseCorrect = (raw, change) => call(raw, change, 7);

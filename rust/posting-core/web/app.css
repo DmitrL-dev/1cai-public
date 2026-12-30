@@ -770,3 +770,72 @@ dialog .actions { justify-content: flex-end; padding: 18px 0 0; border: 0; }
   .goods td.unit { grid-area: 2 / 4; }
   .modes button, dialog .actions button { padding-inline: 6px; font-size: 13px; }
 }
+
+.history-heading { flex-wrap: wrap; row-gap: 0; }
+#impact-open { margin-left: auto; margin-right: 0; }
+.history-heading #replay { margin-left: 0; }
+#impact-dialog { width: min(960px, 94vw); max-height: 90vh; }
+.impact-head, .impact-tools { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+.impact-head > div { min-width: 0; overflow-wrap: anywhere; }
+.impact-info { margin-top: 4px; color: var(--muted); font-size: 14px; }
+.impact-tools { justify-content: start; align-items: end; flex-wrap: wrap; }
+.impact-tools label { min-width: min(210px, 100%); color: var(--muted); font-size: 13px; }
+#impact-after { display: block; margin-top: 4px; width: 100%; color: var(--ink); font-size: 15px; }
+#impact-result { margin: 16px 0 0; border-radius: 7px; background: var(--tint); color: #1b419e; padding: 11px 14px; }
+#impact-result[data-state="verified"] { color: var(--green); background: #e9f6ee; }
+#impact-result[data-state="error"] { color: var(--red); background: #fff0ec; }
+#impact-empty { color: var(--ink); font-weight: 550; }
+.impact-columns { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 20px; }
+.impact-columns h3 { margin: 18px 0 9px; }
+.impact-table, #impact-steps {
+  max-height: clamp(190px, 36vh, 340px); overflow: auto;
+  border: 1px solid var(--line); border-radius: 9px; font-size: 14px;
+}
+#impact-steps { list-style-position: inside; padding: 0; }
+#impact-steps li { padding: 11px 12px; overflow-wrap: anywhere; }
+#impact-steps li + li { border-top: 1px solid var(--line); }
+#impact-steps li::marker { color: var(--muted); }
+#impact-steps li span { margin-left: 8px; font-size: 13px; color: var(--muted); }
+#impact-steps strong { display: block; margin-top: 2px; color: var(--red); font-size: 13px; }
+.impact-table thead { position: sticky; top: 0; }
+.impact-table tr > * { padding: 8px 10px; overflow-wrap: anywhere; }
+.impact-columns .impact-table tr > :not(:first-child) { text-align: right; }
+#impact-balances td { white-space: nowrap; }
+#impact-balances td:nth-child(3) { font-weight: 650; }
+#impact-balances [data-sign="1"] { color: var(--green); }
+#impact-balances [data-sign="-1"] { color: var(--red); }
+#impact-balances [data-sign="0"] { color: var(--muted); }
+#impact-movements td:nth-child(4) { white-space: nowrap; }
+#impact-dialog details { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+#impact-dialog summary { color: var(--blue); font-size: 14px; font-weight: 550; cursor: pointer; }
+#impact-pins code { display: block; margin: 2px 0 10px; overflow-wrap: anywhere; color: var(--muted); font-size: 13px; }
+@media (max-width: 1140px) {
+  .history-heading #replay { margin-left: auto; }
+}
+@media (max-width: 850px) {
+  .impact-columns { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}
+@media (max-width: 600px) {
+  #impact-dialog h2 { font-size: 19px; }
+  .impact-head { gap: 6px; }
+  .impact-tools { align-items: stretch; gap: 9px; }
+  .impact-tools > * { flex: 1 1 100%; }
+  #impact-after { font-size: 16px; }
+  .impact-table table, .impact-table tbody { display: block; }
+  .impact-table thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .impact-table tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; padding: 9px; }
+  .impact-table tr > * { padding: 0; }
+  .impact-columns .impact-table tr > :nth-child(2) { text-align: left; }
+  #impact-balances th { grid-column: 1 / -1; }
+  #impact-balances .sku { display: inline; margin-left: 6px; }
+  #impact-dialog td { white-space: normal; }
+  .impact-table td::before { display: block; color: var(--muted); font-size: 12px; font-weight: 400; content: attr(data-label); }
+  #impact-movements tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  #impact-movements td:first-child { grid-column: 1 / -1; font-weight: 600; }
+  #impact-movements td:first-child::before { display: inline; content: "Шаг "; }
+}
+@media (max-width: 640px) {
+  .history-heading { display: grid; grid-template-columns: auto 1fr auto; }
+  #impact-open { grid-area: 2 / 1 / 3 / 4; justify-self: start; margin-left: -6px; }
+  .history-heading #replay { max-width: 150px; }
+}
