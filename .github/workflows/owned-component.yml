@@ -257,13 +257,13 @@ jobs:
                samples:($prior | map(del(.old,.new,.pages,.profile,.schema)))},
              samples:map(del(.old,.new,.pages,.profile,.schema))}
           ' "$rows.probe" > owned-component.json
-          jq -se --arg module "$(hash_owned_input "$RUNNER_TEMP/_rentgen_semantic.so")" \
+          jq -se --arg semantic_hash "$(hash_owned_input "$RUNNER_TEMP/_rentgen_semantic.so")" \
             --arg caller "$(hash_owned_input current/rust/platform-research/fixtures/attached.bsl)" \
             --arg manifest "$(hash_owned_input current/rust/platform-research/fixtures/MANIFEST.XML)" \
             --slurpfile proof "$RUNNER_TEMP/archive-proof.json" --slurpfile component owned-component.json '
             $proof[0] as $p | $component[0] as $c |
             select(($proof|length)==1 and ($component|length)==1 and $p.schema==1 and
-              $p.semantic_sha256==$module and $p.caller_sha256==$caller and
+              $p.semantic_sha256==$semantic_hash and $p.caller_sha256==$caller and
               $p.candidates==2 and ($p|has("confirmed")) and $p.confirmed==null and
               $p.runtime_observed==false and $p.analyzer_started_by_core==false and
               $p.sides.old.snapshot!=$p.sides.new.snapshot and

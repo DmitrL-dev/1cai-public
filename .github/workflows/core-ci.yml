@@ -736,14 +736,14 @@ jobs:
               dest="measurements/identity-$trial-$pass"
               /usr/bin/time -f '%M' -o "$dest.kib" "$new/identity" data "identity-$trial" "$mode" "$module" > "$dest.json"
               test "$(cat "$dest.kib")" -gt 0
-              jq -e --arg pass "$pass" --arg path "$module" --arg module "$(hash_file "$module")" \
+              jq -e --arg pass "$pass" --arg path "$module" --arg module_hash "$(hash_file "$module")" \
                 --arg form "$(hash_file "$form.xml")" --arg owner "$(hash_file "$document.xml")" '
                 .operation_ms > 0 and .inventory_ms > 0 and
                 (.result | .profile == "module-identity-v1" and .coverage == "partial" and
                   .materialization_allowed == false and .identities == 8367 and
                   .scanned == (if $pass == "warm" then 2 else 3576 end) and .reused + .scanned == 3576 and
                   .snapshot == .identity.snapshot and .identity.path == $path and
-                  .identity.sha256 == $module and .identity.object.sha256 == $form and .identity.owner.sha256 == $owner and
+                  .identity.sha256 == $module_hash and .identity.object.sha256 == $form and .identity.owner.sha256 == $owner and
                   .identity.object.uuid == "2f9d50bd-3e82-4321-81e6-2290b5a8a25e" and
                   .identity.owner.uuid == "cb8ab5b6-876f-4aae-952f-2284bf0f539d")
               ' "$dest.json" > /dev/null

@@ -523,7 +523,7 @@ jobs:
             "$RENTGEN_SEMANTIC_BUNDLE_SHA256"
           test "$(sha256sum output/semantic-development/manifest.json | cut -d' ' -f1)" = "$RENTGEN_SEMANTIC_BUNDLE_SHA256"
           jq -e --arg sha "$GITHUB_SHA" --arg tree "$(git rev-parse 'HEAD^{tree}')" --arg archive "$OWNED_LINUX_ARCHIVE_SHA256" \
-            --arg module "$(sha256sum "$RENTGEN_SEMANTIC_MODULE" | cut -d ' ' -f1)" \
+            --arg module_hash "$(sha256sum "$RENTGEN_SEMANTIC_MODULE" | cut -d ' ' -f1)" \
             --arg bundle "$RENTGEN_SEMANTIC_BUNDLE_SHA256" --arg acceptance "$OWNED_LINUX_ACCEPTANCE_SHA256" \
             --arg manifest "$OWNED_LINUX_MANIFEST_SHA256" --arg notices "$RENTGEN_SEMANTIC_NOTICES_SHA256" \
             --arg lock "$(git show "$GITHUB_SHA:rust/semantic-core/Cargo.lock" | sha256sum | cut -d' ' -f1)" \
@@ -534,9 +534,9 @@ jobs:
             .manifest_sha256 == $manifest and .notices_sha256 == $notices and .cargo_lock_sha256 == $lock and
             .installed_inventory == $approval[0].sdk.inventory.verified_inventory_sha256 and
             .recovery == {cli_refused:"SEMANTIC_MODULE_UNAVAILABLE",sdk_refused:"SEMANTIC_MODULE_UNAVAILABLE",
-              cache_unchanged:true,head_unchanged:true,changed_bytes:1,fresh_directory:true,restored_sha256:$module} and
+              cache_unchanged:true,head_unchanged:true,changed_bytes:1,fresh_directory:true,restored_sha256:$module_hash} and
             .mcp == "1.30.0" and (.installed_inventory | type == "string" and test("^[a-f0-9]{64}$")) and
-            .archive_sha256 == $archive and .module_sha256 == $module and .wheel_sha256 == $semantic[0].wheel_sha256 and
+            .archive_sha256 == $archive and .module_sha256 == $module_hash and .wheel_sha256 == $semantic[0].wheel_sha256 and
             .source_absent == true and .head_unchanged == true and .scanner_enabled_during_reads == false and
             .output_scope_private == true and
             (.source_cycles |
