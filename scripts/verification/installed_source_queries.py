@@ -5,13 +5,14 @@ Run only after its isolated fixture, from the same job and installed venv.
 """
 import asyncio
 import base64
+from contextlib import ExitStack
 from datetime import timedelta
-from hashlib import sha256
-import importlib.util
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
+from types import ModuleType
 from uuid import uuid4
 
 
@@ -20,6 +21,7 @@ READ = "rentgen_source_read"
 BATCH = "rentgen_source_batch"
 QUERY = "rentgen_semantic_query"
 TOOLS = (LIST, READ, BATCH, QUERY)
+UNAVAILABLE = "SEMANTIC_MODULE_UNAVAILABLE"
 
 
 def require(ok, message):
@@ -43,7 +45,19 @@ async def request(session, name, args, *, refused=None):
     return body["result"]
 
 
-async def exercise(probe, config, module, digest, cache):
+def cache_state(probe, cache):
+    entries = list(cache.iterdir())
+    require(any(path.suffix == ".rgs" for path in entries), "Missing warm semantic index")
+    directory = cache.lstat()
+    state = {".": (directory.st_dev, directory.st_ino, directory.st_mtime_ns, directory.st_ctime_ns)}
+    for path in entries:
+        info = path.lstat()
+        state[path.name] = (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns,
+                            probe.sha(probe.read(path, 1024**2)))
+    return state
+
+
+async def exercise(probe, config, install, digest, cache):
     fixture = probe.project(config, "native-source-queries")
     project = fixture["project_id"]
     base = dict(project_id=project)
@@ -60,6 +74,7 @@ async def exercise(probe, config, module, digest, cache):
     fixture["source"].rename(fixture["source"].with_name("relocated"))
     _, _, set_access = probe.diff_admin(config, fixture)
     selected = ["--registry", fixture["registry"], "--identity-profile", fixture["profile"], "--project", project]
+    module, damage = install("native-module-first")
     flags = ["--semantic-module", module, "--semantic-sha256", digest]
     query = dict(query="references", path="base/" + probe.CALLEE, name="Target")
     native = (module, digest, cache)
@@ -113,10 +128,39 @@ async def exercise(probe, config, module, digest, cache):
         result = await request(session, QUERY, dict(base, snapshot_id=old, **query))
         check_index(result["semantic"], "sdk-first", old, 2)
 
-    def cli_index(snapshot):
-        return probe.command(config, "semantic-query", *selected, *flags, "--snapshot", snapshot,
-                             "--semantic-cache", cache, "--query", "references", "--path", query["path"],
-                             "--name", query["name"])["semantic"]
+    def cli_index(snapshot, *, refused=None):
+        reply = probe.command(config, "semantic-query", *selected, *flags, "--snapshot", snapshot,
+                              "--semantic-cache", cache, "--query", "references", "--path", query["path"],
+                              "--name", query["name"], expected_error=refused)
+        if refused is not None:
+            require(set(reply) == {"error"} and reply["error"]["code"] == refused
+                    and reply["error"]["details"] == {}, "Unexpected CLI refusal payload")
+            return refused
+        return reply["semantic"]
+
+    # The first SDK child has exited. Damage only its private, single-link
+    # installation, keeping the digest, retained snapshot and warm cache fixed.
+    warm = cache_state(probe, cache)
+
+    def unchanged():
+        require(probe.command(config, "project-head", *selected) == second["head"]
+                and cache_state(probe, cache) == warm, "Refusal changed the publication or index")
+
+    unchanged()
+    damage()
+    cli_refused = cli_index(old, refused=UNAVAILABLE)
+    unchanged()
+    async with probe.server(config, fixture, scanner=False, native_sources=native) as (session, _):
+        sdk_refused = await request(session, QUERY, dict(base, snapshot_id=old, **query), refused=UNAVAILABLE)
+    unchanged()
+
+    restored, _ = install("native-module-restored")
+    restored_sha = probe.sha(probe.read(restored))
+    require(restored.parent != module.parent and not restored.samefile(module) and restored_sha == digest,
+            "Recovery must use a fresh installation of the pinned module")
+    flags = ["--semantic-module", restored, "--semantic-sha256", digest]
+    native = (restored, digest, cache)
+    unchanged()
 
     check_index(cli_index(old), "cli-restart", old, 0)
     async with probe.server(config, fixture, scanner=False, native_sources=native) as (session, _):
@@ -146,31 +190,44 @@ async def exercise(probe, config, module, digest, cache):
             "Retained reads altered the publication")
     return dict(observations=observed, reauthorized=list(TOOLS), refused_cursor="INVALID_SOURCE_CURSOR",
                 refused_pair="SOURCE_REF_MISMATCH", source_absent=True, head_unchanged=True,
+                recovery=dict(cli_refused=cli_refused, sdk_refused=sdk_refused, cache_unchanged=True,
+                              head_unchanged=True, changed_bytes=1, fresh_directory=True, restored_sha256=restored_sha),
                 scanner_enabled_during_reads=False, output_scope_private=True, paired_modules=2)
 
 
 def main():
-    output = Path(sys.argv[1]).resolve(strict=True)
+    output_arg, source, tree, bundle_sha = sys.argv[1:]
+    output = Path(output_arg)
     kit = output / "installed-owned-linux"
     work = kit / "sdk-work"
-    approval = json.loads((kit / "acceptance.json").read_bytes())
-    helper = work / "probe.py"
-    source, tree = sys.argv[2:4]
     require(sys.flags.isolated and sys.dont_write_bytecode and Path(sys.prefix).resolve() == kit / "cli/environment"
             and Path(sys.pycache_prefix).resolve() == work / "unused-bytecode"
-            and approval["source_commit"] == source == os.environ["GITHUB_SHA"] and approval["source_tree"] == tree
-            and approval["sdk"]["accepted"] and approval["release_authority"] is False
-            and not helper.is_symlink() and sha256(helper.read_bytes()).hexdigest() == approval["source_probe_sha256"],
+            and source == os.environ["GITHUB_SHA"] and len(source) == 40 and all(c in "0123456789abcdef" for c in source),
             "Installed SDK prerequisites differ")
-    spec = importlib.util.spec_from_file_location("installed_sdk_probe", helper)
-    probe = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(probe)
-    config = json.loads(probe.read(work / "probe-inputs.json", 8 * 1024**2))
-    site = Path(config["site"]).resolve(strict=True)
-    require(Path(config["workspace"]).resolve() == work and Path(config["prefix"]).resolve() == Path(sys.prefix).resolve()
-            and site.is_relative_to(kit / "cli/environment"), "Unexpected installed profile")
-    wrappers = {name: probe.read(work / "expected-console-scripts" / name, 65536)
-                for name in config["expected"]["scripts"]}
+    verifier = ModuleType("installed_semantic_bundle")
+    verifier.__file__ = str(Path(__file__).absolute().with_name("installed_semantic_bundle.py"))
+    raw = subprocess.check_output(["git", "--no-replace-objects", "show",
+                                   source + ":scripts/verification/installed_semantic_bundle.py"],
+                                  cwd=Path(__file__).absolute().parents[2], timeout=30)
+    exec(compile(raw, verifier.__file__, "exec"), verifier.__dict__)
+    bundle, approval, _, probe_raw = verifier.bind(output, source, tree)
+    files = bundle.read(bundle_sha)
+    probe = verifier.load_code("installed_sdk_probe", work / "probe.py", probe_raw)
+    digest = probe.sha(files[verifier.MODULE])
+    config_raw = probe.read(work / "probe-inputs.json", 8 * 1024**2)
+    require(probe.sha(config_raw) == bundle.binding["probe_inputs_sha256"], "Installed probe configuration changed")
+    config = bundle.kit.parse_json(config_raw)
+    site = kit / "cli/environment/lib/python3.11/site-packages"
+    require(config["workspace"] == str(work) and config["prefix"] == str(kit / "cli/environment")
+            and config["bytecode_prefix"] == str(work / "unused-bytecode")
+            and config["site"] == str(site) and site.resolve(strict=True) == site
+            and config["scanner"] == str(kit / "kit/bin/bsl-scan-owned-linux")
+            and config["scanner_sha256"] == approval["scanner"]["sha256"], "Unexpected installed profile")
+    wrappers = {}
+    for name in config["expected"]["scripts"]:
+        bundle.kit.safe_name(name)
+        require("/" not in name, "Unexpected installed script path")
+        wrappers[name] = probe.read(work / "expected-console-scripts" / name, 65536)
 
     def audit():
         require(probe.audit(config["prefix"], site, config["expected"], config["baseline"], wrappers)
@@ -178,24 +235,23 @@ def main():
         require(probe.check_imports(site, config["expected"]) == approval["sdk"]["imports"],
                 "Unexpected SDK import origin")
 
-    cli = json.loads(probe.read(kit / "cli/acceptance.json"))
-    semantic = json.loads(probe.read(output / "installed-linux-capture/semantic.json"))
-    module = output / "verified-linux-semantic/_rentgen_semantic.so"
-    digest = semantic["module_sha256"]
-    require(probe.sha(probe.canonical(cli)) == approval["cli_receipt_sha256"]
-            and semantic["source_commit"] == source == cli["source_commit"] and tree == cli["source_tree"]
-            and semantic["wheel_sha256"] == cli["wheel"]["sha256"] and probe.sha(probe.read(module)) == digest,
-            "Development module and installed CLI do not share the same source and wheel")
     audit()
     cache = work / "native-query-cache"
     cache.mkdir(mode=0o700)
-    evidence = asyncio.run(exercise(probe, config, module, digest, cache))
+    with ExitStack() as installs:
+        def install(name):
+            return installs.enter_context(bundle.install(bundle_sha, work / name))
+
+        evidence = asyncio.run(exercise(probe, config, install, digest, cache))
     audit()
-    require(probe.sha(probe.read(module)) == digest, "Development module changed")
+    require(bundle.read(bundle_sha) == files, "Development bundle changed")
     with (output / "installed-source-queries.json").open("x", encoding="ascii") as report:
         json.dump(dict(schema=1, source_commit=source, source_tree=tree, module_sha256=digest,
-                       wheel_sha256=semantic["wheel_sha256"], archive_sha256=approval["archive"]["sha256"],
-                       installed_inventory=approval["sdk"]["inventory"]["verified_inventory_sha256"],
+                       bundle_sha256=bundle_sha, release_authority=False,
+                       notices_sha256=probe.sha(files[verifier.NOTICES]), cargo_lock_sha256=probe.sha(files["Cargo.lock"]),
+                       manifest_sha256=bundle.binding["manifest_sha256"], acceptance_sha256=bundle.binding["acceptance_sha256"],
+                       wheel_sha256=bundle.binding["wheel_sha256"], archive_sha256=bundle.binding["archive_sha256"],
+                       installed_inventory=bundle.binding["installed_inventory"],
                        mcp=approval["sdk"]["imports"]["mcp_version"], development_only=True, **evidence), report)
 
 

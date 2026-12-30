@@ -434,6 +434,8 @@ jobs:
                   directory.write(name, raw)
                   directory.read(name, dict(sha256=exporter.sha(raw), size_bytes=len(raw)), limit=64 * 1024**2)
               assert set(os.listdir(directory.fd)) == set(files)
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as stream:
+              print("OWNED_LINUX_ACCEPTANCE_SHA256=" + exporter.sha(receipt_raw), file=stream)
           PY
       - name: Upload separate owned Linux candidate and scoped acceptance
         if: success() && matrix.python == '3.11'
@@ -487,20 +489,51 @@ jobs:
             "$RENTGEN_SEMANTIC_MODULE" "$RENTGEN_PAIRED_SOURCES" "${wheels[0]}" output/verified-linux-semantic
           cmp "$RENTGEN_SEMANTIC_MODULE" output/verified-linux-semantic/_rentgen_semantic.so
           cmp "$RENTGEN_PAIRED_SOURCES" output/verified-linux-semantic/paired_sources
-      - name: Reopen the index and cross-check ordered sources with the installed SDK and development module
+          echo "RENTGEN_SEMANTIC_NOTICES_SHA256=$(sha256sum output/verified-linux-semantic/NOTICES.txt | cut -d' ' -f1)" >> "$GITHUB_ENV"
+      - name: Bind a separate development module to the accepted Linux candidate
         if: matrix.python == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         timeout-minutes: 5
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          for file in scripts/verification/{installed_semantic_bundle,installed_source_queries}.py; do
+            test -f "$file" && test ! -L "$file" || exit 1
+            git show "$GITHUB_SHA:$file" | cmp - "$file"
+          done
+          bundle_sha=$(python -I -B scripts/verification/installed_semantic_bundle.py "$PWD/output" "$GITHUB_SHA" "$(git rev-parse 'HEAD^{tree}')")
+          [[ "$bundle_sha" =~ ^[0-9a-f]{64}$ ]]
+          test "$(sha256sum output/semantic-development/manifest.json | cut -d' ' -f1)" = "$bundle_sha"
+          echo "RENTGEN_SEMANTIC_BUNDLE_SHA256=$bundle_sha" >> "$GITHUB_ENV"
+      - name: Refuse a damaged module and reuse the index after recovery in installed CLI and SDK
+        if: matrix.python == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          for file in scripts/verification/{installed_semantic_bundle,installed_source_queries}.py; do
+            test -f "$file" && test ! -L "$file" || exit 1
+            git show "$GITHUB_SHA:$file" | cmp - "$file"
+          done
           sdk="$PWD/output/installed-owned-linux"
           "$sdk/cli/environment/bin/python" -I -B -X "pycache_prefix=$sdk/sdk-work/unused-bytecode" \
-            scripts/verification/installed_source_queries.py "$PWD/output" "$GITHUB_SHA" "$(git rev-parse 'HEAD^{tree}')"
+            scripts/verification/installed_source_queries.py "$PWD/output" "$GITHUB_SHA" "$(git rev-parse 'HEAD^{tree}')" \
+            "$RENTGEN_SEMANTIC_BUNDLE_SHA256"
+          test "$(sha256sum output/semantic-development/manifest.json | cut -d' ' -f1)" = "$RENTGEN_SEMANTIC_BUNDLE_SHA256"
           jq -e --arg sha "$GITHUB_SHA" --arg tree "$(git rev-parse 'HEAD^{tree}')" --arg archive "$OWNED_LINUX_ARCHIVE_SHA256" \
             --arg module "$(sha256sum "$RENTGEN_SEMANTIC_MODULE" | cut -d ' ' -f1)" \
+            --arg bundle "$RENTGEN_SEMANTIC_BUNDLE_SHA256" --arg acceptance "$OWNED_LINUX_ACCEPTANCE_SHA256" \
+            --arg manifest "$OWNED_LINUX_MANIFEST_SHA256" --arg notices "$RENTGEN_SEMANTIC_NOTICES_SHA256" \
+            --arg lock "$(git show "$GITHUB_SHA:rust/semantic-core/Cargo.lock" | sha256sum | cut -d' ' -f1)" \
+            --slurpfile approval output/owned-linux-public/owned-linux-acceptance.json \
             --slurpfile semantic output/installed-linux-capture/semantic.json '
             .schema == 1 and .development_only == true and .source_commit == $sha and .source_tree == $tree and
+            .release_authority == false and .bundle_sha256 == $bundle and .acceptance_sha256 == $acceptance and
+            .manifest_sha256 == $manifest and .notices_sha256 == $notices and .cargo_lock_sha256 == $lock and
+            .installed_inventory == $approval[0].sdk.inventory.verified_inventory_sha256 and
+            .recovery == {cli_refused:"SEMANTIC_MODULE_UNAVAILABLE",sdk_refused:"SEMANTIC_MODULE_UNAVAILABLE",
+              cache_unchanged:true,head_unchanged:true,changed_bytes:1,fresh_directory:true,restored_sha256:$module} and
             .mcp == "1.30.0" and (.installed_inventory | type == "string" and test("^[a-f0-9]{64}$")) and
             .archive_sha256 == $archive and .module_sha256 == $module and .wheel_sha256 == $semantic[0].wheel_sha256 and
             .source_absent == true and .head_unchanged == true and .scanner_enabled_during_reads == false and
@@ -516,6 +549,18 @@ jobs:
             [.observations[].scanned] == [2,0,0,1,0,0] and [.observations[].reused] == [0,2,2,1,2,2] and
             [.observations[].line] == [2,2,2,3,3,3]
           ' output/installed-source-queries.json
+      - name: Keep the qualified development inputs separate from the four candidate files
+        if: success() && matrix.python == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: semantic-development-linux-py311-x86_64
+          path: |
+            output/semantic-development/_rentgen_semantic.so
+            output/semantic-development/NOTICES.txt
+            output/semantic-development/Cargo.lock
+            output/semantic-development/manifest.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload scoped evidence and development artifacts
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
