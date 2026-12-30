@@ -662,6 +662,178 @@ function openingEditor(f, state, line, visible, activate = true) {
   return {editor, written, revealed};
 }
 
+async function nativeTabFixture(t, {slash = false, absent = false, previous = false} = {}) {
+  const f = await entryFixture(t);
+  const {window} = f.api;
+  f.api.TabInputText = class { constructor(uri) { this.uri = uri; } };
+  const group = {viewColumn:2, isActive:true, tabs:[]};
+  const makeTab = uri => ({input:new f.api.TabInputText(uri), group,
+    get isActive() { return group.activeTab === this; }});
+  const other = makeTab({scheme:'file', path:'/other.txt'});
+  if (previous) {
+    group.activeTab = other;
+    group.tabs.push(other);
+  }
+  window.tabGroups = {
+    all:[group], activeTabGroup:group,
+    onDidChangeTabs:event(f, 'tabsChanged'), onDidChangeTabGroups:event(f, 'groupsChanged')
+  };
+  assert.equal(await f.run(), true);
+  const state = entry(f, f.session);
+  if (slash) state.doc.uri = {...state.uri, path:'/' + state.uri.path};
+  const tab = makeTab(state.doc.uri);
+  if (!absent) {
+    group.activeTab = tab;
+    group.tabs.push(tab);
+  }
+  const select = next => {
+    const changed = group.activeTab ? [group.activeTab] : [];
+    const opened = group.tabs.includes(next) ? [] : [next];
+    if (!opened.length) changed.push(next);
+    group.tabs.push(...opened);
+    group.activeTab = next;
+    return f.tabsChanged({opened, changed, closed:[]});
+  };
+  t.mock.timers.enable({apis:['setTimeout']});
+  const pending = f.frameChanged();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.product.entryStage, 'WAIT_TAB');
+  assert.deepEqual([state.opened, state.shown], [[], []]);
+  return {f, state, group, tab, other, select, pending};
+}
+
+function nativeTabFinished(f, state) {
+  assert.equal(state.requests.length, 1);
+  for (const name of ['editorChanged', 'selectionChanged', 'tabsChanged', 'groupsChanged'])
+    assert.equal(f[name].listeners.size, 0);
+  assert.equal(f.frameChanged.listeners.size, 1);
+  assert.equal(f.focusChanged.listeners.size, 1);
+  assert.deepEqual(f.messages, []);
+}
+
+test('let a pending workbench tab become a verified visible editor without competing requests', async t => {
+  const {f, state, pending} = await nativeTabFixture(t, {slash:true});
+  const {editor} = openingEditor(f, state, 1, true);
+  f.workspace.textDocuments = [state.doc];
+  f.api.window.activeTextEditor = editor;
+  await f.editorChanged(editor);
+  await pending;
+  assert.equal(f.product.entryStage, 'NATIVE');
+  assert.deepEqual([state.opened, state.shown], [[], []]);
+  nativeTabFinished(f, state);
+});
+
+test('an unresolved native tab gets one fallback in its own column and exact debug URI', async t => {
+  const {f, state, pending} = await nativeTabFixture(t, {slash:true});
+  const {written} = openingEditor(f, state, 0, false);
+  t.mock.timers.tick(600);
+  await pending;
+  assert.deepEqual(state.opened, [state.doc.uri]);
+  assert.equal(state.shown.length, 1);
+  assert.equal(state.shown[0][1].viewColumn, 2);
+  assert.deepEqual(written, [{line:1, character:4}]);
+  assert.equal(f.product.entryStage, 'REVEALED');
+  nativeTabFinished(f, state);
+});
+
+for (const previous of [true, false]) {
+  for (const activate of [true, false]) {
+    test(`inactive module tab waits for activation, previous=${previous}, activate=${activate}`, async t => {
+      const {f, state, group, tab, select, pending} = await nativeTabFixture(t, {absent:true, previous});
+      group.tabs.push(tab);
+      await f.tabsChanged({opened:[tab], changed:[], closed:[]});
+      t.mock.timers.tick(599);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(f.product.entryStage, 'WAIT_TAB');
+      assert.deepEqual([state.opened, state.shown], [[], []]);
+      const {written} = openingEditor(f, state, 0, false);
+      if (activate) await select(tab);
+      t.mock.timers.tick(1);
+      await pending;
+      await f.frameChanged();
+      assert.equal(f.product.entryStage, activate ? 'REVEALED' : 'TAB_CHANGED');
+      assert.deepEqual(state.opened, activate ? [state.uri] : []);
+      assert.equal(state.shown.length, activate ? 1 : 0);
+      if (activate) assert.equal(state.shown[0][1].viewColumn, group.viewColumn);
+      assert.deepEqual(written, activate ? [{line:1, character:4}] : []);
+      nativeTabFinished(f, state);
+    });
+  }
+}
+
+for (const kind of ['switch back', 'late match', 'late slash']) {
+  test('recheck the module tab during a pending model request, ' + kind, async t => {
+    const {f, state, group, tab, other, select, pending} =
+      await nativeTabFixture(t, {absent:kind !== 'switch back'});
+    const {written} = openingEditor(f, state, 0, false);
+    let release;
+    const ready = new Promise(resolve => { release = resolve; });
+    f.workspace.openTextDocument = async uri => {
+      state.opened.push(uri);
+      await ready;
+      return state.doc;
+    };
+    t.mock.timers.tick(600);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.product.entryStage, 'OPEN');
+    assert.deepEqual(state.opened, [state.uri]);
+    if (kind === 'switch back') await select(other);
+    if (kind === 'late slash') tab.input = new f.api.TabInputText({...state.uri, path:'/' + state.uri.path});
+    await select(tab);
+    assert.deepEqual(state.shown, []);
+    release();
+    await pending;
+    await f.frameChanged();
+    const show = kind === 'late match';
+    assert.equal(f.product.entryStage, show ? 'REVEALED' : 'TAB_CHANGED');
+    assert.deepEqual(state.opened, [state.uri]);
+    assert.equal(state.shown.length, show ? 1 : 0);
+    if (show) assert.equal(state.shown[0][1].viewColumn, group.viewColumn);
+    assert.deepEqual(written, show ? [{line:1, character:4}] : []);
+    nativeTabFinished(f, state);
+  });
+}
+
+for (const kind of ['switch', 'group', 'close', 'selection', 'editor', 'frame']) {
+  test('abandon a pending source tab after a competing ' + kind, async t => {
+    const {f, state, group, tab, other, select, pending} = await nativeTabFixture(t);
+    if (kind === 'switch') {
+      await select(other);
+      await select(tab);
+    } else if (kind === 'group') {
+      const groups = f.api.window.tabGroups;
+      const next = {viewColumn:1, isActive:true, tabs:[]};
+      groups.all.unshift(next);
+      group.isActive = false;
+      groups.activeTabGroup = next;
+      await f.groupsChanged({opened:[next], changed:[group], closed:[]});
+      group.isActive = true;
+      next.isActive = false;
+      groups.activeTabGroup = group;
+      await f.groupsChanged({opened:[], changed:[group, next], closed:[]});
+    } else if (kind === 'close') {
+      group.activeTab = undefined;
+      group.tabs.length = 0;
+      await f.tabsChanged({opened:[], changed:[], closed:[tab]});
+    } else if (kind === 'selection') {
+      await f.selectionChanged({textEditor:{document:state.doc}, kind:2});
+    } else if (kind === 'editor') {
+      f.api.window.activeTextEditor = {document:{uri:{scheme:'file'}}};
+      await f.editorChanged(f.api.window.activeTextEditor);
+      delete f.api.window.activeTextEditor;
+    } else {
+      f.debug.activeStackItem.frameId += 1;
+      await f.frameChanged();
+      f.debug.activeStackItem.frameId -= 1;
+    }
+    await pending;
+    await f.frameChanged();
+    assert.equal(f.product.entryStage, kind === 'frame' ? 'GONE' : 'TAB_CHANGED');
+    assert.deepEqual([state.opened, state.shown], [[], []]);
+    nativeTabFinished(f, state);
+  });
+}
+
 async function delayedEditor(t, previous) {
   const f = await entryFixture(t);
   f.api.window.activeTextEditor = previous;

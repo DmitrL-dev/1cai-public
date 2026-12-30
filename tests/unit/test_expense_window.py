@@ -66,6 +66,9 @@ def test_reject_false_or_unbound_dap_receipt(change):
     ("NO_EDITOR_VISIBLE_71", "OBSERVER"), ("NO_EDITOR_TAB_92", "OBSERVER"),
     ("NO_EDITOR_ENTRY_REVEALED_93", "OBSERVER"), ("NO_EDITOR_ENTRY_OTHER_PATH_67", "OBSERVER"),
     ("NO_EDITOR_ENTRY_SHOW\n::error::unexpected_67", "OBSERVER"), ("NO_EDITOR_ENTRY_/tmp_67", "OBSERVER"),
+    ("TAB_EXACT_G1T1_WAIT_TAB_71", "OBSERVER"), ("TAB_EXACT_G2T1_SHOW_67", "OBSERVER"),
+    ("TAB_SLASH_G1T2_SHOW_67", "OBSERVER"), ("TAB_OTHER_G0T1_SHOW_67", "OBSERVER"),
+    ("TAB_EXACT_G1T0_NOT_AUTHORIZED_67", "OBSERVER"), ("TAB_SLASH_G0T0_SHOW\n::error::x_67", "OBSERVER"),
     ("HIDDEN_67", "HIDDEN_67"), ("ORIGIN_67", "ORIGIN_67"), ("CARET_93", "CARET_93"),
     ("TIMEOUT_VIEWPORT_92", "TIMEOUT_VIEWPORT_92"), ("CLOSED_71", "CLOSED_71"),
     ("CLOSED_67", "OBSERVER"), ("NO_EDITOR_42", "OBSERVER"), ("CONTENT_/tmp", "OBSERVER"),
@@ -78,13 +81,17 @@ def test_only_bounded_diagnostics(label, code):
 
 
 @pytest.mark.parametrize("entry", [
-    "IDLE", "PENDING", "STACK", "URI", "OPEN", "MODEL", "FOCUS", "OTHER", "SHOW",
+    "IDLE", "PENDING", "STACK", "URI", "OPEN", "MODEL", "FOCUS", "OTHER", "WAIT_TAB", "TAB_CHANGED", "SHOW",
     "SHOW_REJECTED", "SHOW_RETURNED", "ACTIVATION_TIMEOUT", "NATIVE", "REVEALED", "GONE", "FAILED",
 ])
 def test_entry_diagnostic_always_rejects_the_observation(entry):
-    label = f"NO_EDITOR_ENTRY_{entry}_67"
-    with pytest.raises(window.Rejected, match=f"^{label}$"):
-        window.verify_observation({"error": label}, API, PINS)
+    labels = [f"NO_EDITOR_ENTRY_{entry}_67"]
+    labels.extend(f"TAB_{path}_{active}_{entry}_67" for path in ("EXACT", "SLASH")
+                  for active in ("G0T0", "G0T1", "G1T0", "G1T1"))
+    for label in labels:
+        assert len(label) <= len("NO_EDITOR_ENTRY_ACTIVATION_TIMEOUT_67")
+        with pytest.raises(window.Rejected, match=f"^{label}$"):
+            window.verify_observation({"error": label}, API, PINS)
 
 
 @pytest.mark.parametrize("error,label", [

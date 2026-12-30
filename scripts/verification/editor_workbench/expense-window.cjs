@@ -306,23 +306,49 @@ function visible(state, line) {
 }
 
 const entryStages = new Set(['IDLE', 'PENDING', 'STACK', 'URI', 'OPEN', 'MODEL', 'FOCUS', 'OTHER',
-  'SHOW', 'SHOW_REJECTED', 'SHOW_RETURNED', 'ACTIVATION_TIMEOUT', 'NATIVE', 'REVEALED', 'GONE', 'FAILED']);
+  'WAIT_TAB', 'TAB_CHANGED', 'SHOW', 'SHOW_REJECTED', 'SHOW_RETURNED', 'ACTIVATION_TIMEOUT',
+  'NATIVE', 'REVEALED', 'GONE', 'FAILED']);
 
 // Called only after the last failed entry poll. Even a reported reveal
 // cannot substitute for an active editor with the expected visible selection.
 function missingEntryEditor(doc, id, product) {
+  let fallback = 'NO_EDITOR';
   try {
-    const visible = window.visibleTextEditors.some(editor => editor.document === doc);
-    const tab = window.tabGroups.all.some(group => group.tabs.some(({input}) =>
-      input instanceof vscode.TabInputText && moduleUri(input.uri, id)));
-    if (visible) return tab ? 'NO_EDITOR_VISIBLE_TAB' : 'NO_EDITOR_VISIBLE';
-    if (tab) return 'NO_EDITOR_TAB';
+    const editors = window.visibleTextEditors;
+    const visible = editors.some(editor => editor.document === doc);
+    let match;
+    for (const group of window.tabGroups.all) {
+      for (const tab of group.tabs) {
+        const {input} = tab;
+        if (!(input instanceof vscode.TabInputText)) continue;
+        const uri = input.uri;
+        if (!moduleUri(uri, id)) continue;
+        if (visible) return 'NO_EDITOR_VISIBLE_TAB';
+        fallback = 'NO_EDITOR_TAB';
+        if (editors.length || match) return fallback;
+        match = {group, tab, uri};
+      }
+    }
+    if (visible) return 'NO_EDITOR_VISIBLE';
+    if (match) {
+      // With both spellings open, document order cannot identify the tab's model.
+      const models = workspace.textDocuments.filter(d => !d.isClosed && moduleUri(d.uri, id));
+      if (models.length !== 1 || models[0] !== doc) return fallback;
+      const groupActive = match.group.isActive, tabActive = match.tab.isActive;
+      if (typeof groupActive !== 'boolean' || typeof tabActive !== 'boolean') return fallback;
+      // Both URIs match this session and reference. The only admitted
+      // spelling difference is the leading slash in the module path.
+      const spelling = match.uri.path === doc.uri.path ? 'EXACT' : 'SLASH';
+      const value = product.exports?.entryStage;
+      if (!entryStages.has(value)) return fallback;
+      return `TAB_${spelling}_G${Number(groupActive)}T${Number(tabActive)}_${value}`;
+    }
     const value = product.exports?.entryStage;
     if (entryStages.has(value)) return 'NO_EDITOR_ENTRY_' + value;
   } catch {
     // Neither extension exceptions nor arbitrary values may reach the receipt.
   }
-  return 'NO_EDITOR';
+  return fallback;
 }
 
 // Keep diagnostics finite. A hidden text model, a competing editor and a

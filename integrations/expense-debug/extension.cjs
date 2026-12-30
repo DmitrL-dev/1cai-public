@@ -205,6 +205,92 @@ exports.activate = async context => {
     }
   }
 
+  // A stopped frame also asks the workbench to open its source. A TabInputText
+  // can arrive before there is a visible TextEditor. Let that opening finish
+  // before resolving the model ourselves or sending a second editor request.
+  async function resolveEntry(start, same, current, uri) {
+    const {window} = vscode;
+    const groups = window.tabGroups;
+    const find = input => workspace.textDocuments?.find(d =>
+      !d.isClosed && same(d.uri) && d.uri.path === input.path);
+    if (!groups) {
+      start.entryStage = 'OPEN';
+      return {doc:find(uri) ?? await openEntry(uri, current)};
+    }
+    const listeners = [];
+    let timer, target, candidate, cancelled = false, ready;
+    const waiting = new Promise(resolve => { ready = resolve; });
+    const matches = tab => tab?.input instanceof vscode.TabInputText && same(tab.input.uri);
+    function abandon() {
+      if (cancelled) return;
+      cancelled = true;
+      start.entryStage = 'TAB_CHANGED';
+      start.entrySeen = true;
+      ready();
+    }
+    function inspect(last = false) {
+      if (cancelled) return;
+      if (!current()) {
+        cancelled = true;
+        return ready();
+      }
+      const tab = groups.activeTabGroup.activeTab;
+      const editor = window.activeTextEditor;
+      if (target && tab !== target) return abandon();
+      // A tab can be reported as opened one event before it becomes active.
+      // Never activate a background tab ourselves or pick among duplicates.
+      const tabs = groups.all.flatMap(g => g.tabs.filter(matches));
+      if (tabs.length > 1 || (candidate && tabs[0] !== candidate)) return abandon();
+      candidate = tabs[0];
+      if (matches(tab)) {
+        if (candidate !== tab) return abandon();
+        target = tab;
+      } else if (tab && tab !== start.previousTab) return abandon();
+      if (editor && !same(editor.document.uri) && editor !== start.previousEditor) return abandon();
+      if (candidate && !target) {
+        if (last) abandon();
+        return;
+      }
+      if (last || same(editor?.document.uri)) ready();
+    }
+    const update = () => inspect();
+    const stillHere = () => {
+      inspect();
+      return !cancelled;
+    };
+    start.entryStage = 'WAIT_TAB';
+    try {
+      listeners.push(groups.onDidChangeTabGroups(update));
+      listeners.push(groups.onDidChangeTabs(event => {
+        if (candidate && event.closed.includes(candidate)) abandon();
+        else inspect();
+      }));
+      listeners.push(window.onDidChangeActiveTextEditor(update));
+      listeners.push(window.onDidChangeTextEditorSelection(event => {
+        if (event.kind !== undefined && same(event.textEditor.document.uri)) abandon();
+      }));
+      listeners.push(debug.onDidChangeActiveStackItem(update));
+      listeners.push(debug.onDidChangeActiveDebugSession(update));
+      timer = setTimeout(() => inspect(true), 600);
+      inspect();
+      await waiting;
+      clearTimeout(timer);
+      if (!stillHere()) return;
+      // Keep listening during asynchronous model resolution. A switch away
+      // and back must not be hidden by the final activeTab value.
+      const input = target?.input.uri ?? uri;
+      start.entryStage = 'OPEN';
+      const doc = find(input) ?? await openEntry(input, stillHere);
+      inspect(true);
+      if (cancelled || !doc) return;
+      if (target && target.input.uri.path !== doc.uri.path) return abandon();
+      return {doc, tab:target, column:target && groups.activeTabGroup.viewColumn};
+    } finally {
+      clearTimeout(timer);
+      for (const item of listeners) item.dispose();
+    }
+  }
+
   // Only the first active frame of our launch may open the virtual module.
   // The adapter owns its coordinates. Subsequent navigation belongs to the IDE.
   async function showEntry(start, frameId, current) {
@@ -229,12 +315,14 @@ exports.activate = async context => {
       (value.path === source.name || value.path === '/' + source.name) &&
       value.query === 'session=' + session.id + '&ref=1';
     check(same(uri));
-    // The workbench may already have resolved this exact source itself.
-    // Reuse the live model without a second provider call. It must pass
-    // the same integrity, language and coordinate checks as a fresh model.
-    start.entryStage = 'OPEN';
-    const doc = workspace.textDocuments?.find(d => !d.isClosed && same(d.uri)) ?? await openEntry(uri, current);
-    if (!current() || !doc) return;
+    const native = await resolveEntry(start, same, current, uri);
+    if (!native?.doc || !current()) return;
+    const {doc} = native;
+    if (native.tab && vscode.window.tabGroups.activeTabGroup.activeTab !== native.tab) {
+      start.entryStage = 'TAB_CHANGED';
+      start.entrySeen = true;
+      return;
+    }
     start.entryStage = 'MODEL';
     check(same(doc.uri) && !doc.isClosed && !doc.isDirty && doc.languageId === 'rentgen-expense-bsl');
     // The text model can strip the single UTF-8 signature from the wire text.
@@ -250,7 +338,7 @@ exports.activate = async context => {
     }
     // Between a lost session and its return the user can place a cursor
     // in the exact same model. Apply no selection until this is ruled out.
-    const selected = start.focusUntil && editor?.document === doc &&
+    const selected = (start.focusUntil || native.tab) && editor?.document === doc &&
       (editor.selections.length !== 1 || !editor.selection.isEmpty ||
         editor.selection.active.line !== 0 || editor.selection.active.character !== 0);
     if (selected || (editor && editor !== start.previousEditor && editor.document !== doc)) {
@@ -264,7 +352,7 @@ exports.activate = async context => {
     start.entryStage = 'SHOW';
     try {
       shown = await vscode.window.showTextDocument(doc, {
-        viewColumn:editor?.viewColumn ?? vscode.ViewColumn.One,
+        viewColumn:native.column ?? editor?.viewColumn ?? vscode.ViewColumn.One,
         preview:false, preserveFocus:false, selection:range
       });
     } catch (error) {
@@ -308,6 +396,7 @@ exports.activate = async context => {
       start.entryStage = stage;
       start.entrySeen = true;
       delete start.previousEditor;
+      delete start.previousTab;
     };
     // Record conflicting navigation even when the original request is in
     // flight and the host switches back before that request completes.
@@ -409,7 +498,8 @@ exports.activate = async context => {
     if (pending || running) return refused(BUSY);
     const reason = blocked();
     if (reason) return refused(reason);
-    const start = pending = {ticket:randomUUID(), entryStage:'PENDING', previousEditor:vscode.window.activeTextEditor, config:{
+    const start = pending = {ticket:randomUUID(), entryStage:'PENDING', previousEditor:vscode.window.activeTextEditor,
+      previousTab:vscode.window.tabGroups?.activeTabGroup.activeTab, config:{
       type:TYPE, request:'launch', name:'Расходная накладная · шаг 6', stopOnEntry:true,
       scenarioSha256:pins.scenario_sha256, sourceSha256:pins.source_sha256
     }};

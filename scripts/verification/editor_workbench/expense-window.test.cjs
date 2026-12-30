@@ -191,11 +191,89 @@ test('missing focus distinguishes visible model, exact text tab and both without
   assert.equal(window.activeTextEditor, undefined);
 });
 
+test('only the last failed poll distinguishes the module tab spelling, group and active tab', async () => {
+  const p = loadedEntry();
+  const {window, TabInputText} = p.f.api;
+  const tab = {input:new TabInputText({...p.uri})};
+  const group = {tabs:[tab]};
+  window.tabGroups.all.push(group);
+  let reads = 0, textReads = 0;
+  p.doc.getText = () => { textReads++; return content; };
+  for (const [docPath, tabPath, groupActive, tabActive, stage, message] of [
+    ['Module.bsl', 'Module.bsl', true, true, 'WAIT_TAB', 'TAB_EXACT_G1T1_WAIT_TAB_67'],
+    ['/Module.bsl', '/Module.bsl', false, true, 'REVEALED', 'TAB_EXACT_G0T1_REVEALED_67'],
+    ['Module.bsl', '/Module.bsl', false, false, 'TAB_CHANGED', 'TAB_SLASH_G0T0_TAB_CHANGED_67'],
+    ['/Module.bsl', 'Module.bsl', true, false, 'SHOW', 'TAB_SLASH_G1T0_SHOW_67']
+  ]) {
+    p.doc.uri = {...p.uri, path:docPath};
+    tab.input.uri = {...p.uri, path:tabPath};
+    group.isActive = groupActive;
+    tab.isActive = tabActive;
+    p.f.product.exports = {get entryStage() { reads++; return stage; }};
+    const before = reads;
+    await assert.rejects(p.inspect(), {message});
+    assert.equal(reads, before + 1);
+    assert.equal(textReads, 2 * reads); // Only the usual initial and final model checks.
+  }
+  assert.equal(window.activeTextEditor, undefined);
+  assert.equal(window.visibleTextEditors.length, 0);
+});
+
+test('two open module models leave the tab ambiguous in either document order', async () => {
+  const p = loadedEntry();
+  const {workspace, window, TabInputText} = p.f.api;
+  const tab = {input:new TabInputText({...p.uri}), isActive:true};
+  window.tabGroups.all.push({tabs:[tab], isActive:true});
+  let reads = 0;
+  p.f.product.exports = {get entryStage() { reads++; return 'WAIT_TAB'; }};
+  const alias = {...p.doc, uri:{...p.uri, path:'/Module.bsl'}};
+  workspace.textDocuments.push(alias);
+  await assert.rejects(p.inspect(), {message:'NO_EDITOR_TAB_67'});
+  workspace.textDocuments.reverse();
+  await assert.rejects(p.inspect(), {message:'NO_EDITOR_TAB_67'});
+  assert.equal(reads, 0);
+  alias.isClosed = true;
+  workspace.textDocuments.push({...p.doc, uri:{...p.uri, query:'session=other&ref=1'}});
+  await assert.rejects(p.inspect(), {message:'TAB_EXACT_G1T1_WAIT_TAB_67'});
+  assert.equal(reads, 1);
+});
+
+test('ambiguous or incomplete tab observations keep the earlier bounded refusal', async () => {
+  const p = loadedEntry();
+  const {window, TabInputText} = p.f.api;
+  const tab = {input:new TabInputText(p.uri), isActive:true};
+  const group = {tabs:[tab], isActive:true};
+  window.tabGroups.all.push(group);
+  const fallback = () => assert.rejects(p.inspect(), {message:'NO_EDITOR_TAB_67'});
+  let reads = 0;
+  p.f.product.exports = {get entryStage() { reads++; return 'SHOW'; }};
+  window.tabGroups.all.push({tabs:[{...tab, input:new TabInputText({...p.uri, path:'/Module.bsl'})}]});
+  await fallback();
+  window.tabGroups.all.pop();
+  window.visibleTextEditors.push({document:{uri:{scheme:'file'}}});
+  await fallback();
+  window.visibleTextEditors.pop();
+  delete group.isActive;
+  await fallback();
+  group.isActive = true;
+  tab.isActive = 1;
+  await fallback();
+  tab.isActive = true;
+  assert.equal(reads, 0);
+  for (const value of [undefined, 'SHOW\n::error::private', 'WAIT_TAB_67', {toString:() => 'SHOW'}]) {
+    p.f.product.exports = {entryStage:value};
+    await fallback();
+  }
+  p.f.product.exports = {get entryStage() { throw new Error('private'); }};
+  await fallback();
+});
+
 test('the installed extension cannot supply an unbounded error or claim success', async () => {
   const p = loadedEntry();
   let reads = 0;
   for (const value of ['IDLE', 'PENDING', 'STACK', 'URI', 'OPEN', 'MODEL', 'FOCUS', 'OTHER', 'SHOW',
-    'SHOW_REJECTED', 'SHOW_RETURNED', 'ACTIVATION_TIMEOUT', 'NATIVE', 'REVEALED', 'GONE', 'FAILED']) {
+    'WAIT_TAB', 'TAB_CHANGED', 'SHOW_REJECTED', 'SHOW_RETURNED', 'ACTIVATION_TIMEOUT',
+    'NATIVE', 'REVEALED', 'GONE', 'FAILED']) {
     p.f.product.exports = {get entryStage() { reads++; return value; }};
     const before = reads;
     await assert.rejects(p.inspect(), {message:'NO_EDITOR_ENTRY_' + value + '_67'});
