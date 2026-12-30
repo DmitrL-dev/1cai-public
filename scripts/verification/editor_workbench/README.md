@@ -399,27 +399,40 @@ and explicit reloads use no layout wait. Retain the check for the exact active
 model across a fresh Core read. Diagnostic output only permits fixed categories,
 bounded delays and booleans. Never copy a path, tab title or document text.
 
-### Theia startup with a visible file
+### Paired Companion startup and Theia's visible file
 
 On a push to `main` with `[editor-pairs]`, the Windows job runs
 `window_trial` in `pairs` mode after the installed navigation checks.
-It first saves the two original series with fresh editor profiles. The
-additional Theia series uses six pairs in alternating order. Each pair
-uses the installed control from `9f1d06e` and the current installed VSIX
-with the same Core, WASM, editor, durable selection and workspace.
+Each of three series runs six pairs with fresh editor profiles. VSCodium
+and Theia start normally, then Theia starts with a visible file. Each
+pair alternates which version runs first. The installed control from
+`988653d` sets context flags sequentially. The candidate groups independent
+`setContext` writes. Both use the same Core, WASM, editor, durable selection
+and workspace. Check the pinned control VSIX digest, distinct installed
+`extension.cjs` files and identical `lib/views.cjs` and `lib/rust-index.cjs`.
+The packages also differ in Linux review support and command declarations.
 
-Only these additional processes load the [startup probe](visible/extension.cjs)
+Both sides report `source_overlap_ms` and `source_remaining_ms`. VSCodium
+requires zero for both. Only the ordinary Theia series records the full
+`source_layout_trace` on both sides. Rust replays the read and each layout
+round, including the extra quiet interval for an empty editor (`empty_guard`).
+Older artifacts with a different `control_source` may omit these observations
+on the control side. A missing observation cannot stand in for zero.
+
+Only the visible and interrupted starts load the [startup probe](visible/extension.cjs)
 on `*`. It asks Theia to show the clean file saved in `nav-peer` and
 observes the real editor events. Companion keeps its normal activation
 event. The file must be active, visible and clean before Companion enters
 restoration. A late file, a layout change before the saved source opens,
 or a loss of focus fails the observation. On both sides require a layout
 budget of 1,100 ms and the same verified source through six explicit reloads.
-Only the candidate must credit the exact whole milliseconds of the initial
-read, capped at 900 and strictly positive.
+Both sides must credit the exact whole milliseconds of the initial read,
+capped at 900 and strictly positive.
 
-Compare `ready_ms`, `companion.restore_us`, `peak_job_bytes` and
-`host_rss_bytes` within a series. Startup includes the additional probe.
+Within each series, match `before` and `after` by `pair`. Compare
+`companion.contexts_us`, `companion.services_us`, `companion.restore_us`,
+`source_activation`, `source_activation_us`, `ready_ms`, `peak_job_bytes`
+and `host_rss_bytes`. The visible startup includes the additional probe.
 `visible.prepare_ms` is its time until the file is confirmed. The process
 group peak spans the entire trial. Host RSS is a point sample.
 

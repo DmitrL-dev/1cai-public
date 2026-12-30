@@ -9,12 +9,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const SOURCE: &str = "9f1d06efc906c15ea23a81a3ad322a7d569695d4";
-const VSIX: &str = "2765e3bbcbc99f2bdc6ee8a3a0b058eec7e85547112ab57e7acf7457afb705ca";
+const SOURCE: &str = "988653d99493df2cf33523b47570ea46c7649707";
+const VSIX: &str = "2728f60d82456c5522f18251067c10ce19fc65bb524c60fd7a7644f724c8ceac";
 const SAMPLES: usize = 12;
 
-// Both versions report the same first-open clock. Only the candidate
-// can credit an observed foreground read toward the first layout wait.
+// Six adjacent pairs alternate which installed version runs first.
 pub(super) fn before(mode: &str) -> Option<bool> {
     let (prefix, raw) = mode.split_once('-')?;
     let n = raw.parse::<usize>().ok()?;
@@ -22,12 +21,12 @@ pub(super) fn before(mode: &str) -> Option<bool> {
         .then_some(matches!(n % 4, 0 | 3))
 }
 
-// Only the ordinary Theia candidate records this trace. Reuse the exact
+// Both ordinary Theia builds record this trace. Reuse the exact
 // runtime decisions, including their strict input schemas. Both empty and
 // visible_editor have compatibility defaults, but are mandatory here.
 fn layout_receipt(mode: &str, theia: bool, host: &Value, mut result: Value) -> Option<Value> {
     let key = "source_layout_trace";
-    if !theia || !mode.starts_with("reload-") || before(mode) != Some(false) {
+    if !theia || !mode.starts_with("reload-") || before(mode).is_none() {
         return host.get(key).is_none().then_some(result);
     }
     let trace = &host[key];
@@ -301,7 +300,7 @@ impl Runner<'_> {
 }
 
 #[test]
-fn only_the_ordinary_theia_candidate_supplies_an_exact_layout_trace() {
+fn both_ordinary_theia_builds_require_the_same_exact_layout_trace() {
     let frame = |round: u8, wait_ms: u16| {
         json!({"frame":{"initial":true,"theia":true,"round":round,"empty":true,
             "changed":false,"focused":true,"interrupted":false},
@@ -314,15 +313,30 @@ fn only_the_ordinary_theia_candidate_supplies_an_exact_layout_trace() {
     let result = json!({"source_layout_ms":1300,"source_overlap_ms":0,
         "companion":{"initial_read_us":350_999}});
     let host = json!({key:trace});
-    let verify =
-        |trace: &Value| layout_receipt("reload-1", true, &json!({key:trace}), result.clone());
+    let replay = |host: &Value, result: &Value| {
+        let before = layout_receipt("reload-0", true, host, result.clone());
+        let after = layout_receipt("reload-1", true, host, result.clone());
+        assert_eq!(before, after);
+        before
+    };
+    let verify = |trace: &Value| replay(&json!({key:trace}), &result);
     let output = verify(&trace).unwrap();
     assert_eq!(
         output[key]["rounds"][1]["extended_for"],
         json!(["empty_guard"])
     );
-    assert!(layout_receipt("reload-1", true, &json!({}), result.clone()).is_none());
-    for (mode, theia) in [("reload-0", true), ("reload-1", false), ("visible-1", true)] {
+    assert_eq!(output[key]["read"], trace["read"]);
+    assert_eq!(output[key]["rounds"][0], trace["rounds"][0]);
+    assert_eq!(output[key]["rounds"][2], trace["rounds"][2]);
+    assert!(replay(&json!({}), &result).is_none());
+    for (mode, theia) in [
+        ("reload-0", false),
+        ("reload-1", false),
+        ("visible-0", true),
+        ("visible-1", true),
+        (visible::SWITCH, true),
+        ("nav-reopen", true),
+    ] {
         assert!(layout_receipt(mode, theia, &host, result.clone()).is_none());
         assert!(layout_receipt(mode, theia, &json!({}), result.clone()).is_some());
     }
@@ -388,11 +402,11 @@ fn only_the_ordinary_theia_candidate_supplies_an_exact_layout_trace() {
     let settled = json!({key:short});
     let mut credit = result.clone();
     credit["source_overlap_ms"] = json!(350);
-    assert!(layout_receipt("reload-1", true, &settled, credit.clone()).is_none());
+    assert!(replay(&settled, &credit).is_none());
     credit["source_layout_ms"] = json!(1100);
-    assert!(layout_receipt("reload-1", true, &settled, credit.clone()).is_some());
+    assert!(replay(&settled, &credit).is_some());
     credit["source_overlap_ms"] = json!(0);
-    assert!(layout_receipt("reload-1", true, &settled, credit).is_none());
+    assert!(replay(&settled, &credit).is_none());
 }
 
 #[test]
@@ -445,7 +459,11 @@ pub(super) fn run(root: &Path, supervisor: &Path, commit: &str) {
     let prior = runner.install(&main);
     let old = inventory(&prior);
     let new = inventory(current);
-    assert_ne!(old["lib/views.cjs"], new["lib/views.cjs"]);
+    // Context writes changed in activation. The layout and WASM adapters
+    // must be identical in the two installed extensions.
+    assert_ne!(old["extension.cjs"], new["extension.cjs"]);
+    assert_eq!(old["lib/views.cjs"], new["lib/views.cjs"]);
+    assert_eq!(old["lib/rust-index.cjs"], new["lib/rust-index.cjs"]);
     for shell in ["codium", "theia"] {
         let base = root.join(format!("{shell}-durable"));
         let profile = base.join("profile");
@@ -456,6 +474,7 @@ pub(super) fn run(root: &Path, supervisor: &Path, commit: &str) {
                 && nav["installed_extension_matches"] == true
                 && nav["shell"] == shell
                 && nav["vsix_sha256"] == bindings["vsix_sha256"]
+                && nav["wheel_sha256"] == bindings["wheel_sha256"]
                 && nav["wasm_sha256"] == bindings["workbench_wasm_sha256"]
                 && nav["editor_sha256"] == trial["editor_exe_sha256"]
                 && trial["durable"] == true

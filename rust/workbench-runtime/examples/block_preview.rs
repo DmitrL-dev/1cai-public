@@ -1,9 +1,11 @@
 //! Offline benchmark. Only the generated inputs use synthetic source bindings.
 //! The corpus pass measures lexical eligibility alone, without inventing identities.
-use rentgen_workbench_runtime::bsl_update::{inspect_layout, preview, resolve};
+use rentgen_workbench_runtime::bsl_update::{preview, resolve};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, env, fs, path::Path, time::Instant};
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::BTreeMap;
+use std::{env, fs, path::Path, time::Instant};
 #[path = "support/preview_module.rs"]
 mod preview_module;
 use preview_module::module;
@@ -94,12 +96,42 @@ fn measure(dir: &Path, resolving: bool) {
     );
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default, serde::Serialize)]
+struct Coverage {
+    modules: usize,
+    outcomes: BTreeMap<&'static str, usize>,
+    blocks: usize,
+    multiple_bodies: usize,
+    rejected_by_reason: BTreeMap<&'static str, BTreeMap<&'static str, usize>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Coverage {
+    fn observe(&mut self, bytes: &[u8]) {
+        use rentgen_workbench_runtime::bsl_update::inspect_layout_diagnostic;
+
+        self.modules += 1;
+        let status = match inspect_layout_diagnostic(bytes) {
+            Ok(n) => {
+                self.blocks += n;
+                self.multiple_bodies += usize::from(n > 1);
+                "layout_only"
+            }
+            Err((code, reason)) => {
+                let reasons = self.rejected_by_reason.entry(code).or_default();
+                *reasons.entry(reason).or_default() += 1;
+                code
+            }
+        };
+        *self.outcomes.entry(status).or_default() += 1;
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn corpus(dir: &Path) {
     let mut pending = vec![dir.to_owned()];
-    let mut counts = BTreeMap::new();
-    let mut blocks = 0;
-    let mut modules = 0;
-    let mut multiple = 0;
+    let mut coverage = Coverage::default();
     while let Some(path) = pending.pop() {
         assert!(path.symlink_metadata().unwrap().is_dir());
         for entry in fs::read_dir(path).unwrap() {
@@ -115,21 +147,36 @@ fn corpus(dir: &Path) {
                 continue;
             }
             assert!(entry.metadata().unwrap().len() <= 16 * 1024 * 1024);
-            modules += 1;
-            let status = match inspect_layout(&fs::read(&path).unwrap()) {
-                Ok(n) => {
-                    blocks += n;
-                    multiple += usize::from(n > 1);
-                    "layout_only"
-                }
-                Err(e) => e,
-            };
-            *counts.entry(status).or_insert(0usize) += 1;
+            coverage.observe(&fs::read(&path).unwrap());
         }
     }
-    println!(
-        "{}",
-        json!({"modules":modules,"outcomes":counts,"blocks":blocks,"multiple_bodies":multiple})
+    println!("{}", json!(coverage));
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn corpus_reports_only_counts_and_fixed_labels() {
+    use rentgen_workbench_runtime::bsl_update::MAX_SOURCE;
+
+    let mut coverage = Coverage::default();
+    coverage.observe(b"Procedure Secret()\nEndProcedure\nFunction Other()\nEndFunction");
+    assert_eq!(json!(coverage)["rejected_by_reason"], json!({}));
+    coverage.observe(b"// Private/Module.bsl");
+    coverage.observe(b"");
+    coverage.observe(b"Secret = 42;");
+    coverage.observe(b"Secret\0");
+    coverage.observe(&vec![0xff; MAX_SOURCE + 1]);
+    assert_eq!(
+        json!(coverage),
+        json!({
+            "modules":6, "blocks":2, "multiple_bodies":1,
+            "outcomes":{"layout_only":1,"BSL_UPDATE_LAYOUT":3,"BSL_UPDATE_FORMAT":1,"BSL_UPDATE_LIMIT":1},
+            "rejected_by_reason":{
+                "BSL_UPDATE_LAYOUT":{"empty_or_comments":2,"no_bodies":1},
+                "BSL_UPDATE_FORMAT":{"nul_or_bom":1},
+                "BSL_UPDATE_LIMIT":{"source_bytes":1}
+            }
+        })
     );
 }
 
@@ -146,6 +193,7 @@ fn main() {
         "conflict-fixture" => fixture(dir, true),
         "measure" => measure(dir, false),
         "resolve" => measure(dir, true),
+        #[cfg(not(target_arch = "wasm32"))]
         "corpus" => corpus(dir),
         _ => panic!("unknown mode"),
     }

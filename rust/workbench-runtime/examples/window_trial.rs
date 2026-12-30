@@ -309,8 +309,7 @@ fn companion_timing(host: &Value) -> Option<Value> {
 }
 
 fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
-    let paired = pairs::before(phase);
-    let reopening = phase == "nav-reopen" || paired.is_some();
+    let reopening = phase == "nav-reopen" || pairs::before(phase).is_some();
     let switching = phase == visible::SWITCH;
     let (flags, times): (&[&str], &[&str]) = match phase {
         "nav-owner" => (&["selection_published"], &["change_us"]),
@@ -398,19 +397,13 @@ fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
             return None;
         }
         output["source_layout_ms"] = json!(wait);
-        if paired == Some(true) {
-            if host.get("source_overlap_ms").is_some() {
-                return None;
-            }
-        } else {
-            let overlap = host["source_overlap_ms"].as_u64()?;
-            let read = output["companion"]["initial_read_us"].as_u64()?;
-            if overlap != 0 && (wait == 0 || overlap != (read / 1000).min(900)) {
-                return None;
-            }
-            output["source_overlap_ms"] = json!(overlap);
-            output["source_remaining_ms"] = json!(wait.checked_sub(overlap)?);
+        let overlap = host["source_overlap_ms"].as_u64()?;
+        let read = output["companion"]["initial_read_us"].as_u64()?;
+        if overlap != 0 && (wait == 0 || overlap != (read / 1000).min(900)) {
+            return None;
         }
+        output["source_overlap_ms"] = json!(overlap);
+        output["source_remaining_ms"] = json!(wait.checked_sub(overlap)?);
         match host["source_activation"].as_str()? {
             path @ ("direct" | "deferred" | "refocused") => {
                 output["source_activation"] = json!(path)
@@ -857,7 +850,7 @@ mod tests {
         }
     }
     #[test]
-    fn historical_reloads_can_never_qualify_the_candidate() {
+    fn both_reload_versions_require_the_same_activation_and_memory_observations() {
         for phase in ["reload-12", "reload-01", "reload-+1", "reload-", "other"] {
             let (host, owner) = input(phase);
             assert!(project(phase, &host, &owner).is_none());
@@ -865,16 +858,23 @@ mod tests {
         for i in 0..12 {
             let phase = format!("reload-{i}");
             let (mut host, owner) = input(&phase);
-            let before = i % 4 == 0 || i % 4 == 3;
-            assert_eq!(project(&phase, &host, &owner).is_none(), before);
-            host.as_object_mut().unwrap().remove("source_overlap_ms");
-            assert_eq!(project(&phase, &host, &owner).is_some(), before);
-            if !before {
-                host["source_overlap_ms"] = json!(0);
+            assert_eq!(pairs::before(&phase), Some(matches!(i % 4, 0 | 3)));
+            let row = project(&phase, &host, &owner).unwrap();
+            assert_eq!(row["source_overlap_ms"], 0);
+            assert_eq!(row["source_remaining_ms"], 0);
+            assert_eq!(row["source_activation"], "direct");
+            assert_eq!(row["source_activation_us"], 42);
+            assert_eq!(row["companion"]["contexts_us"], 1);
+            assert_eq!(row["companion"]["services_us"], 3);
+            assert_eq!(row["companion"]["restore_us"], 136);
+            assert_eq!(row["ready_ms"], 22);
+            assert_eq!(row["host_rss_bytes"], 525);
+            assert_eq!(row["peak_job_bytes"], 909);
+            for key in ["source_overlap_ms", "companion_clock", "source_activation"] {
+                let mut missing = host.clone();
+                missing.as_object_mut().unwrap().remove(key);
+                assert!(project(&phase, &missing, &owner).is_none(), "{phase} {key}");
             }
-            let mut missing = host.clone();
-            missing.as_object_mut().unwrap().remove("companion_clock");
-            assert!(project(&phase, &missing, &owner).is_none());
             host["source_reload"]["rows"][1]["direct_read"] = json!(false);
             assert!(project(&phase, &host, &owner).is_none());
             host["source_reload"]["rows"][1]["direct_read"] = json!(true);
@@ -891,17 +891,13 @@ mod tests {
         for i in 0..12 {
             let phase = format!("visible-{i}");
             let (mut host, owner) = visible_input(&phase);
-            let control = matches!(i % 4, 0 | 3);
-            if control {
-                host.as_object_mut().unwrap().remove("source_overlap_ms");
-            }
+            assert_eq!(pairs::before(&phase), Some(matches!(i % 4, 0 | 3)));
             let output = project(&phase, &host, &owner).unwrap();
             assert_eq!(output["visible"]["prepare_ms"], 800);
             assert_eq!(output["visible"]["restore_start_ms"], 7000);
             assert!(!output.to_string().contains("unpublished"));
-            if !control {
-                assert_eq!(output["source_remaining_ms"], 750);
-            }
+            assert_eq!(output["source_overlap_ms"], 350);
+            assert_eq!(output["source_remaining_ms"], 750);
             for (path, invalid) in [
                 ("/visible/entry_ms", json!(6101)),
                 ("/visible/visible_ms", json!(7000)),
@@ -923,6 +919,8 @@ mod tests {
                 host["source_overlap_ms"] = invalid;
                 assert!(project(&phase, &host, &owner).is_none());
             }
+            host.as_object_mut().unwrap().remove("source_overlap_ms");
+            assert!(project(&phase, &host, &owner).is_none());
         }
     }
 

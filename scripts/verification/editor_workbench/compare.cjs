@@ -124,9 +124,8 @@ exports.run = async ({moduleRow,replace,problems}) => {
     const reopening=phase==='nav-reopen' || paired;
     const trial = await read(paired || switching ? phase : 'trial');
     assert.equal(ext?.packageJSON?.version, trial.version);
-    const baseline=paired && trial.side==='before';
     if (paired || switching) {
-      assert.ok(baseline || trial.side==='after');
+      assert.ok(trial.side==='after' || (paired && trial.side==='before'));
       const hashes=[];
       for (const name of ['extension.cjs','lib/views.cjs','lib/rust-index.cjs']) {
         const bytes=await fs.readFile(path.join(ext.extensionPath,name));
@@ -330,17 +329,18 @@ exports.run = async ({moduleRow,replace,problems}) => {
         assert.ok(Array.isArray(marks_us) && marks_us.length===8);
         assert.ok(Number.isSafeInteger(focus.initial_read_us) && focus.initial_read_us>0);
         report.companion_clock={entry_ms:entry_ms-start,marks_us,initial_read_us:focus.initial_read_us};
-        if (baseline) assert.equal(focus.layout_overlap_ms,undefined);
-        else {
-          const overlap=focus.layout_overlap_ms;
-          assert.ok(Number.isSafeInteger(overlap) && overlap>=0 && overlap<=900);
-          if (trial.shell!=='theia') assert.equal(overlap,0);
-          if (overlap) assert.equal(overlap,Math.min(900,Math.floor(focus.initial_read_us/1000)));
-          report.source_overlap_ms=overlap;
-        }
+        const overlap=focus.layout_overlap_ms;
+        assert.ok(Number.isSafeInteger(overlap) && overlap>=0 && overlap<=900);
+        if (trial.shell!=='theia') assert.equal(overlap,0);
+        if (overlap) assert.equal(overlap,Math.min(900,Math.floor(focus.initial_read_us/1000)));
+        report.source_overlap_ms=overlap;
         assert.ok(Number.isSafeInteger(focus.layout_ms));
         assert.ok(trial.shell==='theia' ? focus.layout_ms>=1100 && focus.layout_ms<=2500 : focus.layout_ms===0);
-        if (!baseline && phase.startsWith('reload-') && trial.shell==='theia')
+        if (visible) {
+          assert.equal(focus.layout_ms,1100);
+          assert.ok(overlap>0);
+        }
+        if (phase.startsWith('reload-') && trial.shell==='theia')
           report.source_layout_trace=layoutTrace(focus);
         else assert.ok(!Object.hasOwn(focus,'layout_trace'));
         // Require the same active model across a real fresh Core read.

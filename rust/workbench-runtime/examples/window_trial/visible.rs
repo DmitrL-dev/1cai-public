@@ -104,8 +104,8 @@ pub(super) fn project(phase: &str, host: &Value) -> Option<Value> {
         result["restore_end_ms"] = json!(finished);
         result["disk_unchanged"] = json!(true);
     } else {
-        let control = pairs::before(phase)?;
-        if event["source_shown"] != true
+        if pairs::before(phase).is_none()
+            || event["source_shown"] != true
             || opened
                 < entry
                     .checked_add(marks[5].checked_add(clock["initial_read_us"].as_u64()?)? / 1000)?
@@ -113,7 +113,7 @@ pub(super) fn project(phase: &str, host: &Value) -> Option<Value> {
             || event.get("edited_ms").is_some()
             || host.get("interruption").is_some()
             || host["source_layout_ms"] != 1100
-            || (!control && !positive(&host["source_overlap_ms"]))
+            || !positive(&host["source_overlap_ms"])
             || host["source_reload"]["start"]["open"] != 1
         {
             return None;

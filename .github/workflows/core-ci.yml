@@ -529,11 +529,11 @@ jobs:
           retention-days: 14
       # Two empty-profile series, then an independent Theia series with a
       # visible file and one interrupted restore. Keep the controls on failure.
-      - name: Check out the exact Companion before overlapping the initial read and layout
+      - name: Check out the exact Companion before grouping independent editor context writes
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[editor-pairs]')
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: 9f1d06efc906c15ea23a81a3ad322a7d569695d4
+          ref: 988653d99493df2cf33523b47570ea46c7649707
           path: output/reload-control
           sparse-checkout: |
             integrations/open-editor
@@ -549,7 +549,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $control = git -C output/reload-control rev-parse HEAD
-          if ($control -cne '9f1d06efc906c15ea23a81a3ad322a7d569695d4') { throw 'Unexpected reload control' }
+          if ($control -cne '988653d99493df2cf33523b47570ea46c7649707') { throw 'Unexpected reload control' }
           python -I -B output/reload-control/integrations/vscode-rentgen/build.py --output (Join-Path $env:EDITOR_WORKDIR 'control.vsix')
           $supervisor = (Resolve-Path scripts/verification/editor_workbench/supervisor.py).Path
           cargo +1.92.0 run --locked --offline --manifest-path rust/workbench-runtime/Cargo.toml --example window_trial -- $env:EDITOR_WORKDIR pairs $supervisor $env:GITHUB_SHA
@@ -760,8 +760,23 @@ jobs:
           echo "90b067199bd24c86047a61c1daad205186499b04a067048a427cf13368a66aa2  $old_text" | sha256sum -c -
           sha256sum "$preview" "$old_text" | sed "s|$GITHUB_WORKSPACE/||" > measurements/bsl-preview.sha256
           "$preview" corpus data > measurements/bsl-coverage.json
-          jq -e '.modules == 2109 and .outcomes.layout_only >= 1892 and .multiple_bodies >= 1522 and
-                 .blocks >= 27422 and ([.outcomes[]] | add) == .modules' measurements/bsl-coverage.json
+          jq -e '
+               def counted:
+                 type == "object" and length > 0 and
+                 all(to_entries[]; (.key | test("^[a-z][a-z0-9_]{0,63}$")) and
+                   (.value | type == "number" and . > 0 and . == floor));
+               { BSL_UPDATE_LAYOUT: ["empty_or_comments","no_bodies","declaration","body_end","duplicate_name",
+                   "unmatched_delimiter","annotation_in_body","preprocessor_placement","preprocessor_condition",
+                   "preprocessor_section","unterminated_literal","multiline_literal"],
+                 BSL_UPDATE_FORMAT: ["invalid_utf8","nul_or_bom","line_endings"],
+                 BSL_UPDATE_LIMIT: ["source_bytes","lines","tokens","bodies","preprocessor_depth"] } as $known |
+               . as $result | .rejected_by_reason as $by |
+               .modules == 2109 and .outcomes.layout_only >= 1892 and .multiple_bodies >= 1522 and
+               .blocks >= 27422 and ([.outcomes[]] | add) == .modules and
+               ($by | type == "object" and keys == ($result.outcomes | del(.layout_only) | keys)) and
+               all($by | keys[]; . as $code |
+                 ($known | has($code)) and ((($by[$code] | keys) - $known[$code]) | length == 0) and
+                 ($by[$code] | counted) and ([$by[$code][]] | add) == $result.outcomes[$code])' measurements/bsl-coverage.json
           "$preview" fixture inputs-bsl > measurements/bsl-fixture.json
           for trial in 0 1 2 3 4 5; do
             order=(before after)

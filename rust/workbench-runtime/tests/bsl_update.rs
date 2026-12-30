@@ -565,6 +565,113 @@ fn conditional_nesting_must_preserve_method_and_region_boundaries() {
     );
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+mod corpus_diagnostics {
+    use super::*;
+    use rentgen_workbench_runtime::bsl_update::{
+        inspect_layout, inspect_layout_diagnostic, MAX_SOURCE,
+    };
+
+    fn rejected(bytes: &[u8], code: &'static str, reason: &'static str) {
+        assert_eq!(inspect_layout_diagnostic(bytes), Err((code, reason)));
+        assert_eq!(inspect_layout(bytes), Err(code));
+
+        // Bind even malformed UTF-8 to the correct draft hash. Both old
+        // routes must stop at the original code before returning any plan.
+        let (mut header, _) = inputs([MODULE, "", MODULE]);
+        header["sizes"][1] = json!(bytes.len());
+        header["draft"]["sha256"] = json!(sha(bytes));
+        let payload = [MODULE.as_bytes(), bytes, MODULE.as_bytes()].concat();
+        let decision = json!({"schema":1,"conflict_plan_id":"f".repeat(64),"choices":[]});
+        let header = wire(&header);
+        assert_eq!(preview(&header, &payload), Err(code));
+        assert_eq!(resolve(&header, &payload, &wire(&decision)), Err(code));
+    }
+
+    #[test]
+    fn layout_failures_have_one_fixed_reason_without_module_text_or_names() {
+        for (text, reason) in [
+            ("", "empty_or_comments"),
+            ("\u{feff}\r\n// Procedure Secret()\r\n", "empty_or_comments"),
+            ("X = \"Procedure Secret()\";", "no_bodies"),
+            ("Procedure Secret\nEndProcedure", "declaration"),
+            ("Procedure Secret() Extra\nEndProcedure", "declaration"),
+            ("Procedure Secret()\nEndFunction", "body_end"),
+            ("EndProcedure", "body_end"),
+            ("Procedure Secret()\n", "body_end"),
+            (
+                "Procedure Secret()\nEndProcedure\nFunction SECRET()\nEndFunction",
+                "duplicate_name",
+            ),
+            ("Procedure Secret(\nEndProcedure", "unmatched_delimiter"),
+            (
+                "Procedure Secret()\nX[0);\nEndProcedure",
+                "unmatched_delimiter",
+            ),
+            (
+                "Procedure Secret()\n&Private\nEndProcedure",
+                "annotation_in_body",
+            ),
+            (
+                "Secret(\n#If A Then\n1\n#EndIf\n);",
+                "preprocessor_placement",
+            ),
+            ("#If Secret And Then", "preprocessor_condition"),
+            ("#Else", "preprocessor_section"),
+            (
+                "#Region Secret\nProcedure P()\nEndProcedure",
+                "preprocessor_section",
+            ),
+            (
+                "Procedure P()\n#If Secret Then\nEndProcedure",
+                "preprocessor_section",
+            ),
+            ("X = \"Secret", "unterminated_literal"),
+            ("X = \"Secret\nNoPipe\";", "multiline_literal"),
+        ] {
+            rejected(text.as_bytes(), "BSL_UPDATE_LAYOUT", reason);
+        }
+    }
+
+    #[test]
+    fn format_checks_still_precede_lexical_rejections() {
+        rejected(b"\xff\0", "BSL_UPDATE_FORMAT", "invalid_utf8");
+        rejected(b"\0\r", "BSL_UPDATE_FORMAT", "nul_or_bom");
+        rejected("X\u{feff}".as_bytes(), "BSL_UPDATE_FORMAT", "nul_or_bom");
+        rejected(b"\r\n\n", "BSL_UPDATE_FORMAT", "line_endings");
+        rejected(b"Procedure P()\r", "BSL_UPDATE_FORMAT", "line_endings");
+    }
+
+    #[test]
+    fn every_layout_limit_retains_its_public_code() {
+        let code = "BSL_UPDATE_LIMIT";
+        rejected(&vec![0xff; MAX_SOURCE + 1], code, "source_bytes");
+        rejected(&vec![b'\n'; 200_001], code, "lines");
+        rejected(&vec![b';'; 100_001], code, "tokens");
+        let bodies = (0..2049)
+            .map(|n| format!("Procedure P{n}()\nEndProcedure\n"))
+            .collect::<String>();
+        rejected(bodies.as_bytes(), code, "bodies");
+        rejected(
+            "#If A Then\n".repeat(65).as_bytes(),
+            code,
+            "preprocessor_depth",
+        );
+    }
+
+    #[test]
+    fn accepted_counts_include_empty_bodies_and_guarded_declarations() {
+        for (text, count) in [
+            ("Procedure Secret()\nEndProcedure", 1),
+            ("#If A Then\nFunction Secret()\nEndFunction\n#EndIf", 1),
+            (MODULE, 2),
+        ] {
+            assert_eq!(inspect_layout_diagnostic(text.as_bytes()), Ok(count));
+            assert_eq!(inspect_layout(text.as_bytes()), Ok(count));
+        }
+    }
+}
+
 #[test]
 fn bounded_output_rejects_oversized_assembly_and_unrepresentable_evidence() {
     fn check(texts: [&str; 3]) {

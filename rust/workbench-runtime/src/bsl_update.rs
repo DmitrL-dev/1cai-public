@@ -4,7 +4,7 @@
 use crate::{
     module_identity::Binding,
     revision::{draft_input_id, hash, snapshot_input_id, Draft, Head, Source},
-    scan::blocks::{layout, Layout, LAYOUT, LIMIT},
+    scan::blocks::{self, layout, Layout, LAYOUT, LIMIT},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -368,11 +368,17 @@ fn plan(inputs: &Inputs, docs: &[Layout<'_>; 3], resolution: Option<&Resolution>
 /// Counts lexical bodies accepted by the preview. This does not attest
 /// provenance, identity, agreement between versions or BSL correctness.
 pub fn inspect_layout(bytes: &[u8]) -> Result<usize> {
-    if bytes.len() > MAX_SOURCE {
-        return Err(LIMIT);
-    }
-    let text = simdutf8::basic::from_utf8(bytes).map_err(|_| "BSL_UPDATE_FORMAT")?;
-    Ok(layout(text)?.bodies.len())
+    blocks::inspect(bytes, MAX_SOURCE).map_err(|e| e.code)
+}
+
+/// For the native corpus benchmark only. Report the first failed check as
+/// (public code, fixed reason), without retaining names, positions or text.
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+pub fn inspect_layout_diagnostic(
+    bytes: &[u8],
+) -> std::result::Result<usize, (&'static str, &'static str)> {
+    blocks::inspect(bytes, MAX_SOURCE).map_err(|e| (e.code, e.reason))
 }
 
 /// Payload concatenates the exact UTF-8 base, saved replacement and retained head.
