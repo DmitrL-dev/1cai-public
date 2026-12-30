@@ -5,11 +5,14 @@ Run only after its isolated fixture, from the same job and installed venv.
 """
 import asyncio
 import base64
-from contextlib import ExitStack
+from contextlib import contextmanager, ExitStack
+import ctypes
 from datetime import timedelta
 import json
 import os
 from pathlib import Path
+import stat
+import struct
 import subprocess
 import sys
 from types import ModuleType
@@ -27,6 +30,129 @@ UNAVAILABLE = "SEMANTIC_MODULE_UNAVAILABLE"
 def require(ok, message):
     if not ok:
         raise RuntimeError(message)
+
+
+# Linux inotify on regular files. Success requires a complete ordered pass
+# through both inputs and outputs of capture, including the unrequested files.
+# No PID is supplied. Only one request may touch this private fixture at a time.
+IN_ACCESS, IN_CLOSE_NOWRITE, IN_OPEN = 0x01, 0x10, 0x20
+IN_MODIFY, IN_ATTRIB, IN_CLOSE_WRITE = 0x02, 0x04, 0x08
+IN_DELETE_SELF, IN_MOVE_SELF, IN_DONT_FOLLOW = 0x400, 0x800, 0x02000000
+EVENT = struct.Struct("=iIII")
+
+
+def _stamp(path):
+    info = path.lstat()
+    require(path.resolve(strict=True) == path and stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+            and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o600 and info.st_size > 0,
+            "Expected a private, nonempty retained file")
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _retained_files(probe, fixture, snapshot, images):
+    """Bind the eight files to this capture before any watches are armed."""
+    root = probe.generation(fixture, snapshot)
+    require(root.resolve(strict=True) == root, "Unexpected generation alias")
+    manifest = probe.read(root / "manifest.json", 1024**2)
+    require(probe.sha(manifest) == snapshot, "Unexpected retained manifest digest")
+    document = json.loads(manifest)
+    entries = [(row["layer_id"], row["relative_path"], row["raw_sha256"]) for row in document["source"]["entries"]]
+    require(document["project_id"] == fixture["project_id"] and len(images) == 4
+            and entries == [("base", path, probe.sha(images[path])) for path in sorted(images)],
+            "Unexpected retained source inventory")
+    derived = document["derived_inputs"]
+    require([row["relative_path"] for row in derived] == ["inputs/callgraph.ndjson", "inputs/scanner-coverage.json"]
+            and document["graph"]["relative_path"] == "graph.sqlite3", "Unexpected retained graph inventory")
+    # This is the copy order in _PosixSnapshotSession.__enter__.
+    files = [("manifest.json", snapshot)]
+    files.extend(("sources/base/" + path, probe.sha(images[path])) for path in sorted(images))
+    files.extend((row["relative_path"], row["raw_sha256"]) for row in derived)
+    files.append(("graph.sqlite3", document["graph"]["raw_sha256"]))
+    bound = {}
+    for relative, digest in files:
+        path = root / relative
+        before = _stamp(path)
+        require(probe.sha(probe.read(path, 8 * 1024**2)) == digest and _stamp(path) == before, "Retained input changed")
+        bound[path] = before
+    return bound
+
+
+def _events(fd):
+    result = []
+    while True:
+        try:
+            raw = os.read(fd, 65536)
+        except BlockingIOError:
+            return result
+        require(raw and len(raw) % EVENT.size == 0 and len(result) + len(raw) // EVENT.size <= 4096,
+                "Invalid or excessive inotify data")
+        for watch, mask, cookie, size in EVENT.iter_unpack(raw):
+            # Reject every unrequested event, notably IN_Q_OVERFLOW and IN_IGNORED.
+            require(watch > 0 and mask in (IN_OPEN, IN_ACCESS, IN_CLOSE_NOWRITE) and not cookie and not size,
+                    "Lost or unexpected retained file event")
+            result.append((watch, mask))
+
+
+def _count_cycles(watches, events):
+    """Consecutive ACCESS events can coalesce. Neither reads nor bytes are counted."""
+    require(watches and len(set(watches)) == len(watches), "Invalid watched file sequence")
+    stream = iter(events)
+    closed = 0
+    for opening in stream:
+        watch = watches[closed % len(watches)]
+        require(opening == (watch, IN_OPEN) and next(stream, None) == (watch, IN_ACCESS),
+                "Unexpected retained open or missing access")
+        closing = next(stream, None)
+        while closing == (watch, IN_ACCESS):
+            closing = next(stream, None)
+        require(closing == (watch, IN_CLOSE_NOWRITE), "Missing or out-of-order retained close")
+        closed += 1
+    require(closed % len(watches) == 0, "Incomplete retained file cycle")
+    return closed // len(watches)
+
+
+@contextmanager
+def _watch_cycles(generations):
+    """One shared queue also detects reads from the other retained generation."""
+    require(sys.platform == "linux" and len(generations) == 2, "Expected two private Linux generations")
+    library = ctypes.CDLL(None, use_errno=True)
+    init, add = library.inotify_init1, library.inotify_add_watch
+    init.argtypes, init.restype = [ctypes.c_int], ctypes.c_int
+    add.argtypes, add.restype = [ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32], ctypes.c_int
+    mask = (IN_OPEN | IN_ACCESS | IN_CLOSE_NOWRITE | IN_MODIFY | IN_ATTRIB | IN_CLOSE_WRITE
+            | IN_DELETE_SELF | IN_MOVE_SELF | IN_DONT_FOLLOW)
+    fd = init(os.O_NONBLOCK | os.O_CLOEXEC)
+    if fd < 0:
+        raise OSError(ctypes.get_errno(), "Cannot initialize retained file watches")
+    try:
+        watched, seen = {}, set()
+        for snapshot, files in generations.items():
+            watched[snapshot] = []
+            for path, stamp in files.items():
+                require(_stamp(path) == stamp, "Retained file changed before observation")
+                watch = add(fd, os.fsencode(path), mask)
+                if watch < 0:
+                    raise OSError(ctypes.get_errno(), "Cannot add retained file watch")
+                require(watch > 0 and watch not in seen, "Missing or duplicate retained file watch")
+                seen.add(watch)
+                watched[snapshot].append(watch)
+
+        def count(snapshot=None, expected=0):
+            require(all(_stamp(path) == stamp for files in generations.values() for path, stamp in files.items()),
+                    "Retained file changed during observation")
+            events = _events(fd)
+            if snapshot is None:
+                require(not events, "Retained file access outside a request")
+                return
+            cycles = _count_cycles(watched[snapshot], events)
+            require(cycles == expected, f"Unexpected number of retained file cycles ({cycles}, expected {expected})")
+            return cycles
+
+        count()
+        yield count
+        count()
+    finally:
+        os.close(fd)
 
 
 async def request(session, name, args, *, refused=None):
@@ -57,6 +183,72 @@ def cache_state(probe, cache):
     return state
 
 
+async def source_cycles(probe, config, fixture, selected, native, images, answers, query, set_access):
+    """Replay the verified answers in ordinary installed processes with a fresh index."""
+    generations = {pin: _retained_files(probe, fixture, pin, files) for pin, files in images.items()}
+    old, new = generations
+    width = len(generations[old])
+    require(width == len(generations[new]) == 8, "Unexpected cycle inventory size")
+    module, digest, original_cache = native
+    cache = original_cache.with_name("native-cycle-cache")
+    cache.mkdir(mode=0o700)
+    report = dict(method="linux-inotify", files_per_snapshot=width,
+                  native=dict(cli={}, mcp={}), plain=dict(cli={}, mcp={}), denied=dict(cli={}, mcp={}))
+
+    async def compare(session, mode, snapshot):
+        expected = {"plain": 2, "native": 1, "denied": 0}[mode]
+        refused = "PROJECT_FORBIDDEN" if mode == "denied" else None
+        flags = [] if mode == "plain" else ["--semantic-module", module, "--semantic-sha256", digest]
+        refs = [row["ref"] for row in answers[snapshot][BATCH]["source_batch"]["sources"]]
+        commands = [
+            ("list", LIST, dict(kind="module", limit=1), ["source-list", "--kind", "module", "--limit", "1"]),
+            ("read", READ, dict(layer_id="base", relative_path=probe.CALLER),
+             ["source-read", "--layer", "base", "--path", probe.CALLER, "--base64"]),
+        ]
+        if mode != "plain":
+            commands.extend([
+                ("batch", BATCH, dict(refs=refs), ["source-batch", "--refs", json.dumps(refs)]),
+                ("semantic", QUERY, query, ["semantic-query", "--semantic-cache", cache, "--query", query["query"],
+                                           "--path", query["path"], "--name", query["name"]]),
+            ])
+        pin = dict(project_id=fixture["project_id"], snapshot_id=snapshot)
+        for key, tool, args, command in commands:
+            count()
+            mcp = await request(session, tool, dict(pin, **args), refused=refused)
+            sdk_cycles = count(snapshot, expected)
+            count()
+            cli = probe.command(config, *command, *selected, *flags, "--snapshot", snapshot, expected_error=refused)
+            cli_cycles = count(snapshot, expected)
+            if refused:
+                require(mcp == refused and set(cli) == {"error"} and cli["error"]["code"] == refused
+                        and not cli["error"]["details"], "Unexpected cycle refusal")
+            elif tool == QUERY:
+                # The SDK builds/updates the index first. The CLI then uses the warm cache.
+                require(mcp == answers[snapshot]["mcp"] and cli == answers[snapshot]["cli"],
+                        "Semantic replay differs from the checked generation")
+            else:
+                require(mcp == cli == answers[snapshot][tool], "Retained replay differs from the checked generation")
+            for channel, observed in (("cli", cli_cycles), ("mcp", sdk_cycles)):
+                if mode == "native":
+                    report[mode][channel].setdefault(key, []).append(observed)
+                else:
+                    report[mode][channel][key] = observed
+
+    with _watch_cycles(generations) as count:
+        async with probe.server(config, fixture, scanner=False) as (session, _):
+            await compare(session, "plain", old)
+        async with probe.server(config, fixture, scanner=False,
+                                native_sources=(module, digest, cache)) as (session, _):
+            await compare(session, "native", old)
+            await compare(session, "native", new)
+            set_access(False)
+            try:
+                await compare(session, "denied", new)
+            finally:
+                set_access(True)
+    return report
+
+
 async def exercise(probe, config, install, digest, cache):
     fixture = probe.project(config, "native-source-queries")
     project = fixture["project_id"]
@@ -79,6 +271,7 @@ async def exercise(probe, config, install, digest, cache):
     query = dict(query="references", path="base/" + probe.CALLEE, name="Target")
     native = (module, digest, cache)
     observed = []
+    answers = {old: {}, new: {}}
 
     def check_index(page, channel, snapshot, scanned):
         caller = probe.IMAGES[probe.CALLER] if snapshot == old else second_caller
@@ -91,6 +284,7 @@ async def exercise(probe, config, install, digest, cache):
                 and site["binding"]["sha256"] == probe.sha(probe.IMAGES[probe.CALLEE]),
                 "Reference did not follow the selected generation")
         observed.append(dict(channel=channel, snapshot=snapshot, scanned=scanned, reused=2 - scanned, line=line))
+        answers[snapshot].setdefault("mcp" if channel.startswith("sdk-") else "cli", {"semantic": page})
 
     async def verify_sources(session, snapshot, images):
         pin = dict(base, snapshot_id=snapshot)
@@ -118,6 +312,7 @@ async def exercise(probe, config, install, digest, cache):
             require(row == direct == cli == dict(ref=ref, size_bytes=len(raw), raw_sha256=probe.sha(raw),
                     encoding="base64", data=base64.b64encode(raw).decode("ascii")),
                     "Installed CLI, SDK and ordered batch differ")
+        answers[snapshot].update({LIST: first, READ: rows[0], BATCH: batch})
         return refs, cursor
 
     async with probe.server(config, fixture, scanner=False, native_sources=native) as (session, _):
@@ -186,10 +381,14 @@ async def exercise(probe, config, install, digest, cache):
         result = await request(session, QUERY, calls[QUERY])
         check_index(result["semantic"], "sdk-regrant", new, 0)
     check_index(cli_index(new), "cli-update", new, 0)
+    cycles = await source_cycles(probe, config, fixture, selected, native,
+                                 {old: probe.IMAGES, new: {**probe.IMAGES, probe.CALLER: second_caller}},
+                                 answers, query, set_access)
     require(not fixture["source"].exists() and probe.command(config, "project-head", *selected) == second["head"],
             "Retained reads altered the publication")
-    return dict(observations=observed, reauthorized=list(TOOLS), refused_cursor="INVALID_SOURCE_CURSOR",
-                refused_pair="SOURCE_REF_MISMATCH", source_absent=True, head_unchanged=True,
+    return dict(observations=observed, source_cycles=cycles, reauthorized=list(TOOLS),
+                refused_cursor="INVALID_SOURCE_CURSOR", refused_pair="SOURCE_REF_MISMATCH",
+                source_absent=True, head_unchanged=True,
                 recovery=dict(cli_refused=cli_refused, sdk_refused=sdk_refused, cache_unchanged=True,
                               head_unchanged=True, changed_bytes=1, fresh_directory=True, restored_sha256=restored_sha),
                 scanner_enabled_during_reads=False, output_scope_private=True, paired_modules=2)

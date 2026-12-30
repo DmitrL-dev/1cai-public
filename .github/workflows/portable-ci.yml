@@ -149,6 +149,7 @@ jobs:
             rust/platform-research/fixtures/delivery.rs -o "$RENTGEN_OWNED_DELIVERY"
           python -m pytest -q --tb=short \
             tests/unit/test_native_owned_component.py tests/unit/test_native_owned_review.py \
+            tests/unit/test_installed_source_cycles.py \
             tests/unit/test_semantic_core.py tests/unit/test_native_snapshot_facade.py tests/unit/test_retained_git_base.py \
             tests/unit/test_retained_git_plan.py tests/unit/test_retained_directory_chain.py \
             tests/unit/test_git_module_review.py tests/unit/test_git_module_moves.py \
@@ -538,6 +539,13 @@ jobs:
             .archive_sha256 == $archive and .module_sha256 == $module and .wheel_sha256 == $semantic[0].wheel_sha256 and
             .source_absent == true and .head_unchanged == true and .scanner_enabled_during_reads == false and
             .output_scope_private == true and
+            (.source_cycles |
+              {list:[1,1],read:[1,1],batch:[1,1],semantic:[1,1]} as $native |
+              {list:2,read:2} as $plain |
+              {list:0,read:0,batch:0,semantic:0} as $denied |
+              . == {method:"linux-inotify",files_per_snapshot:8,
+                    native:{cli:$native,mcp:$native},plain:{cli:$plain,mcp:$plain},
+                    denied:{cli:$denied,mcp:$denied}}) and
             .reauthorized == ["rentgen_source_list","rentgen_source_read","rentgen_source_batch","rentgen_semantic_query"] and
             .refused_cursor == "INVALID_SOURCE_CURSOR" and .refused_pair == "SOURCE_REF_MISMATCH" and
             .paired_modules == 2 and (.observations | type == "array" and length == 6) and
