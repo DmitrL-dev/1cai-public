@@ -130,17 +130,35 @@
     <h2 id="expense-title">Расходная<br><em>накладная.</em></h2>
     <p>Наша цель — полностью заменить исходную платформу в работе предприятия. Начали с одного документа на учебном складе.</p>
   </div>
-  <p class="nextgen-disclosure">В браузере без сети проверили проведение накладной, отмену списания и повтор операций из файла JSON. Сверка с запуском в исходной системе ещё впереди. <strong>Форма не входит в опубликованные пакеты.</strong></p>
-  <figure class="expense-shot">
-    <a href="assets/expense-a3a0226.png" aria-label="Открыть в полном размере снимок проведённой накладной RN-001">
-      <img src="assets/expense-a3a0226.png" width="1440" height="950" loading="lazy" alt="По накладной RN-001 списано 12,5 м кабеля и 4 розетки. Слева видны товары и история, справа — движения и остатки.">
-    </a>
-    <figcaption><span>СНИМОК РАБОТАЮЩЕЙ ФОРМЫ · RN-001</span>После проведения на складе осталось 107,5 м кабеля из 120 м и 36 розеток из 40.</figcaption>
-  </figure>
+  <p class="nextgen-disclosure">В автономной форме на складе есть 120 м кабеля. Попробуйте изменить проведённую накладную с 12,5 м на 121 м. Форма откажет и сохранит первое проведение. При исправлении на 115 м в истории появятся отмена и новая запись. <strong>Форма не входит в опубликованные пакеты.</strong></p>
+  <div class="expense-pair">
+    <figure class="expense-shot">
+      <a href="assets/expense-a3a0226.png" aria-label="Открыть первое проведение RN-001 в полном размере">
+        <img src="assets/expense-a3a0226.png" width="1440" height="950" loading="lazy" alt="По накладной RN-001 списано 12,5 м кабеля и 4 розетки. В истории одно проведение.">
+      </a>
+      <figcaption><span>ПЕРВОЕ ПРОВЕДЕНИЕ · RN-001</span>После выдачи 12,5 м на складе осталось 107,5 м кабеля. Снимок сборки a3a0226.</figcaption>
+    </figure>
+    <figure class="expense-shot">
+      <a href="assets/expense-correction-ada1959.png" aria-label="Открыть накладную RN-001 после исправления в полном размере">
+        <img src="assets/expense-correction-ada1959.png" width="1280" height="1024" loading="lazy" alt="Исправленная накладная RN-001. В истории проведение, отмена и новое проведение. Ревизия 3, остаток кабеля 5 м.">
+      </a>
+      <figcaption><span>ИСПРАВЛЕНИЕ · RN-001</span>После выдачи 115 м осталось 5 м кабеля и 36 розеток. Снимок сборки ada1959.</figcaption>
+    </figure>
+  </div>
+  <details class="expense-detail">
+    <summary>Почему в другом примере не провелась RN-002?</summary>
+    <figure class="expense-shot">
+      <a href="assets/expense-debug-ada1959.png" aria-label="Открыть код и значения переменных на строке 93 в полном размере">
+        <img src="assets/expense-debug-ada1959.png" width="1120" height="774" loading="lazy" alt="Шаг 6, событие 25. На строке 93 возвращается INSUFFICIENT_STOCK. Рядом со стеком показаны запрошенное количество, остаток и ноль движений.">
+      </a>
+      <figcaption><span>СНИМОК РАБОТАЮЩЕЙ ФОРМЫ · ШАГ 6</span>В примере из десяти команд нужен кабель длиной 110 м, а доступно 107,5 м. Отладчик показывает тысячные доли метра. До отказа движений по RN-002 нет.</figcaption>
+    </figure>
+  </details>
+  <p class="nextgen-disclosure">Снимки получены в Chromium на Linux. В WebKit на Linux при проверке ada1959 удалось вставить сценарий текстом, а чтение JSON с диска завершилось ошибкой. Сверка с запуском в исходной среде ещё впереди.</p>
   <div class="expense-links">
     <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/rust/posting-core/README.md">Как открыть накладную и повторить пример</a>
     <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/INDEPENDENT-RUNTIME.md">План замены платформы</a>
-    <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/actions/runs/52706264798">Проверка версии a3a0226</a>
+    <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/actions/runs/52750176887">Проверки и ограничения ada1959</a>
   </div>
 </section>
 <section class="nextgen-section shell section" id="nextgen" aria-labelledby="nextgen-title">

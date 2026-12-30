@@ -1678,12 +1678,17 @@ h1>span {
 .nextgen-section .expense-shot a { border:1px solid var(--line); background:var(--white); }
 .expense-links { display:flex; flex-wrap:wrap; gap:16px 32px; color:var(--blue); }
 .expense-links a { max-width:100%; line-height:1.65; }
-.concept-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px; }
+.expense-detail summary { cursor:pointer; font-weight:700; padding:14px 0; color:var(--blue); }
+.expense-detail summary:focus-visible { outline:3px solid currentColor; outline-offset:4px; }
+.expense-detail figure { margin-top:16px; }
+.expense-pair figure { display:grid; grid-template-rows:1fr auto; }
+.expense-pair figure a { align-self:center; }
+.expense-pair, .concept-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px; }
 .nextgen-footer { display:flex; gap:36px; align-items:center; justify-content:space-between; }
 .nextgen-footer p { max-width:700px; }
 .nextgen-footer .button { flex-shrink:0; }
 @media(max-width:800px) {
-  .concept-pair { grid-template-columns:1fr; }
+  .expense-pair, .concept-pair { grid-template-columns:1fr; }
   .nextgen-footer { display:block; }
   .nextgen-footer .button { margin-top:20px; white-space:normal; }
 }

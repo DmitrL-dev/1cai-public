@@ -10,9 +10,15 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / 'site'
-EXPENSE = 'assets/expense-a3a0226.png'
+# Unmodified captures from expense-offline (52706264798) and
+# expense-debug-linux (52750176887), independently pinned per scene.
+CAPTURES = {
+    'assets/expense-a3a0226.png': ((1440, 950), 'a571d1940ed35087fad97d580f46d0d7613827b517b09e5150ce31da5e34e26e'),
+    'assets/expense-correction-ada1959.png': ((1280, 1024), 'ceb631ba56093e7f3f18331f6cb52d78ad98522ef20fb2e897029eda4ad989d6'),
+    'assets/expense-debug-ada1959.png': ((1120, 774), 'df2ef30f1693384cd50827aae047b935ddc86922b04968789ec0873b7b6b554b'),
+}
 PNG_SIZES = {
-    EXPENSE: (1440, 950),
+    **{name: size for name, (size, _) in CAPTURES.items()},
     'assets/ide-concept/review.png': (1600, 1060),
     'assets/ide-concept/assistant.png': (1600, 1060),
 }
@@ -48,10 +54,8 @@ def validate() -> None:
         raw = path.read_bytes()
         assert len(raw) >= 33 and raw.startswith(b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR'), f'Invalid PNG: {name}'
         assert unpack('>II', raw[16:24]) == dimensions, f'Wrong PNG dimensions: {name}'
-        if name == EXPENSE:
-            # Desktop capture from expense-offline, workflow run 52706264798.
-            assert sha256(raw).hexdigest() == 'a571d1940ed35087fad97d580f46d0d7613827b517b09e5150ce31da5e34e26e', \
-                'Unexpected expense screenshot'
+        if name in CAPTURES:
+            assert sha256(raw).hexdigest() == CAPTURES[name][1], f'Unexpected expense screenshot: {name}'
     size = sum(path.stat().st_size for path in files)
     assert size < 1_100_000, f'Static artifact unexpectedly large: {size} bytes'
     for page in SITE.glob('*.html'):
@@ -104,6 +108,7 @@ def validate() -> None:
             assert 'Новая среда ещё не входит' in markup
             assert 'id="expense"' in markup and 'СНИМОК РАБОТАЮЩЕЙ ФОРМЫ' in markup
             assert 'Форма не входит в опубликованные пакеты' in markup
+            assert 'runs/52750176887' in markup and 'WebKit' in markup and 'Сверка с запуском' in markup
             assert 'INDEPENDENT-RUNTIME.md' in markup and 'rust/posting-core/README.md' in markup
             images = [attrs for tag, attrs in doc.els if tag == 'img' and attrs.get('src', '').endswith('.png')]
             assert [attrs['src'] for attrs in images] == list(PNG_SIZES), 'Expected the actual form before both IDE concepts'
