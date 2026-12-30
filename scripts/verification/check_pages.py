@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Dependency-free checks for the public static Pages artifact. Run from any cwd."""
 from __future__ import annotations
+import json
 import re
 from hashlib import sha256
 from html.parser import HTMLParser
@@ -110,16 +111,30 @@ def validate() -> None:
             assert 'id="expense"' in markup and 'СНИМОК РАБОТАЮЩЕЙ ФОРМЫ' in markup
             expense = markup.split('id="expense"', 1)[1].split('</section>', 1)[0].replace('\xa0', ' ')
             assert re.findall(r'Снимок сборки ([a-f0-9]{7})\.', expense) == ['a3a0226', 'ada1959', 'ada1959', '3fefeef']
+            evidence = 'docs/product/evidence/expense-8d787ed.json'
+            receipt = json.loads((ROOT / evidence).read_text(encoding='utf-8'))
+            assert receipt['source'] == '8d787ede0784f74a0fcd2005e7b25c665bce9f00' and receipt['run'] == 52788412692
+            assert receipt['workflow_passed'] is False and receipt['native_session'] is False
+            assert receipt['local']['html'] == 'fd24ab837ac703263f725afad28145d421c8a9c376fb4d6a1b9f531e4e5df59a'
+            assert receipt['browser_details']['print']['screenshot'] == CAPTURES['assets/expense-print-3fefeef.png'][1]
+            assert receipt['portable']['expense-macOS-chromium-intel']['runner_label'] == 'macos-15-intel'
+            assert receipt['unresolved'] == [
+                {'job': 163396180904, 'error': 'EXPENSE_WINDOW_SELECTION_67'},
+                {'job': 163396181231, 'error': 'EXPENSE_WINDOWS_SELECTION_67'},
+                {'job': 163396181058, 'platform': 'macos-26 Chromium', 'status': 'cancelled'},
+            ]
             for expected in (
                 'Форма не входит в опубликованные пакеты', 'Снимки получены в Chromium на Linux',
                 'rust/posting-core/fixtures/expense.json', 'после шага 6 по шаг 8 включительно',
                 'CABLE', 'Запрос к регистру', 'Было 107,5 м', 'выдали 7,5 м', 'вернули 12,5 м',
                 '112,5 м кабеля', 'По документам', 'Проведение · шаг 1', 'до начала периода',
                 'нажмите «Печатная форма»', 'действующая ревизия 3', 'одну страницу A4',
-                'runs/52778661792', 'прошли 10 из 13 заданий', 'Chromium под Linux и Windows',
-                'на Mac с процессором Intel', 'Firefox и WebKit под Linux', 'на Mac с процессором Apple отменили',
-                'на строке 67 не поступил запрос исходника', 'Клиент исходной платформы не запускали',
-                'docs/product/evidence/expense-3fefeef.json', 'Проверки и ограничения 3fefeef',
+                'В сборке 8d787ed', 'actions/runs/52788412692">прошли 10 из 13 заданий</a>',
+                'Chromium под Linux, Windows и macOS 15 (Intel)', 'Firefox и WebKit под Linux',
+                'Проверку Chromium под macOS 26 (ARM64) отменили',
+                'Под Linux и Windows VSCodium получил исходный текст модуля',
+                'Показ строки 67 в редакторе подтвердить не удалось', 'Клиент исходной платформы не запускали',
+                f'blob/main/{evidence}">Проверки и ограничения 8d787ed</a>',
                 'INDEPENDENT-RUNTIME.md', 'rust/posting-core/README.md',
             ):
                 assert expected in expense, f'Missing expense example or qualification: {expected}'
