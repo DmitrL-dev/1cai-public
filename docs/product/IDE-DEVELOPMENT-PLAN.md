@@ -338,14 +338,14 @@ Windows, Linux и macOS являются целями поэтапной под�
 зависимостей проверяются лицензии конкретных версий; MIT Рентгена не меняет
 условия платформы или компонентов.
 
-- **S1.** [1C:Enterprise Developer Guide 8.3.27](https://1c-dn.com/library/tutorials/1c_enterprise_developer_guide_8_3_27/) и [Administrator Guide, file mode 8.3.27](https://1c-dn.com/library/tutorials/1c_enterprise_administrator_guide_file_mode_8_3_27/): модель конфигурации и штатные исполнительные средства.
+- **S1.** [Руководство разработчика исходной платформы 8.3.27](https://1c-dn.com/library/tutorials/1c_enterprise_developer_guide_8_3_27/) и [Administrator Guide, file mode 8.3.27](https://1c-dn.com/library/tutorials/1c_enterprise_administrator_guide_file_mode_8_3_27/): модель конфигурации и штатные исполнительные средства.
 - **S2.** [Официальные notes EDT 2026.1 / 2026.1.3](https://edt.1c.ru/docs/new/versiya-2026-1/): версии платформы, Git и развитие compare/support.
 - **S3.** [EDT 2024.1](https://edt.1c.ru/docs/new/versiya-2024-1/) и [EDT 2025.1](https://edt.1c.ru/docs/new/versiya-2025-1/): текущий CLI и операции с информационной базой.
 - **S4.** [EDT CLI scripts](https://edt.1c.ru/dev/ru/docs/plugins/dev/cli-script/) и [CLI extensions](https://edt.1c.ru/dev/ru/docs/plugins/dev/cli/): автоматизация и расширяемые команды.
 - **S5.** [Модель EDT](https://edt.1c.ru/dev/ru/docs/plugins/dev/model/) и [семантическая BSL-модель](https://edt.1c.ru/dev/ru/docs/plugins/dev/lang/bsl-model/): отдельные сервисы модели и языка.
 - **S6.** [EDT 2023.2](https://edt.1c.ru/docs/new/versiya-2023-2/): ограничения одновременного доступа к workspace; [публичный пример EDT-адаптера](https://github.com/yellow-hammer/vscode-1c-platform-tools/blob/main/docs/edt.md).
 - **S7.** [BSL Language Server](https://1c-syntax.github.io/bsl-language-server/en/) и [исходники](https://github.com/1c-syntax/bsl-language-server): reuse языка и диагностики.
-- **S8.** [onec-debug-adapter](https://github.com/yellow-hammer/onec-debug-adapter), [vsc-bsl-dap](https://github.com/yukon39/vsc-bsl-dap) и [1C Platform Tools](https://github.com/yellow-hammer/vscode-1c-platform-tools): кандидаты интеграции, не доказательство runtime-приёмки Рентгена.
+- **S8.** [onec-debug-adapter](https://github.com/yellow-hammer/onec-debug-adapter), [vsc-bsl-dap](https://github.com/yukon39/vsc-bsl-dap) и [инструменты для платформы от yellow-hammer](https://github.com/yellow-hammer/vscode-1c-platform-tools): кандидаты интеграции, не доказательство runtime-приёмки Рентгена.
 - **S9.** [EDT runtime debug API 2025.2](https://edt.1c.ru/dev/edt/2025.2/apidocs/com/_1c/g5/v8/dt/debug/core/runtime/client/IRuntimeDebugClient.html), [form model 2025.2](https://edt.1c.ru/dev/edt/2025.2/apidocs/com/_1c/g5/v8/dt/form/model/FormPackage.Literals.html) и [form XML export 2024.2](https://edt.1c.ru/dev/edt/2024.2/apidocs/com/_1c/g5/v8/dt/form/export/xml/package-summary.html): опубликованные API разных версий, совместимость ещё квалифицируется.
 - **S10.** [YAxUnit](https://bia-technologies.github.io/yaxunit/) и [Vanessa-runner](https://github.com/vanessa-opensource/vanessa-runner): раздельные уровни тестирования и запуска.
 - **S11.** [Системные требования EDT](https://edt.1c.ru/docs/intro/requirements.php): ограничения версий и ОС самого EDT.

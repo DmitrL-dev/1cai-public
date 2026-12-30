@@ -9,6 +9,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SURFACES = (
     "README.md", "ROADMAP.md", "GETTING_STARTED.md", "docs/README.md",
     "integrations/vscode-rentgen/README.md", "integrations/open-editor/README.md",
+    "integrations/expense-debug/README.md", "integrations/expense-debug/package.json",
+    "integrations/expense-debug/build.py", "integrations/expense-debug/extension.cjs",
     "integrations/expense-bsl/README.md", "rust/posting-core/README.md",
     "pyproject.toml", "packaging/core/README.md", "packaging/fixtures/*/README.md",
     "scripts/release/README.md", "scripts/verification/export_core_kit.py",
@@ -36,6 +38,20 @@ SURFACES = (
     "scripts/verification/verify_owned_linux_delivery.py", "scripts/verification/owned_linux_sdk_probe.py",
     "scripts/verification/verify_metadata_migration.py",
     "docs/product/INDEPENDENT-RUNTIME.md", "docs/product/PLATFORM-ACCEPTANCE.md",
+    "docs/product/IDE-DEVELOPMENT-PLAN.md", "docs/product/BREAKPOINTS.md",
+    "docs/product/EDT-COMMAND-BOUNDARY.md", "docs/product/EDT-METADATA-DESIGN.md",
+    "docs/product/CI-OPTIMIZATION-GUARD.md", "docs/product/DAILY-DEVELOPMENT-ACCEPTANCE.md",
+    "docs/product/DRAFT-MCP.md", "docs/product/EDITOR-DIAGNOSTIC-ATTEMPT.md",
+    "docs/product/EDITOR-REPAIR-ACCEPTANCE.md", "docs/product/EDITOR-REPAIR-DESIGN.md",
+    "docs/product/EDT-EXECUTION.md", "docs/product/EDT-METADATA-EXPERIMENT.md",
+    "docs/product/LARGE-DRAFT-MCP.md", "docs/product/LOCAL-AGENT-PERFORMANCE.md",
+    "docs/product/MANUAL-DRAFT-EDIT.md", "docs/product/MCP-ARGUMENT-FEEDBACK.md",
+    "docs/product/METADATA-MIGRATION.md", "docs/product/METADATA-NATIVE-BUSINESS.md",
+    "docs/product/METADATA-PREVIEW.md", "docs/product/NATIVE-RESOURCES.md",
+    "docs/product/PROJECT-DRAFTS-HTTP.md", "docs/product/RUNTIME-DIRECTORY-STAMPS.md",
+    "docs/product/SOURCE-FACTS-REVIEW.md", "docs/verification/debug-process-birth.md",
+    "docs/product/OPEN-EDITOR-ACCEPTANCE.md", "docs/product/LOCAL-REPAIR.md",
+    "docs/product/PROPOSAL-LIVE-APPLY.md", "site/styles.css", "rust/*/README.md",
     "docs/product/READINESS.md", "docs/product/DIAGNOSTIC-KERNEL.md",
     "rust/diagnostic-core/*.md", ".github/pull_request_template.md", "requirements-rentgen.txt",
     "rust/posting-core/web/*.html", "rust/posting-core/web/*.js", "rust/posting-core/web/*.css",
@@ -43,7 +59,14 @@ SURFACES = (
     "integrations/expense-bsl/ExpenseDemo/**/*.xml", "integrations/expense-bsl/ExpenseDemo/**/*.bsl",
 )
 LINK = re.compile(r"""https?://[^\s<>"']+|\b(?:href|src|srcset)\s*=\s*(?:"[^"]*"|'[^']*')""", re.I)
-PLATFORM = re.compile(r"\b1[C\u0421](?:ai|аи)?\b", re.I)
+PLATFORM = re.compile(r"(?:\b|(?<=[а-яё]))1[C\u0421](?:ai|аи)?(?:\b|(?=[а-яё]))", re.I)
+# Preserve historical evidence locations and previously published deep links.
+LEGACY_PATH = re.compile(
+    r"`C:/1cAI/output/product-readiness-2026-09-08(?:/(?:open-codium-qwen4b|open-editor-acceptance)\.json)?`"
+)
+LEGACY_ANCHOR = re.compile(
+    r'^<a name="installed-dev(?:9-and-native-1c-check|1[01]-follow-up-on-native-1c)"></a>$'
+)
 # Keep the existing GitHub repository name and module import paths resolvable.
 TECHNICAL_NAME = re.compile(r"\b1cai(?:-public\b|/bsl-scan(?=/|\b))")
 LOCAL_TARGET = re.compile(r"\]\((?:[\w.-]+/)*[\w.-]+\.md#[\w-]+\)")
@@ -58,7 +81,7 @@ WIRE_VALUES = {
 
 
 def _has_platform_name(line):
-    visible = LOCAL_TARGET.sub("]", unescape(line))
+    visible = LOCAL_TARGET.sub("]", LEGACY_PATH.sub(" ", LEGACY_ANCHOR.sub(" ", unescape(line))))
     return PLATFORM.search(TECHNICAL_NAME.sub(" ", LINK.sub(" ", visible))) is not None
 
 
@@ -70,6 +93,11 @@ def test_product_name_boundaries():
     assert _has_platform_name("fast parallel BSL code scanner for 1cAI.")
     assert _has_platform_name('content: "1СAI"')
     assert _has_platform_name("пакет 1САИ")
+    assert _has_platform_name("тесты1С и применение")
+    assert _has_platform_name("1Спродукт")
+    assert _has_platform_name("Пример 1С в `C:/1cAI/output/product-readiness-2026-09-08`")
+    assert not _has_platform_name("Записи в `C:/1cAI/output/product-readiness-2026-09-08`")
+    assert not _has_platform_name('<a name="installed-dev9-and-native-1c-check"></a>')
     assert not _has_platform_name('import "1cai/bsl-scan/internal/scanner"')
     assert not _has_platform_name('[Платформа](GUIDE.md#native-1c)')
     assert not _has_platform_name('1cv8.exe /1cai-public/ href="/1c/" xmlns="http://v8.1c.ru/8.3/MDClasses"')

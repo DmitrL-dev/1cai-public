@@ -98,5 +98,5 @@ UUID, неизвестный слой, несовпадение владельц
 preview/apply/re-read/undo и платформенного теста статус остаётся «не принято».
 
 Источники: [EDT-MCP](https://github.com/DitriXNew/EDT-MCP),
-[дистрибутивы 1С:EDT](https://edt.1c.ru/docs/new/download.php),
+[дистрибутивы EDT](https://edt.1c.ru/docs/new/download.php),
 [Eclipse 4.30](https://archive.eclipse.org/eclipse/downloads/drops4/R-4.30-202312010110/).
