@@ -59,6 +59,11 @@ def test_reject_false_or_unbound_dap_receipt(change):
     ("TIMEOUT_SOURCE_REPLY_67", "TIMEOUT_SOURCE_REPLY_67"), ("DAP_SOURCE", "DAP_SOURCE"),
     ("SOURCE_REQUEST_93", "OBSERVER"), ("SOURCE_67", "OBSERVER"),
     ("ENTRY_STACK_REPLY_71", "OBSERVER"), ("OPEN_93", "OBSERVER"),
+    ("LANGUAGE_67", "LANGUAGE_67"), ("CONTENT_67", "CONTENT_67"), ("DIRTY_67", "DIRTY_67"),
+    ("NO_EDITOR_67", "NO_EDITOR_67"), ("OTHER_EDITOR_71", "OTHER_EDITOR_71"),
+    ("HIDDEN_67", "HIDDEN_67"), ("ORIGIN_67", "ORIGIN_67"), ("CARET_93", "CARET_93"),
+    ("TIMEOUT_VIEWPORT_92", "TIMEOUT_VIEWPORT_92"), ("CLOSED_71", "CLOSED_71"),
+    ("CLOSED_67", "OBSERVER"), ("NO_EDITOR_42", "OBSERVER"), ("CONTENT_/tmp", "OBSERVER"),
     ("URI_QUERY_67?session=other&ref=1", "OBSERVER"),
     ("STACK_93\n::error::unexpected", "OBSERVER"), ({"details": 1}, "OBSERVER"),
 ])

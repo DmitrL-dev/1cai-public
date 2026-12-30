@@ -21,11 +21,14 @@ STAGES = {
     "WORKSPACE", "START", "STEP_OVER", "BREAKPOINT", "BREAKPOINT_RETURN", "CONTINUE", "BACK", "STALE",
     "ENTRY_STACK_REQUEST_67", "ENTRY_STACK_REPLY_67", "ENTRY_COLUMN_67",
     "SOURCE_REQUEST_67", "SOURCE_REPLY_67", "OPEN_67",
+    "CLOSED_71", "CLOSED_93", "CLOSED_92",
     "STALE_SCOPES", "STALE_VARIABLES", "END", "ADAPTER_ERROR", "DAP_PROTOCOL",
     *("DAP_" + cmd for cmd in ("SOURCE", "STACKTRACE", "LAUNCH", "STOPPED", "TERMINATED",
                                "NEXT", "CONTINUE", "STEPBACK", "STEPOUT", "SETBREAKPOINTS",
                                "SCOPES", "VARIABLES", "DISCONNECT")),
-    *(f"{kind}_{line}" for kind in ("STACK", "FOCUS", "URI", "URI_QUERY", "SELECTION", "TEXT", "LOCALS")
+    *(f"{kind}_{line}" for kind in ("STACK", "FOCUS", "URI", "URI_QUERY", "SELECTION", "TEXT", "LOCALS",
+                                     "DIRTY", "LANGUAGE", "CONTENT", "NO_EDITOR", "OTHER_EDITOR",
+                                     "HIDDEN", "ORIGIN", "CARET", "VIEWPORT")
       for line in (67, 71, 93, 92)),
 }
 

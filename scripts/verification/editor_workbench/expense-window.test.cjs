@@ -122,10 +122,40 @@ test('automatic source does not require a one-frame lookup or an observer reques
   const other = {...p.uri, query:'session=other&ref=1'};
   p.f.api.workspace.textDocuments.push({uri:other});
   await assert.rejects(p.inspect(), /OPEN_67/);
-  p.f.api.workspace.textDocuments.push({uri:p.uri});
-  await assert.rejects(p.inspect(), /SELECTION_67/);
+  p.f.api.workspace.textDocuments.push({uri:p.uri, languageId:'rentgen-expense-bsl', getText:() => content});
+  await assert.rejects(p.inspect(), /NO_EDITOR_67/);
   p.f.api.debug.asDebugSourceUri = () => other;
   await assert.rejects(p.inspect(), /URI_QUERY_67/);
+  assert.equal(p.state.failure, undefined);
+});
+
+test('diagnose a loaded model separately from a focused selection and a visible caret', async () => {
+  const p = entryProbe();
+  p.send(1);
+  p.reply(1);
+  const {workspace, window} = p.f.api;
+  const doc = {uri:p.uri, languageId:'plaintext', isDirty:true, getText:() => 'wrong'};
+  workspace.textDocuments.push(doc);
+  await assert.rejects(p.inspect(), /DIRTY_67/);
+  doc.isDirty = false;
+  await assert.rejects(p.inspect(), /LANGUAGE_67/);
+  doc.languageId = 'rentgen-expense-bsl';
+  await assert.rejects(p.inspect(), /CONTENT_67/);
+  doc.getText = () => content.slice(1);
+  await assert.rejects(p.inspect(), /NO_EDITOR_67/);
+  window.activeTextEditor = {document:{uri:{scheme:'file'}}};
+  await assert.rejects(p.inspect(), /OTHER_EDITOR_67/);
+  const editor = window.activeTextEditor = {document:doc, selections:[], visibleRanges:[]};
+  await assert.rejects(p.inspect(), /HIDDEN_67/);
+  window.visibleTextEditors.push(editor);
+  await assert.rejects(p.inspect(), /SELECTION_67/);
+  editor.selection = {active:{line:0, character:0}};
+  editor.selections.push(editor.selection);
+  await assert.rejects(p.inspect(), /ORIGIN_67/);
+  editor.selection.active.line = 1;
+  await assert.rejects(p.inspect(), /CARET_67/);
+  editor.selection.active.line = 66;
+  await assert.rejects(p.inspect(), /VIEWPORT_67/);
   assert.equal(p.state.failure, undefined);
 });
 

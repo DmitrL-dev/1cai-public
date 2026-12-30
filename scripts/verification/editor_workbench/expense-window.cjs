@@ -305,6 +305,26 @@ function visible(state, line) {
     editor.visibleRanges.some(range => range.contains(editor.selection.active)) && editor.document;
 }
 
+// Keep diagnostics finite. A hidden text model, a competing editor and a
+// selection outside the viewport all need different fixes. Never open a
+// document or move the cursor to make the observation succeed.
+function viewFailure(state, line) {
+  const doc = workspace.textDocuments.find(d => !d.isClosed && moduleUri(d.uri, state.id));
+  if (!doc) return line === 67 ? 'OPEN' : 'CLOSED';
+  if (doc.isDirty) return 'DIRTY';
+  if (doc.languageId !== 'rentgen-expense-bsl') return 'LANGUAGE';
+  const text = doc.getText();
+  if (text !== state.content && text !== state.content.slice(1)) return 'CONTENT';
+  const editor = window.activeTextEditor;
+  if (!editor) return 'NO_EDITOR';
+  if (editor.document !== doc) return 'OTHER_EDITOR';
+  if (!window.visibleTextEditors.includes(editor)) return 'HIDDEN';
+  if (editor.selections.length !== 1) return 'SELECTION';
+  const pos = editor.selection.active;
+  if (pos.line + 1 !== line) return pos.line === 0 && pos.character === 0 ? 'ORIGIN' : 'CARET';
+  return 'VIEWPORT';
+}
+
 function entryStage(stop) {
   if (!stop.entryRequest) return 'ENTRY_STACK_REQUEST_67';
   if (!stop.entryFrame) return 'ENTRY_STACK_REPLY_67';
@@ -345,10 +365,8 @@ async function inspect(state, index, line, reason) {
     await entrySource(state, stop);
   }
   const doc = await wait(state, () => {
-    stage = 'SELECTION_' + line;
     const selected = visible(state, line);
-    if (!selected && index === 0 && !workspace.textDocuments.some(
-      doc => !doc.isClosed && moduleUri(doc.uri, state.id))) stage = 'OPEN_67';
+    if (!selected) stage = viewFailure(state, line) + '_' + line;
     return selected;
   });
   stage = 'TEXT_' + line;

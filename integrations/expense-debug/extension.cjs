@@ -177,6 +177,31 @@ exports.activate = async context => {
     throw new Error(FAILED);
   }
 
+  // The show RPC can finish before the host announces the active editor.
+  // Wait for that one editor only. A conflicting event ends this attempt
+  // even if the user switches back before the next turn of the event loop.
+  async function waitForEditor(shown, current) {
+    const subscriptions = [];
+    let timer;
+    try {
+      return await new Promise((resolve, reject) => {
+        const checkFrame = () => { if (!current()) resolve(false); };
+        subscriptions.push(debug.onDidChangeActiveStackItem(checkFrame));
+        subscriptions.push(debug.onDidChangeActiveDebugSession(checkFrame));
+        subscriptions.push(vscode.window.onDidChangeActiveTextEditor(editor => {
+          if (editor) resolve(editor === shown);
+        }));
+        subscriptions.push(vscode.window.onDidChangeTextEditorSelection(event => {
+          if (event.textEditor === shown && event.kind !== undefined) resolve(false);
+        }));
+        timer = setTimeout(() => reject(new Error(FAILED)), 1500);
+      });
+    } finally {
+      clearTimeout(timer);
+      for (const item of subscriptions) item.dispose();
+    }
+  }
+
   // Only the first active frame of our launch may open the virtual module.
   // The adapter owns its coordinates. Subsequent navigation belongs to the IDE.
   async function showEntry(start, frameId, current) {
@@ -209,9 +234,32 @@ exports.activate = async context => {
         editor.selection.active.line === line && editor.visibleRanges.some(r => r.contains(editor.selection.active)))
       return;
     if (editor && editor !== start.previousEditor && editor.document !== doc) return;
-    await vscode.window.showTextDocument(doc, {
-      preview:true, preserveFocus:false, selection:new vscode.Range(line, column, line, column)
+    const version = doc.version;
+    const range = new vscode.Range(line, column, line, column);
+    start.entrySeen = true; // A transient thread-only focus must not repeat the show RPC.
+    const shown = await vscode.window.showTextDocument(doc, {
+      preview:true, preserveFocus:false, selection:range
     });
+    // Resolving the model and making the first editor visible are separate
+    // host operations. Correct only an untouched default caret in that editor.
+    // A later frame, a different tab or a fresh selection belongs to the user.
+    const valid = () => current() && shown?.document === doc && doc.version === version &&
+      !doc.isClosed && !doc.isDirty && same(doc.uri) && doc.languageId === 'rentgen-expense-bsl' &&
+      shown.selections.length === 1;
+    if (!valid()) return;
+    const cursor = shown.selection;
+    const origin = cursor.isEmpty && cursor.active.line === 0 && cursor.active.character === 0;
+    if (cursor.active.line !== line && !origin) return;
+    const active = vscode.window.activeTextEditor;
+    if (active !== shown) {
+      if (active && (active !== editor || active !== start.previousEditor)) return;
+      if (!cursor.isEmpty || !(await waitForEditor(shown, current)) || !valid() ||
+          shown !== vscode.window.activeTextEditor || !shown.selection.isEqual(cursor)) return;
+    }
+    if (origin && (line || column))
+      shown.selection = new vscode.Selection(line, column, line, column);
+    if (origin || !shown.visibleRanges.some(r => r.contains(cursor.active)))
+      shown.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
   }
 
   function revealEntry() {
@@ -239,7 +287,7 @@ exports.activate = async context => {
     }).finally(() => {
       start.openingEntry = false;
       const item = debug.activeStackItem;
-      if (permitted() && (!item || (item.session.id === start.id && item.threadId === 1 &&
+      if (!start.entrySeen && permitted() && (!item || (item.session.id === start.id && item.threadId === 1 &&
           item.frameId === undefined))) return;
       start.entrySeen = true;
       delete start.previousEditor;

@@ -19,6 +19,16 @@ const type = 'rentgen-expense';
 const command = 'rentgenExpense.debugDemo';
 const registration = () => ({dispose() {}});
 
+function event(f, name) {
+  const listeners = new Set();
+  f[name] = value => Promise.all([...listeners].map(fn => fn(value)));
+  f[name].listeners = listeners;
+  return fn => {
+    listeners.add(fn);
+    return {dispose() { listeners.delete(fn); }};
+  };
+}
+
 async function fixture(t, options = {}) {
   const profile = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'expense debug-'));
   t.after(() => fs.rm(profile, {recursive:true, force:true}));
@@ -38,8 +48,8 @@ async function fixture(t, options = {}) {
   const f = {root, cli, input, manifest, pins, requests:[], adapters:[], messages:[], stopped:[]};
   const workspace = {isTrusted:true, onDidChangeWorkspaceFolders(fn) { f.changed = fn; return registration(); }};
   const debug = {
-    onDidChangeActiveStackItem(fn) { f.frameChanged = fn; return registration(); },
-    onDidChangeActiveDebugSession(fn) { f.focusChanged = fn; return registration(); },
+    onDidChangeActiveStackItem:event(f, 'frameChanged'),
+    onDidChangeActiveDebugSession:event(f, 'focusChanged'),
     onDidStartDebugSession(fn) { f.started = fn; return registration(); },
     onDidTerminateDebugSession(fn) { f.ended = fn; return registration(); },
     stopDebugging(session) { f.stopped.push(session); },
@@ -71,11 +81,15 @@ async function fixture(t, options = {}) {
   };
   const api = {
     debug, workspace, env:{uiKind:1}, UIKind:{Desktop:1}, ExtensionMode:{Production:1},
-    window:{showErrorMessage(text) {
-      f.messages.push(text);
-      // A command refusal must not wait for the user to dismiss a toast.
-      return new Promise(() => {});
-    }},
+    window:{
+      onDidChangeActiveTextEditor:event(f, 'editorChanged'),
+      onDidChangeTextEditorSelection:event(f, 'selectionChanged'),
+      showErrorMessage(text) {
+        f.messages.push(text);
+        // A command refusal must not wait for the user to dismiss a toast.
+        return new Promise(() => {});
+      }
+    },
     commands:{registerCommand(id, run) {
       assert.equal(id, command);
       f.run = run;
@@ -459,6 +473,176 @@ test('show an offscreen active line and reduce multiple selections to the adapte
     await f.frameChanged();
     assert.equal(state.shown.length, 1);
     assert.deepEqual(state.shown[0][1].selection.args, [1,4,1,4]);
+  }
+});
+
+function openingEditor(f, state, line, visible, activate = true) {
+  const revealed = [], written = [];
+  f.api.Selection = class {
+    constructor(l, c, endLine, endChar) {
+      assert.equal(l, endLine);
+      assert.equal(c, endChar);
+      this.active = {line:l, character:c};
+      this.isEmpty = true;
+    }
+    isEqual(other) {
+      return this.isEmpty === other.isEmpty && this.active.line === other.active.line &&
+        this.active.character === other.active.character;
+    }
+  };
+  f.api.TextEditorRevealType = {InCenterIfOutsideViewport:2};
+  const cursor = new f.api.Selection(line, 0, line, 0);
+  const editor = {document:state.doc, selections:[cursor], visibleRanges:[{contains:() => visible}],
+    get selection() { return this.selections[0]; },
+    set selection(s) { written.push(s.active); this.selections = [s]; },
+    revealRange:(range, how) => revealed.push([range.args, how])};
+  f.api.window.showTextDocument = async (doc, options) => {
+    state.shown.push([doc, options]);
+    if (activate) f.api.window.activeTextEditor = editor;
+    return editor;
+  };
+  return {editor, written, revealed};
+}
+
+async function delayedEditor(t, previous) {
+  const f = await entryFixture(t);
+  f.api.window.activeTextEditor = previous;
+  assert.equal(await f.run(), true);
+  const state = entry(f, f.session);
+  const result = openingEditor(f, state, 0, false, false);
+  f.activateEditor = editor => {
+    f.api.window.activeTextEditor = editor;
+    return f.editorChanged(editor);
+  };
+  const pending = f.frameChanged();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.editorChanged.listeners.size, 1);
+  return {f, state, pending, ...result};
+}
+
+async function checkFinished({f, state, pending}) {
+  await pending;
+  assert.equal(f.editorChanged.listeners.size, 0);
+  assert.equal(f.selectionChanged.listeners.size, 0);
+  assert.equal(f.frameChanged.listeners.size, 1);
+  assert.equal(f.focusChanged.listeners.size, 1);
+  await f.frameChanged();
+  assert.deepEqual(state.opened, [state.uri]);
+  assert.equal(state.shown.length, 1);
+}
+
+test('a later active-editor event completes the original display once', async t => {
+  for (const prior of [undefined, {document:{}}]) {
+    const delayed = await delayedEditor(t, prior);
+    const {f, editor, written, revealed} = delayed;
+    assert.deepEqual(written, []);
+    await f.activateEditor(editor);
+    await checkFinished(delayed);
+    assert.deepEqual(written, [{line:1, character:4}]);
+    assert.deepEqual(revealed, [[[1,4,1,4],2]]);
+    assert.deepEqual(f.messages, []);
+  }
+});
+
+test('a late editor cannot reclaim a tab, a changed selection or a different frame', async t => {
+  for (const interrupt of [
+    f => f.activateEditor({document:{}}),
+    f => { f.debug.activeStackItem.frameId++; f.frameChanged(); },
+    f => { f.debug.activeStackItem = {session:f.session, threadId:1}; f.frameChanged(); },
+    f => { f.debug.activeDebugSession = undefined; f.focusChanged(); },
+    (f,e) => f.selectionChanged({textEditor:e, kind:1}),
+    (f,e) => { e.selections = [new f.api.Selection(2,0,2,0)]; },
+    (f,e) => { e.document.version = 2; }
+  ]) {
+    const delayed = await delayedEditor(t);
+    const {f, editor, written, revealed} = delayed;
+    const frame = {...f.debug.activeStackItem};
+    interrupt(f, editor);
+    f.debug.activeStackItem = frame;
+    f.debug.activeDebugSession = f.session;
+    await f.activateEditor(editor);
+    await checkFinished(delayed);
+    assert.deepEqual(written, []);
+    assert.deepEqual(revealed, []);
+    assert.deepEqual(f.messages, []);
+  }
+});
+
+test('missing editor activation has a deadline and reports the failure once', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const delayed = await delayedEditor(t);
+  const {f, editor, written, revealed} = delayed;
+  t.mock.timers.tick(1499);
+  assert.equal(f.editorChanged.listeners.size, 1);
+  t.mock.timers.tick(1);
+  await checkFinished(delayed);
+  await f.activateEditor(editor);
+  assert.equal(f.messages.length, 1);
+  assert.deepEqual(written, []);
+  assert.deepEqual(revealed, []);
+});
+
+test('a rejected display or thread-only focus during display never reopens the source', async t => {
+  for (const reject of [true, false]) {
+    const f = await entryFixture(t);
+    assert.equal(await f.run(), true);
+    const state = entry(f, f.session);
+    const frame = f.debug.activeStackItem;
+    const show = f.api.window.showTextDocument;
+    f.api.window.showTextDocument = async (...args) => {
+      await show(...args);
+      if (reject) throw new Error('display refused');
+      f.debug.activeStackItem = {session:f.session, threadId:1};
+    };
+    await f.frameChanged();
+    f.debug.activeStackItem = frame;
+    await checkFinished({f, state});
+    assert.equal(f.messages.length, reject ? 1 : 0);
+  }
+});
+
+test('complete a cold reveal once and leave a native visible selection alone', async t => {
+  for (const [line, visible, writes, reveals] of [[0,true,1,1], [1,false,0,1], [1,true,0,0], [2,false,0,0]]) {
+    const f = await entryFixture(t);
+    assert.equal(await f.run(), true);
+    const state = entry(f, f.session);
+    const {written, revealed} = openingEditor(f, state, line, visible);
+    await f.frameChanged();
+    await f.focusChanged();
+    assert.equal(state.shown.length, 1);
+    assert.deepEqual(written, writes ? [{line:1, character:4}] : []);
+    assert.deepEqual(revealed, reveals ? [[[1,4,1,4],2]] : []);
+    assert.deepEqual(f.messages, []);
+  }
+});
+
+test('never move the caret after a late change of focus, selection, session or source', async t => {
+  for (const change of [
+    f => { f.api.window.activeTextEditor = {document:{}}; },
+    f => { f.debug.activeStackItem.frameId++; },
+    f => { f.workspace.isTrusted = false; },
+    (f,e) => { e.document = {}; },
+    (f,e) => { e.document.isDirty = true; },
+    (f,e) => { e.document.version = 2; },
+    (f,e) => { e.document.languageId = 'plaintext'; },
+    (f,e) => { e.selections.push(e.selection); },
+    (f,e) => { e.selection.isEmpty = false; }
+  ]) {
+    const f = await entryFixture(t);
+    assert.equal(await f.run(), true);
+    const state = entry(f, f.session);
+    const {written, revealed} = openingEditor(f, state, 0, false);
+    const show = f.api.window.showTextDocument;
+    f.api.window.showTextDocument = async (...args) => {
+      const editor = await show(...args);
+      change(f, editor);
+      return editor;
+    };
+    await f.frameChanged();
+    assert.equal(state.shown.length, 1);
+    assert.deepEqual(written, []);
+    assert.deepEqual(revealed, []);
+    assert.deepEqual(f.messages, []);
   }
 });
 
