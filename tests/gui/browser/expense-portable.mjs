@@ -36,6 +36,8 @@ const embedded = html.match(/atob\("([a-zA-Z0-9+/=]+)"\)/);
 assert.ok(embedded);
 assert.equal(hash(Buffer.from(embedded[1], "base64")), receipt.wasm);
 const explanation = JSON.parse(verified(artifact("explanation.json"), receipt.explanation));
+const recording = JSON.parse(verified(artifact("debug.json"), receipt.debug));
+const register = JSON.parse(verified(artifact("register.json"), receipt.register));
 const scenario = verified(fixture("expense.json"), receipt.scenario);
 const expected = JSON.parse(verified(fixture("expected.json"), receipt.expected));
 const actual = readFileSync(artifact("actual.json"), "utf8");
@@ -89,6 +91,10 @@ async function exercise(page) {
   await page.click("#paste-open");
   await expect(page.locator("#copy-dialog")).toBeHidden();
   await expect(history).toHaveCount(steps.length);
+  assert.deepEqual(await page.evaluate(([data, step]) => window.expenseDebug(data, step),
+    [expected.scenario, rejection]), {ok: true, ...recording});
+  assert.deepEqual(await page.evaluate(data => window.expenseRegister(data, 0, 10), expected.scenario),
+    {ok: true, register});
   for (const [i, step] of steps.entries()) {
     const row = entry(i + 1);
     await row.click();
@@ -180,7 +186,8 @@ try {
   const report = {
     schema: 1, scope: "expense-portable", source, run, attempt, platform: process.platform,
     engine, browser: browser.version(), html: receipt.html, wasm: receipt.wasm,
-    client_module: receipt.client_module, explanation: receipt.explanation, saved: savedHash,
+    client_module: receipt.client_module, explanation: receipt.explanation, debug: receipt.debug,
+    register: receipt.register, saved: savedHash,
     native_session: false, offline: true, requests, page_errors: pageErrors, checks,
   };
   writeFileSync(resolve(output, "portable.json"), JSON.stringify(report, null, 2) + "\n", {flag: "wx"});

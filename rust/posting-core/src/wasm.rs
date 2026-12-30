@@ -43,6 +43,24 @@ pub extern "C" fn expense_execute(kind: u32, split: usize) -> usize {
                 result["ok"] = true.into();
                 Ok(result)
             }),
+            // The optional second input is exactly one ordinal byte. Neither
+            // executable text nor a previous trace is accepted from the host.
+            3 => match report {
+                [step] => bsl::debug(scenario, usize::from(*step)).and_then(|value| {
+                    let mut result =
+                        serde_json::to_value(value).map_err(|_| "BSL_INVALID_RESULT")?;
+                    result["ok"] = true.into();
+                    Ok(result)
+                }),
+                _ => Err("INVALID_STEP"),
+            },
+            4 => match report {
+                [after, through] => {
+                    crate::register::query(scenario, usize::from(*after), usize::from(*through))
+                        .map(|register| json!({"ok":true, "register":register}))
+                }
+                _ => Err("INVALID_RANGE"),
+            },
             _ => Err("INVALID_SCENARIO"),
         }
     } else {

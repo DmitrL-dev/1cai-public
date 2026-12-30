@@ -25,11 +25,18 @@ pub(super) struct Statement {
 }
 
 #[derive(Debug)]
+pub(super) struct Branch {
+    pub(super) line: usize,
+    pub(super) condition: Expr,
+    pub(super) body: Vec<Statement>,
+}
+
+#[derive(Debug)]
 pub(super) enum Kind {
     Assign(String, Expr),
     SetField(String, String, Expr),
     Invoke(Expr),
-    If(Vec<(Expr, Vec<Statement>)>, Vec<Statement>),
+    If(Vec<Branch>, Vec<Statement>),
     Each(String, Expr, Vec<Statement>),
     Return(Expr),
 }

@@ -36,9 +36,13 @@ fn identifiers_fold_but_literals_comments_and_statement_lines_are_distinct() {
         panic!("expected branches")
     };
     assert_eq!(branches.len(), 2);
-    assert!(matches!(branches[0].0, Expr::Binary(Binary::And, ..)));
+    assert_eq!((branches[0].line, branches[1].line), (44, 46));
     assert!(matches!(
-        branches[0].1[0].kind,
+        branches[0].condition,
+        Expr::Binary(Binary::And, ..)
+    ));
+    assert!(matches!(
+        branches[0].body[0].kind,
         Kind::SetField(_, _, Expr::Choose(..))
     ));
     assert!(matches!(other[0].kind, Kind::Each(..)));

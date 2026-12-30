@@ -43,6 +43,24 @@ fn print(value: impl serde::Serialize) -> Result<(), &'static str> {
         .map_err(|_| "WRITE_FAILED")
 }
 
+fn position(value: &OsStr, min: usize, invalid: &'static str) -> Result<usize, &'static str> {
+    let raw = value.to_str().ok_or(invalid)?;
+    raw.parse::<usize>()
+        .ok()
+        .filter(|n| {
+            (min..=rentgen_posting_core::history::MAX_COMMANDS).contains(n) && n.to_string() == raw
+        })
+        .ok_or(invalid)
+}
+
+fn show_register(input: &[u8], after: &OsStr, through: &OsStr) -> Result<(), &'static str> {
+    print(rentgen_posting_core::register::query(
+        input,
+        position(after, 0, "INVALID_RANGE")?,
+        position(through, 0, "INVALID_RANGE")?,
+    )?)
+}
+
 fn execute() -> Result<bool, &'static str> {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     match args.as_slice() {
@@ -60,6 +78,20 @@ fn execute() -> Result<bool, &'static str> {
         }
         [action, path] if action == "run" => {
             print(replay(&read(path, MAX_SCENARIO, "INVALID_SCENARIO")?)?)?;
+            Ok(true)
+        }
+        [action, path, index] if action == "debug-bsl" => {
+            let step = position(index, 1, "INVALID_STEP")?;
+            let input = read(path, MAX_SCENARIO, "INVALID_SCENARIO")?;
+            print(bsl::debug(&input, step)?)?;
+            Ok(true)
+        }
+        [action, path, after, through] if action == "register" => {
+            show_register(
+                &read(path, MAX_SCENARIO, "INVALID_SCENARIO")?,
+                after,
+                through,
+            )?;
             Ok(true)
         }
         [action, path] if action == "run-bsl" || action == "explain-bsl" => {
@@ -81,9 +113,9 @@ fn execute() -> Result<bool, &'static str> {
             Ok(result.matched)
         }
         [arg] if arg == "--help" || arg == "-h" => {
-            println!("rentgen-expense run <scenario.json|->\nrentgen-expense run-bsl <scenario.json|->\nrentgen-expense explain-bsl <scenario.json|->\nrentgen-expense compare <scenario.json|-> <report.json|->");
+            println!("rentgen-expense run <scenario.json|->\nrentgen-expense run-bsl <scenario.json|->\nrentgen-expense explain-bsl <scenario.json|->\nrentgen-expense debug-bsl <scenario.json|-> STEP\nrentgen-expense register <scenario.json|-> AFTER THROUGH\nrentgen-expense compare <scenario.json|-> <report.json|->");
             #[cfg(target_os = "linux")]
-            println!("rentgen-expense journal init DIR <opening.json|->\nrentgen-expense journal apply DIR <operation.json|->\nrentgen-expense journal report DIR\nrentgen-expense journal export DIR\nrentgen-expense journal backup DIR FILE\nrentgen-expense journal restore NEW_DIR FILE TRUSTED_SHA256");
+            println!("rentgen-expense journal init DIR <opening.json|->\nrentgen-expense journal apply DIR <operation.json|->\nrentgen-expense journal report DIR\nrentgen-expense journal export DIR\nrentgen-expense journal register DIR AFTER THROUGH\nrentgen-expense journal backup DIR FILE\nrentgen-expense journal restore NEW_DIR FILE TRUSTED_SHA256");
             Ok(true)
         }
         _ => Err("USAGE: rentgen-expense --help"),

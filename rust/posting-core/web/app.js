@@ -207,6 +207,7 @@
   }
 
   function inspect(index) {
+    if (inspected !== index) resetDebug();
     inspected = index;
     showHistoryNote();
     const step = report.trace.steps[index];
@@ -251,6 +252,7 @@
 
   function showHistory() {
     clearComparison();
+    clearRegister();
     const steps = report.trace.steps;
     byId("step-count").textContent = steps.length + " / 64";
     byId("empty").hidden = steps.length > 0;
@@ -280,26 +282,192 @@
 
   byId("latest").addEventListener("click", () => inspect(report.trace.steps.length - 1));
 
+  const registerDialog = byId("register-dialog");
+  const afterStep = byId("register-after");
+  const throughStep = byId("register-through");
+  const registerBalances = byId("register-balances");
+  const registerMovements = byId("register-movements");
+  const amountFields = ["opening_milli", "issued_milli", "returned_milli", "closing_milli"];
+  let register = null;
+
+  // Keep the range and the selected item when following a movement into history.
+  // A freshly calculated scenario starts with the full interval.
+  function clearRegister() {
+    register = null;
+    registerBalances.replaceChildren();
+    registerMovements.replaceChildren();
+    byId("register-result").hidden = true;
+    byId("register-error").hidden = true;
+  }
+
+  function historyLink(step, origin) {
+    const link = element("button", (origin ? "Проведение · шаг " : "Шаг ") + step, "link");
+    link.type = "button";
+    link.dataset[origin ? "origin" : "step"] = step;
+    link.addEventListener("click", () => {
+      const entry = byId("history").querySelector('button[data-step="' + step + '"]');
+      registerDialog.close();
+      inspect(step - 1);
+      entry.focus();
+      entry.scrollIntoView({ block: "nearest" });
+    });
+    return link;
+  }
+
+  function showProductMovements(sku) {
+    byId("register-product").textContent = sku;
+    for (const row of registerBalances.rows) row.dataset.selected = row.dataset.sku === sku;
+    const movements = register.movements.filter(move => move.sku === sku);
+    byId("register-empty").hidden = movements.length > 0;
+    registerMovements.closest(".register-table").hidden = !movements.length;
+    registerMovements.replaceChildren(...movements.map(move => {
+      const row = document.createElement("tr");
+      row.dataset.step = move.step;
+      row.dataset.op = move.op;
+      const step = row.insertCell();
+      step.append(historyLink(move.step, false));
+      const doc = row.insertCell();
+      doc.append(element("code", move.document), element("span", "Рев. " + move.revision, "sku"));
+      row.insertCell().textContent = move.op === "post" ? "Выдача" : "Возврат";
+      const delta = row.insertCell();
+      delta.dataset.milli = move.delta_milli;
+      const sign = move.delta_milli > 0 ? "+" : "";
+      delta.textContent = sign + quantity(move.delta_milli) + " " + product(sku).unit;
+      const origin = row.insertCell();
+      if (move.reverses_step === null) origin.textContent = "—";
+      else {
+        origin.append(historyLink(move.reverses_step, true));
+        if (move.reverses_step <= register.after) origin.append(element("span", "до интервала", "origin-note"));
+      }
+      return row;
+    }));
+    registerMovements.closest(".register-table").scrollTop = 0;
+  }
+
+  function registerRow(item, selected) {
+    const row = document.createElement("tr");
+    row.dataset.sku = item.sku;
+    const heading = document.createElement("th");
+    heading.scope = "row";
+    const label = document.createElement("label");
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "register-sku";
+    radio.value = item.sku;
+    radio.checked = item.sku === selected;
+    radio.addEventListener("change", () => showProductMovements(item.sku));
+    const { name, unit } = product(item.sku);
+    const description = element("span", name);
+    description.append(element("span", name === item.sku ? unit : item.sku + " · " + unit, "sku"));
+    label.append(radio, description);
+    heading.append(label);
+    row.append(heading);
+    const headers = registerBalances.closest("table").tHead.rows[0].cells;
+    amountFields.forEach((field, index) => {
+      const cell = row.insertCell();
+      cell.dataset.milli = item[field];
+      cell.dataset.label = headers[index + 1].textContent;
+      cell.textContent = quantity(item[field]);
+    });
+    return row;
+  }
+
+  function validRegister(data, after, through) {
+    const nonnegative = value => Number.isSafeInteger(value) && value >= 0;
+    if (data?.schema !== "rentgen.expense.register/1" || data.warehouse !== report.scenario.warehouse ||
+        data.after !== after || data.through !== through || !Array.isArray(data.balances) ||
+        !Array.isArray(data.movements) || data.opening_count !== report.scenario.opening.length ||
+        data.balances.length !== data.opening_count || ![data.posted, data.cancelled, data.rejected].every(nonnegative)) {
+      return false;
+    }
+    const items = new Set(report.scenario.opening.map(item => item.sku));
+    return data.balances.every(item => items.has(item?.sku) && amountFields.every(key => nonnegative(item[key]))) &&
+      data.movements.every(move => items.has(move?.sku) && Number.isInteger(move.step) &&
+        move.step > after && move.step <= through && typeof move.document === "string" &&
+        nonnegative(move.revision) && Number.isSafeInteger(move.delta_milli) &&
+        (move.op === "post" ? move.reverses_step === null : move.op === "cancel" &&
+          Number.isInteger(move.reverses_step) && move.reverses_step > 0 && move.reverses_step < move.step));
+  }
+
+  function updateRegister() {
+    const after = Number(afterStep.value);
+    const through = Number(throughStep.value);
+    for (const option of afterStep.options) option.disabled = Number(option.value) > through;
+    for (const option of throughStep.options) option.disabled = Number(option.value) < after;
+    let result;
+    try {
+      result = window.expenseRegister(report.scenario, after, through);
+    } catch {
+      result = null;
+    }
+    if (result?.ok !== true || !validRegister(result.register, after, through)) {
+      clearRegister();
+      const error = byId("register-error");
+      error.textContent = "Не удалось получить обороты склада." +
+        (typeof result?.error === "string" ? " " + result.error : "");
+      error.hidden = false;
+      return;
+    }
+    register = result.register;
+    const selected = registerBalances.querySelector("input:checked")?.value || register.balances[0].sku;
+    byId("register-error").hidden = true;
+    byId("register-result").hidden = false;
+    byId("register-period").textContent = after === through ?
+      (after ? "Без операций · после шага " + after : "На начало сценария") :
+      (after + 1 === through ? "Шаг " + through : "Шаги " + (after + 1) + "–" + through);
+    byId("register-posted").textContent = register.posted;
+    byId("register-cancelled").textContent = register.cancelled;
+    byId("register-rejected").textContent = register.rejected;
+    registerBalances.replaceChildren(...register.balances.map(item => registerRow(item, selected)));
+    showProductMovements(selected);
+  }
+
+  byId("register-open").addEventListener("click", () => {
+    const length = report.scenario.commands.length;
+    byId("register-warehouse").textContent = report.scenario.warehouse;
+    if (!register) {
+      for (const select of [afterStep, throughStep]) {
+        select.replaceChildren(...Array.from({ length: length + 1 }, (_, i) => new Option(i || "0 · Начало", i)));
+        select.disabled = !length;
+      }
+      byId("register-all").disabled = !length;
+      afterStep.value = "0";
+      throughStep.value = String(length);
+    }
+    updateRegister();
+    registerDialog.showModal();
+    registerDialog.scrollTop = 0;
+  });
+  afterStep.addEventListener("change", updateRegister);
+  throughStep.addEventListener("change", updateRegister);
+  byId("register-all").addEventListener("click", () => {
+    afterStep.value = "0";
+    throughStep.value = String(report.scenario.commands.length);
+    updateRegister();
+  });
+
   const inspection = byId("inspect-dialog");
   const sourceArea = byId("inspect-source");
   const sourceToggle = byId("source-toggle");
   let fragment;
 
-  function displaySource(expanded) {
-    const { parts, first, count, index } = fragment;
+  function displaySource(expanded, area = sourceArea, index = fragment.index) {
+    const { parts, first, count } = fragment;
     const start = expanded ? 0 : Math.max(0, index - 3);
     const end = expanded ? count : Math.min(count, index + 4);
-    sourceArea.replaceChildren();
+    area.replaceChildren();
     for (let i = start; i < end; i++) {
       const line = element(i === index ? "mark" : "span", parts[i * 2]);
       line.dataset.line = first + i;
       if (i === index) line.setAttribute("aria-current", "true");
-      sourceArea.append(line, parts[i * 2 + 1] || "");
+      area.append(line, parts[i * 2 + 1] || "");
     }
-    sourceToggle.setAttribute("aria-expanded", String(expanded));
-    sourceToggle.textContent = expanded ? "Только контекст" : "Весь фрагмент";
-    const selected = sourceArea.querySelector("mark");
-    sourceArea.scrollTop = selected.offsetTop - (sourceArea.clientHeight - selected.offsetHeight) / 2;
+    if (area === sourceArea) {
+      sourceToggle.setAttribute("aria-expanded", String(expanded));
+      sourceToggle.textContent = expanded ? "Только контекст" : "Весь фрагмент";
+    }
+    const selected = area.querySelector("mark");
+    area.scrollTop = selected.offsetTop - (area.clientHeight - selected.offsetHeight) / 2;
   }
 
   sourceToggle.addEventListener("click", () => {
@@ -308,12 +476,15 @@
   inspection.addEventListener("close", () => {
     if (inspection.open) return;
     fragment = null;
+    resetDebug();
     sourceArea.replaceChildren();
   });
 
   byId("inspect-open").addEventListener("click", () => {
     const selected = report.trace.steps[inspected];
     if (!selected) return;
+    fragment = null;
+    resetDebug();
     byId("inspect-title").textContent = "Разбор шага " + (inspected + 1);
     byId("inspect-context").textContent = selected.document +
       (selected.op === "post" ? " · Проведение" : " · Отмена проведения");
@@ -354,8 +525,143 @@
     byId("inspect-line").textContent = decision;
     byId("inspect-sha256").textContent = result.source.sha256;
     byId("inspect-result").hidden = false;
-    fragment = { parts, first, count, index };
+    fragment = { parts, first, count, index, source: result.source };
     displaySource(false);
+    byId("debug-open").hidden = false;
+  });
+
+  const eventChoice = byId("debug-event");
+  const debugTarget = byId("debug-target");
+  const debugFeedback = byId("debug-feedback");
+  let recording = null;
+
+  function resetDebug() {
+    recording = null;
+    inspection.classList.remove("debugging");
+    byId("debug-panel").hidden = true;
+    byId("debug-open").hidden = !fragment;
+    byId("inspect-result").hidden = !fragment;
+    byId("inspect-info").hidden = false;
+    byId("debug-error").hidden = true;
+    byId("debug-error").textContent = "";
+    debugTarget.value = "";
+    debugFeedback.textContent = "";
+    for (const id of ["debug-event", "debug-line", "debug-source", "debug-stack", "debug-locals"]) {
+      byId(id).replaceChildren();
+    }
+  }
+
+  // Bind the recording to the selected command and the exact inspected module.
+  function validRecording(data) {
+    const command = report.scenario.commands[inspected];
+    const inSource = line => Number.isInteger(line) && line >= fragment.first && line < fragment.first + fragment.count;
+    if (data.step !== inspected + 1 || data.source?.text !== fragment.source.text ||
+        data.source.first_line !== fragment.first || data.source.sha256 !== fragment.source.sha256 ||
+        data.decision !== fragment.first + fragment.index || !Array.isArray(data.events) ||
+        !data.events.length || data.events.length > 768 || data.events.at(-1)?.line !== data.decision) return false;
+    return data.events.every(event => {
+      const { line, stack, locals } = event || {};
+      if (!inSource(line) || !Array.isArray(stack) || stack.length !== 2 ||
+          stack[0]?.function !== "ПрименитьКоманду" || stack[0].line !== line ||
+          stack[1]?.function !== "РассчитатьШаги" || !inSource(stack[1].line) ||
+          locals?.["Действие.document"] !== command.document || locals["Действие.op"] !== command.op) return false;
+      const values = Object.values(locals);
+      return values.length <= 32 && values.every(value =>
+        value === null || typeof value === "string" || typeof value === "boolean" || Number.isSafeInteger(value));
+    });
+  }
+
+  function localValue(value) {
+    if (value === null) return "Неопределено";
+    if (typeof value === "boolean") return value ? "Истина" : "Ложь";
+    return String(value);
+  }
+
+  function showEvent(index) {
+    const event = recording?.events[index];
+    if (!event) return;
+    recording.index = index;
+    const focused = document.activeElement;
+    const atEnd = index === recording.events.length - 1;
+    byId("debug-prev").disabled = index === 0;
+    byId("debug-next").disabled = atEnd;
+    byId("debug-return").disabled = atEnd;
+    eventChoice.value = String(index + 1);
+    if (focused?.disabled) eventChoice.focus();
+    debugFeedback.textContent = "";
+    byId("debug-line").textContent = event.line;
+    displaySource(true, byId("debug-source"), event.line - fragment.first);
+    byId("debug-stack").replaceChildren(...event.stack.map(frame => {
+      const item = document.createElement("li");
+      item.append(element("code", frame.function), element("span", "стр. " + frame.line));
+      return item;
+    }));
+    // Keep the checked pair together even when the previous loop's variables remain in scope.
+    const priority = ["Пара.Ключ", "Пара.Значение", "Остатки[Пара.Ключ]", "Позиция.sku", "Позиция.milli",
+      "Сумма", "Остатки[Позиция.sku]", "Объем", "Дельта"];
+    const names = new Set([...priority.filter(key => Object.hasOwn(event.locals, key)), ...Object.keys(event.locals)]);
+    byId("debug-locals").replaceChildren(...Array.from(names, name => {
+      const row = document.createElement("div");
+      row.dataset.name = name;
+      row.append(element("dt", name), element("dd", localValue(event.locals[name])));
+      return row;
+    }));
+  }
+
+  byId("debug-open").addEventListener("click", () => {
+    if (!fragment) return;
+    const error = byId("debug-error");
+    let result;
+    try {
+      result = window.expenseDebug(report.scenario, inspected + 1);
+    } catch {
+      result = null;
+    }
+    if (result?.ok !== true || !validRecording(result)) {
+      error.textContent = "Не удалось открыть запись исполнения для этого шага." +
+        (typeof result?.error === "string" ? " " + result.error : "");
+      error.hidden = false;
+      return;
+    }
+    error.hidden = true;
+    recording = { events: result.events, index: 0 };
+    eventChoice.replaceChildren(...result.events.map((_, i) => new Option((i + 1) + " из " + result.events.length, i + 1)));
+    byId("inspect-result").hidden = true;
+    byId("inspect-info").hidden = true;
+    byId("debug-open").hidden = true;
+    byId("debug-panel").hidden = false;
+    inspection.classList.add("debugging");
+    showEvent(0);
+    inspection.scrollTop = 0;
+    eventChoice.focus({ preventScroll: true });
+  });
+  byId("debug-back").addEventListener("click", () => {
+    resetDebug();
+    byId("debug-open").focus();
+  });
+  eventChoice.addEventListener("change", () => showEvent(eventChoice.selectedIndex));
+  byId("debug-prev").addEventListener("click", () => showEvent(recording.index - 1));
+  byId("debug-next").addEventListener("click", () => showEvent(recording.index + 1));
+  byId("debug-return").addEventListener("click", () => showEvent(recording.events.length - 1));
+
+  function nextVisit() {
+    const raw = debugTarget.value.trim();
+    const line = Number(raw);
+    if (!/^\d+$/.test(raw) || line < fragment.first || line >= fragment.first + fragment.count) {
+      debugFeedback.textContent = "Укажите строку от " + fragment.first + " до " + (fragment.first + fragment.count - 1) + ".";
+      return;
+    }
+    const index = recording.events.findIndex((event, i) => i > recording.index && event.line === line);
+    if (index >= 0) showEvent(index);
+    else debugFeedback.textContent = "Дальше строка " + line + " не выполняется.";
+  }
+  byId("debug-go").addEventListener("click", nextVisit);
+  debugTarget.addEventListener("input", () => { debugFeedback.textContent = ""; });
+  debugTarget.addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.repeat && !event.isComposing) {
+      event.preventDefault();
+      nextVisit();
+    }
   });
 
   function applyCommand(op) {
@@ -382,10 +688,21 @@
     byId("status").scrollIntoView({ block: "nearest" });
   }
 
-  byId("invoice").addEventListener("submit", event => {
-    event.preventDefault();
-    applyCommand("post");
-  });
+  // A sandbox can block form submission before a submit event is dispatched.
+  // These actions are entirely local. Keep Enter in the document picker for
+  // choosing a number without posting the newly selected invoice.
+  function localAction(container, button, action) {
+    const target = byId(button);
+    target.addEventListener("click", action);
+    byId(container).addEventListener("keydown", event => {
+      if (event.key !== "Enter" || event.repeat || event.isComposing || event.defaultPrevented ||
+          event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+          !event.target.matches("input:not([list])")) return;
+      event.preventDefault();
+      target.click();
+    });
+  }
+  localAction("invoice", "post", () => applyCommand("post"));
   byId("cancel").addEventListener("click", () => applyCommand("cancel"));
   byId("replay").addEventListener("click", () => {
     const result = window.expenseRun(report.scenario);
@@ -430,6 +747,7 @@
       const label = element("label", product(sku).name + ", " + product(sku).unit);
       const input = document.createElement("input");
       input.inputMode = "decimal";
+      input.autocomplete = "off";
       input.value = quantity(milli);
       input.dataset.sku = sku;
       label.append(input);
@@ -437,8 +755,7 @@
     }));
     byId("new-dialog").showModal();
   });
-  byId("opening-form").addEventListener("submit", event => {
-    event.preventDefault();
+  localAction("opening-form", "confirm-new", () => {
     const warehouse = byId("new-warehouse");
     if (!validCode(warehouse)) return;
     const opening = [];

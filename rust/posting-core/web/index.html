@@ -45,10 +45,10 @@
     </div>
     <p id="notice" role="status" data-tone="error">Расчёт недоступен. Откройте собранный HTML-файл в браузере с включёнными JavaScript и WebAssembly.</p>
     <div class="workspace">
-      <form class="paper" id="invoice" autocomplete="off" novalidate aria-label="Расходная накладная">
+      <section class="paper" id="invoice" role="form" aria-label="Расходная накладная">
         <div class="fields">
           <label for="document">Номер документа
-            <input id="document" list="documents" required spellcheck="false" autocapitalize="characters" aria-describedby="code-hint">
+            <input id="document" list="documents" required autocomplete="off" spellcheck="false" autocapitalize="characters" aria-describedby="code-hint">
             <span id="document-full" class="sku" aria-hidden="true" hidden></span>
           </label>
           <datalist id="documents"></datalist>
@@ -67,10 +67,10 @@
         </table>
         <p class="hint" id="limit" hidden>В истории 64 шага. Сохраните сценарий и начните новый.</p>
         <div class="actions">
-          <button id="post" class="primary" type="submit"><svg aria-hidden="true"><use href="#check"></use></svg>Провести</button>
+          <button id="post" class="primary" type="button"><svg aria-hidden="true"><use href="#check"></use></svg>Провести</button>
           <button id="cancel" type="button"><svg aria-hidden="true"><use href="#undo"></use></svg>Отменить проведение</button>
         </div>
-      </form>
+      </section>
       <section class="paper stock" aria-labelledby="stock-title">
         <div class="section-head">
           <h2 id="stock-title">Движения</h2>
@@ -90,9 +90,10 @@
           </details>
           <button id="inspect-open" class="link" aria-haspopup="dialog" hidden>Разобрать шаг</button>
         </div>
-        <div class="section-head">
+        <div class="section-head balance-heading">
           <h2 id="balance-title">Остатки</h2>
           <span class="count" id="balance-step"></span>
+          <button type="button" class="link" id="register-open" aria-haspopup="dialog">Обороты склада</button>
         </div>
         <table class="ledger balance-table" aria-labelledby="balance-title">
           <thead><tr><th scope="col">Товар</th><th scope="col">В начале</th><th scope="col">Остаток</th></tr></thead>
@@ -116,7 +117,7 @@
     <table><tbody><tr>
       <td class="index"></td>
       <td><select></select><span class="sku"></span></td>
-      <td><input type="text" inputmode="decimal" required spellcheck="false"></td>
+      <td><input type="text" inputmode="decimal" required autocomplete="off" spellcheck="false"></td>
       <td class="unit"></td>
       <td><button type="button" class="remove"><svg aria-hidden="true"><use href="#cross"></use></svg></button></td>
     </tr></tbody></table>
@@ -125,16 +126,16 @@
   <dialog id="new-dialog" aria-labelledby="new-title">
     <h2 id="new-title">Новый сценарий</h2>
     <p>Текущая история и черновики будут заменены. Сохраните нужный сценарий в JSON перед началом работы.</p>
-    <form id="opening-form" autocomplete="off" novalidate>
+    <div id="opening-form" role="form" aria-labelledby="new-title">
       <label for="new-warehouse">Код склада</label>
-      <input id="new-warehouse" required spellcheck="false" autocapitalize="characters">
+      <input id="new-warehouse" required autocomplete="off" spellcheck="false" autocapitalize="characters">
       <h3>Начальные остатки</h3>
       <div id="opening"></div>
       <div class="actions">
         <button type="button" data-close>Отмена</button>
-        <button id="confirm-new" class="primary">Начать заново</button>
+        <button id="confirm-new" class="primary" type="button">Начать заново</button>
       </div>
-    </form>
+    </div>
   </dialog>
   <dialog id="copy-dialog" aria-labelledby="copy-title">
     <h2 id="copy-title">Сценарий JSON</h2>
@@ -166,6 +167,56 @@
       <button id="replace-confirm" class="primary">Заменить</button>
     </div>
   </dialog>
+  <dialog id="register-dialog" aria-labelledby="register-title" aria-describedby="register-hint">
+    <div class="register-heading">
+      <div>
+        <h2 id="register-title" tabindex="-1" autofocus>Обороты склада</h2>
+        <code id="register-warehouse"></code>
+      </div>
+      <button type="button" id="register-close" data-close>Закрыть</button>
+    </div>
+    <div class="register-range">
+      <label>После шага<select id="register-after"></select></label>
+      <label>По шаг включительно<select id="register-through"></select></label>
+      <button type="button" id="register-all">Вся история</button>
+    </div>
+    <p id="register-hint" class="sr-only">Шаг 0 соответствует началу сценария. Выберите товар, чтобы увидеть его движения по документам.</p>
+    <p id="register-error" role="alert" data-tone="error" hidden></p>
+    <div id="register-result" hidden>
+      <div class="register-summary" role="status">
+        <strong id="register-period"></strong>
+        <span>Проведений <strong id="register-posted"></strong></span>
+        <span>Отмен <strong id="register-cancelled"></strong></span>
+        <span>Отказов <strong id="register-rejected"></strong></span>
+      </div>
+      <div class="register-table register-totals">
+        <table aria-label="Обороты по товарам">
+          <thead><tr>
+            <th scope="col">Товар</th>
+            <th scope="col">Входящий остаток</th>
+            <th scope="col">Выдано</th>
+            <th scope="col">Возвращено</th>
+            <th scope="col">Конечный остаток</th>
+          </tr></thead>
+          <tbody id="register-balances"></tbody>
+        </table>
+      </div>
+      <h3 id="register-detail" aria-live="polite">Движения по товару <code id="register-product"></code></h3>
+      <p id="register-empty" hidden>По этому товару за выбранный интервал движений нет.</p>
+      <div class="register-table register-documents">
+        <table aria-labelledby="register-detail">
+          <thead><tr>
+            <th scope="col">Шаг</th>
+            <th scope="col">Накладная</th>
+            <th scope="col">Операция</th>
+            <th scope="col">Изменение</th>
+            <th scope="col">Исходное проведение</th>
+          </tr></thead>
+          <tbody id="register-movements"></tbody>
+        </table>
+      </div>
+    </div>
+  </dialog>
   <dialog id="inspect-dialog" aria-labelledby="inspect-title" aria-describedby="inspect-context inspect-info">
     <h2 id="inspect-title" tabindex="-1" autofocus>Разбор шага</h2>
     <p id="inspect-context"></p>
@@ -181,7 +232,44 @@
       <pre id="inspect-source" role="region" aria-labelledby="source-caption" tabindex="0"></pre>
       <p class="module-hash">SHA-256 полного модуля <code>Module.bsl</code><code id="inspect-sha256"></code></p>
     </div>
-    <div class="actions"><button id="inspect-close" data-close>Закрыть</button></div>
+    <p id="debug-error" role="alert" data-tone="error" hidden></p>
+    <section id="debug-panel" aria-labelledby="debug-title" hidden>
+      <div class="debug-heading">
+        <h3 id="debug-title">Запись исполнения BSL</h3>
+        <button type="button" class="link" id="debug-back">К разбору</button>
+      </div>
+      <p id="debug-note">Значения во встроенном исполнителе «Рентгена» перед выполнением выделенной строки. Количества даны в тысячных долях.</p>
+      <div class="debug-tools">
+        <label>Событие <select id="debug-event" aria-describedby="debug-note"></select></label>
+        <div class="debug-buttons">
+          <button type="button" id="debug-prev">Назад</button>
+          <button type="button" id="debug-next" class="primary">Вперёд</button>
+          <button type="button" id="debug-return">К возврату</button>
+        </div>
+        <div class="debug-jump">
+          <label for="debug-target">Строка</label>
+          <input id="debug-target" type="text" inputmode="numeric" autocomplete="off" placeholder="№" aria-describedby="debug-feedback">
+          <button type="button" id="debug-go">Найти далее</button>
+        </div>
+      </div>
+      <p id="debug-feedback" role="status"></p>
+      <div class="debug-grid">
+        <div>
+          <h3 id="debug-current" role="status">Строка <span id="debug-line"></span></h3>
+          <pre id="debug-source" role="region" aria-labelledby="debug-current" tabindex="0"></pre>
+          <h3 id="stack-title">Стек вызовов</h3>
+          <ol id="debug-stack" aria-labelledby="stack-title"></ol>
+        </div>
+        <div>
+          <h3 id="locals-title">Переменные</h3>
+          <dl id="debug-locals" tabindex="0" aria-labelledby="locals-title"></dl>
+        </div>
+      </div>
+    </section>
+    <div class="actions">
+      <button type="button" id="debug-open" aria-controls="debug-panel" hidden>По шагам</button>
+      <button id="inspect-close" data-close>Закрыть</button>
+    </div>
   </dialog>
   <dialog id="compare-dialog" aria-labelledby="compare-title">
     <h2 id="compare-title">Сверка с BSL</h2>

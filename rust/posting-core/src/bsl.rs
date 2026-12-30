@@ -2,6 +2,7 @@
 //! No caller can supply a program, load a library or access a file through this VM.
 //! Syntax and data limits apply even to our own inputs. No fallback to the Rust ledger.
 
+mod debugger;
 mod eval;
 mod parser;
 mod syntax;
@@ -13,6 +14,8 @@ use crate::model::{Report, Scenario, Trace};
 use crate::{compare_reports, decode, ledger, Comparison, MAX_SCENARIO};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+pub use debugger::{debug, DebugEvent, DebugFrame, DebugReport, MAX_DEBUG_BYTES};
 
 const MODULE: &str =
     include_str!("../../../integrations/expense-bsl/ExpenseDemo/Forms/Check/Ext/Form/Module.bsl");
@@ -95,9 +98,22 @@ fn extract(module: &str) -> Result<Source, &'static str> {
 }
 
 fn evaluate(module: &str, scenario: Scenario) -> Result<Inspection, &'static str> {
+    evaluate_with(module, scenario, None)
+}
+
+fn evaluate_with(
+    module: &str,
+    scenario: Scenario,
+    recording: Option<&mut debugger::Recording>,
+) -> Result<Inspection, &'static str> {
     // Only the input contract is shared with the ledger. No balance, status,
     // revision, movement or branch is supplied to the interpreter by the host.
     ledger::validate(&scenario)?;
+    if let Some(recording) = &recording {
+        if !(1..=scenario.commands.len()).contains(&recording.step) {
+            return Err("INVALID_STEP");
+        }
+    }
     let source = extract(module)?;
     let functions = parser::parse(&source.text, source.first_line).map_err(|err| err.code)?;
     let [entry, command] = functions.as_slice() else {
@@ -112,7 +128,7 @@ fn evaluate(module: &str, scenario: Scenario) -> Result<Inspection, &'static str
     }
     let input = serde_json::to_value(&scenario).map_err(|_| "INVALID_SCENARIO")?;
     let (output, mut decisions) =
-        eval::execute(&functions, ENTRY, input).map_err(|err| err.code)?;
+        eval::execute(&functions, ENTRY, input, recording).map_err(|err| err.code)?;
     // Nested calls return first. Keep the trace tied to the actual routine,
     // rather than inferring a location by looking up a status string.
     match decisions.pop() {

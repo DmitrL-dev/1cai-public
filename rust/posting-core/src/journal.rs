@@ -295,13 +295,20 @@ pub(super) fn execute(args: &[OsString]) -> Result<()> {
                 super::print(report)
             }
         }
+        [cmd, dir, after, through] if cmd == "register" => {
+            // Capture one validated generation before releasing the lock.
+            // A slow stdout consumer must never hold up the next writer.
+            let scenario = Locked::open(Path::new(dir))?.load()?.report()?.scenario;
+            let raw = serde_json::to_vec(&scenario).map_err(|_| CORRUPT)?;
+            super::show_register(&raw, after, through)
+        }
         [cmd, dir, file] if cmd == "backup" => {
             super::print(backup::create(Path::new(dir), Path::new(file))?)
         }
         [cmd, dir, file, sha256] if cmd == "restore" => {
             super::print(backup::restore(Path::new(dir), Path::new(file), sha256)?)
         }
-        _ => Err("USAGE: journal init DIR INPUT | apply DIR OPERATION | report DIR | export DIR | backup DIR FILE | restore NEW_DIR FILE TRUSTED_SHA256"),
+        _ => Err("USAGE: journal init DIR INPUT | apply DIR OPERATION | report DIR | export DIR | register DIR AFTER THROUGH | backup DIR FILE | restore NEW_DIR FILE TRUSTED_SHA256"),
     }
 }
 

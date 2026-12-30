@@ -5,6 +5,7 @@ pub mod bsl;
 pub mod history;
 pub mod ledger;
 pub mod model;
+pub mod register;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 

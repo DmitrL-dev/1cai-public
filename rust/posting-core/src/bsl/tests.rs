@@ -60,6 +60,13 @@ fn the_actual_return_site_survives_identical_status_text_and_shifted_source() {
     assert_eq!(result.report.trace.steps[1].status, "ALREADY_POSTED");
     assert_eq!(result.report.trace.steps[2].status, "ALREADY_POSTED");
     assert_ne!(result.decisions[1], result.decisions[2]);
+    for step in [2, 3] {
+        let trace = debugger::record(&changed, fixture(), step).unwrap();
+        let last = trace.events.last().unwrap();
+        assert_eq!(last.line, result.decisions[step - 1]);
+        assert_eq!(last.stack[1].line, 49);
+        assert_eq!(trace.source.sha256, result.source.sha256);
+    }
     for (now, old) in result.decisions.iter().zip(baseline.decisions) {
         assert_eq!(*now, old + 1);
     }
@@ -67,6 +74,51 @@ fn the_actual_return_site_survives_identical_status_text_and_shifted_source() {
         result.explain().unwrap().comparison.path.as_deref(),
         Some("$.trace.steps[1].status")
     );
+}
+
+#[test]
+fn recording_reads_changed_arithmetic_from_the_vm_and_keeps_full_precision() {
+    let changed = MODULE.replacen("Сумма + Позиция.milli", "Сумма + Позиция.milli + 1", 1);
+    let trace = debugger::record(&changed, fixture(), 6).unwrap();
+    let last = trace.events.last().unwrap();
+    assert_eq!(last.locals["Пара.Значение"], 110_002);
+    assert_eq!(last.locals["Остатки[Пара.Ключ]"], 107_498);
+
+    let mut large = fixture();
+    large.commands.truncate(1);
+    large.commands[0].lines = vec![
+        crate::model::Line {
+            sku: "CABLE".into(),
+            milli: 999_999_999_999,
+        };
+        32
+    ];
+    let trace = debugger::record(MODULE, large, 1).unwrap();
+    let last = trace.events.last().unwrap();
+    assert_eq!(last.line, 93);
+    assert_eq!(last.locals["Пара.Значение"], 31_999_999_999_968_i64);
+    assert_eq!(last.locals["Остатки[Пара.Ключ]"], 120_000);
+}
+
+#[test]
+fn an_excessive_recording_is_rejected_instead_of_truncating_the_selected_call() {
+    let start = "Если Действие.expected_revision";
+    // JSON escapes each control byte as six ASCII bytes. These three locals
+    // alone exceed the byte budget in 500 statements, below the event cap.
+    let wide = ["Сумма", "Объем", "Дельта"]
+        .map(|name| format!("{name} = \"{}\";\n", "\u{1}".repeat(128)))
+        .concat();
+    for prefix in ["N = 1;\n".repeat(768), wide + &"N = 1;\n".repeat(500)] {
+        let changed = MODULE.replacen(start, &(prefix + start), 1);
+        assert_eq!(
+            evaluate(&changed, fixture()).unwrap().report,
+            replay(INPUT).unwrap()
+        );
+        assert_eq!(
+            debugger::record(&changed, fixture(), 1).unwrap_err(),
+            "BSL_LIMIT"
+        );
+    }
 }
 
 #[test]

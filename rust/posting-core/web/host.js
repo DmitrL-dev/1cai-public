@@ -14,15 +14,21 @@
     return;
   }
 
-  function call(raw, observed, inspect = false) {
+  function call(raw, observed, action) {
     if (typeof raw !== "string" || !raw.length || raw.length > 262144)
       return {ok: false, error: "INVALID_SCENARIO"};
     const scenario = encode.encode(raw);
     if (scenario.length > 262144) return {ok: false, error: "INVALID_SCENARIO"};
-    const compare = observed !== null;
-    if (compare && (typeof observed !== "string" || observed.length > 1048576))
+    if (action === 1 && (typeof observed !== "string" || observed.length > 1048576))
       return {ok: false, error: "INVALID_REPORT"};
-    const report = compare ? encode.encode(observed) : new Uint8Array();
+    if (action === 3 && (!Number.isInteger(observed) || observed < 1 || observed > 64))
+      return {ok: false, error: "INVALID_STEP"};
+    if (action === 4 && (!observed.every(n => Number.isInteger(n) && n >= 0 && n <= 64)
+        || observed[0] > observed[1])) return {ok: false, error: "INVALID_RANGE"};
+    let report = new Uint8Array();
+    if (action === 1) report = encode.encode(observed);
+    if (action === 3) report = Uint8Array.of(observed);
+    if (action === 4) report = Uint8Array.from(observed);
     if (report.length > 1048576) return {ok: false, error: "INVALID_REPORT"};
     const size = scenario.length + report.length;
     const ptr = api.expense_input(size);
@@ -30,16 +36,18 @@
     const input = new Uint8Array(api.memory.buffer, ptr, size);
     input.set(scenario);
     input.set(report, scenario.length);
-    const len = api.expense_execute(inspect ? 2 : Number(compare), scenario.length);
+    const len = api.expense_execute(action, scenario.length);
     // Rust can grow linear memory while replaying. Always acquire a new view.
     const output = new Uint8Array(api.memory.buffer, api.expense_output(), len);
     return JSON.parse(decode.decode(output));
   }
 
-  window.expenseRunText = raw => call(raw, null);
-  window.expenseRun = scenario => call(JSON.stringify(scenario), null);
-  window.expenseInspect = scenario => call(JSON.stringify(scenario), null, true);
+  window.expenseRunText = raw => call(raw, null, 0);
+  window.expenseRun = scenario => call(JSON.stringify(scenario), null, 0);
+  window.expenseInspect = scenario => call(JSON.stringify(scenario), null, 2);
+  window.expenseDebug = (scenario, step) => call(JSON.stringify(scenario), step, 3);
+  window.expenseRegister = (scenario, after, through) => call(JSON.stringify(scenario), [after, through], 4);
   window.expenseCompare = (scenario, observed) => typeof observed === "string"
-    ? call(JSON.stringify(scenario), observed)
+    ? call(JSON.stringify(scenario), observed, 1)
     : {ok: false, error: "INVALID_REPORT"};
 })();

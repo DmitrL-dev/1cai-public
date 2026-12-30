@@ -104,6 +104,12 @@ def main():
         recovered = success(invoke(["journal", "export", restored]))
         assert recovered == scenario
         assert success(invoke(["run-bsl", "-"], recovered)) == expected
+        register = (OUT / "register.json").read_bytes()
+        for folder in [path, restored]:
+            query = ["journal", "register", folder, "0", "10"]
+            assert invoke(query) == (0, register, b"")
+            assert invoke(["journal", "register", folder, "8", "7"]) == (2, b"", b"INVALID_RANGE\n")
+            assert digest(folder / "history.json") == frozen
         assert digest(backup) == pin
 
         demo = Path(tmp) / "documented"
@@ -147,6 +153,7 @@ def main():
             "scope": "synthetic-local-linux", "native_session": False,
             "initializations": len(created), "created": len(winners),
             "steps": len(history), "retried": len(history),
+            "register_sha256": digest(OUT / "register.json"),
             "recovery": dict(backup=receipt, restored_history=frozen, identical_retries=len(history),
                              wrong_pin_refused=True, no_replacement=True, embedded_bsl_matched=True),
             "unchanged_history": frozen, "contention": contention,

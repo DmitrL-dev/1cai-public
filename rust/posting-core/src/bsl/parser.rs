@@ -206,10 +206,16 @@ impl Parser {
                 "если" => {
                     self.pos += 1;
                     let mut branches = Vec::new();
+                    let mut branch_line = line;
                     loop {
-                        let test = self.expression()?;
+                        let condition = self.expression()?;
                         self.expect("тогда")?;
-                        branches.push((test, self.block(depth + 1)?));
+                        branches.push(Branch {
+                            line: branch_line,
+                            condition,
+                            body: self.block(depth + 1)?,
+                        });
+                        branch_line = self.line();
                         if !self.eat("иначеесли") {
                             break;
                         }

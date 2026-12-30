@@ -65,6 +65,75 @@ fn cli_executes_the_client_source_and_exposes_only_the_embedded_fragment() {
 }
 
 #[test]
+fn debug_uses_the_selected_call_and_preserves_the_real_comparison_operands() {
+    let bytes = cli(&["debug-bsl", INPUT_FILE, "6"], b"", 0, "");
+    assert_eq!(bytes, cli(&["debug-bsl", "-", "6"], INPUT, 0, ""));
+    assert!(bytes.len() <= rentgen_posting_core::bsl::MAX_DEBUG_BYTES);
+    let data = parse(&bytes);
+    let explain = parse(&cli(&["explain-bsl", "-"], INPUT, 0, ""));
+    assert_eq!(data["source"], explain["source"]);
+    assert_eq!(data["step"], 6);
+    assert_eq!(data["decision"], explain["decisions"][5]);
+    let events = data["events"].as_array().unwrap();
+    let stop = events.last().unwrap();
+    assert_eq!(stop["line"], 93);
+    assert_eq!(
+        stop["stack"],
+        json!([{"function":"ПрименитьКоманду","line":93},
+               {"function":"РассчитатьШаги","line":48}])
+    );
+    let vars = &stop["locals"];
+    assert_eq!(vars["Пара.Ключ"], "CABLE");
+    assert_eq!(vars["Пара.Значение"], 110_000);
+    assert_eq!(vars["Остатки[Пара.Ключ]"], 107_500);
+    assert_eq!(vars["Движения.Количество()"], 0);
+    assert_eq!(events.iter().filter(|e| e["line"] == 89).count(), 3);
+    for index in [
+        "", "0", "11", "65", "06", "-1", "+6", "6.0", " 6", "1e0", "262",
+    ] {
+        rejected(&["debug-bsl", INPUT_FILE, index], b"", "INVALID_STEP");
+    }
+    rejected(&["debug-bsl", "-", "1"], REPORT, "INVALID_SCENARIO");
+}
+
+#[test]
+fn register_uses_only_the_requested_interval_and_preserves_earlier_cancellation_links() {
+    let read = |from, to| parse(&cli(&["register", "-", from, to], INPUT, 0, ""));
+    let partial = read("6", "8");
+    assert_eq!(
+        partial,
+        parse(&cli(&["register", INPUT_FILE, "6", "8"], b"", 0, ""))
+    );
+    assert_eq!(partial["posted"], 1);
+    assert_eq!(partial["cancelled"], 1);
+    assert_eq!(partial["rejected"], 0);
+    assert_eq!(
+        partial["balances"][0],
+        json!({"sku":"CABLE","opening_milli":107500,"issued_milli":7500,
+            "returned_milli":12500,"closing_milli":112500})
+    );
+    assert_eq!(partial["movements"][3]["step"], 8);
+    assert_eq!(partial["movements"][3]["reverses_step"], 1);
+    let full = read("0", "10");
+    assert_eq!(full["rejected"], 5);
+    assert_eq!(full["movements"].as_array().unwrap().len(), 12);
+    let empty = read("6", "6");
+    assert_eq!(empty["movements"], json!([]));
+    assert_eq!(empty["balances"][0]["closing_milli"], 107_500);
+    for (from, to) in [
+        ("7", "6"),
+        ("0", "11"),
+        ("-1", "3"),
+        ("00", "1"),
+        ("1", "+2"),
+        ("0", "266"),
+    ] {
+        rejected(&["register", INPUT_FILE, from, to], b"", "INVALID_RANGE");
+    }
+    rejected(&["register", "-", "0", "10"], REPORT, "INVALID_SCENARIO");
+}
+
+#[test]
 fn files_and_stdin_reproduce_the_manual_report_and_compare_in_both_directions() {
     let output = cli(&["run", INPUT_FILE], b"", 0, "");
     assert_eq!(output, cli(&["run", "-"], INPUT, 0, ""));

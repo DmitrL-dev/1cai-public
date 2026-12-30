@@ -4,7 +4,7 @@ use serde_json::json;
 
 fn run(body: &str, input: Json) -> Outcome<(Json, Vec<usize>)> {
     let source = format!("&НаКлиенте\nФункция F(X)\n{body}\nКонецФункции");
-    execute(&parse(&source, 1).unwrap(), "f", input)
+    execute(&parse(&source, 1).unwrap(), "f", input, None)
 }
 
 #[test]
@@ -34,7 +34,7 @@ fn call_shares_objects_but_locals_are_private_and_map_keys_are_exact() {
     Возврат Истина;
 КонецФункции"#;
     let functions = parse(source, 1).unwrap();
-    let (value, lines) = execute(&functions, "f", json!({"Записи":["a","A","a"]})).unwrap();
+    let (value, lines) = execute(&functions, "f", json!({"Записи":["a","A","a"]}), None).unwrap();
     assert_eq!(
         value,
         json!({"Число": 4, "Список": [{"Key":"a","Sum":2},{"Key":"A","Sum":1}]})
@@ -62,12 +62,12 @@ fn lazy_branches_only_visit_selected_calls_and_return_from_nested_blocks() {
     let functions = parse(source, 1).unwrap();
     let input = json!({"Флаг":true,"Коллекция":[0,2,3],"Минимум":i64::MIN});
     assert_eq!(
-        execute(&functions, "f", input).unwrap(),
+        execute(&functions, "f", input, None).unwrap(),
         (json!(-2), vec![11, 3])
     );
     let input = json!({"Флаг":true,"Коллекция":[0]});
     assert_eq!(
-        execute(&functions, "f", input).unwrap(),
+        execute(&functions, "f", input, None).unwrap(),
         (Json::Null, vec![14, 3])
     );
 }
@@ -139,6 +139,7 @@ fn empty_loop_bodies_still_use_fuel() {
         heap: Heap::new(),
         remaining: 10,
         returns: Vec::new(),
+        recording: None,
     };
     let arg = vm.heap.import(&input, 2, 0).unwrap();
     assert_eq!(vm.call("f", &[arg], 2, 0).err(), Some(limit(3)));

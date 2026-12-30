@@ -10,6 +10,8 @@ on:
       - integrations/expense-bsl/**
       - tests/gui/browser/expense-offline.mjs
       - tests/gui/browser/expense-portable.mjs
+      - tests/gui/browser/expense-debug.mjs
+      - tests/gui/browser/expense-register.mjs
       - scripts/verification/expense_journal.py
       - tests/gui/browser/package*.json
   pull_request:
@@ -19,6 +21,8 @@ on:
       - integrations/expense-bsl/**
       - tests/gui/browser/expense-offline.mjs
       - tests/gui/browser/expense-portable.mjs
+      - tests/gui/browser/expense-debug.mjs
+      - tests/gui/browser/expense-register.mjs
       - scripts/verification/expense_journal.py
       - tests/gui/browser/package*.json
 
@@ -66,6 +70,29 @@ jobs:
           output/expense/rentgen-expense run-bsl rust/posting-core/fixtures/expense.json > "$RUNNER_TEMP/from-bsl.json"
           cmp output/expense/actual.json "$RUNNER_TEMP/from-bsl.json"
           output/expense/rentgen-expense explain-bsl rust/posting-core/fixtures/expense.json > output/expense/explanation.json
+          output/expense/rentgen-expense debug-bsl rust/posting-core/fixtures/expense.json 6 > output/expense/debug.json
+          jq -e --slurpfile trace output/expense/explanation.json '
+            .step == 6 and .source == $trace[0].source and .decision == $trace[0].decisions[5] and
+            .decision == 93 and .events[-1].line == .decision and
+            ([.events[] | select(.line == 89) | .locals."Позиция.milli"] == [2000,60000,50000]) and
+            ([.events[] | select(.line == 92) | .locals."Пара.Ключ"] == ["SWITCH","CABLE"]) and
+            (.events[-1].locals | ."Пара.Значение" == 110000 and ."Остатки[Пара.Ключ]" == 107500 and
+              ."Движения.Количество()" == 0) and
+            all(.events[]; .stack == [{function:"ПрименитьКоманду",line:.line},{function:"РассчитатьШаги",line:48}])
+          ' output/expense/debug.json
+          output/expense/rentgen-expense register rust/posting-core/fixtures/expense.json 0 10 > output/expense/register.json
+          jq -e --slurpfile expected rust/posting-core/fixtures/expected.json '
+            .schema == "rentgen.expense.register/1" and .warehouse == $expected[0].scenario.warehouse and
+            .after == 0 and .through == 10 and .opening_count == 4 and
+            .posted == 3 and .cancelled == 2 and .rejected == 5 and
+            ([.balances[] | {sku, milli:.opening_milli}] == $expected[0].scenario.opening) and
+            ([.balances[] | {sku, milli:.closing_milli}] == $expected[0].trace.steps[-1].balances) and
+            ([.balances[].issued_milli] == [22500,10000,3000,15000]) and
+            ([.balances[].returned_milli] == [20000,4000,3000,15000]) and
+            ([.movements[] | {sku,delta_milli}] == [$expected[0].trace.steps[].movements[]]) and
+            ([.movements[] | select(.op == "cancel") | [.step,.reverses_step]] ==
+             [[8,1],[8,1],[10,7],[10,7],[10,7]])
+          ' output/expense/register.json
           check=integrations/expense-bsl/ExpenseDemo/Forms/Check/Ext/Form/Module.bsl
           jq -e --slurpfile expected rust/posting-core/fixtures/expected.json \
             --arg digest "$(sha256sum "$check" | cut -d' ' -f1)" \
@@ -172,6 +199,10 @@ jobs:
             engine: firefox
           - os: ubuntu-22.04
             engine: webkit
+          - os: ubuntu-22.04
+            engine: chromium
+          - os: windows-2022
+            engine: cli
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -188,6 +219,7 @@ jobs:
           merge-multiple: true
           path: output/expense
       - name: Install only the selected browser
+        if: matrix.engine != 'cli'
         shell: bash
         env:
           ENGINE: ${{ matrix.engine }}
@@ -201,21 +233,43 @@ jobs:
             npx --no-install playwright install "$ENGINE"
           fi
       - name: Exercise the unchanged HTML offline
+        if: matrix.engine != 'cli'
         run: node tests/gui/browser/expense-portable.mjs ${{ matrix.engine }}
+      - name: Inspect the actual trace and variables in a sandboxed browser
+        if: matrix.engine == 'chromium' && runner.os == 'Linux'
+        run: node tests/gui/browser/expense-debug.mjs
+      - name: Reconcile turnover, reversals and the visible warehouse ledger
+        if: ${{ !cancelled() && matrix.engine == 'chromium' && runner.os == 'Linux' }}
+        run: node tests/gui/browser/expense-register.mjs
       - if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: expense-${{ runner.os }}-${{ matrix.engine }}-diagnostics
-          path: output/portable-failure.png
+          path: |
+            output/portable-failure.png
+            output/expense/debug-failure.png
+            output/expense/register-failure.png
           if-no-files-found: ignore
       - name: Retain the browser observation
+        if: matrix.engine != 'cli'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: expense-${{ runner.os }}-${{ matrix.engine }}
           path: output/portable.json
           if-no-files-found: error
+      - name: Retain the variable inspection and screenshot
+        if: matrix.engine == 'chromium' && runner.os == 'Linux'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: expense-debug-linux
+          path: |
+            output/expense/debug.png
+            output/expense/debug-browser.json
+            output/expense/register.png
+            output/expense/register-browser.json
+          if-no-files-found: error
       - name: Reproduce the ledger and each BSL decision in the Windows CLI
-        if: runner.os == 'Windows'
+        if: matrix.engine == 'cli'
         shell: pwsh
         working-directory: rust/posting-core
         run: |
@@ -235,8 +289,8 @@ jobs:
           out = Path("../../output")
           golden = out / "expense"
           exe = Path("target/release/rentgen-expense.exe").resolve(strict=True)
-          def run(action):
-              proc = subprocess.run([exe, action, "fixtures/expense.json"], capture_output=True,
+          def run(action, *rest):
+              proc = subprocess.run([exe, action, "fixtures/expense.json", *rest], capture_output=True,
                                     check=True, timeout=20)
               assert not proc.stderr
               return proc.stdout
@@ -244,6 +298,8 @@ jobs:
               return hashlib.sha256(path.read_bytes()).hexdigest()
           assert run("run-bsl") == run("run") == (golden / "actual.json").read_bytes()
           assert run("explain-bsl") == (golden / "explanation.json").read_bytes()
+          assert run("debug-bsl", "6") == (golden / "debug.json").read_bytes()
+          assert run("register", "0", "10") == (golden / "register.json").read_bytes()
           assert (out / "NOTICES.txt").read_bytes() == (golden / "NOTICES.txt").read_bytes()
           result = subprocess.run([exe, "journal", "report", "unused"], capture_output=True, timeout=10)
           assert result.returncode == 2 and result.stdout == b"" and result.stderr == b"LINUX_JOURNAL_REQUIRED\n"
@@ -251,11 +307,12 @@ jobs:
           doc = dict(schema=1, source=os.environ["GITHUB_SHA"], run=os.environ["GITHUB_RUN_ID"],
                      attempt=os.environ["GITHUB_RUN_ATTEMPT"], platform="windows-x64",
                      cli=sha(exe), report=sha(golden/"actual.json"), explanation=sha(golden/"explanation.json"),
-                     notices=sha(out/"NOTICES.txt"), identical=True, journal_refused=True, native_session=False)
+                     notices=sha(out/"NOTICES.txt"), debug=sha(golden/"debug.json"), register=sha(golden/"register.json"),
+                     identical=True, journal_refused=True, native_session=False)
           with (out/"windows-cli.json").open("x", encoding="utf-8") as stream:
               json.dump(doc, stream)
           '@ | python -I -B -
-      - if: runner.os == 'Windows'
+      - if: matrix.engine == 'cli'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: expense-cli-windows

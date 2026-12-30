@@ -186,6 +186,19 @@ impl Workspace {
         assert_eq!(parse(&export), expected);
         let report = success(self.call(&["journal", "report", DIR], b""));
         assert_eq!(report, success(self.call(&["run", "-"], &export)));
+        let end = ordered.len().to_string();
+        let before = fs::read(self.history()).unwrap();
+        let register = success(self.call(&["journal", "register", DIR, "0", &end], b""));
+        assert_eq!(
+            register,
+            success(self.call(&["register", "-", "0", &end], &export))
+        );
+        self.reject(
+            &["journal", "register", DIR, "0", "65"],
+            b"",
+            "INVALID_RANGE",
+        );
+        assert_eq!(fs::read(self.history()).unwrap(), before);
         let parsed = parse(&report);
         let steps = parsed["trace"]["steps"].as_array().unwrap();
         assert_eq!(steps.len(), ordered.len());

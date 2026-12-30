@@ -1,11 +1,13 @@
 //! Tree evaluator for the bundled client functions. Each call gets its own locals,
 //! but values that name objects refer to the same arena for the entire execution.
+use super::debugger::Recording;
 use super::syntax::*;
 use heap::{Heap, Val};
 use serde_json::Value as Json;
 use std::collections::BTreeMap;
 
 mod heap;
+mod locals;
 #[cfg(test)]
 mod tests;
 
@@ -32,6 +34,7 @@ pub(super) fn execute(
     functions: &[Function],
     entry: &str,
     input: Json,
+    recording: Option<&mut Recording>,
 ) -> Outcome<(Json, Vec<usize>)> {
     let line = functions.first().map_or(1, |f| f.line);
     let mut vm = Vm {
@@ -39,6 +42,7 @@ pub(super) fn execute(
         heap: Heap::new(),
         remaining: MAX_NODES,
         returns: Vec::new(),
+        recording,
     };
     let arg = vm.heap.import(&input, line, 0)?;
     let result = vm.call(entry, &[arg], line, 0)?;
@@ -48,14 +52,22 @@ pub(super) fn execute(
 
 type Frame<'a> = BTreeMap<&'a str, Val<'a>>;
 
-struct Vm<'a> {
+struct Vm<'a, 'd> {
     functions: &'a [Function],
     heap: Heap<'a>,
     remaining: usize,
     returns: Vec<usize>,
+    recording: Option<&'d mut Recording>,
 }
 
-impl<'a> Vm<'a> {
+impl<'a> Vm<'a, '_> {
+    fn before(&mut self, line: usize, frame: &Frame<'a>) -> Outcome<()> {
+        if let Some(recording) = &mut self.recording {
+            recording.before(line, || locals::snapshot(&self.heap, frame, line))?;
+        }
+        Ok(())
+    }
+
     fn step(&mut self, line: usize, depth: usize) -> Outcome<()> {
         if depth > MAX_DEPTH || self.remaining == 0 {
             return Err(limit(line));
@@ -86,8 +98,14 @@ impl<'a> Vm<'a> {
             .map(String::as_str)
             .zip(args.iter().copied())
             .collect();
-        self.block(&function.body, &mut frame, depth + 1)?
-            .ok_or_else(|| runtime(function.line))
+        if let Some(recording) = &mut self.recording {
+            recording.enter(&function.name, line)?;
+        }
+        let result = self.block(&function.body, &mut frame, depth + 1)?;
+        if let Some(recording) = &mut self.recording {
+            recording.leave();
+        }
+        result.ok_or_else(|| runtime(function.line))
     }
 
     fn block(
@@ -99,6 +117,7 @@ impl<'a> Vm<'a> {
         for stmt in body {
             let line = stmt.line;
             self.step(line, depth)?;
+            self.before(line, frame)?;
             let next = depth + 1;
             match &stmt.kind {
                 Kind::Assign(name, expr) => {
@@ -121,9 +140,17 @@ impl<'a> Vm<'a> {
                 Kind::Invoke(_) => return Err(runtime(line)),
                 Kind::If(branches, otherwise) => {
                     let mut selected = otherwise;
-                    for (condition, branch) in branches {
-                        if self.eval(condition, frame, line, next)?.boolean(line)? {
-                            selected = branch;
+                    for (index, branch) in branches.iter().enumerate() {
+                        // The first condition is the statement itself. Further
+                        // conditions run only when prior branches did not match.
+                        if index > 0 {
+                            self.before(branch.line, frame)?;
+                        }
+                        if self
+                            .eval(&branch.condition, frame, branch.line, next)?
+                            .boolean(branch.line)?
+                        {
+                            selected = &branch.body;
                             break;
                         }
                     }

@@ -32,6 +32,8 @@ assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(moduleBytes))
 const saved = resolve(output, "saved.json");
 const workbook = readFileSync(resolve(output, "Workbook.bsl"), "utf8");
 const explanation = JSON.parse(readFileSync(resolve(output, "explanation.json"), "utf8"));
+const recording = JSON.parse(readFileSync(resolve(output, "debug.json"), "utf8"));
+const register = JSON.parse(readFileSync(resolve(output, "register.json"), "utf8"));
 const clientModule = readFileSync(resolve("integrations/expense-bsl/ExpenseDemo/Forms/Check/Ext/Form/Module.bsl"));
 const moduleLines = clientModule.toString("utf8").split(/\r?\n/);
 const start = moduleLines.indexOf("// rentgen.expense.logic.begin") + 1;
@@ -287,6 +289,16 @@ await openOffline("fixture", 1024, 820, async page => {
   }
   assert.deepEqual(await page.evaluate(raw => window.expenseRunText(raw), scenario), {ok: true, report: expected});
   assert.deepEqual(await page.evaluate(data => window.expenseInspect(data), expected.scenario), {ok: true, ...explanation});
+  assert.deepEqual(await page.evaluate(data => window.expenseDebug(data, 6), expected.scenario), {ok: true, ...recording});
+  assert.deepEqual(await page.evaluate(data => window.expenseRegister(data, 0, 10), expected.scenario), {ok: true, register});
+  for (const range of [[null, 1], ["1", 2], [0, 2.5], [0, 11], [2, 1], [-1, 1], [0, 266]]) {
+    assert.deepEqual(await page.evaluate(([data, pair]) => window.expenseRegister(data, ...pair), [expected.scenario, range]),
+      {ok: false, error: "INVALID_RANGE"});
+  }
+  for (const bad of [null, 0, 1.5, "1", 11, 65, 262]) {
+    assert.deepEqual(await page.evaluate(([data, step]) => window.expenseDebug(data, step), [expected.scenario, bad]),
+      {ok: false, error: "INVALID_STEP"});
+  }
   assert.deepEqual(await page.evaluate(data => window.expenseInspect(data), expected),
     {ok: false, error: "INVALID_SCENARIO"});
   await page.click("#compare-open");
@@ -309,7 +321,20 @@ await openOffline("workbook-html", 1280, 970, async page => {
     document.body.replaceChildren(frame);
   }, unpacked);
   const frame = page.frameLocator("iframe");
+  await expect(page.locator("iframe")).toHaveAttribute("sandbox", "allow-scripts");
   await expect(frame.locator("#lines tr")).toHaveCount(2);
+  await expect(frame.locator("form, [type=submit]")).toHaveCount(0);
+  await frame.locator("#new").click();
+  await frame.locator("#new-warehouse").fill("TEST-ENTER");
+  await frame.locator("#new-warehouse").press("Enter");
+  await expect(frame.locator("#warehouse")).toHaveText("TEST-ENTER");
+  await frame.locator("#lines input").first().press("Enter");
+  await expect(frame.locator("#revision")).toHaveText("1");
+  await expect(frame.locator("#history button")).toHaveCount(1);
+  await frame.locator("#new").click();
+  await frame.locator("#confirm-new").click();
+  await expect(frame.locator("#warehouse")).toHaveText("SKLAD-01");
+  await expect(frame.locator("#history button")).toHaveCount(0);
   await frame.locator("#post").click();
   await expect(frame.locator("#revision")).toHaveText("1");
   await frame.locator("#copy-open").click();
@@ -340,7 +365,8 @@ await openOffline("workbook-html", 1280, 970, async page => {
   await frame.locator("#bsl").fill(JSON.stringify(expected));
   await frame.locator("#compare").click();
   await expect(frame.locator("#comparison")).toHaveAttribute("data-matched", "true");
-  return {steps: 10, text_transfer: true, native_session: false, html: hash(unpacked)};
+  return {steps: 10, text_transfer: true, native_session: false, html: hash(unpacked),
+    sandbox: "allow-scripts", local_actions: ["new-key", "post-key", "new-click", "post-click"]};
 });
 
 await openOffline("narrow", 360, 800, async (page, fits) => {
@@ -382,6 +408,8 @@ const receipt = {
   workbook: hash(workbook), client_module: hash(clientModule),
   notices: hash(readFileSync(resolve(output, "NOTICES.txt"))),
   explanation: hash(readFileSync(resolve(output, "explanation.json"))),
+  debug: hash(readFileSync(resolve(output, "debug.json"))),
+  register: hash(readFileSync(resolve(output, "register.json"))),
   scenario: hash(scenario), expected: hash(readFileSync(resolve(fixtures, "expected.json"))),
   reports,
 };
