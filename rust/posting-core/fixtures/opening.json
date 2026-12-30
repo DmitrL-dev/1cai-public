@@ -1,0 +1,11 @@
+{
+  "schema": "rentgen.expense/1",
+  "warehouse": "SKLAD-01",
+  "opening": [
+    {"sku": "CABLE", "milli": 120000},
+    {"sku": "SOCKET", "milli": 40000},
+    {"sku": "SWITCH", "milli": 24000},
+    {"sku": "DUCT", "milli": 75000}
+  ],
+  "commands": []
+}

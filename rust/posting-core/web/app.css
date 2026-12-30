@@ -12,7 +12,9 @@
   --mono: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
 }
 * { box-sizing: border-box; }
-[hidden], .icons, :is(#notice, #comparison, #copy-result):empty { display: none; }
+[hidden] { display: none !important; }
+.starting :is(.tools, #state, .workspace, footer),
+.icons, :is(#notice, #comparison, #copy-result, #paste-result):empty { display: none; }
 .sr-only {
   position: absolute;
   width: 1px;
@@ -127,6 +129,7 @@ header { background: white; border-bottom: 1px solid var(--line); }
 }
 .fields strong, .fields input { display: flex; align-items: center; min-height: 38px; color: var(--ink); margin-top: 5px; }
 .fields strong { font-size: 16px; overflow-wrap: anywhere; }
+.fields > * { min-width: 0; }
 #revision { justify-content: end; }
 .section-head { gap: 10px; min-height: 62px; padding: 10px var(--pad); }
 .section-head .link { margin-left: auto; }
@@ -160,6 +163,15 @@ tr > :last-child { padding-right: var(--pad); }
 
 .stock { grid-column: 2; grid-row: 1 / span 2; }
 #stock-title { scroll-margin-top: 22px; }
+#history-note {
+  margin: 0 var(--pad) 12px;
+  padding: 10px 12px;
+  color: #244588;
+  background: var(--tint);
+  border-left: 3px solid var(--blue);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
 #status {
   margin: 0 var(--pad) 12px;
   padding: 11px 14px;
@@ -174,7 +186,7 @@ tr > :last-child { padding-right: var(--pad); }
 .ledger { font-size: 14px; }
 .ledger th { overflow-wrap: anywhere; }
 .ledger :is(td, th:not(:first-child)) { text-align: right; }
-.ledger td { font-size: 15px; }
+.ledger td { font-size: 15px; white-space: nowrap; }
 .ledger td:last-child { font-weight: 600; }
 .ledger td:not(:last-child) { color: var(--muted); }
 .ledger:last-child tr:last-child > * { padding-bottom: 18px; }
@@ -217,12 +229,15 @@ dialog {
 dialog::backdrop { background: #14261d60; }
 dialog h2 { font-size: 23px; }
 dialog p { margin: 12px 0 16px; color: var(--muted); font-size: 14px; }
-dialog textarea { height: 32vh; display: block; resize: vertical; font: 14px/1.45 var(--mono); }
+dialog textarea { height: 32vh; display: block; resize: vertical; font: 14px/1.45 var(--mono); overflow-wrap: anywhere; }
 dialog .actions { justify-content: flex-end; padding: 18px 0 0; border: 0; }
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 14px; padding: 4px; background: var(--bg); border-radius: 9px; }
+.modes button { background: none; border-color: transparent; padding-inline: 5px; }
+.modes button[aria-pressed="true"] { color: var(--blue); background: white; border-color: var(--line); box-shadow: 0 1px 3px #14261d0d; }
 #new-warehouse { margin-top: 5px; }
 #opening label { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 10px; }
 #opening input { width: 145px; flex-shrink: 0; }
-#comparison { padding: 12px; overflow-wrap: anywhere; border-radius: 8px; }
+#comparison, #paste-result { padding: 12px; overflow-wrap: anywhere; border-radius: 8px; }
 
 @media (max-width: 1120px) {
   :root { --pad: 16px; }
@@ -269,7 +284,7 @@ dialog .actions { justify-content: flex-end; padding: 18px 0 0; border: 0; }
   .fields input { padding-inline: 6px; }
   .fields strong, .fields input { margin: 0; }
   .fields label, .fields div { display: flex; flex-direction: column; justify-content: space-between; gap: 4px; }
-  .goods thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .goods thead, .balance-table thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
   .goods, .goods tbody { display: block; }
   .goods tr {
     display: grid;
@@ -293,6 +308,20 @@ dialog .actions { justify-content: flex-end; padding: 18px 0 0; border: 0; }
   .ledger th, .ledger td { font-size: 13px; padding-inline: 5px; }
   .ledger tr > :first-child { padding-left: var(--pad); }
   .ledger tr > :last-child { padding-right: var(--pad); }
+  .balance-table, #balances { display: block; }
+  #balances tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    gap: 6px 10px;
+    padding: 12px var(--pad);
+    border-top: 1px solid var(--line);
+  }
+  #balances tr > * { padding: 0; }
+  #balances th { grid-column: 1 / -1; }
+  #balances .sku { display: inline; margin-left: 8px; }
+  #balances td:first-of-type { text-align: left; }
+  #balances td::before { display: block; font-size: 12px; font-weight: 400; color: var(--muted); content: "Остаток"; }
+  #balances td:first-of-type::before { content: "В начале"; }
   #history button { grid-template-columns: 18px minmax(0, 1fr) auto; gap: 4px 8px; }
   #history button span:nth-child(3) { grid-area: 2 / 2; }
   #history button span:nth-child(4) { grid-area: 2 / 3; text-align: right; }
@@ -304,9 +333,10 @@ dialog .actions { justify-content: flex-end; padding: 18px 0 0; border: 0; }
   .tools button svg, #invoice .actions svg, .section-head button svg { display: none; }
   .bar .tools button { padding-inline: 2px; }
   .section-head .count { font-size: 12px; }
+  .fields { grid-template-columns: minmax(0, 1fr) auto; }
+  .fields label { grid-column: 1 / -1; }
   .goods td:nth-child(3)::before { content: "Кол-во"; white-space: nowrap; }
-  .goods td:nth-child(3) { grid-area: 2 / 2 / 3 / 4; }
+  .goods td:nth-child(3) { grid-area: 2 / 1 / 3 / 4; }
   .goods td.unit { grid-area: 2 / 4; }
-  .ledger td { overflow-wrap: anywhere; }
-  .ledger td:last-child { min-width: 95px; }
+  .modes button, dialog .actions button { padding-inline: 6px; font-size: 13px; }
 }

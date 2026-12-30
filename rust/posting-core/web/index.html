@@ -7,7 +7,7 @@
   <title>Расходная накладная · Рентген</title>
   <style>/*RENTGEN_STYLE*/</style>
 </head>
-<body>
+<body class="starting">
   <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="folder" viewBox="0 0 24 24"><path d="M3 18V5h7l2 3h8v3M3 19l3-8h16l-3 8H3Z"/></symbol>
@@ -39,16 +39,17 @@
       <h1>Расходная накладная</h1>
       <span id="state">Черновик</span>
       <div class="tools">
-        <button id="copy-open"><svg aria-hidden="true"><use href="#copy-icon"></use></svg>JSON для BSL</button>
+        <button id="copy-open" aria-haspopup="dialog" title="Скопировать или вставить сценарий JSON"><svg aria-hidden="true"><use href="#copy-icon"></use></svg>JSON для BSL</button>
         <button id="compare-open"><svg aria-hidden="true"><use href="#compare-icon"></use></svg>Сверка с BSL</button>
       </div>
     </div>
-    <p id="notice" role="status">Откройте собранный файл с включённым JavaScript и поддержкой WebAssembly.</p>
+    <p id="notice" role="status" data-tone="error">Расчёт недоступен. Откройте собранный HTML-файл в браузере с включёнными JavaScript и WebAssembly.</p>
     <div class="workspace">
       <form class="paper" id="invoice" autocomplete="off" novalidate aria-label="Расходная накладная">
         <div class="fields">
           <label for="document">Номер документа
             <input id="document" list="documents" required spellcheck="false" autocapitalize="characters" aria-describedby="code-hint">
+            <span id="document-full" class="sku" aria-hidden="true" hidden></span>
           </label>
           <datalist id="documents"></datalist>
           <span class="sr-only" id="code-hint">От 1 до 32 символов A–Z, 0–9, дефис или подчёркивание. Укажите новый номер или выберите документ из истории.</span>
@@ -76,6 +77,7 @@
           <span class="count" id="step"></span>
           <button id="latest" class="link" hidden>К последнему</button>
         </div>
+        <p id="history-note" hidden></p>
         <div id="status" role="status"></div>
         <table class="ledger" aria-label="Движения выбранного шага" hidden>
           <tbody id="movements"></tbody>
@@ -89,7 +91,7 @@
           <h2 id="balance-title">Остатки</h2>
           <span class="count" id="balance-step"></span>
         </div>
-        <table class="ledger" aria-labelledby="balance-title">
+        <table class="ledger balance-table" aria-labelledby="balance-title">
           <thead><tr><th scope="col">Товар</th><th scope="col">В начале</th><th scope="col">Остаток</th></tr></thead>
           <tbody id="balances"></tbody>
         </table>
@@ -133,12 +135,32 @@
   </dialog>
   <dialog id="copy-dialog" aria-labelledby="copy-title">
     <h2 id="copy-title">Сценарий JSON</h2>
-    <p id="copy-info">Передайте этот сценарий в BSL. Он включает начальные остатки и все шаги из истории, в том числе отказы.</p>
-    <textarea id="scenario-json" aria-label="Текст сценария" aria-describedby="copy-info" readonly spellcheck="false"></textarea>
-    <p id="copy-result" role="status"></p>
+    <div class="modes" role="group" aria-label="Обмен сценарием">
+      <button id="export-mode" aria-controls="export-panel" aria-pressed="true">Текущий сценарий</button>
+      <button id="paste-mode" aria-controls="paste-panel" aria-pressed="false">Вставить сценарий</button>
+    </div>
+    <div id="export-panel">
+      <p id="copy-info">Передайте этот сценарий в BSL. Он включает начальные остатки и все шаги из истории, в том числе отказы.</p>
+      <textarea id="scenario-json" aria-label="Текст сценария" aria-describedby="copy-info" readonly spellcheck="false"></textarea>
+      <p id="copy-result" role="status"></p>
+    </div>
+    <div id="paste-panel" hidden>
+      <p id="paste-info">Вставьте текст учебного сценария <code>rentgen.expense/1</code> до 256 КиБ. При открытии форма заново рассчитает все шаги.</p>
+      <textarea id="paste-json" aria-label="Сценарий для открытия" aria-describedby="paste-info" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+      <p id="paste-result" role="alert" data-tone="error"></p>
+    </div>
     <div class="actions">
       <button id="copy-close" data-close>Закрыть</button>
       <button id="copy" class="primary"><svg aria-hidden="true"><use href="#copy-icon"></use></svg>Копировать</button>
+      <button id="paste-open" class="primary" hidden>Проверить и открыть</button>
+    </div>
+  </dialog>
+  <dialog id="replace-dialog" aria-labelledby="replace-title" aria-describedby="replace-info">
+    <h2 id="replace-title">Заменить текущий сценарий?</h2>
+    <p id="replace-info">При открытии сценария текущая история и черновики будут потеряны.</p>
+    <div class="actions">
+      <button id="replace-cancel" data-close autofocus>Отмена</button>
+      <button id="replace-confirm" class="primary">Заменить</button>
     </div>
   </dialog>
   <dialog id="compare-dialog" aria-labelledby="compare-title">

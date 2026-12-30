@@ -1,0 +1,39 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<Form xmlns="http://v8.1c.ru/8.3/xcf/logform"
+	xmlns:cfg="http://v8.1c.ru/8.1/data/enterprise/current-config"
+	xmlns:v8="http://v8.1c.ru/8.1/data/core"
+	xmlns:xs="http://www.w3.org/2001/XMLSchema" version="2.20">
+	<AutoCommandBar name="ФормаКоманднаяПанель" id="-1"/>
+	<Events>
+		<Event name="OnOpen">ПриОткрытии</Event>
+	</Events>
+	<ChildItems>
+		<HTMLDocumentField name="РентгенHTML" id="1">
+			<DataPath>РентгенHTML</DataPath>
+			<TitleLocation>None</TitleLocation>
+			<Width>120</Width>
+			<Height>36</Height>
+			<HorizontalStretch>true</HorizontalStretch>
+			<VerticalStretch>true</VerticalStretch>
+			<ContextMenu name="РентгенHTMLКонтекстноеМеню" id="2"/>
+			<ExtendedTooltip name="РентгенHTMLРасширеннаяПодсказка" id="3"/>
+		</HTMLDocumentField>
+	</ChildItems>
+	<Attributes>
+		<Attribute name="Объект" id="1">
+			<Type>
+				<v8:Type>cfg:ExternalDataProcessorObject.ExpenseDemo</v8:Type>
+			</Type>
+			<MainAttribute>true</MainAttribute>
+		</Attribute>
+		<Attribute name="РентгенHTML" id="2">
+			<Type>
+				<v8:Type>xs:string</v8:Type>
+				<v8:StringQualifiers>
+					<v8:Length>0</v8:Length>
+					<v8:AllowedLength>Variable</v8:AllowedLength>
+				</v8:StringQualifiers>
+			</Type>
+		</Attribute>
+	</Attributes>
+</Form>

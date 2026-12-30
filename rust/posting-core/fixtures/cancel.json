@@ -1,0 +1,10 @@
+{
+  "warehouse": "SKLAD-01",
+  "request_id": "UNDO-1",
+  "command": {
+    "op": "cancel",
+    "document": "RN-001",
+    "expected_revision": 1,
+    "lines": []
+  }
+}

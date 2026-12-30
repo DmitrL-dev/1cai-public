@@ -1,11 +1,18 @@
 (() => {
   "use strict";
 
-  const wasm = Uint8Array.from(atob("/*WASM*/"), c => c.charCodeAt(0));
-  const module = new WebAssembly.Module(wasm);
-  const api = new WebAssembly.Instance(module, {}).exports;
-  const encode = new TextEncoder();
-  const decode = new TextDecoder("utf-8", {fatal: true});
+  let api, encode, decode;
+  try {
+    const wasm = Uint8Array.from(atob("/*WASM*/"), c => c.charCodeAt(0));
+    const module = new WebAssembly.Module(wasm);
+    api = new WebAssembly.Instance(module, {}).exports;
+    encode = new TextEncoder();
+    decode = new TextDecoder("utf-8", {fatal: true});
+    if (!Array.prototype.findLast || !HTMLDialogElement.prototype.showModal) return;
+  } catch {
+    // The static notice stays visible when the host cannot load this module.
+    return;
+  }
 
   function call(raw, observed) {
     if (typeof raw !== "string" || !raw.length || raw.length > 262144)

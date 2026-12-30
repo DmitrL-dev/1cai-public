@@ -1,6 +1,7 @@
 //! Deterministic, local replay of one warehouse's expense documents.
 //! The supplied trace is only compared. It never supplies a starting balance.
 
+pub mod history;
 pub mod ledger;
 pub mod model;
 #[cfg(target_arch = "wasm32")]
@@ -12,6 +13,7 @@ use serde_json::Value;
 
 pub const MAX_SCENARIO: usize = 256 * 1024;
 pub const MAX_REPORT: usize = 1024 * 1024;
+pub const MAX_OPERATION: usize = 16 * 1024;
 
 fn decode<T: DeserializeOwned + Serialize>(raw: &[u8], limit: usize) -> Option<T> {
     if raw.len() > limit {
@@ -28,6 +30,10 @@ pub fn replay(input: &[u8]) -> Result<Report, &'static str> {
     let scenario: Scenario = decode(input, MAX_SCENARIO).ok_or("INVALID_SCENARIO")?;
     let trace = ledger::run(&scenario)?;
     Ok(Report { scenario, trace })
+}
+
+pub fn operation(input: &[u8]) -> Result<history::Operation, &'static str> {
+    decode(input, MAX_OPERATION).ok_or("INVALID_OPERATION")
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]

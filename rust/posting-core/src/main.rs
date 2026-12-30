@@ -4,6 +4,9 @@ use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
+#[cfg(target_os = "linux")]
+mod journal;
+
 fn read(path: &OsStr, limit: usize, invalid: &'static str) -> Result<Vec<u8>, &'static str> {
     let mut bytes = Vec::new();
     let read: Box<dyn Read> = if path == "-" {
@@ -43,6 +46,18 @@ fn print(value: impl serde::Serialize) -> Result<(), &'static str> {
 fn execute() -> Result<bool, &'static str> {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     match args.as_slice() {
+        [action, rest @ ..] if action == "journal" => {
+            #[cfg(target_os = "linux")]
+            {
+                journal::execute(rest)?;
+                Ok(true)
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = rest;
+                Err("LINUX_JOURNAL_REQUIRED")
+            }
+        }
         [action, path] if action == "run" => {
             print(replay(&read(path, MAX_SCENARIO, "INVALID_SCENARIO")?)?)?;
             Ok(true)
@@ -57,6 +72,8 @@ fn execute() -> Result<bool, &'static str> {
         }
         [arg] if arg == "--help" || arg == "-h" => {
             println!("rentgen-expense run <scenario.json|->\nrentgen-expense compare <scenario.json|-> <report.json|->");
+            #[cfg(target_os = "linux")]
+            println!("rentgen-expense journal init DIR <opening.json|->\nrentgen-expense journal apply DIR <operation.json|->\nrentgen-expense journal report DIR\nrentgen-expense journal export DIR");
             Ok(true)
         }
         _ => Err("USAGE: rentgen-expense run SCENARIO | compare SCENARIO REPORT"),

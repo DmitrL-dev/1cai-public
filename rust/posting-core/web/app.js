@@ -1,6 +1,8 @@
 (() => {
   "use strict";
 
+  if (typeof window.expenseRun !== "function") return;
+
   const byId = id => document.getElementById(id);
   const lines = byId("lines");
   const number = byId("document");
@@ -32,6 +34,7 @@
   let report;
   let active;
   let changed = false;
+  let inspected = -1;
 
   function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -151,6 +154,21 @@
     updateControls();
   }
 
+  function showDocumentCode() {
+    const full = byId("document-full");
+    full.hidden = number.value.length < 10 || number.value.length > 32;
+    full.textContent = full.hidden ? "" : number.value;
+  }
+
+  function showHistoryNote() {
+    const step = report.trace.steps[inspected];
+    const note = byId("history-note");
+    note.hidden = !step || (inspected === report.trace.steps.length - 1 && step.document === active);
+    note.textContent = note.hidden ? "" : "Просмотр шага " + (inspected + 1) + " по документу " + step.document +
+      ". В форме остаётся текущая накладная " + active + " (ревизия " + (lastStep(active)?.revision ?? 0) +
+      "). Проведение и отмена относятся к ней.";
+  }
+
   function switchDocument() {
     if (number.value === active || !validCode(number)) return;
     const previous = currentRows();
@@ -158,8 +176,10 @@
     const renaming = !lastStep(active) && !lastStep(number.value) && !drafts.has(number.value);
     active = number.value;
     showRows(renaming ? previous : rowsFor(active));
+    showHistoryNote();
   }
 
+  number.addEventListener("input", showDocumentCode);
   number.addEventListener("change", switchDocument);
   byId("invoice").addEventListener("input", () => { changed = true; });
   byId("add-line").addEventListener("click", () => {
@@ -187,6 +207,8 @@
   }
 
   function inspect(index) {
+    inspected = index;
+    showHistoryNote();
     const step = report.trace.steps[index];
     const opening = report.scenario.opening;
     byId("history").querySelectorAll("button").forEach(button => {
@@ -304,11 +326,14 @@
     changed = false;
     active = report.trace.steps.at(-1)?.document || "RN-001";
     number.value = active;
+    showDocumentCode();
     number.setCustomValidity("");
     byId("command").open = false;
     byId("warehouse").textContent = report.scenario.warehouse;
     byId("bsl").value = "";
     byId("scenario-json").value = "";
+    byId("paste-json").value = "";
+    byId("paste-result").textContent = "";
     showRows(example ? [{ sku: "CABLE", value: "12,5" }, { sku: "SOCKET", value: "4" }] : rowsFor(active));
     showHistory();
     notice();
@@ -350,26 +375,79 @@
     }
   });
 
-  byId("open").addEventListener("click", () => byId("file").click());
-  byId("file").addEventListener("change", async event => {
-    const file = event.target.files[0];
-    event.target.value = "";
-    if (!file) return;
-    if (file.size > 256 * 1024) return notice("Сценарий должен быть не больше 256 КиБ.", true);
-    byId("open").disabled = true;
-    try {
-      const raw = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await file.arrayBuffer());
-      // Rust validates the original JSON, including duplicate keys, before rendering.
-      const result = window.expenseRunText(raw);
-      if (result.ok && changed && !window.confirm("Заменить текущую историю и черновики сценарием из файла?")) return;
-      load(result);
-    } catch {
-      notice("Не удалось прочитать файл. Нужен сценарий JSON в кодировке UTF-8.", true);
-    } finally {
-      byId("open").disabled = false;
+  const exchange = byId("copy-dialog");
+  const replaceDialog = byId("replace-dialog");
+  const pasteResult = byId("paste-result");
+  let replacement = null;
+
+  function openValidated(result) {
+    if (exchange.open) exchange.close();
+    load(result);
+    notice("Сценарий открыт. Шагов в истории — " + report.trace.steps.length + ".");
+  }
+
+  function importScenario(raw) {
+    // Both entry points leave duplicate keys and validation to Rust.
+    const result = window.expenseRunText(raw);
+    if (!result.ok) {
+      const error = "Проверьте формат сценария rentgen.expense/1 и размер до 256 КиБ. " + result.error;
+      if (exchange.open) pasteResult.textContent = error;
+      else notice(error, true);
+      return;
     }
+    if (!changed) return openValidated(result);
+    replacement = result;
+    replaceDialog.showModal();
+  }
+
+  replaceDialog.addEventListener("close", () => {
+    if (!replaceDialog.open) replacement = null;
+  });
+  byId("replace-confirm").addEventListener("click", () => {
+    const result = replacement;
+    replaceDialog.close();
+    if (result) openValidated(result);
+  });
+
+  // A delayed read cannot replace a newer edit, import or dialog.
+  let pendingRead = null;
+  function dismissRead() {
+    if (!pendingRead) return;
+    pendingRead = null;
+    byId("open").disabled = false;
+  }
+  document.addEventListener("input", dismissRead, true);
+  document.addEventListener("click", event => {
+    if (event.target.closest("button")) dismissRead();
+  }, true);
+
+  byId("open").addEventListener("click", () => {
+    if (typeof File === "undefined" || !File.prototype.arrayBuffer) return showExchange(true);
+    byId("file").click();
+  });
+  byId("file").addEventListener("change", async event => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || document.querySelector("dialog[open]")) return;
+    if (file.size > 256 * 1024) return notice("Сценарий должен быть не больше 256 КиБ.", true);
+    const request = {};
+    pendingRead = request;
+    byId("open").disabled = true;
+    let raw;
+    try {
+      const bytes = await file.arrayBuffer();
+      if (pendingRead !== request) return;
+      raw = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    } catch {
+      if (pendingRead === request) notice("Не удалось прочитать файл. Нужен сценарий JSON в кодировке UTF-8.", true);
+      return;
+    } finally {
+      if (pendingRead === request) dismissRead();
+    }
+    importScenario(raw);
   });
   byId("save").addEventListener("click", () => {
+    if (typeof Blob === "undefined" || !window.URL?.createObjectURL) return showExchange(false);
     const blob = new Blob([JSON.stringify(report.scenario)], { type: "application/json" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
@@ -379,11 +457,29 @@
     notice("В JSON включены начальные остатки и история операций. Черновики строк в файл не входят.");
   });
 
-  byId("copy-open").addEventListener("click", () => {
+  function exchangeMode(paste) {
+    byId("export-mode").setAttribute("aria-pressed", String(!paste));
+    byId("paste-mode").setAttribute("aria-pressed", String(paste));
+    byId("export-panel").hidden = byId("copy").hidden = paste;
+    byId("paste-panel").hidden = byId("paste-open").hidden = !paste;
+    if (paste) byId("paste-json").focus();
+    else byId("scenario-json").select();
+  }
+
+  function showExchange(paste) {
     byId("scenario-json").value = JSON.stringify(report.scenario);
     byId("copy-result").textContent = "";
-    byId("copy-dialog").showModal();
-    byId("scenario-json").select();
+    exchange.showModal();
+    exchangeMode(paste);
+  }
+
+  byId("copy-open").addEventListener("click", () => showExchange(false));
+  byId("export-mode").addEventListener("click", () => exchangeMode(false));
+  byId("paste-mode").addEventListener("click", () => exchangeMode(true));
+  byId("paste-json").addEventListener("input", () => { pasteResult.textContent = ""; });
+  byId("paste-open").addEventListener("click", () => {
+    pasteResult.textContent = "";
+    importScenario(byId("paste-json").value);
   });
   byId("copy").addEventListener("click", async () => {
     try {
@@ -424,4 +520,5 @@
   });
 
   load(window.expenseRun(sample), true);
+  if (report) document.body.classList.remove("starting");
 })();

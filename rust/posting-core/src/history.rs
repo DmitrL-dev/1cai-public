@@ -1,0 +1,285 @@
+//! One warehouse's ordered requests. Receipts are reconstructed from the journal.
+
+use crate::ledger::{run, valid_code};
+use crate::model::{Command, Report, Scenario, Step};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+pub const MAX_COMMANDS: usize = crate::ledger::MAX_COMMANDS;
+const HISTORY_SCHEMA: &str = "rentgen.expense.history/1";
+const CORRUPT: &str = "CORRUPT_HISTORY";
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Operation {
+    pub warehouse: String,
+    pub request_id: String,
+    pub command: Command,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct History {
+    pub schema: String,
+    pub initial: Scenario,
+    pub entries: Vec<Operation>,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Receipt {
+    pub schema: String,
+    pub request_id: String,
+    /// One-based position of the original request, including business rejections.
+    pub position: usize,
+    pub step: Step,
+}
+
+impl History {
+    pub fn new(initial: Scenario) -> Result<Self, &'static str> {
+        if !initial.commands.is_empty() {
+            return Err("INVALID_SCENARIO");
+        }
+        run(&initial)?;
+        Ok(Self {
+            schema: HISTORY_SCHEMA.into(),
+            initial,
+            entries: Vec::new(),
+        })
+    }
+
+    /// Revalidate the entire journal, including histories supplied by a caller.
+    pub fn report(&self) -> Result<Report, &'static str> {
+        if self.schema != HISTORY_SCHEMA
+            || !self.initial.commands.is_empty()
+            || self.entries.len() > MAX_COMMANDS
+        {
+            return Err(CORRUPT);
+        }
+        let mut ids = BTreeSet::new();
+        for entry in &self.entries {
+            if entry.warehouse != self.initial.warehouse
+                || !valid_code(&entry.request_id)
+                || !ids.insert(entry.request_id.as_str())
+            {
+                return Err(CORRUPT);
+            }
+        }
+        let mut scenario = self.initial.clone();
+        scenario.commands = self.entries.iter().map(|e| e.command.clone()).collect();
+        let trace = run(&scenario).map_err(|_| CORRUPT)?;
+        Ok(Report { scenario, trace })
+    }
+
+    /// Return the original receipt and whether this call appended the request.
+    /// Business rejections occupy a position and can be replayed.
+    pub fn apply(&mut self, op: Operation) -> Result<(Receipt, bool), &'static str> {
+        let Report {
+            mut scenario,
+            trace,
+        } = self.report()?;
+        if !valid_code(&op.request_id) {
+            return Err("INVALID_OPERATION");
+        }
+        // Validate the wire fields even for conflicts and full journals. Only the
+        // final replay below determines the actual business outcome.
+        let single = Scenario {
+            warehouse: op.warehouse.clone(),
+            commands: vec![op.command.clone()],
+            ..self.initial.clone()
+        };
+        run(&single).map_err(|_| "INVALID_OPERATION")?;
+        if op.warehouse != self.initial.warehouse {
+            return Err("WAREHOUSE_MISMATCH");
+        }
+
+        let existing = self
+            .entries
+            .iter()
+            .position(|e| e.request_id == op.request_id);
+        let (index, step) = if let Some(index) = existing {
+            if self.entries[index] != op {
+                return Err("REQUEST_CONFLICT");
+            }
+            (index, trace.steps.get(index).cloned().ok_or(CORRUPT)?)
+        } else {
+            if self.entries.len() == MAX_COMMANDS {
+                return Err("HISTORY_FULL");
+            }
+            scenario.commands.push(op.command.clone());
+            let mut updated = run(&scenario).map_err(|_| "INVALID_OPERATION")?;
+            (self.entries.len(), updated.steps.pop().ok_or(CORRUPT)?)
+        };
+        let receipt = Receipt {
+            schema: "rentgen.expense.receipt/1".into(),
+            request_id: op.request_id.clone(),
+            position: index + 1,
+            step,
+        };
+        let appended = existing.is_none();
+        if appended {
+            self.entries.push(op);
+        }
+        Ok((receipt, appended))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Balance, Line};
+
+    fn initial() -> Scenario {
+        Scenario {
+            schema: "rentgen.expense/1".into(),
+            warehouse: "W".into(),
+            opening: vec![Balance {
+                sku: "A".into(),
+                milli: 3,
+            }],
+            commands: vec![],
+        }
+    }
+
+    fn post(id: &str, document: &str, milli: i64) -> Operation {
+        Operation {
+            warehouse: "W".into(),
+            request_id: id.into(),
+            command: Command {
+                op: "post".into(),
+                document: document.into(),
+                expected_revision: 0,
+                lines: vec![Line {
+                    sku: "A".into(),
+                    milli,
+                }],
+            },
+        }
+    }
+
+    fn unchanged_on_error(history: &mut History, op: Operation, error: &'static str) {
+        let before = history.clone();
+        assert_eq!(history.apply(op), Err(error));
+        assert_eq!(*history, before);
+    }
+
+    #[test]
+    fn retries_return_the_original_step_even_after_stock_is_restored() {
+        let mut history = History::new(initial()).unwrap();
+        let first = post("R-1", "D", 3);
+        let second = post("R_2", "E", 1);
+        let (accepted, added) = history.apply(first.clone()).unwrap();
+        assert!(added);
+        assert_eq!(accepted.schema, "rentgen.expense.receipt/1");
+        assert_eq!(accepted.request_id, "R-1");
+        assert_eq!(accepted.position, 1);
+        assert_eq!(accepted.step.status, "OK");
+        let (rejected, added) = history.apply(second.clone()).unwrap();
+        assert!(added);
+        assert_eq!(rejected.position, 2);
+        assert_eq!(rejected.step.status, "INSUFFICIENT_STOCK");
+        assert_eq!(rejected.step.balances, accepted.step.balances);
+
+        let undo = Operation {
+            warehouse: "W".into(),
+            request_id: "R3".into(),
+            command: Command {
+                op: "cancel".into(),
+                document: "D".into(),
+                expected_revision: 1,
+                lines: vec![],
+            },
+        };
+        let (restored, _) = history.apply(undo).unwrap();
+        assert_eq!(restored.step.balances, initial().opening);
+        let mut loaded: History =
+            serde_json::from_slice(&serde_json::to_vec(&history).unwrap()).unwrap();
+        assert_eq!(loaded.apply(first), Ok((accepted, false)));
+        assert_eq!(loaded.apply(second), Ok((rejected, false)));
+        assert_eq!(loaded, history);
+        let report = loaded.report().unwrap();
+        assert_eq!(report.scenario.commands.len(), 3);
+        assert_eq!(report.trace.steps[2], restored.step);
+        assert_eq!(
+            loaded.apply(post("R4", "E", 1)).unwrap().0.step.status,
+            "OK"
+        );
+    }
+
+    #[test]
+    fn validation_and_request_conflicts_do_not_consume_a_position() {
+        let mut history = History::new(initial()).unwrap();
+        let id = "A".repeat(32);
+        history.apply(post(&id, "D", 2)).unwrap();
+        let long_id = "A".repeat(33);
+        for bad in ["", "lower", "A B", "Ä", long_id.as_str()] {
+            unchanged_on_error(&mut history, post(bad, "D", 1), "INVALID_OPERATION");
+        }
+        let mut foreign = post(&id, "D", 2);
+        foreign.warehouse.clear();
+        unchanged_on_error(&mut history, foreign.clone(), "INVALID_OPERATION");
+        foreign.warehouse = "OTHER".into();
+        unchanged_on_error(&mut history, foreign, "WAREHOUSE_MISMATCH");
+        unchanged_on_error(&mut history, post(&id, "D", 0), "INVALID_OPERATION");
+        // The same total split across two lines is a different request.
+        let mut split = post(&id, "D", 1);
+        split.command.lines.push(split.command.lines[0].clone());
+        unchanged_on_error(&mut history, split, "REQUEST_CONFLICT");
+        let mut changed = post(&id, "D", 2);
+        changed.command.expected_revision = 1;
+        unchanged_on_error(&mut history, changed, "REQUEST_CONFLICT");
+    }
+
+    #[test]
+    fn full_history_still_accepts_retries_and_detects_conflicts() {
+        let mut history = History::new(initial()).unwrap();
+        let first = post("0", "D", 1);
+        let (original, _) = history.apply(first.clone()).unwrap();
+        for i in 1..MAX_COMMANDS {
+            let (receipt, added) = history.apply(post(&i.to_string(), "E", 3)).unwrap();
+            assert!(added);
+            assert_eq!(receipt.position, i + 1);
+            assert_eq!(receipt.step.status, "INSUFFICIENT_STOCK");
+        }
+        assert_eq!(history.apply(first), Ok((original, false)));
+        assert_eq!(history.entries.len(), 64);
+        unchanged_on_error(&mut history, post("0", "D", 2), "REQUEST_CONFLICT");
+        unchanged_on_error(&mut history, post("NEW", "E", 0), "INVALID_OPERATION");
+        unchanged_on_error(&mut history, post("NEW", "E", 1), "HISTORY_FULL");
+    }
+
+    #[test]
+    fn untrusted_initial_state_and_journal_are_checked_before_every_retry() {
+        let op = post("R", "D", 1);
+        let mut bad = initial();
+        bad.commands.push(op.command.clone());
+        assert_eq!(History::new(bad), Err("INVALID_SCENARIO"));
+        let mut bad = initial();
+        bad.opening.clear();
+        assert_eq!(History::new(bad), Err("INVALID_SCENARIO"));
+
+        let mut valid = History::new(initial()).unwrap();
+        valid.apply(op.clone()).unwrap();
+        valid.apply(post("S", "E", 1)).unwrap();
+        let corruptions: &[fn(&mut History)] = &[
+            |h| h.schema.clear(),
+            |h| h.initial.commands.push(post("T", "D", 1).command),
+            |h| h.initial.opening[0].milli = -1,
+            |h| h.entries[1].warehouse = "OTHER".into(),
+            |h| h.entries[1].request_id = "R".into(),
+            |h| h.entries[1].request_id.clear(),
+            |h| h.entries[1].command.lines.clear(),
+            |h| {
+                h.entries = (0..=MAX_COMMANDS)
+                    .map(|i| post(&i.to_string(), "D", 1))
+                    .collect()
+            },
+        ];
+        for mutate in corruptions {
+            let mut history = valid.clone();
+            mutate(&mut history);
+            assert_eq!(history.report(), Err("CORRUPT_HISTORY"));
+            unchanged_on_error(&mut history, op.clone(), "CORRUPT_HISTORY");
+        }
+    }
+}

@@ -9,6 +9,7 @@ on:
       - rust/posting-core/**
       - integrations/expense-bsl/**
       - tests/gui/browser/expense-offline.mjs
+      - scripts/verification/expense_journal.py
       - tests/gui/browser/package*.json
   pull_request:
     paths:
@@ -16,6 +17,7 @@ on:
       - rust/posting-core/**
       - integrations/expense-bsl/**
       - tests/gui/browser/expense-offline.mjs
+      - scripts/verification/expense_journal.py
       - tests/gui/browser/package*.json
 
 permissions:
@@ -42,6 +44,7 @@ jobs:
           test "$(id -u)" -ne 0
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python3 -B integrations/expense-bsl/check_source.py
+          python3 -B integrations/expense-bsl/check_workbook.py
           mkdir -p output/expense
           printf 'CARGO_TARGET_DIR=%s/expense-target\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
           rustup toolchain install 1.92.0 --profile minimal --target wasm32-unknown-unknown
@@ -67,11 +70,40 @@ jobs:
             target="$RUNNER_TEMP/expense-$copy"
             cargo +1.92.0 build --locked --offline --manifest-path "$MANIFEST" --release --lib --target-dir "$target" --target wasm32-unknown-unknown
             module="$target/wasm32-unknown-unknown/release/rentgen_posting_core.wasm"
-            "$CARGO_TARGET_DIR/release/examples/offline" "$module" "$target/expense.html"
+            "$CARGO_TARGET_DIR/release/examples/offline" "$module" "$target/expense.html" "$target/Workbook.bsl"
           done
           cmp "$RUNNER_TEMP/expense-a/expense.html" "$RUNNER_TEMP/expense-b/expense.html"
+          cmp "$RUNNER_TEMP/expense-a/Workbook.bsl" "$RUNNER_TEMP/expense-b/Workbook.bsl"
           install -m 644 "$RUNNER_TEMP/expense-a/expense.html" output/expense/rentgen-expense.html
+          install -m 644 "$RUNNER_TEMP/expense-a/Workbook.bsl" output/expense/Workbook.bsl
           install -m 644 "$RUNNER_TEMP/expense-a/wasm32-unknown-unknown/release/rentgen_posting_core.wasm" output/expense/module.wasm
+      - name: Parse Check and the generated Workbook with the pinned BSL parser
+        shell: bash
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "$RUNNER_TEMP/expense-bsl.XXXXXXXX")"
+          digest=de97f571e6474c5c151cf859294f589ee01152de3b4826b43e1a80b69ee2602a
+          curl -fsSL --retry 3 --max-time 180 --proto '=https' \
+            'https://github.com/1c-syntax/bsl-language-server/releases/download/v1.0.5/bsl-language-server-1.0.5-exec.jar' -o "$work/bsl.jar"
+          printf '%s  %s\n' "$digest" "$work/bsl.jar" | sha256sum -c -
+          # Use the parser library only. Never start the language server or execute BSL.
+          unzip -q "$work/bsl.jar" 'BOOT-INF/lib/*.jar' -d "$work"
+          test -s "$work/BOOT-INF/lib/bsl-parser-0.37.2.jar"
+          libs="$work/BOOT-INF/lib/*"
+          "$JAVA_HOME_21_X64/bin/javac" --release 21 -proc:none -encoding UTF-8 \
+            -cp "$libs" -d "$work/classes" integrations/expense-bsl/CheckFormSyntax.java
+          check=integrations/expense-bsl/ExpenseDemo/Forms/Check/Ext/Form/Module.bsl
+          workbook=output/expense/Workbook.bsl
+          timeout 90s "$JAVA_HOME_21_X64/bin/java" -Xmx512m -XX:ActiveProcessorCount=2 \
+            -cp "$work/classes:$libs" CheckFormSyntax "$check" "$workbook" "$digest" "$work/syntax.json"
+          jq -e --arg check "$(sha256sum "$check" | cut -d' ' -f1)" \
+            --arg workbook "$(sha256sum "$workbook" | cut -d' ' -f1)" \
+            '(.modules | map(.sha256)) == [$check, $workbook] and all(.modules[]; .errors == 0)' "$work/syntax.json"
+          install -m 644 "$work/syntax.json" output/expense/syntax.json
+      - name: Verify persistent CLI sessions and save replayable evidence
+        run: |
+          python3 -B scripts/verification/expense_journal.py
       - name: Open without a network and replay in fresh sandboxed browser processes
         run: |
           node tests/gui/browser/expense-offline.mjs

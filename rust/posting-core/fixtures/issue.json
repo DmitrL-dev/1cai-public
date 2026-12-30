@@ -1,0 +1,14 @@
+{
+  "warehouse": "SKLAD-01",
+  "request_id": "STEP-1",
+  "command": {
+    "op": "post",
+    "document": "RN-001",
+    "expected_revision": 0,
+    "lines": [
+      {"sku": "SOCKET", "milli": 4000},
+      {"sku": "CABLE", "milli": 7500},
+      {"sku": "CABLE", "milli": 5000}
+    ]
+  }
+}

@@ -3,12 +3,12 @@ use std::collections::BTreeMap;
 
 const MAX_MILLI: i64 = 999_999_999_999;
 const MAX_ITEMS: usize = 32;
-const MAX_COMMANDS: usize = 64;
+pub(crate) const MAX_COMMANDS: usize = 64;
 const INVALID: &str = "INVALID_SCENARIO";
 
 type Positions<'a> = BTreeMap<&'a str, usize>;
 
-fn valid_code(code: &str) -> bool {
+pub(crate) fn valid_code(code: &str) -> bool {
     (1..=32).contains(&code.len())
         && code
             .bytes()

@@ -30,15 +30,64 @@ const moduleBytes = Buffer.from(embedded[1], "base64");
 assert.equal(hash(moduleBytes), hash(readFileSync(resolve(output, "module.wasm"))));
 assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(moduleBytes)), []);
 const saved = resolve(output, "saved.json");
+const workbook = readFileSync(resolve(output, "Workbook.bsl"), "utf8");
+
+// Parse a deliberately tiny, closed set of generated statements. This test
+// neither evaluates arbitrary BSL nor claims that a host can execute the form.
+function unpackWorkbook(source) {
+  const lines = source.split("\n");
+  let i = 0;
+  const requireLine = text => assert.equal(lines[i++], text);
+  requireLine("\ufeff&НаКлиенте");
+  requireLine("Процедура ПриОткрытии(Отказ)");
+  requireLine("    Части = Новый Массив;");
+  let count = 0;
+  while (lines[i]?.startsWith("    Фрагмент")) {
+    requireLine("    Фрагмент" + count++ + "(Части);");
+  }
+  assert.ok(count > 0);
+  requireLine('    РентгенHTML = СтрСоединить(Части, "");');
+  requireLine("КонецПроцедуры");
+  const result = [];
+  for (let part = 0; part < count; part++) {
+    requireLine("");
+    requireLine("&НаКлиенте");
+    requireLine("Процедура Фрагмент" + part + "(Части)");
+    let rows = 0;
+    while (lines[i]?.startsWith("    Части.Добавить(")) {
+      const row = lines[i++];
+      assert.ok(++rows <= 96 && row.length < 1024);
+      if (row === "    Части.Добавить(Символы.ПС);") result.push("\n");
+      else {
+        const literal = row.match(/^    Части\.Добавить\("((?:""|[^"\r\n])*)"\);$/u);
+        assert.ok(literal);
+        result.push(literal[1].replaceAll('""', '"'));
+      }
+    }
+    assert.ok(rows > 0);
+    requireLine("КонецПроцедуры");
+  }
+  assert.deepEqual(lines.slice(i), [""]);
+  return result.join("");
+}
+const unpacked = unpackWorkbook(workbook);
+assert.equal(hash(unpacked), hash(html));
+assert.throws(() => unpackWorkbook(workbook.replace("Фрагмент0(Части);", "Фрагмент1(Части);")));
+assert.throws(() => unpackWorkbook(workbook + "unexpected\n"));
+assert.throws(() => unpackWorkbook(workbook.replace("Символы.ПС", "Вызвать()")));
 
 async function openOffline(name, width, height, exercise) {
+  const unavailable = name === "no-js" || name === "no-wasm";
   const browser = await chromium.launch({channel: "chromium", headless: true, chromiumSandbox: true});
   const errors = [];
   const requests = [];
   const context = await browser.newContext({
     viewport: {width, height}, offline: true, acceptDownloads: true,
-    serviceWorkers: "block", locale: "ru-RU",
+    serviceWorkers: "block", locale: "ru-RU", javaScriptEnabled: name !== "no-js",
   });
+  if (name === "no-wasm") {
+    await context.addInitScript(() => Object.defineProperty(window, "WebAssembly", {value: undefined}));
+  }
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   page.on("pageerror", error => errors.push(error.message));
@@ -49,11 +98,13 @@ async function openOffline(name, width, height, exercise) {
     if (request.url() !== url && !request.url().startsWith("blob:")) requests.push(request.method());
   });
   try {
-    await page.goto(url);
+    if (name !== "workbook-html") await page.goto(url);
     assert.equal(await page.evaluate(() => navigator.onLine), false);
-    await expect(page.locator("#lines tr")).toHaveCount(2);
-    await expect(page.locator("#warehouse")).toHaveText("SKLAD-01");
-    await expect(page.locator("#notice")).toHaveText("");
+    if (!unavailable && name !== "workbook-html") {
+      await expect(page.locator("#lines tr")).toHaveCount(2);
+      await expect(page.locator("#warehouse")).toHaveText("SKLAD-01");
+      await expect(page.locator("#notice")).toHaveText("");
+    }
     const dimensions = () => page.evaluate(() => ({
       client: document.documentElement.clientWidth,
       content: document.documentElement.scrollWidth,
@@ -189,10 +240,88 @@ await openOffline("fixture", 1024, 820, async page => {
   return {steps: 10, cli_matched: true, manual_report_matched: true};
 });
 
+// Exercise the exact HTML extracted from the BSL module in a new page with
+// scripts isolated from the parent. No client, SDK or native execution here.
+await openOffline("workbook-html", 1280, 970, async page => {
+  await page.evaluate(markup => {
+    const frame = document.createElement("iframe");
+    frame.setAttribute("sandbox", "allow-scripts");
+    frame.width = "960";
+    frame.height = "860";
+    frame.srcdoc = markup;
+    document.body.replaceChildren(frame);
+  }, unpacked);
+  const frame = page.frameLocator("iframe");
+  await expect(frame.locator("#lines tr")).toHaveCount(2);
+  await frame.locator("#post").click();
+  await expect(frame.locator("#revision")).toHaveText("1");
+  await frame.locator("#copy-open").click();
+  const current = await frame.locator("#scenario-json").inputValue();
+  assert.equal(run(current).trace.steps[0].balances[0].milli, 107500);
+  await frame.locator("#paste-mode").click();
+  await frame.locator("#paste-json").fill('{"schema":null}');
+  await frame.locator("#paste-open").click();
+  await expect(frame.locator("#paste-result")).toContainText("INVALID_SCENARIO");
+  await frame.locator("#paste-json").fill(scenario);
+  await frame.locator("#paste-open").click();
+  await frame.locator("#replace-cancel").click();
+  await expect(frame.locator("#paste-json")).toHaveValue(scenario);
+  await frame.locator("#export-mode").click();
+  await expect(frame.locator("#scenario-json")).toHaveValue(current);
+  await frame.locator("#paste-mode").click();
+  await frame.locator("#paste-open").click();
+  await frame.locator("#replace-confirm").click();
+  await expect(frame.locator("#copy-dialog")).not.toBeVisible();
+  await expect(frame.locator("#history button")).toHaveCount(10);
+  await frame.locator("#history button[data-step='1']").click();
+  await expect(frame.locator("#history-note")).toContainText("RN-002");
+  await frame.locator("#latest").click();
+  await frame.locator("#copy-open").click();
+  assert.deepEqual(JSON.parse(await frame.locator("#scenario-json").inputValue()), expected.scenario);
+  await frame.locator("#copy-close").click();
+  await frame.locator("#compare-open").click();
+  await frame.locator("#bsl").fill(JSON.stringify(expected));
+  await frame.locator("#compare").click();
+  await expect(frame.locator("#comparison")).toHaveAttribute("data-matched", "true");
+  return {steps: 10, text_transfer: true, native_session: false, html: hash(unpacked)};
+});
+
+await openOffline("narrow", 360, 800, async (page, fits) => {
+  const sku = "X".repeat(32);
+  const input = {
+    schema: "rentgen.expense/1", warehouse: "W".repeat(32),
+    opening: [{sku, milli: 999999999999}],
+    commands: [{document: "N".repeat(32), op: "post", expected_revision: 0,
+      lines: [{sku, milli: 999999999999}]}],
+  };
+  const raw = JSON.stringify(input);
+  await page.setInputFiles("#file", {name: "large.json", mimeType: "application/json", buffer: Buffer.from(raw)});
+  await expect(page.locator("#history button")).toHaveCount(1);
+  await expect(page.locator("#balances [data-milli='0']")).toHaveCount(1);
+  await expect(page.locator("#document-full")).toHaveText(input.commands[0].document);
+  await fits();
+  await page.click("#cancel");
+  await expect(page.locator("#balances [data-milli='999999999999']")).toHaveCount(1);
+  await expect(page.locator("#history button")).toHaveCount(2);
+  return {steps: 2, restored_milli: 999999999999, code_length: sku.length};
+});
+
+for (const name of ["no-js", "no-wasm"]) {
+  await openOffline(name, 390, 844, async page => {
+    await expect(page.locator("#notice")).toBeVisible();
+    await expect(page.locator("#notice")).toContainText("Расчёт недоступен");
+    for (const selector of ["#post", "#open", "#save", "#cancel"]) {
+      await expect(page.locator(selector)).toBeHidden();
+    }
+    return {steps: 0, warning_visible: true, actions_hidden: true};
+  });
+}
+
 const receipt = {
   schema: 1, source, run: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT,
   scope: "expense-local-replay", native_session: false,
   html: hash(html), wasm: hash(moduleBytes), cli: hash(readFileSync(cli)),
+  workbook: hash(workbook),
   scenario: hash(scenario), expected: hash(readFileSync(resolve(fixtures, "expected.json"))),
   reports,
 };
