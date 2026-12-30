@@ -413,6 +413,47 @@ test('a foreign Windows project or mismatched owner report pin refuses even the 
   }
 });
 
+for (const [profile,settings,prepare] of [
+  ['Linux',options,prepared],['Windows',windowsOptions,preparedWindows]
+]) test(profile+' refuses a return from another project with identical snapshot, path and bytes',settings,async t=>{
+  const f=await prepare(t);
+  assert.deepEqual(await f.activate(),{ready:false,ownedReview:true});
+  await f.run(call);
+  const left=f.window.activeTextEditor;
+  left.selection=new Selection(8,27,8,17);
+  await f.run(compare);
+  const right=f.window.activeTextEditor;
+  const docs=[left.document,right.document], uris=docs.map(doc=>doc.uri);
+  assert.deepEqual(uris.map(uri=>uri.scheme),['rentgen-owned-source','rentgen-owned-review']);
+  assert.equal(hash(left.document.getText()),f.replies.source.ref.raw_sha256);
+  assert.ok(right.document.getText().includes(f.replies.compare.report.explanation.changed));
+  const highlight=new Selection(1,4,1,4+'ПодключитьВнешнююКомпоненту'.length);
+  assert.deepEqual(left.selection,highlight);
+  assert.equal(f.flags.get(available),true);
+
+  // The original three replies share a source object. Replace only the return frame.
+  const other='f5d60e03-523c-44c3-837d-2766ce52db33';
+  const expected=structuredClone(f.replies.return);
+  assert.deepEqual(expected,{source:f.replies.source.source});
+  assert.notEqual(expected.source.ref.snapshot.project_id,other);
+  expected.source.ref.snapshot.project_id=other;
+  f.replies.return=(await frames(other)).return;
+  assert.deepEqual(f.replies.return,expected);
+
+  const failure={message:'INVALID_OWNED_RESPONSE'};
+  await assert.rejects(f.run(back),failure);
+  assert.equal(f.flags.get(available),false);
+  assert.equal(f.window.activeTextEditor,right);
+  assert.deepEqual(left.selection,highlight);
+  assert.deepEqual(docs.map(doc=>doc.getText()),[hidden,hidden]);
+  assert.deepEqual(uris.map(f.read),[hidden,hidden]);
+  const versions=docs.map(doc=>doc.version);
+  for (const command of [back,call]) await assert.rejects(f.run(command),failure);
+  assert.deepEqual(f.requests,['source','compare','return']);
+  assert.deepEqual(docs.map(doc=>doc.version),versions);
+  assert.deepEqual(docs.map(doc=>doc.getText()),[hidden,hidden]);
+});
+
 for (const [reason,write,code] of [
   ['bad UTF-8',peer=>peer.write(Buffer.from([0xff,10])),'INVALID_OWNED_RESPONSE'],
   ['second frame',peer=>peer.write('{}\n{}\n'),'INVALID_OWNED_RESPONSE'],
