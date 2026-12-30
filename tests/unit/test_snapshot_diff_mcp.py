@@ -82,10 +82,13 @@ def test_diff_schema_requires_explicit_pair_and_has_no_budget_controls(changes):
     assert error.value.code == "INVALID_ARGUMENT"
 
 
-@pytest.mark.parametrize("platform", ["linux", "win32"])
-@pytest.mark.parametrize("tool", ["rentgen_snapshot_diff", "rentgen_semantic_query",
-                                  "rentgen_source_list", "rentgen_source_read"])
-def test_sdk_diff_worker_keeps_cancel_callback_until_owner_drains(monkeypatch, platform, tool):
+@pytest.mark.parametrize("platform,tool,native", [
+    (platform, tool, native)
+    for platform in ("linux", "win32")
+    for tool, native in (("rentgen_snapshot_diff", False), ("rentgen_semantic_query", False),
+                         ("rentgen_source_list", True), ("rentgen_source_read", True))
+] + [("linux", "rentgen_source_list", False), ("linux", "rentgen_source_read", False)])
+def test_sdk_diff_worker_keeps_cancel_callback_until_owner_drains(monkeypatch, platform, tool, native):
     monkeypatch.setattr(stdio_mcp, "sys", SimpleNamespace(platform=platform))
     cancellations = stdio_mcp._WorkerCancellations()
     entered, release = Event(), Event()
@@ -105,7 +108,7 @@ def test_sdk_diff_worker_keeps_cancel_callback_until_owner_drains(monkeypatch, p
 
     async def scenario():
         scope = None
-        if tool in {"rentgen_source_list", "rentgen_source_read"}:
+        if native:
             from pathlib import Path
 
             # Only the SDK callback lifetime is tested here. No module is loaded.
@@ -199,11 +202,13 @@ def _response(reply, protocol_request_id="diff-7"):
 
 
 @pytest.mark.parametrize("tool", ["rentgen_source_read", "rentgen_source_list"])
-def test_source_writer_requires_complete_frame_and_current_registration(tmp_path, monkeypatch, tool):
+@pytest.mark.parametrize("mode", ["native", "plain", "plain_project"])
+def test_source_writer_requires_complete_frame_and_current_registration(tmp_path, monkeypatch, tool, mode):
     """Real SDK, registry and authorization with a controlled source result."""
     from hashlib import sha256
     from uuid import uuid4
 
+    from project_access_test_support import grant_membership, revoke_membership
     from rentgen_core import _sqlite
     from rentgen_core.context import SnapshotRef
     from rentgen_core.local import LocalRuntime
@@ -212,16 +217,20 @@ def test_source_writer_requires_complete_frame_and_current_registration(tmp_path
     from rentgen_core.sources import SourceEntry, SourcePage, SourceRef
 
     monkeypatch.setattr(capabilities, "_platform", "linux")
+    monkeypatch.setattr(stdio_mcp, "sys", SimpleNamespace(platform="linux"))
     registry = ProjectRegistry.create(tmp_path / "registry.sqlite3")
     root = tmp_path / "live"
     root.mkdir()
-    project = registry.register(PRINCIPAL, source_root=root, state_root=tmp_path / "state", display_name="Source")
+    owner = Principal("source-owner", "local_os")
+    project = registry.register(owner, source_root=root, state_root=tmp_path / "state", display_name="Source")
     runtime = LocalRuntime(registry.path, graph_reader_factory=object())
     snapshot = SnapshotRef(project.project_id, BEFORE, BEFORE)
     catalog = SnapshotCatalogEntry(
         snapshot, "c" * 64, "d" * 64, "generations/" + BEFORE, 1, "2026-01-01T00:00:00+00:00",
     )
-    with runtime.state_context(PRINCIPAL, project.project_id).state.transaction(PRINCIPAL, write=True) as tx:
+    state = runtime.state_context(owner, project.project_id).state
+    with state.transaction(owner, write=True) as tx:
+        grant_membership(tx, PRINCIPAL, {"project:read"})
         tx.commit_publication(
             expected_head=tx.get_project_head(), catalog=catalog,
             layers=(SnapshotLayer("base", 0, "base", None, "unresolved", "unknown"),),
@@ -234,27 +243,72 @@ def test_source_writer_requires_complete_frame_and_current_registration(tmp_path
     listing = tool == "rentgen_source_list"
     if not listing:
         args.update(layer_id="base", relative_path=entries[-1].ref.relative_path)
-    value = SourcePage(entries, None) if listing else (entries[-1].ref, raw)
-    monkeypatch.setattr(LocalRuntime, "_source_request", lambda *a, **kw: value)
-    scope = stdio_mcp.McpScope(project.project_id, [tool], (tmp_path / "unused.so", "0" * 64, None),
-                               native_snapshot_reads=True)
-    reply = stdio_mcp._execute(runtime, PRINCIPAL, tool, args, scope=scope, protocol_request_id=41)
-    assert not reply.isError, reply.structuredContent
-    frame = _response(reply, 41)
 
-    def deliver(document, *, denied=True):
+    def source_request(self, *a, **kw):
+        assert (self.snapshot_core is not None) == (mode == "native")
+        if kw.get("path") == "missing.bsl" or kw.get("page", {}).get("layer") == "missing":
+            raise CoreError("INVALID_QUERY_OPTIONS" if listing else "SOURCE_NOT_FOUND", "PRIVATE_SOURCE_FAILURE")
+        return SourcePage(entries, None) if listing else (entries[-1].ref, raw)
+
+    monkeypatch.setattr(LocalRuntime, "_source_request", source_request)
+    if mode == "native":
+        scope = stdio_mcp.McpScope(project.project_id, [tool], (tmp_path / "unused.so", "0" * 64, None),
+                                   native_snapshot_reads=True)
+    else:
+        scope = stdio_mcp.McpScope(project.project_id, [tool]) if mode == "plain_project" else stdio_mcp.McpScope()
+
+    def execute(arguments, request_id, error=None):
+        reply = stdio_mcp._execute(runtime, PRINCIPAL, tool, arguments, scope=scope, protocol_request_id=request_id)
+        assert reply.isError is (error is not None), reply.structuredContent
+        if error:
+            assert reply.structuredContent["error"]["code"] == error
+        # Follow the SDK's actual ServerResult and stdio serialization, including extras.
+        message = types.JSONRPCMessage(types.JSONRPCResponse(
+            jsonrpc="2.0", id=request_id,
+            result=types.ServerResult(reply).model_dump(by_alias=True, mode="json", exclude_none=True),
+        ))
+        return json.loads(message.model_dump_json(by_alias=True, exclude_none=True))
+
+    frame = execute(args, 41)
+    assert frame["result"]["_meta"][stdio_mcp._OUTPUT_SCOPE]["project_id"] == project.project_id
+
+    def deliver(document, *, denied="PROJECT_ACCESS_UNAVAILABLE", startup=scope, revoke=False):
         stream = io.BytesIO()
-        stdio_mcp._GuardedOutput(stream, runtime, PRINCIPAL, scope=scope)._write(json.dumps(document) + "\n")
+        writer = stdio_mcp._GuardedOutput(stream, runtime, PRINCIPAL, scope=startup)
+        if revoke:
+            encode = writer._bytes
+
+            def encode_then_revoke(public):
+                encoded = encode(public)
+                if public["result"]["structuredContent"] == document["result"]["structuredContent"]:
+                    with state.transaction(owner, write=True) as tx:
+                        revoke_membership(tx, PRINCIPAL)
+                return encoded
+
+            monkeypatch.setattr(writer, "_bytes", encode_then_revoke)
+        writer._write(json.dumps(document) + "\n")
         output = stream.getvalue()
         result = json.loads(output)["result"]
-        assert "_meta" not in result and json.loads(result["content"][0]["text"]) == result["structuredContent"]
+        assert set(result) == {"isError", "content", "structuredContent"}
+        assert json.loads(result["content"][0]["text"]) == result["structuredContent"]
         if denied:
-            assert result["isError"] and result["structuredContent"]["error"]["code"] == "PROJECT_ACCESS_UNAVAILABLE"
+            assert result["isError"] and result["structuredContent"]["error"]["code"] == denied
             assert b"PRIVATE_SOURCE" not in output and b"QUJD" not in output
         else:
-            assert result["structuredContent"] == reply.structuredContent
+            assert result["isError"] is document["result"]["isError"]
+            assert result["structuredContent"] == document["result"]["structuredContent"]
 
-    deliver(frame, denied=False)
+    deliver(frame, denied=None)
+    if mode == "plain":
+        deliver(frame, denied=None, startup=None)
+    deliver(frame, startup=stdio_mcp.McpScope(PROJECT, [tool]))
+    for missing in (None, "content", "structuredContent"):
+        broken = deepcopy(frame)
+        result = broken["result"]
+        del result["_meta"]
+        if missing:
+            del result[missing]
+        deliver(broken)
     for fault in ("partial", "id_type", "scope_id_type", "text_number", "extra_meta", "extra_content", "snapshot"):
         broken = deepcopy(frame)
         result = broken["result"]
@@ -280,13 +334,39 @@ def test_source_writer_requires_complete_frame_and_current_registration(tmp_path
         result["content"][0]["text"] = stdio_mcp._json(payload)
         deliver(broken)
 
-    # The original state path, membership and catalog remain valid.
-    with _sqlite.transaction(registry.path, write=True) as db:
-        if listing:
-            db.execute("UPDATE projects SET display_name=?", ("renamed",))
-        else:
-            db.execute("UPDATE projects SET source_root=?", (str(tmp_path / "moved"),))
+    missing = {"layer": "missing"} if listing else {"relative_path": "missing.bsl"}
+    failure = execute(args | missing, "read-error", "INVALID_QUERY_OPTIONS" if listing else "SOURCE_NOT_FOUND")
+    absent = execute(args | {"snapshot_id": AFTER}, "no-snapshot", "SNAPSHOT_NOT_FOUND")
+    for removed in ("_meta", "content", "structuredContent", stdio_mcp._SOURCE_ERROR):
+        broken = deepcopy(failure)
+        del broken["result"][removed]
+        deliver(broken)
+    # Damage must not downgrade a selected snapshot to a permission-only check.
+    broken = deepcopy(failure)
+    broken["result"]["_meta"][stdio_mcp._OUTPUT_SCOPE]["binding"] = None
+    deliver(broken)
+
+    # Revocation after public encoding covers both bound results and errors
+    # raised before a catalog row could be selected.
+    for response in (frame, failure, absent):
+        deliver(response, denied=None)
+        deliver(response, denied="PROJECT_FORBIDDEN", revoke=True)
+        with state.transaction(owner, write=True) as tx:
+            grant_membership(tx, PRINCIPAL, {"project:read"})
+        deliver(response, denied=None)
+
+    # Keep the state path, read permission and snapshot ID unchanged.
+    if mode == "plain_project":
+        with _sqlite.transaction(state.path, write=True) as db:
+            db.execute("UPDATE snapshots SET graph_hash=?", ("e" * 64,))
+    else:
+        with _sqlite.transaction(registry.path, write=True) as db:
+            if listing:
+                db.execute("UPDATE projects SET display_name=?", ("renamed",))
+            else:
+                db.execute("UPDATE projects SET source_root=?", (str(tmp_path / "moved"),))
     deliver(frame)
+    deliver(failure)
 
 
 def _emit(boundary, document, *, guard=None):

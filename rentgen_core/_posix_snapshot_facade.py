@@ -11,6 +11,7 @@ from ._verified_graph import VerifiedGraphLimits
 from .context import Principal, SnapshotRef
 from .errors import CoreError
 from .manifests import parse_manifest
+from .snapshots import SnapshotCatalogEntry
 from .source_paths import validate_source_path
 from .sources import SnapshotCapabilities, SnapshotReadLimits, SourceRef, _source_page
 from .state import ProjectState
@@ -34,6 +35,9 @@ class PosixSnapshotSources:
     _graph_limits: VerifiedGraphLimits
     _authorize_read: Callable[[], None]
     _checkpoint_reader: type | None = field(default=None, repr=False, compare=False)
+    _expected_catalog: SnapshotCatalogEntry | None = field(
+        default=None, repr=False, compare=False, kw_only=True
+    )
     _owner: tuple = field(default_factory=_owner, init=False, repr=False, compare=False)
     _busy: bool = field(default=False, init=False, repr=False, compare=False)
 
@@ -44,6 +48,9 @@ class PosixSnapshotSources:
                 or type(self._limits) is not PosixSnapshotLimits
                 or type(self._graph_limits) is not VerifiedGraphLimits
                 or (self._checkpoint_reader is not None and not callable(self._checkpoint_reader))
+                or (self._expected_catalog is not None and (
+                    type(self._expected_catalog) is not SnapshotCatalogEntry
+                    or self._expected_catalog.snapshot != self.snapshot))
                 or not callable(self._authorize_read)):
             raise CoreError("INVALID_QUERY_OPTIONS", "Typed trusted POSIX facade inputs required")
         if not callable(getattr(self._factory, "open_verified", None)):
@@ -86,6 +93,8 @@ class PosixSnapshotSources:
         try:
             with ExitStack() as stack:
                 options = {}
+                if self._expected_catalog is not None:
+                    options["expected_catalog"] = self._expected_catalog
                 if self._checkpoint_reader is not None:
                     from ._sqlite import close_checkpoints
 

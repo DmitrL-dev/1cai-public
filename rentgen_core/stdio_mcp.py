@@ -16,7 +16,7 @@ import sqlite3
 import sys
 from uuid import uuid4
 
-from .context import SnapshotRef
+from .context import Explicit, SnapshotRef
 from .errors import CoreError
 from .local import LocalRuntime
 from .local_identity import current_local_principal
@@ -34,6 +34,7 @@ MAX_PENDING_CALLS = 8
 MAX_PROPOSAL_RESULT_BYTES = 131072
 MAX_PROPOSAL_ARGUMENT_BYTES = 24576
 _OUTPUT_SCOPE = "rentgenOutputScope"
+_SOURCE_ERROR = "rentgenSourceError"
 _DIFF_TOOL = "rentgen_snapshot_diff"
 _SEMANTIC_TOOL = "rentgen_semantic_query"
 _BATCH_TOOL = "rentgen_source_batch"
@@ -1122,9 +1123,12 @@ def _json(value):
     )
 
 
+def _guard_source_reads(scope):
+    return sys.platform == "linux" or (type(scope) is McpScope and scope.native_snapshot_reads)
+
+
 def _source_binding(runtime, principal, project, snapshot):
     """Keep only a fingerprint on the SDK envelope between worker and writer."""
-    from .context import Explicit
     from .resolver import ContextResolver
 
     registry = runtime.registry
@@ -1137,7 +1141,7 @@ def _source_binding(runtime, principal, project, snapshot):
 
 
 def _validate_source_output(document, scope, project):
-    """Validate the public frame after removing its one private scope."""
+    """Validate both SDK representations and remove the private error marker."""
     result = document["result"]
     payload = result["structuredContent"]
     if (
@@ -1145,14 +1149,23 @@ def _validate_source_output(document, scope, project):
         or type(document["id"]) not in {int, str}
         or type(scope["protocol_request_id"]) is not type(document["id"])
         or scope["protocol_request_id"] != document["id"] or scope["project_id"] != project
-        or set(result) != {"content", "structuredContent", "isError"} or result["isError"] is not False
-        or type(payload) is not dict or set(payload) != {"result", "request_id"}
-        or payload["request_id"] != scope["request_id"] or type(payload["result"]) is not dict
+        or type(payload) is not dict
         or result["content"] != [{"type": "text", "text": _json(payload)}]
         or _diff_payload_hash(payload) != scope["payload_sha256"]
     ):
         raise ValueError("Invalid snapshot source output")
     expected = asdict(SnapshotRef(project, scope["snapshot_id"], scope["snapshot_id"]))
+    fields = {"content", "structuredContent", "isError"}
+    if result.get("isError") is True:
+        if (set(result) != fields | {_SOURCE_ERROR} or result[_SOURCE_ERROR] != _diff_payload_hash(scope)
+                or set(payload) != {"error"} or payload["error"]["request_id"] != scope["request_id"]):
+            raise ValueError("Invalid snapshot source error")
+        del result[_SOURCE_ERROR]
+        return
+    if (set(result) != fields or result["isError"] is not False
+            or set(payload) != {"result", "request_id"} or payload["request_id"] != scope["request_id"]
+            or type(payload["result"]) is not dict):
+        raise ValueError("Invalid snapshot source result")
     body = payload["result"]
     if set(body) == {"entries", "next_cursor"} and type(body["entries"]) is list:
         rows = body["entries"]
@@ -1172,16 +1185,25 @@ def _execute(
 
     request_id = str(uuid4())
     proposal_context = None
+    private = None
     permissions = frozenset()
     family = "proposal"
     try:
         prepared = validate_arguments(name, arguments, scope=scope)
         require_operation(name)
-        source_binding = None
         if name in _PINNED_SNAPSHOTS and type(scope) is McpScope and scope.native_snapshot_reads:
             runtime = replace(runtime, snapshot_core=scope.semantic[:2])
-            if name in _SOURCE_TOOLS:
-                source_binding = _source_binding(runtime, principal, scope.project_id, arguments["snapshot_id"])
+        if name in _SOURCE_TOOLS and _guard_source_reads(scope):
+            # A server without --project may serve several projects. Bind this
+            # reply to the validated request, never to a connection-wide default.
+            selected = Explicit(arguments["project_id"])
+            snapshot_id = arguments["snapshot_id"]
+            private = _wire_scope(selected, {"project:read"}, request_id, "source")
+            # A missing snapshot can fail selection. Its error still needs the
+            # requested project's permission at the final delivery boundary.
+            authority = private[_OUTPUT_SCOPE]
+            authority.update(snapshot_id=snapshot_id, protocol_request_id=protocol_request_id, binding=None)
+            authority["binding"] = _source_binding(runtime, principal, selected.project_id, snapshot_id)
         if name in mcp_generations.TOOLS:
             return mcp_generations.execute(runtime, principal, name, arguments, request_id, protocol_request_id)
         elif name == _DIFF_TOOL:
@@ -1426,12 +1448,8 @@ def _execute(
                 "Tool result exceeds 2 MiB; use a smaller page or the local CLI",
             )
         structured = json.loads(text)
-        private = None
-        if source_binding is not None:
-            private = _wire_scope(scope, {"project:read"}, request_id, "source")
-            private[_OUTPUT_SCOPE].update(snapshot_id=arguments["snapshot_id"], binding=source_binding,
-                                          protocol_request_id=protocol_request_id,
-                                          payload_sha256=_diff_payload_hash(structured))
+        if private is not None:
+            private[_OUTPUT_SCOPE]["payload_sha256"] = _diff_payload_hash(structured)
         return CallToolResult(
             content=[TextContent(type="text", text=text)],
             structuredContent=structured,
@@ -1468,10 +1486,17 @@ def _execute(
             permissions,
             family,
         )
+    error_meta = {}
+    if private is not None:
+        private[_OUTPUT_SCOPE]["payload_sha256"] = _diff_payload_hash(payload)
+        # Error bodies have no source ref. Bind the project and selection in
+        # a separate SDK field, recognizable even if _meta itself was lost.
+        error_meta = {"_meta": private, _SOURCE_ERROR: _diff_payload_hash(private[_OUTPUT_SCOPE])}
     return CallToolResult(
         content=[TextContent(type="text", text=_json(payload))],
         structuredContent=payload,
         isError=True,
+        **error_meta,
     )
 
 
@@ -1586,7 +1611,7 @@ def create_server(runtime, principal, *, cancellations=None, scope=None):
                     scope=scope,
                     **({"cancelled": lambda: cancellations.active.get(request_id, False)}
                        if name in {_DIFF_TOOL, *_NATIVE_READ, "rentgen_capture"}
-                       or (scope.native_snapshot_reads and name in _SOURCE_TOOLS) else {}),
+                       or (name in _SOURCE_TOOLS and _guard_source_reads(scope)) else {}),
                 ),
                 abandon_on_cancel=False,
                 limiter=limiter,
@@ -1615,7 +1640,8 @@ class _GuardedOutput:
         self._stream = stream
         self._runtime = runtime
         self._principal = principal
-        self._source_project = scope.project_id if scope is not None and scope.native_snapshot_reads else None
+        self._guard_sources = _guard_source_reads(scope)
+        self._source_project = scope.project_id if scope is not None else None
 
     @staticmethod
     def _error(document, request_id, code, message):
@@ -1686,6 +1712,8 @@ class _GuardedOutput:
             ))
             return self._write_bytes(raw, text)
         protected_keys = set()
+        if type(result) is dict and _SOURCE_ERROR in result:
+            protected_keys.add("source")
         draft_diagnostic = False
         for payload in payloads:
             body = payload.get("result") if type(payload) is dict else None
@@ -1701,7 +1729,7 @@ class _GuardedOutput:
                 } & body.keys()
                 # A damaged SDK frame can lose its scope and individual fields
                 # while still carrying source bytes, paths or a page cursor.
-                if self._source_project is not None and (
+                if self._guard_sources and (
                     {"ref", "raw_sha256", "data", "entries", "next_cursor"} & body.keys()
                 ):
                     protected_keys.add("source")
@@ -1774,7 +1802,9 @@ class _GuardedOutput:
                 if type(permissions) is not list or permissions not in allowed:
                     raise ValueError("Invalid internal output permissions")
                 if family == "source":
-                    _validate_source_output(document, scope, self._source_project)
+                    if not self._guard_sources:
+                        raise ValueError("Unexpected protected source output")
+                    _validate_source_output(document, scope, self._source_project or scope["project_id"])
                 if family in _NATIVE_READ.values() and (family in protected_keys or not result.get("isError")):
                     if (malformed_text or len(payloads) != 2 or payloads[0] != payloads[1]
                             or result.get("isError") or protected_keys != {family}
@@ -1810,7 +1840,7 @@ class _GuardedOutput:
                 # All transformations and size checks precede this last access
                 # check. Write and flush run synchronously in this same worker.
                 try:
-                    if family == "source":
+                    if family == "source" and not (result["isError"] and scope["binding"] is None):
                         current = _source_binding(self._runtime, self._principal, scope["project_id"], scope["snapshot_id"])
                         if current != scope["binding"]:
                             raise ValueError("Source snapshot changed before delivery")

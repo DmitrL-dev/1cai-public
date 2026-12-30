@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import sqlite3
 import sys
+from typing import Callable
 from uuid import uuid4
 
 from .errors import CoreError
@@ -706,7 +707,42 @@ def _capture(args, runtime, ctx):
     )
 
 
-def _snapshot_command(args, runtime, principal):
+@dataclass(frozen=True, repr=False)
+class _PlainSourceOutput:
+    runtime: LocalRuntime
+    principal: Principal
+    project_id: str
+    matches_selection: Callable[[], bool] | None = None
+    file: tuple[Path, bytes] | None = None
+
+    def authorize(self):
+        if self.matches_selection is None:
+            # Request validation or initial selection failed before a snapshot was bound.
+            self.runtime.state_context(self.principal, self.project_id, permissions={"project:read"})
+            return
+        try:
+            if self.matches_selection():
+                return
+        except CoreError as exc:
+            if exc.code not in {"PROJECT_NOT_FOUND", "PROJECT_STATE_MISMATCH", "SNAPSHOT_NOT_FOUND",
+                                "SNAPSHOT_CORRUPT", "SNAPSHOT_SCHEMA_MISMATCH"}:
+                raise
+        raise CoreError("SOURCE_REF_MISMATCH", "Snapshot binding changed")
+
+
+def _write_source_file(path, raw):
+    # Exclusive creation never overwrites an existing file, including a symlink.
+    with path.open("xb") as output:
+        output.write(raw)
+
+
+def _snapshot_command(args, runtime, principal, *, scope=None):
+    plain = None
+    if (args.command in {"source-list", "source-read"} and sys.platform == "linux"
+            and runtime.snapshot_core is None):
+        plain = _PlainSourceOutput(runtime, principal, args.project)
+        if scope is not None:
+            scope.plain_source = plain
     ref, snapshot_id = None, args.snapshot
     if args.command == "source-list":
         from .source_catalog import source_query
@@ -744,9 +780,6 @@ def _snapshot_command(args, runtime, principal):
     runtime = replace(
         runtime, graph_reader_factory=runtime.graph_reader_factory or _graph_factory()
     )
-    if args.command == "source-list":
-        page = dict(limit=100 if args.limit is None else args.limit, cursor=args.cursor, **filters)
-        return runtime._source_request(principal, args.project, snapshot_id, page=page)
     if args.command in {"graph-resolve", "impact"}:
         ctx = runtime.resolve(principal, args.project, snapshot_id)
         require_snapshot(ctx)
@@ -755,8 +788,24 @@ def _snapshot_command(args, runtime, principal):
         if args.command == "graph-resolve":
             return ctx.graph.resolve_module(ref)
         return ctx.graph.impact(ref, depth=1 if args.depth is None else args.depth)
-    ref, raw = runtime._source_request(principal, args.project, snapshot_id, ref=ref,
-                                       layer=args.layer, path=args.path)
+    if args.command == "source-list":
+        query = {"page": dict(limit=100 if args.limit is None else args.limit, cursor=args.cursor, **filters)}
+    else:
+        query = dict(ref=ref, layer=args.layer, path=args.path)
+    if plain is not None:
+        def on_selected(matches_selection):
+            nonlocal plain
+            plain = replace(plain, matches_selection=matches_selection)
+            if scope is not None:
+                scope.plain_source = plain
+
+        query["on_selected"] = on_selected
+    answer = runtime._source_request(principal, args.project, snapshot_id, **query)
+    if plain is not None and plain.matches_selection is None:
+        raise CoreError("SOURCE_REF_MISMATCH", "Missing snapshot binding")
+    if args.command == "source-list":
+        return answer
+    ref, raw = answer
     result = {"ref": ref, "raw_sha256": ref.raw_sha256, "size_bytes": len(raw)}
     if args.base64:
         return {
@@ -764,10 +813,13 @@ def _snapshot_command(args, runtime, principal):
             "encoding": "base64",
             "data": base64.b64encode(raw).decode("ascii"),
         }
-    # Explicit local output, after authorization and complete verified source read.
-    # Exclusive creation never overwrites an existing file, including a symlink.
-    with args.output.open("xb") as output:
-        output.write(raw)
+    if plain is not None and scope is not None:
+        # Serialize the receipt before either CLI output can disclose data.
+        scope.plain_source = replace(plain, file=(args.output, raw))
+    else:
+        if plain is not None:
+            plain.authorize()
+        _write_source_file(args.output, raw)
     return {**result, "output": str(args.output.absolute())}
 
 
@@ -779,6 +831,7 @@ class _ProposalScope:
     diff_principal: object = None
     diff_project_id: str | None = None
     request_id: str | None = None
+    plain_source: _PlainSourceOutput | None = None
 
 
 @dataclass(frozen=True)
@@ -1814,7 +1867,7 @@ def _execute(args, *, proposal_scope=None):
             frozenset(permissions),
         )
     if args.command in {"source-list", "source-read", "graph-resolve", "impact"}:
-        return _snapshot_command(args, runtime, principal)
+        return _snapshot_command(args, runtime, principal, scope=proposal_scope)
     if args.command == "state-migrate":
         from .state_migration import migrate_project_state
 
@@ -1998,12 +2051,14 @@ def _default(value):
     raise TypeError("Unsupported command result")
 
 
-def _emit(value, *, stream=None):
-    print(
-        json.dumps(value, default=_default, ensure_ascii=True, allow_nan=False),
-        file=stream or sys.stdout,
-        flush=True,
-    )
+def _emit(value, *, stream=None, plain_source=None):
+    encoded = json.dumps(value, default=_default, ensure_ascii=True, allow_nan=False)
+    if plain_source is not None:
+        if plain_source.file is not None:
+            plain_source.authorize()
+            _write_source_file(*plain_source.file)
+        plain_source.authorize()
+    print(encoded, file=stream or sys.stdout, flush=True)
 
 
 def _write_diff_output(encoded):
@@ -2033,12 +2088,15 @@ def _emit_error(payload, scope, request_id):
                 ensure_ascii=True, allow_nan=False)
         print(encoded, flush=True)
         return
-    if scope.context is None:
+    if scope.context is None and scope.plain_source is None:
         _emit(payload)
         return
     encoded = json.dumps(payload, ensure_ascii=True, allow_nan=False)
     try:
-        _proposal_permissions(scope.context, scope.permissions)
+        if scope.plain_source is not None:
+            scope.plain_source.authorize()
+        else:
+            _proposal_permissions(scope.context, scope.permissions)
     except CoreError as exc:
         encoded = json.dumps(
             exc.to_dict(request_id), ensure_ascii=True, allow_nan=False
@@ -2113,7 +2171,7 @@ def main(argv=None) -> int:
             else:
                 print(encoded.decode("utf-8"), flush=True)
         else:
-            _emit({"result": result, "request_id": request_id})
+            _emit({"result": result, "request_id": request_id}, plain_source=scope.plain_source)
         return 0
     except CoreError as exc:
         _emit_error(exc.to_dict(request_id), scope, request_id)

@@ -149,7 +149,7 @@ jobs:
             rust/platform-research/fixtures/delivery.rs -o "$RENTGEN_OWNED_DELIVERY"
           python -m pytest -q --tb=short \
             tests/unit/test_native_owned_component.py tests/unit/test_native_owned_review.py \
-            tests/unit/test_installed_source_cycles.py \
+            tests/unit/test_installed_source_cycles.py tests/unit/test_plain_cli_output.py tests/unit/test_snapshot_diff_mcp.py \
             tests/unit/test_semantic_core.py tests/unit/test_native_snapshot_facade.py tests/unit/test_retained_git_base.py \
             tests/unit/test_retained_git_plan.py tests/unit/test_retained_directory_chain.py \
             tests/unit/test_git_module_review.py tests/unit/test_git_module_moves.py \
@@ -545,9 +545,9 @@ jobs:
             ([.observations[0].snapshot,.observations[3].snapshot] as $snapshots |
               .source_cycles |
               {list:[1,1],read:[1,1],batch:[1,1],semantic:[1,1]} as $native |
-              {list:2,read:2} as $plain |
+              {list:1,read:1} as $plain |
               {list:0,read:0,batch:0,semantic:0} as $denied |
-              {list:[2,2],read:[2,2]} as $allowed_pair |
+              {list:[1,1],read:[1,1]} as $allowed_pair |
               {list:[0,0],read:[0,0]} as $denied_pair |
               . == {method:"linux-inotify",files_per_snapshot:8,
                     native:{cli:$native,mcp:$native},plain:{cli:$plain,mcp:$plain},
@@ -654,6 +654,70 @@ jobs:
             '. + {tree:$tree,run:$run,attempt:$attempt,manifest_sha256:$manifest,verifier_sha256:$script,
                   changed_file:$path,old_source_sha256:$old,new_source_sha256:$new}' \
             "$RUNNER_TEMP/core-cost.json" > output/semantic-bytes-cost.json
+      - name: Fetch the unchanged wheel inputs from the two-pass revision
+        if: matrix.python == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[plain-source]')
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          path: output/plain-reference
+          ref: 3fefeef8809b02e8a34654c4d8e2d6af9be6dcc8
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /pyproject.toml
+            /LICENSE
+            /packaging/core/README.md
+            /rentgen_core/
+            /rentgen_graph/
+            /rentgen_diagnostics/
+      - name: Compare two new offline CLI installs on both retained SDK snapshots
+        if: matrix.python == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[plain-source]')
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C output/plain-reference rev-parse HEAD)" = 3fefeef8809b02e8a34654c4d8e2d6af9be6dcc8
+          test "$(git -C output/plain-reference rev-parse 'HEAD^{tree}')" = 99cb12dee6373ccfc090bf7b48e08868ec81f524
+          script=scripts/verification/plain_source_cost.py
+          git show "$GITHUB_SHA:$script" | cmp - "$script"
+          mkdir -m 0700 "$RUNNER_TEMP/plain-control"
+          python -I -B -m build --no-isolation --wheel --outdir "$RUNNER_TEMP/plain-control" "$PWD/output/plain-reference"
+          wheel=rentgen_core-0.1.0.dev20-py3-none-any.whl
+          python -I -B "$script" "$GITHUB_SHA" "$PWD/output/plain-reference" "$RUNNER_TEMP/plain-control/$wheel" "$PWD/dist/$wheel" \
+            > "$RUNNER_TEMP/plain-source-cost.json"
+          jq -e --arg sha "$GITHUB_SHA" --arg tree "$(git rev-parse 'HEAD^{tree}')" --arg run "$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" \
+            --arg verifier "$(sha256sum "$script" | cut -d' ' -f1)" --arg old "$(sha256sum "$RUNNER_TEMP/plain-control/$wheel" | cut -d' ' -f1)" \
+            --arg query_hash "$(sha256sum output/installed-source-queries.json | cut -d' ' -f1)" \
+            --arg capture_hash "$(sha256sum output/installed-linux-capture/acceptance.json | cut -d' ' -f1)" \
+            --arg timer_hash "$(sha256sum /usr/bin/time | cut -d' ' -f1)" \
+            --slurpfile queries output/installed-source-queries.json --slurpfile capture output/installed-linux-capture/acceptance.json '
+            def middle: sort | (.[2] + .[3]) / 2;
+            def cost:
+              .samples as $s |
+              ($s | length) == 6 and all($s[]; type == "array" and length == 4 and
+                all(.[]; type == "number" and . > 0 and . == floor)) and
+              .medians == [range(4) as $i | [$s[] | .[$i]] | middle] and
+              .paired == {wall_ns: ([$s[] | .[2] - .[0]] | middle),
+                          peak_rss_kib: ([$s[] | .[3] - .[1]] | middle)};
+            .schema == "plain-source-cost-v1" and .scope == "installed-linux-cli-no-module" and
+            .source_commit == $sha and .source_tree == $tree and .run == $run and
+            .control_commit == "3fefeef8809b02e8a34654c4d8e2d6af9be6dcc8" and
+            .control_tree == "99cb12dee6373ccfc090bf7b48e08868ec81f524" and
+            .platform == "linux-x86_64" and .python == "3.11.15" and .version == "0.1.0.dev20" and
+            .before_sha256 == $old and $old == "883630f3783b6768d428b644039973a5dfc5009485a5381861bc642f24d77865" and
+            .before_inventory_sha256 == "50b40b11283cbc2c5d65e3a938bdddbc60e4f81a4ad7e881a11a7e8bfcad6489" and
+            .after_inventory_sha256 == $capture[0].wheel.product_source_inventory_sha256 and
+            .after_inventory_sha256 != .before_inventory_sha256 and .after_sha256 == $queries[0].wheel_sha256 and
+            .queries_sha256 == $query_hash and .capture_sha256 == $capture_hash and .timer_sha256 == $timer_hash and
+            .after_sha256 == $capture[0].wheel.sha256 and .after_sha256 != $old and .verifier_sha256 == $verifier and
+            .method.columns == ["A_wall_ns","A_peak_rss_kib","B_wall_ns","B_peak_rss_kib"] and
+            .method.bytecode_cache == false and .pairs == 6 and .order == ["AB","BA","AB","BA","AB","BA"] and
+            .snapshots == $queries[0].source_cycles.plain_by_snapshot.snapshots and .files_per_snapshot == 8 and
+            ([.cases[]|[.snapshot,.command]] == [.snapshots[] as $s | [$s,"source-list"],[$s,"source-read"]]) and
+            (.cases|length) == 4 and all(.cases[]; .cycles == [2,1] and (.result_sha256|test("^[a-f0-9]{64}$")) and
+              cost)
+          ' "$RUNNER_TEMP/plain-source-cost.json"
+          mv "$RUNNER_TEMP/plain-source-cost.json" output/plain-source-cost.json
       - name: Upload scoped evidence and development artifacts
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
@@ -668,6 +732,7 @@ jobs:
             output/installed-linux-capture/semantic.json
             output/installed-source-queries.json
             output/semantic-bytes-cost.json
+            output/plain-source-cost.json
             output/installed-linux-capture/source-pairs.json
             output/installed-linux-capture/metadata-pairs.json
             output/installed-linux-capture/preview-pairs.json

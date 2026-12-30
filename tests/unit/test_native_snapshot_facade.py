@@ -17,7 +17,9 @@ import pytest
 from project_access_test_support import revoke_membership
 from rentgen_core import _posix_snapshot_session as posix, _sqlite, cli, local, resolver, stdio_mcp as mcp
 from rentgen_core.errors import CoreError
-from rentgen_core.sources import SnapshotReadLimits
+from rentgen_core.manifests import sha256
+from rentgen_core.registry import ProjectRegistry
+from rentgen_core.sources import SnapshotReadLimits, SourceEntry, SourcePage, SourceRef
 from test_posix_snapshot_session import make_generation, PROJECT, MODULE
 from test_semantic_core import installed, native, private_launcher
 
@@ -218,7 +220,150 @@ def test_sdk_uses_one_read_connection_per_verified_session_and_closes_it(install
             db.execute("SELECT 1")
     sessions.clear()
     old = mcp._execute(runtime, g.principal, tool, args, scope=mcp.McpScope(PROJECT, [tool]))
-    assert not old.isError and old.structuredContent["result"] == raw and sessions == [None, None]
+    assert not old.isError and old.structuredContent["result"] == raw and sessions == [None]
+
+
+@pytest.fixture
+def plain_sources(tmp_path, make_generation, monkeypatch, request):
+    if sys.platform != "linux":
+        pytest.skip("Linux plain source requests")
+    monkeypatch.delenv("RENTGEN_SEMANTIC_MODULE", raising=False)
+    monkeypatch.setattr(local, "_semantic_module", lambda *_: pytest.fail("Unexpected native loader"))
+    damage = getattr(request, "param", None)
+    g = make_generation(graph_damage="schema" if damage == "schema" else None)
+    registry = ProjectRegistry.create(tmp_path / "registry.sqlite3")
+    with _sqlite.transaction(registry.path, write=True) as db:
+        db.execute("INSERT INTO projects VALUES (?,?,?,?)",
+                   (PROJECT, str(tmp_path / "absent-live"), str(g.root), "Retained fixture"))
+    if damage in {"peer", "graph"}:
+        leaf = g.path / ("sources/base/data.xml" if damage == "peer" else "graph.sqlite3")
+        raw = leaf.read_bytes()
+        leaf.write_bytes(bytes([raw[0] ^ 1]) + raw[1:])
+    runtime = local.LocalRuntime(registry.path, graph_reader_factory=g.options["graph_reader_factory"])
+    ref = SourceRef(g.snapshot, "base", MODULE, sha256(g.contents[MODULE]))
+    return g, runtime, ref
+
+
+def _plain_query(route, ref):
+    return {"list": dict(page=dict(query="Caller", kind="module", layer="base", limit=1)),
+            "path": dict(layer="base", path=MODULE), "ref": dict(ref=ref)}[route]
+
+
+@pytest.mark.parametrize("route", ["list", "path", "ref"])
+@pytest.mark.parametrize("pinned", [False, True], ids=["head", "pinned"])
+def test_plain_source_request_copies_each_artifact_once(plain_sources, monkeypatch, route, pinned):
+    g, runtime, ref = plain_sources
+    copy = posix._PosixSnapshotSession._copy
+    passes = {}
+
+    def observed(session, relative, *args, **options):
+        assert session._checkpoints is None
+        passes.setdefault(session, []).append(relative)
+        return copy(session, relative, *args, **options)
+
+    monkeypatch.setattr(posix._PosixSnapshotSession, "_copy", observed)
+    snapshot = g.snapshot.snapshot_id if pinned else None
+    result = runtime._source_request(g.principal, PROJECT, snapshot, **_plain_query(route, ref))
+    if route == "list":
+        assert result == SourcePage((SourceEntry(ref, len(g.contents[MODULE]), "utf-8"),), None)
+    else:
+        assert result == (ref, g.contents[MODULE])
+    (session, paths), = passes.items()
+    expected = ["manifest.json", "inputs/callgraph.ndjson", "inputs/scanner-coverage.json", "graph.sqlite3"]
+    assert sorted(paths) == sorted(expected + ["sources/base/" + p for p in g.contents])
+    assert session._phase == "closed" and not session._buffers
+    assert session.validation_summary["verified_total_bytes"] == g.copied
+
+
+@pytest.mark.parametrize("plain_sources", ["peer", "graph", "schema"], indirect=True)
+def test_plain_source_request_verifies_excluded_peer_and_graph(plain_sources):
+    # The schema variant has a valid graph hash and a missing required table.
+    g, runtime, ref = plain_sources
+    for route in ("list", "path", "ref"):
+        with pytest.raises(CoreError) as caught:
+            runtime._source_request(g.principal, PROJECT, None, **_plain_query(route, ref))
+        assert caught.value.code == "SNAPSHOT_CORRUPT"
+
+
+def _change_catalog_row(g):
+    # Only the publication timestamp changes in this disposable catalog.
+    with _sqlite.transaction(g.state.path, write=True) as db:
+        db.execute("UPDATE snapshots SET published_at=? WHERE project_id=? AND snapshot_id=?",
+                   ("2001-01-01T00:00:00+00:00", PROJECT, g.snapshot.snapshot_id))
+
+
+@pytest.mark.parametrize("phase", ["before_entry", "active"])
+def test_plain_source_request_binds_the_initial_catalog_row(plain_sources, monkeypatch, phase):
+    g, runtime, ref = plain_sources
+    enter = posix._PosixSnapshotSession.__enter__
+    sessions = []
+
+    def changed(session):
+        sessions.append(session)
+        if phase == "before_entry":
+            _change_catalog_row(g)
+        active = enter(session)
+        if phase == "active":
+            _change_catalog_row(g)
+        return active
+
+    monkeypatch.setattr(posix._PosixSnapshotSession, "__enter__", changed)
+    with pytest.raises(CoreError) as caught:
+        runtime._source_request(g.principal, PROJECT, None, ref=ref)
+    assert caught.value.code == "SNAPSHOT_CORRUPT"
+    session, = sessions
+    assert session._phase == "closed" and not session._buffers
+    assert session._used == (0 if phase == "before_entry" else g.copied)
+
+
+@pytest.mark.parametrize("route", ["list", "path", "ref"])
+@pytest.mark.parametrize("change,code", [
+    ("cancel", "OPERATION_INTERRUPTED"), ("registration", "SOURCE_REF_MISMATCH"),
+    ("catalog", "SOURCE_REF_MISMATCH"), ("revoke", "PROJECT_FORBIDDEN"),
+])
+def test_plain_source_request_checks_after_successful_close(plain_sources, monkeypatch, route, change, code):
+    g, runtime, ref = plain_sources
+    finish = posix._PosixSnapshotSession.__exit__
+    closed = []
+
+    def after(session, kind, value, traceback):
+        result = finish(session, kind, value, traceback)
+        assert kind is None and session._phase == "closed" and not session._buffers
+        assert session.validation_summary["verified_total_bytes"] == g.copied
+        closed.append(session)
+        if change == "registration":
+            with _sqlite.transaction(runtime.registry_path, write=True) as db:
+                db.execute("UPDATE projects SET display_name='other' WHERE project_id=?", (PROJECT,))
+        elif change == "catalog":
+            _change_catalog_row(g)
+        elif change == "revoke":
+            with g.state.transaction(g.owner, write=True) as tx:
+                revoke_membership(tx, g.principal)
+        return result
+
+    def cancelled():
+        return change == "cancel" and bool(closed)
+
+    monkeypatch.setattr(posix._PosixSnapshotSession, "__exit__", after)
+    if route == "ref":
+        with pytest.raises(CoreError) as caught:
+            runtime._source_request(g.principal, PROJECT, None, ref=ref, cancelled=cancelled)
+        assert caught.value.code == code
+    else:
+        tool = LIST if route == "list" else READ
+        args = dict(project_id=PROJECT, snapshot_id=g.snapshot.snapshot_id)
+        if tool == LIST:
+            args.update(_plain_query(route, ref)["page"])
+        else:
+            args.update(layer_id="base", relative_path=MODULE)
+        reply = mcp._execute(runtime, g.principal, tool, args, scope=mcp.McpScope(PROJECT, [tool]),
+                             cancelled=cancelled)
+        assert reply.isError and reply.structuredContent["error"]["code"] == code
+        assert "result" not in reply.structuredContent
+        text = reply.content[0].text
+        assert json.loads(text) == reply.structuredContent
+        assert MODULE not in text and base64.b64encode(g.contents[MODULE]).decode() not in text
+    assert len(closed) == 1
 
 
 @native

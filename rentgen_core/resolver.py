@@ -115,7 +115,7 @@ class ContextResolver:
                 )
         return project_id, project, state, catalog
 
-    def _posix_sources(self, principal, state, catalog, authorize_read, loader):
+    def _posix_sources(self, principal, state, catalog, authorize_read, loader, *, expected_catalog=None):
         from ._posix_snapshot_facade import PosixSnapshotSources
         from ._posix_snapshot_session import PosixSnapshotLimits
         from ._verified_graph import VerifiedGraphLimits
@@ -129,41 +129,72 @@ class ContextResolver:
              if self.posix_graph_limits is None else self.posix_graph_limits),
             authorize_read if authorize_read is not None else lambda: None,
             _checkpoint_reader=loader() if loader is not None else None,
+            _expected_catalog=expected_catalog,
         )
 
     def _source_request(self, principal, selection, snapshot_id, *, loader, authorize_read,
-                        page=None, ref=None, layer=None, path=None):
+                        page=None, ref=None, layer=None, path=None, on_selected=None):
         """Return only the requested data. No unverified context escapes to the caller."""
-        if loader is None:
+        def read(sources):
+            if page is not None:
+                return sources.list_entries(**page)
+            if ref is not None:
+                return ref, sources.read_source(ref)
+            return sources.read_path(layer, path)
+
+        if loader is None and sys.platform != "linux":
             context = self.resolve_context(principal, selection, snapshot_id)
             require_snapshot(context)
-            sources = context.sources
-        else:
-            project_id, project, state, catalog = self._select(principal, selection, snapshot_id)
-            if sys.platform != "linux":
-                raise CoreError("CAPABILITY_UNAVAILABLE", "Native snapshot checkpoints require Linux")
-            if catalog is None:
-                raise CoreError("SNAPSHOT_REQUIRED", "A published project snapshot is required")
-            authorize_read()
-            sources = self._posix_sources(principal, state, catalog, authorize_read, loader)
-            request = getattr(sources._checkpoint_reader, "source_request", None)
-            if request is not None:
-                def current():
-                    registration = self.registry.get(project_id)
-                    with state.transaction(principal) as tx:
-                        tx.require_all({"project:read"})
-                        published = tx.get_snapshot(catalog.snapshot.snapshot_id)
-                    authorize_read()
-                    return registration, published
+            return read(context.sources)
 
-                return request(sources, (project, catalog), current, page=page, reference=ref,
-                               layer=layer, path=path)
-            sources._verify()  # Earlier ABI 1 modules keep the original two sessions.
-        if page is not None:
-            return sources.list_entries(**page)
-        if ref is not None:
-            return ref, sources.read_source(ref)
-        return sources.read_path(layer, path)
+        project_id, project, state, catalog = self._select(principal, selection, snapshot_id)
+        if sys.platform != "linux":
+            raise CoreError("CAPABILITY_UNAVAILABLE", "Native snapshot checkpoints require Linux")
+        if catalog is None:
+            raise CoreError("SNAPSHOT_REQUIRED", "A published project snapshot is required")
+        authorize_read()
+        sources = self._posix_sources(
+            principal, state, catalog, authorize_read, loader,
+            expected_catalog=catalog if loader is None else None,
+        )
+
+        guard_root = loader is None and on_selected is not None
+
+        def current():
+            registration = self.registry.get(project_id)
+            if guard_root and registration.state_root != project.state_root:
+                # The former root may no longer exist or belong to this project.
+                raise CoreError("SOURCE_REF_MISMATCH", "Snapshot binding changed")
+            with state.transaction(principal) as tx:
+                tx.require_all({"project:read"})
+                published = tx.get_snapshot(catalog.snapshot.snapshot_id)
+            authorize_read()
+            return registration, published
+
+        if loader is None:
+            # Preserve the exact selection for a later CLI disclosure check.
+            # Neither closure holds sources, file handles or a transaction.
+            def matches_selection():
+                return current() == (project, catalog)
+
+            if on_selected is not None:
+                on_selected(matches_selection)
+            # The operation itself verifies the whole generation. Recheck the
+            # original selection after all descriptors and the graph are closed.
+            result = read(sources)
+            try:
+                if sources._busy or not matches_selection():
+                    raise CoreError("SOURCE_REF_MISMATCH", "Snapshot binding changed")
+                return result
+            finally:
+                del result  # Do not retain rejected source bytes in a traceback.
+
+        request = getattr(sources._checkpoint_reader, "source_request", None)
+        if request is not None:
+            return request(sources, (project, catalog), current, page=page, reference=ref,
+                           layer=layer, path=path)
+        sources._verify()  # Earlier ABI 1 modules keep the original two sessions.
+        return read(sources)
 
 
 def require_permission(ctx: ProjectContext, permission: str) -> None:

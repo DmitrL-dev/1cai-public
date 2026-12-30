@@ -255,7 +255,7 @@ async def source_cycles(probe, config, fixture, selected, native, images, answer
     cache.mkdir(mode=0o700)
 
     async def compare(session, mode, snapshot, *, denied=False):
-        expected = 0 if denied else {"plain": 2, "native": 1}[mode]
+        expected = 0 if denied else {"plain": 1, "native": 1}[mode]
         refused = "PROJECT_FORBIDDEN" if denied else None
         flags = [] if mode == "plain" else ["--semantic-module", module, "--semantic-sha256", digest]
         refs = [row["ref"] for row in answers[snapshot][BATCH]["source_batch"]["sources"]]
