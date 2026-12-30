@@ -52,7 +52,16 @@ fn pin_inputs_before_launch_and_reject_replacement() {
 #[test]
 fn respects_client_coordinates_and_passive_source_identity() {
     let mut s = configure(true);
-    let source = s.source();
+    let reply = send(&mut s, "loadedSources", json!({})).unwrap();
+    let sources = reply[0]["body"]["sources"].as_array().unwrap();
+    assert_eq!(sources.len(), 1);
+    let source = sources[0].clone();
+    assert_eq!(source["name"], "Module.bsl");
+    assert_eq!(source["sourceReference"], 1);
+    assert_eq!(
+        source["checksums"][0]["checksum"],
+        s.cursor.report().source.sha256
+    );
     let mut changed = source.clone();
     changed["checksums"][0]["checksum"] = json!("stale");
     for invalid in [
