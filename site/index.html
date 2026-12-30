@@ -3,23 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Открытые инструменты для разработки 1С. Найдите модуль, сравните версии и проверьте черновик. Посмотрите, как будет устроена будущая IDE.">
+  <meta name="description" content="Открытые инструменты для разработки на BSL. Найдите модуль, сравните версии и проверьте черновик. Посмотрите, как будет устроена будущая IDE.">
   <meta name="theme-color" content="#f5f5f0">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="ru_RU">
-  <meta property="og:title" content="Рентген для 1С — от поля на форме до строки кода">
-  <meta property="og:description" content="От сохранённого кода 1С к проверяемой правке. Открытый проект раннего доступа.">
+  <meta property="og:title" content="Рентген — от поля на форме до строки кода">
+  <meta property="og:description" content="Исследуйте код на BSL, сравнивайте снимки конфигурации и проверяйте правки в черновике. Открытый проект раннего доступа.">
   <meta property="og:url" content="https://dmitrl-dev.github.io/1cai-public/">
   <link rel="canonical" href="https://dmitrl-dev.github.io/1cai-public/">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
   <script src="site.js" defer></script>
-  <title>Рентген для 1С — от поля на форме до строки кода</title>
+  <title>Рентген — от поля на форме до строки кода</title>
 </head>
 <body>
 <a class="skip" href="#main">Перейти к содержанию</a>
 <header class="header shell">
-  <a class="brand" href="#" aria-label="Рентген, начало страницы"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M4 4h13v13H4zM23 4h13v13H23zM4 23h13v13H4zM23 23h13v13H23z"/><path class="brand-scan" d="M0 20h40"/></svg>рентген<span class="brand-tag">для 1С</span></a>
+  <a class="brand" href="#" aria-label="Рентген, начало страницы"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M4 4h13v13H4zM23 4h13v13H23zM4 23h13v13H4zM23 23h13v13H23z"/><path class="brand-scan" d="M0 20h40"/></svg>Рентген</a>
   <nav aria-label="Главная навигация"><a href="#demo">Пример</a><a href="#status">Скачать</a><a href="#nextgen">Будущая IDE</a><a class="nav-github" href="https://github.com/DmitrL-dev/1cai-public">GitHub</a></nav>
 </header>
 <main id="main">
@@ -27,13 +27,13 @@
   <div class="hero-copy">
     <p class="eyebrow"><span class="edition">РАННИЙ ДОСТУП</span> Открытый код · MIT</p>
     <h1 id="hero-title">От поля<br>на форме<br><span>до кода.</span></h1>
-    <p class="hero-description">Рентген помогает разобраться в конфигурации 1С. Сохраните снимок исходников, найдите модуль и проверьте правку в отдельном черновике.</p>
+    <p class="hero-description">Рентген помогает разобраться в коде конфигурации на BSL. Сохраните снимок исходников, найдите модуль и проверьте правку в отдельном черновике.</p>
     <div class="hero-actions"><a class="button primary" href="#start">Первый запуск</a><a class="text-link" href="#demo">Разобрать пример <span aria-hidden="true">↓</span></a></div>
     <p class="hero-qualifier">Windows x64 · CPython 3.11 · ИИ по желанию</p>
   </div>
   <figure class="layers">
     <img src="assets/layers.svg" width="580" height="465" alt="Три связанных слоя учебного примера — реквизит документа, событие формы и код BSL.">
-    <figcaption>Схема связи в конфигурации 1С. Это иллюстрация, не скриншот продукта.</figcaption>
+    <figcaption>Как связаны реквизит, событие формы и код. Это иллюстрация, не скриншот продукта.</figcaption>
   </figure>
 </section>
 <div class="principles shell" aria-label="Принципы продукта"><span><span class="principle-icon" aria-hidden="true">⌘</span> Ваши исходники</span><span><span class="principle-icon" aria-hidden="true">◫</span> Отдельный черновик</span><span><span class="principle-icon" aria-hidden="true">✓</span> Проверяемая ревизия</span><span class="principle-last">Ваше решение<span aria-hidden="true">✳</span></span></div>
@@ -86,7 +86,7 @@
             <div class="removed"><span>−</span><code>Объект.ДатаПоставки = Дата(1, 1, 1);</code></div>
             <div class="added"><span>+</span><code>Если Не ЗначениеЗаполнено(Объект.Склад) Тогда<br>    Объект.ДатаПоставки = Дата(1, 1, 1);<br>КонецЕсли;</code></div>
           </div>
-          <div class="check-list"><div><span>Проверки BSL и 1С</span><strong class="not-run">Не запускались в демо</strong></div></div>
+          <div class="check-list"><div><span>Проверки BSL и запуск на платформе</span><strong class="not-run">Не запускались в демо</strong></div></div>
           <div class="panel-foot"><span class="mini-label">ЧТО ПРОВЕРИТЬ</span><p>Смените склад, затем очистите его. В первом случае дата должна сохраниться, во втором — сброситься.</p></div>
         </section>
       </div>
@@ -98,13 +98,13 @@
 <section class="control-section shell section" aria-labelledby="control-title">
   <div class="section-label"><span>03 / КОНТРОЛЬ ОСТАЁТСЯ У ВАС</span><span>ПРОЗРАЧНОСТЬ ПО ШАГАМ</span></div>
   <div class="control-grid"><div><h2 id="control-title">Где помогает ИИ<br><em>и кто решает</em></h2><p class="section-description">Подключайте инструменты по задаче. Для первого снимка и списка модулей AI не нужен, если папка выгрузки уже подготовлена.</p><a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/START_HERE.md">Как устроен Рентген</a></div><dl class="control-list"><div><dt><span>01</span> Исходное состояние</dt><dd>Снимок, пути и идентификаторы файлов помогают понять, какой именно код вы читаете.</dd></div><div><dt><span>02</span> История предложения</dt><dd>У черновика свои ревизии. Проверка связана с конкретной версией, а не с любым будущим изменением.</dd></div><div><dt><span>03</span> Отдельное право на запись</dt><dd>Ответ модели не разрешает применение. Действуют права проекта и условия выбранной операции.</dd></div></dl></div>
-  <aside class="boundary"><span class="boundary-mark" aria-hidden="true">!</span><p>Проверки дают основания для решения. Они не доказывают всю бизнес-логику и не заменяют резервные копии базы и проверку специалистом по 1С.</p></aside>
+  <aside class="boundary"><span class="boundary-mark" aria-hidden="true">!</span><p>Проверки дают основания для решения. Они не доказывают всю бизнес-логику и не заменяют резервные копии базы и проверку специалистом по конфигурации.</p></aside>
 </section>
 <section class="status-section" id="status" aria-labelledby="status-title"><div class="shell section">
   <div class="section-label"><span>04 / БЕЗ МЕЛКОГО ШРИФТА</span><span>СОСТОЯНИЕ ВЫПУСКА DEV19 · 15.10.2026</span></div>
   <div class="status-heading"><h2 id="status-title">Что можно<br>попробовать сейчас.</h2><p>Ранний доступ с ограниченными проверенными сценариями. Публикация пакета и готовность повседневной работы — разные этапы.</p></div>
-  <div class="release-grid"><article class="current-release"><span class="release-label">ОПУБЛИКОВАННАЯ ПАРА</span><h3>Windows<span>x64 / CPython 3.11</span></h3><div class="release-links"><a href="https://github.com/DmitrL-dev/1cai-public/releases/tag/core-v0.1.0-dev19"><span>Локальное ядро</span><strong>Core dev19</strong><span class="release-link-label">Открыть выпуск</span></a><a href="https://github.com/DmitrL-dev/1cai-public/releases/tag/companion-v0.1.20"><span>Работа в редакторе</span><strong>Companion 0.1.20</strong><span class="release-link-label">Открыть выпуск</span></a></div><p>Сначала небольшая копия выгрузки. Core собран из <a href="https://github.com/DmitrL-dev/1cai-public/tree/5eee97ea050c9f4c06eaceb4d191f16868fb0141">5eee97e</a>. Произвольные конфигурации, качество AI, полная IDE и ежедневный цикл ещё требуют приёмки; source-facts PR #84 остаётся отдельным draft.</p></article><div class="future-release"><article><span class="release-label">ЭКСПЕРИМЕНТАЛЬНОЕ ДОПОЛНЕНИЕ</span><h3>Linux x86_64</h3><p>В Core dev19 отдельно опубликованы локальное состояние, история, Rust ZIP import и локальный GUI: поиск, чтение, сравнение двух ZIP, инвентарь трёх и ограниченный построчный diff. Без capture, live apply, native 1С и Companion. Полный Linux/macOS-продукт пока не принят. Установка — в INSTALL.md Linux-архива; <a href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/evidence/release-dev19-publication-20261015.json">публичные файлы и хэши</a>.</p></article><article><span class="release-label">ЭКСПЕРИМЕНТ В ИСХОДНИКАХ</span><h3>Узкая диагностика.</h3><p>Отдельный Rust-компонент проверяет синтетические факты и выбирает следующую проверку. В опубликованные пакеты он не входит; пользовательская диагностика, чтение реальной базы и native adapters остаются следующими этапами.</p></article></div></div>
-  <div class="status-bottom"><p>Сохранение черновика и обновление базы выполняются отдельно. Для действий в 1С нужен настроенный стенд.</p><div><a href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/READINESS.md">Состояние проверок</a><a href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/PLATFORM-SUPPORT.md">Поддержка платформ</a><a href="https://github.com/DmitrL-dev/1cai-public/blob/main/ROADMAP.md">План развития</a></div></div>
+  <div class="release-grid"><article class="current-release"><span class="release-label">ОПУБЛИКОВАННАЯ ПАРА</span><h3>Windows<span>x64 / CPython 3.11</span></h3><div class="release-links"><a href="https://github.com/DmitrL-dev/1cai-public/releases/tag/core-v0.1.0-dev19"><span>Локальное ядро</span><strong>Core dev19</strong><span class="release-link-label">Открыть выпуск</span></a><a href="https://github.com/DmitrL-dev/1cai-public/releases/tag/companion-v0.1.20"><span>Работа в редакторе</span><strong>Companion 0.1.20</strong><span class="release-link-label">Открыть выпуск</span></a></div><p>Сначала небольшая копия выгрузки. Core собран из <a href="https://github.com/DmitrL-dev/1cai-public/tree/5eee97ea050c9f4c06eaceb4d191f16868fb0141">5eee97e</a>. Произвольные конфигурации, качество AI, полная IDE и ежедневный цикл ещё требуют приёмки; source-facts PR #84 остаётся отдельным draft.</p></article><div class="future-release"><article><span class="release-label">ЭКСПЕРИМЕНТАЛЬНОЕ ДОПОЛНЕНИЕ</span><h3>Linux x86_64</h3><p>В Core dev19 отдельно опубликованы локальное состояние, история, Rust ZIP import и локальный GUI: поиск, чтение, сравнение двух ZIP, инвентарь трёх и ограниченный построчный diff. В комплект не входят capture, live apply, проверки на платформе и Companion. Полный Linux/macOS-продукт пока не принят. Установка — в INSTALL.md Linux-архива; <a href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/evidence/release-dev19-publication-20261015.json">публичные файлы и хэши</a>.</p></article><article><span class="release-label">ЭКСПЕРИМЕНТ В ИСХОДНИКАХ</span><h3>Узкая диагностика.</h3><p>Отдельный Rust-компонент проверяет синтетические факты и выбирает следующую проверку. В опубликованные пакеты он не входит; пользовательская диагностика, чтение реальной базы и native adapters остаются следующими этапами.</p></article></div></div>
+  <div class="status-bottom"><p>Сохранение черновика и обновление базы выполняются отдельно. Для запуска на платформе нужен настроенный стенд.</p><div><a href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/READINESS.md">Состояние проверок</a><a href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/PLATFORM-SUPPORT.md">Поддержка платформ</a><a href="https://github.com/DmitrL-dev/1cai-public/blob/main/ROADMAP.md">План развития</a></div></div>
 </div></section>
 <section class="field-test" aria-labelledby="field-title">
   <div class="shell section">
@@ -126,7 +126,7 @@
 </section>
 <section class="nextgen-section shell section" id="nextgen" aria-labelledby="nextgen-title">
   <div class="section-label"><span>05 / СЛЕДУЮЩЕЕ ПОКОЛЕНИЕ</span><span>ПРОЕКТ · ОТЛАДКА · КОМАНДА</span></div>
-  <div class="intro-heading"><h2 id="nextgen-title">Среда разработки<br><em>для 1С.</em></h2><p>Хотим связать исходники с тем, что исполняется в базе. Разработчик сможет открыть форму, остановиться в нужном обработчике, запустить тест и показать правку коллеге.</p></div>
+  <div class="intro-heading"><h2 id="nextgen-title">Среда разработки<br><em>на BSL.</em></h2><p>Хотим связать исходники с тем, что исполняется в базе. Разработчик сможет открыть форму, остановиться в нужном обработчике, запустить тест и показать правку коллеге.</p></div>
   <p class="nextgen-disclosure"><strong>Первые дизайн-концепты.</strong> Статические макеты с учебными данными, не снимки работающей IDE. Новая среда ещё не входит в Core dev19 / Companion 0.1.20.</p>
   <figure class="concept-main"><a href="assets/ide-concept/editor.png" aria-label="Открыть полноразмерный макет обычной работы в проекте"><img src="assets/ide-concept/editor.png" width="1600" height="1060" loading="lazy" alt="Статический макет: дерево учебной конфигурации, редактор BSL, поиск и ещё не выполненные проверки"></a><figcaption><span>01 / ПРОЕКТ И КОД</span> Привычный редактор. Сложные возможности раскрываются по мере задачи.</figcaption></figure>
   <div class="concept-pair">
@@ -139,19 +139,19 @@
       <li><strong>Сборка и запуск</strong><p>Связать правку с базой разработки.</p></li>
       <li><strong>Отладка и тесты</strong><p>Остановиться в коде выбранной версии.</p></li>
       <li><strong>Командная работа</strong><p>Объединить изменения двух разработчиков.</p></li>
-      <li><strong>Редакторы 1С</strong><p>Изменить форму, запрос, СКД и печатный документ.</p></li>
+      <li><strong>Редакторы конфигурации</strong><p>Изменить форму, запрос, СКД и печатный документ.</p></li>
       <li><strong>Обновления</strong><p>Сохранить доработки при смене версии поставщика.</p></li>
       <li><strong>Сопровождение и ИИ</strong><p>Связать ошибку с поставкой и проверить гипотезу.</p></li>
       <li><strong>Выпуск</strong><p>Повторить установку и проверку всего пути.</p></li>
   </ol>
-  <p class="nextgen-disclosure"><strong>Исследование платформы входит во все восемь этапов.</strong> Хотим из строки BSL сравнить два запуска и выяснить, почему после обновления форма открывается медленнее. В первом опыте Zword нашёл изменение расчёта срока доставки в двух наших тестовых библиотеках. Анализ был частичным. Проверка на самой платформе 1С ещё впереди.<br>
+  <p class="nextgen-disclosure"><strong>Исследование платформы входит во все восемь этапов.</strong> Хотим из строки BSL сравнить два запуска и выяснить, почему после обновления форма открывается медленнее. В первом опыте Zword нашёл изменение расчёта срока доставки в двух наших тестовых библиотеках. Анализ был частичным. Проверка на самой платформе ещё впереди.<br>
   <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/rust/platform-research/README.md">Первый опыт с Zword ↗</a><br>
-  <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/PLATFORM-RESEARCH.md">Как будем исследовать платформу 1С ↗</a></p>
+  <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/PLATFORM-RESEARCH.md">Как будем исследовать платформу ↗</a></p>
   <div class="nextgen-footer"><p><a href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/PRODUCT.md">Одна задача от обращения до исправления</a><br><a href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/IDE-DEVELOPMENT-PLAN.md">24 сценария и критерии приёмки</a></p><a class="button primary" href="https://github.com/DmitrL-dev/1cai-public/blob/main/ROADMAP.md">Открыть дорожную карту</a></div>
 </section>
 <section class="start-section shell section" id="start" aria-labelledby="start-title"><div class="section-label"><span>06 / ПЕРВЫЙ ПОЛЕЗНЫЙ РЕЗУЛЬТАТ</span><span>НАЧНИТЕ С МАЛОГО</span></div><div class="start-grid"><div><h2 id="start-title">Ваш проект.<br><em>Первый снимок.</em></h2><p class="section-description">Подготовьте Windows x64, Python 3.11 и копию небольшой папки выгрузки с XML и BSL. Один файл .cf или .dt вместо неё не подойдёт.</p><a class="button primary" href="https://github.com/DmitrL-dev/1cai-public/blob/main/GETTING_STARTED.md">Открыть первый запуск</a><p class="start-note">Команды, ожидаемые ответы и помощь при ошибках.</p></div><ol class="start-steps"><li><span>1</span><div><h3>Установите Core</h3><p>Проверьте контрольную сумму готового выпуска и создайте отдельное окружение.</p></div></li><li><span>2</span><div><h3>Подключите выгрузку</h3><p>Зарегистрируйте проект. Храните локальное состояние отдельно от исходников.</p></div></li><li><span>3</span><div><h3>Увидьте свои модули</h3><p>Сохраните снимок и получите список. Редактор, модель и проверки добавите после.</p></div></li></ol></div></section>
-<section class="questions shell" aria-label="Коротко о важном"><details><summary>Нужны ли модель и установленная 1С для начала?</summary><p>Если папка выгрузки уже есть, для первого снимка и списка модулей они не нужны. Для получения самой выгрузки и проверок платформой действуют отдельные требования. AI, BSL Language Server, 1С и YAxUnit подключаются по задаче.</p></details><details><summary>Может ли модель сама менять рабочую базу?</summary><p>Отчёт модели не даёт права на запись. Сохранение черновика и успешная проверка не меняют рабочую базу. Применение поддержанной правки к выгрузке и обновление информационной базы 1С — отдельные операции со своими правами и условиями.</p></details><details><summary>Что означает «открытый проект»?</summary><p>Собственный код Рентгена опубликован под MIT. Обязательной подписки на сервис Рентгена нет. Лицензии и условия 1С, редактора, моделей и зависимостей действуют отдельно. <a href="https://github.com/DmitrL-dev/1cai-public/blob/main/LICENSE">Лицензия MIT</a>.</p></details></section>
+<section class="questions shell" aria-label="Коротко о важном"><details><summary>Нужно ли устанавливать платформу и подключать модель?</summary><p>Если папка выгрузки уже есть, для первого снимка и списка модулей они не нужны. Для подготовки выгрузки и проверок на платформе действуют отдельные требования. Модель, BSL Language Server, платформу и YAxUnit подключайте по мере необходимости.</p></details><details><summary>Может ли модель сама менять рабочую базу?</summary><p>Отчёт модели не даёт права на запись. Сохранение черновика и успешная проверка не меняют рабочую базу. Применение поддержанной правки к выгрузке и обновление информационной базы — отдельные операции со своими правами и условиями.</p></details><details><summary>Что означает «открытый проект»?</summary><p>Собственный код Рентгена опубликован под MIT. Обязательной подписки на сервис Рентгена нет. Лицензии и условия использования платформы, редактора, моделей и зависимостей действуют отдельно. <a href="https://github.com/DmitrL-dev/1cai-public/blob/main/LICENSE">Лицензия MIT</a>.</p></details></section>
 </main>
-<footer class="footer shell"><div class="footer-top"><a class="brand" href="#">рентген<span class="brand-tag">для 1С</span></a><p>От поля на форме<br>до строки кода.</p><nav aria-label="Ссылки в подвале"><a href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/README.md">Документация</a><a href="https://github.com/DmitrL-dev/1cai-public/issues">Сообщить о проблеме</a><a href="https://github.com/DmitrL-dev/1cai-public/blob/main/CONTRIBUTING.md">Участвовать</a></nav></div><div class="footer-bottom"><span>Открытый проект · MIT · Ранний доступ</span><span>Без внешних шрифтов, аналитики и трекеров.</span><a href="#">В начало</a></div></footer>
+<footer class="footer shell"><div class="footer-top"><a class="brand" href="#">Рентген</a><p>От поля на форме<br>до строки кода.</p><nav aria-label="Ссылки в подвале"><a href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/README.md">Документация</a><a href="https://github.com/DmitrL-dev/1cai-public/issues">Сообщить о проблеме</a><a href="https://github.com/DmitrL-dev/1cai-public/blob/main/CONTRIBUTING.md">Участвовать</a></nav></div><div class="footer-bottom"><span>Открытый проект · MIT · Ранний доступ</span><span>Без внешних шрифтов, аналитики и трекеров.</span><a href="#">В начало</a></div></footer>
 </body>
 </html>

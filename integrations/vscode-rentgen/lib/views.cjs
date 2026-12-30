@@ -727,7 +727,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
     if (editing || rustIndex.attachmentReturn)
       componentOrigins.set(editor,{opened,generation,original:current,mark:target.edit_mark});
     vscode.window.setStatusBarMessage((editing?'Рентген. По тексту рабочей копии. ':'Рентген. ')+'Макет '+target.template+'. Возможные типы '+
-      target.candidates.join(', ')+'. Загрузка в 1С не подтверждена.',10000);
+      target.candidates.join(', ')+'. Загрузка компоненты на платформе не подтверждена.',10000);
   }
   register('rentgen.revealAttachment',()=>navigateComponent(false));
   register('rentgen.returnToComponentCall',()=>navigateComponent(true));

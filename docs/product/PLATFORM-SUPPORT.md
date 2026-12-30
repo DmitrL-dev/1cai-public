@@ -9,12 +9,12 @@
 | Уровень | Windows | Linux / macOS |
 | --- | --- | --- |
 | Опубликованные Core dev19 / Companion 0.1.20 | Ранний доступ, Windows x64 / CPython 3.11, ограниченные проверенные сценарии | Linux x86_64: отдельное экспериментальное дополнение для state/history/planners, Rust ZIP import и read-only GUI с поиском и сравнением ZIP. Полный Linux/macOS-маршрут не принят |
-| Проверенный development main `413cc65` | Отдельный CI и installed editor API first/restart приняты; human GUI/native 1С открыты. Это не новые опубликованные пакеты | Linux reader/LiveTree и прежний state/ZIP/GUI scope имеют отдельный CI; macOS продукта не принят |
-| Проверенный PR #102 source `366db69` | Windows regression, installed editor API и GUI проверены в [scope записи](evidence/development-ci-366db69-20261016.json); без новой native 1С/human приёмки | Linux/amd64 новый private project/default base source+graph capture/publication/history: actual Linux/source SDK и installed CLI проверены. Main `2e2dd4f` имеет то же дерево; fresh push CI отдельно. Offline installed SDK, metadata/drafts/diff/native/live/macOS закрыты |
-| Проверенные PR #103 `c9cb31e` / fresh main `8e7346e` | Windows regression и настоящий editor API first/restart приняты отдельно для каждого source; human GUI/native 1С открыты | [Точные offline CLI/MCP receipts](evidence/development-ci-8e7346e-20261016.json): синтетический actual GNU/Linux x86_64 scenario, CPython 3.11.15 / glibc 2.39 / kernel 6.17; 29 SDK wheels, 30 installed distributions. Не квалификация minimum platform, OS-wide airgap или всего Linux-продукта |
+| Проверенный development main `413cc65` | Прошли отдельный CI и проверка API установленного редактора при первом и повторном запуске. Ручная проверка интерфейса и приёмка на исходной платформе ещё нужны. Пакеты не обновлялись | Linux reader/LiveTree и прежний state/ZIP/GUI scope имеют отдельный CI; macOS продукта не принят |
+| Проверенный PR #102 source `366db69` | [Результаты](evidence/development-ci-366db69-20261016.json) охватывают регрессионные проверки Windows, API установленного редактора и GUI. Новой ручной приёмки и приёмки на исходной платформе не было | Linux/amd64 новый private project/default base source+graph capture/publication/history: actual Linux/source SDK и installed CLI проверены. Main `2e2dd4f` имеет то же дерево; fresh push CI отдельно. Offline installed SDK, metadata/drafts/diff/native/live/macOS закрыты |
+| Проверенные PR #103 `c9cb31e` / fresh main `8e7346e` | На каждом коммите отдельно прошли регрессионные проверки Windows и проверка API редактора при первом и повторном запуске. Ручная проверка интерфейса и приёмка на исходной платформе ещё нужны | [Точные offline CLI/MCP receipts](evidence/development-ci-8e7346e-20261016.json): синтетический actual GNU/Linux x86_64 scenario, CPython 3.11.15 / glibc 2.39 / kernel 6.17; 29 SDK wheels, 30 installed distributions. Не квалификация minimum platform, OS-wide airgap или всего Linux-продукта |
 | Source/build SNAP-DIFF-01 | CLI сохраняет legacy contract; новый MCP получает общий deadline/output guard с прежними per-session resources | [Linux paired CLI/MCP](SNAPSHOT-DIFF.md) имеет общий ранний POSIX budget и конечную авторизацию; actual installed qualification требует отдельного receipt новой сборки. Старые `c9` / `8e` diff не содержат. Public macOS закрыт |
 | Захват, снимки и граф в опубликованном Core | Windows retained-file sessions и доверенный scanner | Безопасные адаптеры чтения/захвата ещё нужно принять |
-| BSL/1С/EDT, live apply, Observer-служба | Свои runtime, права и ограничения; не универсальное применение | Не включаются автоматически вместе с переносимым CLI |
+| BSL, исходная платформа, EDT, live apply, Observer-служба | Для каждого компонента действуют свои требования к среде выполнения, правам и применению | Не включаются автоматически вместе с переносимым CLI |
 | VSCodium / Cline / Companion | Текущий профиль требует Windows и доверенную рабочую папку | Наличие самого редактора на ОС не переносит интеграцию Рентгена |
 
 Подтверждённая опубликованная пара:
@@ -37,7 +37,7 @@ Companion по-прежнему использует Windows-профиль. Д�
 Нужны GNU/Linux x86_64, glibc 2.34+, `libgcc_s.so.1`, kernel 5.9+, memfd sealing
 и `/proc/self/fd`. [Проверка компонентов](../../releases/core/0.1.0.dev19/qualification.json)
 и [проверка публичных файлов](evidence/release-dev19-publication-20261015.json)
-относятся к точным байтам; новая native 1С/редакторная приёмка не заявляется.
+относятся к точным байтам. Новая приёмка на исходной платформе и в редакторе не заявлена.
 
 Полный Linux regression не является зелёным: прежние retained-Windows и
 platform-fixture отказы учтены отдельно от целевых portable tests. Старые Windows
@@ -58,7 +58,8 @@ workload или полного B07. Этот маршрут не входит в
 [CI main `413cc65`](evidence/development-ci-413cc65-20261016.json) относится к
 предыдущему development-срезу, включая настоящий Windows editor API workbench,
 прежний Linux state/ZIP/GUI и synthetic diagnostic framework. Он не переносится
-на новые capture bytes, human GUI, native 1С или AI competence.
+на новые сборки захвата, ручную проверку интерфейса, работу на исходной
+платформе или оценку качества AI.
 
 [Linux CLI/MCP offline kit](../../scripts/release/OWNED-LINUX-KIT.md)
 и [его SDK lock](../../requirements/locks/LINUX-MCP-LOCK.md) сохраняют отдельный

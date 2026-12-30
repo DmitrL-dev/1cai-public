@@ -1,9 +1,9 @@
 # Матрица чтения метаданных EDT
 
 Эта матрица фиксирует ограниченный контракт чтения, покрытый синтетическими
-Python-тестами. Она не квалифицирует конфигурацию для EDT/1С, изменение данных
-или применение изменений. В этом срезе EDT и 1С не запускались; runtime API и
-их контракты не менялись.
+Python-тестами. Она не подтверждает совместимость конфигурации с EDT и исходной
+платформой, изменение данных или применение правок. В этом срезе EDT и платформу
+не запускали. Runtime API и их контракты не менялись.
 
 ## Значение статусов
 
@@ -107,7 +107,7 @@ identity-bearing элементы отклоняются. Таблица не з
 | [`ibcmd-roundtrip-8.3.27.2342-20260914.json`](evidence/ibcmd-roundtrip-8.3.27.2342-20260914.json) | Локальный unattested create/import/export собственной фикстуры через `candidate.cf` | Импорт произвольного `.cf`, межзапусковая побайтная воспроизводимость и live apply |
 | [`metadata-native-apply-20260914.json`](evidence/metadata-native-apply-20260914.json) | EDT import/rename/export и owned workspace apply/undo на собственной фикстуре | В этом smoke не запускался новый platform/business check; `live_apply_allowed=false` |
 | [`native-platform-8.3.27.2342-20260915.json`](evidence/native-platform-8.3.27.2342-20260915.json) | Повторный native Designer XML/BSL create → reject → repair → runtime round-trip на новой файловой ИБ | Только синтетический общий модуль и одна версия платформы; формы, поставщик, rollback и произвольные конфигурации не квалифицированы |
-| [`yaxunit-25.12-platform-20260915.json`](evidence/yaxunit-25.12-platform-20260915.json) | Повторный YAxUnit 25.12 fail/pass на новой файловой ИБ через установленный 1C/ibcmd | Один синтетический тест; это не приёмка типовой конфигурации или продукта apply/undo |
+| [`yaxunit-25.12-platform-20260915.json`](evidence/yaxunit-25.12-platform-20260915.json) | Повторный YAxUnit 25.12 fail/pass на новой файловой ИБ с установленной платформой и `ibcmd` | Один синтетический тест; это не приёмка типовой конфигурации или продукта apply/undo |
 
 Синтетические тесты этого документа не обновляют и не расширяют перечисленные
 native evidence. Данных пользовательских конфигураций в новом корпусе нет.
@@ -128,7 +128,7 @@ manifest 20 000 entries, чтение 64 MiB суммарно, 2 048 MDO и 20 0
 
 ## Повторить contract checks
 
-Команды выполняются из корня репозитория без запуска EDT/1С:
+Выполните команды из корня репозитория. Запускать EDT и исходную платформу не нужно.
 
 ```powershell
 py -3.11 -m pytest -q tests/unit/test_edt_inventory_xml.py tests/unit/test_edt_inventory_fixture.py tests/unit/test_edt_inventory_metadata.py tests/unit/test_metadata_edt.py tests/unit/test_edt_metadata_fixture.py tests/unit/test_metadata_three_way_semantics.py

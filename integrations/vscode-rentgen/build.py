@@ -42,7 +42,7 @@ def build_bytes():
 <Identity Language="ru-RU" Id={quoteattr(package['name'])} Version={quoteattr(package['version'])} Publisher={quoteattr(package['publisher'])}/>
 <DisplayName>{escape(package['displayName'])}</DisplayName>
 <Description xml:space="preserve">{escape(package['description'])}</Description>
-<Tags>1C,BSL,Rentgen</Tags><Categories>Other</Categories><GalleryFlags>Public</GalleryFlags>
+<Tags>BSL,Rentgen</Tags><Categories>Other</Categories><GalleryFlags>Public</GalleryFlags>
 <Properties>
 <Property Id="Microsoft.VisualStudio.Code.Engine" Value={quoteattr(package['engines']['vscode'])}/>
 <Property Id="Microsoft.VisualStudio.Code.ExtensionKind" Value="workspace"/>

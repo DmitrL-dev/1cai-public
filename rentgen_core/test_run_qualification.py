@@ -34,7 +34,7 @@ CHECKS = (
 )
 LIMITATIONS = (
     "Retained bytes are local_unattested and do not prove native execution",
-    "This read started no 1C, test, build or apply operation",
+    "This read started no platform session, test, build or apply operation",
     "A consistent dossier is not native, full-product or release acceptance",
 )
 HASH = re.compile(r"[0-9a-f]{64}")

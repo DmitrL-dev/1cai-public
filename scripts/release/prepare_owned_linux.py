@@ -658,7 +658,7 @@ actual Linux --no-index --require-hashes installation, pip check and these
 scenarios. Building this archive is not that evidence. It is not GitHub CI.
 Capture is bounded: source total 64 MiB, individual file 16 MiB and 4096 source
 entries by default. These are not the full product's larger budget promises.
-No Companion, native 1C/EDT, metadata/drafts/diff, live apply, macOS, model
+No Companion, native platform or EDT, metadata/drafts/diff, live apply, macOS, model
 quality, complete Linux suite or full product readiness is qualified here.
 The Rust helper and its existing license/provenance materials remain separate
 from the owned Go scanner. Review licenses/python originals, GO-LICENSE,

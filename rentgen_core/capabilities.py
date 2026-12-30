@@ -173,7 +173,7 @@ _COMPONENTS = {
     ),
     "native_execution": (
         frozenset({"win32"}),
-        "Native 1C/EDT execution requires the Windows process and retained IO adapter",
+        "Native platform and EDT execution requires the Windows process and retained IO adapter",
     ),
     "companion_editor": (
         frozenset({"win32"}),

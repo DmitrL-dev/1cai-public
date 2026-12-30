@@ -186,7 +186,7 @@ function createBslUpdate(vscode, context, {config,views,client,rustIndex,gitBase
           (proof?' с проверкой истории Git':'')+'».':''));
     } else {
       void vscode.window.showInformationMessage('Предпросмотр BSL. Изменений к черновику — '+plan.expected_diff.current.length+
-        ', к снимку — '+plan.expected_diff.upstream.length+'. Проверка в 1С и запись не выполнялись.');
+        ', к снимку — '+plan.expected_diff.upstream.length+'. Проверка на платформе и запись не выполнялись.');
     }
     if (proof) {
       void vscode.window.showInformationMessage(gitBase.summary(proof));

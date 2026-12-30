@@ -40,13 +40,13 @@ function createPlatformUI(vscode, service, views, context, enabled) {
     try {
       let platform = suppliedPlatform;
       if (platform === undefined) {
-        const files = await vscode.window.showOpenDialog({title:'Полный клиент 1С — 1cv8.exe',canSelectFiles:true,canSelectFolders:false,canSelectMany:false,filters:{'Платформа 1С':['exe']}});
+        const files = await vscode.window.showOpenDialog({title:'Полный клиент платформы — 1cv8.exe',canSelectFiles:true,canSelectFolders:false,canSelectMany:false,filters:{'Клиент платформы':['exe']}});
         if (!files?.length) return null;
         platform = files[0].fsPath;
       }
       if (typeof platform !== 'string' || !platform) throw new Error('FULL_PLATFORM_REQUIRED');
       check(); await vscode.commands.executeCommand('setContext','rentgen.platformRunning',true);
-      const result = await vscode.window.withProgress({location:vscode.ProgressLocation.Notification,title:`Рентген: проверка версии ${receipt.revision} в 1С`,cancellable:true},async(_,token)=>{
+      const result = await vscode.window.withProgress({location:vscode.ProgressLocation.Notification,title:`Рентген: проверка версии ${receipt.revision} на платформе`,cancellable:true},async(_,token)=>{
         if (token.isCancellationRequested) throw new Error('PLATFORM_CANCELLED');
         const subscription=token.onCancellationRequested(()=>service.cancel());
         try {return await service.start(receipt,platform);} finally {subscription.dispose();}
@@ -61,9 +61,9 @@ function createPlatformUI(vscode, service, views, context, enabled) {
       const selected = await vscode.window.showQuickPick([
         {label:'Ввести номер запуска…',manual:true},
         ...rows.map(row=>({label:`v${row.receipt.revision} · ${row.receipt.source_ref.relative_path}`,description:row.created_at,detail:row.id,id:row.id})),
-      ],{title:'Результат проверки 1С'});
+      ],{title:'Результат проверки на платформе'});
       if (!selected) return null;
-      id = selected.manual ? await vscode.window.showInputBox({title:'Номер запуска проверки 1С',prompt:'UUID из сообщения или сохранённого отчёта.'}) : selected.id;
+      id = selected.manual ? await vscode.window.showInputBox({title:'Номер запуска проверки на платформе',prompt:'UUID из сообщения или сохранённого отчёта.'}) : selected.id;
       if (!id) return null;
     }
     check(); return show(await service.inspect(id));
@@ -76,11 +76,11 @@ function createPlatformUI(vscode, service, views, context, enabled) {
       if (id===undefined) {
         const rows = await service.list();
         check();
-        if (!rows.length) {void vscode.window.showInformationMessage('В этом профиле нет сохранённых проверок 1С.');return null;}
+        if (!rows.length) {void vscode.window.showInformationMessage('В этом профиле нет сохранённых проверок на платформе.');return null;}
         const selected = await vscode.window.showQuickPick(rows.map(row=>({
           label:`v${row.receipt.revision} · ${row.receipt.source_ref.relative_path}`,
           description:row.created_at,detail:row.id,id:row.id
-        })), {title:'Сверить файлы с сохранённой проверкой 1С'});
+        })), {title:'Сверить файлы с отчётом проверки на платформе'});
         if (!selected) return null;
         id=selected.id;
         original=rows.find(row=>row.id===id);
@@ -108,7 +108,7 @@ function createPlatformUI(vscode, service, views, context, enabled) {
         'Запуск · '+result.run_id, 'Входы выбранной версии · '+result.build_inputs_id,
         'SHA-256 отчёта · '+result.report_sha256
       ].join('\n');
-      void vscode.window.showInformationMessage('Содержимое совпало с сохранённой проверкой 1С', {modal:true,detail});
+      void vscode.window.showInformationMessage('Содержимое файлов совпало с данными отчёта о проверке на платформе', {modal:true,detail});
       return result;
     } finally {busy=false;await vscode.commands.executeCommand('setContext','rentgen.platformRunning',false);}
   }

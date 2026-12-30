@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="650" height="748" viewBox="0 0 650 748" role="img" aria-label="Рентген для 1С. От поля на форме до строки кода." font-family="Arial, Helvetica, sans-serif">
-<title>Рентген для 1С. От поля на форме до строки кода.</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="650" height="748" viewBox="0 0 650 748" role="img" aria-label="Рентген. От поля на форме до строки кода." font-family="Arial, Helvetica, sans-serif">
+<title>Рентген. От поля на форме до строки кода.</title>
 <defs>
  <linearGradient id="night" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#101c36"/><stop offset="1" stop-color="#102963"/></linearGradient>
  <linearGradient id="glass" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#254eec"/><stop offset="1" stop-color="#548aff"/></linearGradient>
@@ -7,7 +7,7 @@
 </defs>
 <rect width="650" height="748" rx="16" fill="url(#night)"/><rect width="650" height="748" rx="16" fill="url(#grid)"/>
 <g transform="translate(47 41)"><g fill="#d5f66c"><path d="M0 0h13v13H0zm18 0h13v13H18zM0 18h13v13H0zm18 0h13v13H18z"/></g>
-<text x="49" y="24" font-size="20" fill="#d8e7ff" font-weight="bold" letter-spacing="2.6">РАЗРАБОТКА ДЛЯ 1С</text>
+<text x="49" y="24" font-size="20" fill="#d8e7ff" font-weight="bold" letter-spacing="2.6">РАЗРАБОТКА НА BSL</text>
 <text y="142" fill="white" font-size="118" font-weight="bold" letter-spacing="-6">Рентген</text>
 <text y="199" fill="#d5f66c" font-size="32" font-weight="bold" letter-spacing="-.7">От поля на форме до строки кода</text></g><g transform="translate(14 255) scale(1.05)"><g fill="none" stroke="#8cafff" stroke-opacity=".5" stroke-width="1.4">
 <path d="M44 40v20m-10-10h20m482 0h20m-10-10v20M44 406v20m-10-10h20m482 0h20m-10-10v20"/>

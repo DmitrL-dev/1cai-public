@@ -10,7 +10,7 @@
 | Включить чтение через Rust в Linux | [Пара ключей CLI](../rust/semantic-core/README.md#чтение-исходника-и-сохранение-черновика-на-linux) · [Настройка MCP](product/CORE-MCP.md#development-snapshot-reads-on-linux) · [Замеры и ограничения](product/INDEX-MEASUREMENTS.md#повторные-проверки-снимка-и-черновики) |
 | Выяснить, почему нет перехода к обработчику | [Строка формы и подсказка BSL](../rust/semantic-core/README.md#события-без-привязки) · [Проверка 82 событий](product/INDEX-MEASUREMENTS.md#события-без-привязки) · [Что меняется после правки и отмены](product/INDEX-MEASUREMENTS.md#сверка-с-bsl-language-server) |
 | Узнать, что будет в IDE | [Один заказ от обращения до исправления](product/PRODUCT.md) · [Восемь этапов](../ROADMAP.md) |
-| Понять, что планируем исследовать внутри 1С | [Платформа и Zword](product/PLATFORM-RESEARCH.md) · [Как связать наблюдения](../ARCHITECTURE.md#как-связать-наблюдения) · [Проверки 24 сценариев](product/PLATFORM-RESEARCH.md#проверки-для-24-сценариев) |
+| Узнать, как будем исследовать работу исходной платформы | [Платформа и Zword](product/PLATFORM-RESEARCH.md) · [Как связать наблюдения](../ARCHITECTURE.md#как-связать-наблюдения) · [Проверки 24 сценариев](product/PLATFORM-RESEARCH.md#проверки-для-24-сценариев) |
 | Повторить сравнение двух библиотек | [Первый опыт с Zword](../rust/platform-research/README.md) · [Возможные имена типа в BSL](../rust/platform-research/README.md#какие-выражения-распознаются) |
 | Сверить чтение и создание черновика | [72 запуска CLI](product/INDEX-MEASUREMENTS.md#отдельная-проверка-на-1-024-файлах) · [Два профиля Linux](product/INDEX-MEASUREMENTS.md#установленные-профили-linux) |
 | Разобраться, для какой версии подтверждена точка останова | [Сверка сеанса и исходника](product/BREAKPOINTS.md) · [Проверка на стенде](product/BREAKPOINTS.md#проверка-на-лицензированном-стенде) |
@@ -55,7 +55,8 @@ product route. Текущие исходники содержат и более 
 [CI main `413cc65`](product/evidence/development-ci-413cc65-20261016.json)
 подтвердил ограниченный installed Core/Companion workbench: первая фаза и restart
 прошли в двух настоящих Windows Extension Hosts с проверкой байтов и cleanup.
-Human GUI, native 1С и полная IDE этим не приняты. Исторические
+Для ручной проверки интерфейса, работы на исходной платформе и приёмки всей IDE
+нужны отдельные испытания. Исторические
 [отказ `3cc29c2`](product/evidence/development-ci-3cc29c2-20261015.json) и
 [ранний отказ `553e1fa`](product/evidence/development-ci-553e1fa-20261015.json) сохранены.
 Ограниченный [Linux capture/source/graph блок](product/PORTABLE-CORE.md#linux-capture-и-чтение-снимков)
@@ -76,11 +77,12 @@ Exact-source CI PR #104 `c2b6cd2` (main `2d8254a`) проверил этот б�
 Linux/Windows fixtures; квитанция сохраняется отдельно.
 
 Следующий source-контракт [TEST-RUN-QUAL-01](product/TEST-RUN-QUALIFICATION.md)
-повторно сверяет retained YAxUnit artifacts с отчётом без запуска 1С; native-приёмка
-настоящих pass/fail/crash/timeout/no-tests остаётся в backlog до стенда.
+повторно сверяет сохранённые материалы YAxUnit с отчётом без запуска платформы.
+Для приёмки реальных исходов pass/fail/crash/timeout/no-tests нужен стенд.
 [Аудит плана выпуска](../scripts/release/RELEASE-PLAN-CONTRACT.md)
 отделяет проверенные bytes и заявленное покрытие от ещё не принятого полного продукта.
-Лицензированного стенда 1С/EDT пока нет, native-gates остаются открытыми.
+Лицензированный стенд с исходной платформой и EDT пока недоступен.
+Проверки на нём остаются открытыми.
 
 </details>
 
@@ -160,12 +162,12 @@ BSL, платформа и тесты требуют своей подготов
 | :--- | :--- |
 | Установить BSL runtime и выполнить диагностику через CLI | [BSL-проверка предложения](product/PROPOSAL-CHECK.md) |
 | Получить BSL-диагностику в редакторе | [BSL-проверка из Companion](product/EDITOR-BSL-CHECK.md) |
-| Проверить предложение установленной платформой | [Проверка компилятором 1С](product/PROPOSAL-PLATFORM-CHECK.md) |
-| Сопоставить отчёт 1С с черновиком без повторного запуска | [Команда CLI](product/PROPOSAL-PLATFORM-CHECK.md#сверка-файлов-и-отчёта) · [Палитра Companion](../integrations/vscode-rentgen/README.md#сверка-отчёта-и-черновика) в профиле разработки |
+| Проверить предложение установленной платформой | [Проверка компилятором](product/PROPOSAL-PLATFORM-CHECK.md) |
+| Сопоставить отчёт компилятора с черновиком без повторного запуска | [Команда CLI](product/PROPOSAL-PLATFORM-CHECK.md#сверка-файлов-и-отчёта) · [Палитра Companion](../integrations/vscode-rentgen/README.md#сверка-отчёта-и-черновика) в профиле разработки |
 | Различить два сохранения с одинаковым текстом | [Новый формат запроса](product/PROPOSAL-PLATFORM-CHECK.md#привязка-к-операции-сохранения) · [Проверка на стенде](product/PLATFORM-ACCEPTANCE.md#повторное-сохранение-одинакового-текста) |
 | Проверить, что именно вернулось в редактор после перезапуска | [Два окна и повторное открытие](product/WORKBENCH.md#возврат-в-редактор) · [Протокол VSCodium и Theia](product/INDEX-MEASUREMENTS.md#проверка-возврата-в-редактор) |
 | Убедиться, что черновик и входящая версия разошлись от указанного коммита | [Команда Core](../rust/semantic-core/README.md#общий-предок-и-сохранённый-черновик) · [Сверка в редакторе](../integrations/vscode-rentgen/README.md#сверка-снимков-с-git) · [Данные замеров](product/INDEX-MEASUREMENTS.md#три-коммита-и-черновик) |
-| Запустить платформенную проверку в редакторе | [Проверка 1С из Companion](product/EDITOR-PLATFORM-CHECK.md) |
+| Запустить платформенную проверку в редакторе | [Проверка версии из Companion](product/EDITOR-PLATFORM-CHECK.md) |
 | Зарегистрировать доверенный тестовый профиль | [Тестовые профили](product/TEST-PROFILES.md) и [профиль YAxUnit](product/YAXUNIT-PLATFORM-PROFILE.md) |
 | Выполнить тесты выбранной ревизии в редакторе | [Тесты из Companion](product/EDITOR-TESTS.md) |
 | Проверить сохранённый запуск тестов по raw artifacts | [TEST-RUN-QUAL-01](product/TEST-RUN-QUALIFICATION.md) |
@@ -174,7 +176,7 @@ BSL, платформа и тесты требуют своей подготов
 
 Применение требует отдельной операции. Прочитайте условия выбранного
 маршрута: формат, объём изменения, права, ожидаемую версию и восстановление.
-Запись в выгрузку и обновление информационной базы 1С имеют свои требования.
+Запись в выгрузку и обновление информационной базы имеют свои требования.
 
 | Ваша задача | Инструкция |
 | :--- | :--- |
@@ -202,7 +204,7 @@ BSL, платформа и тесты требуют своей подготов
 | Сохранить доработки при обновлении | [Три снимка Git](product/THREE-WAY-UPDATES.md#проверка-трёх-снимков-git), [список в редакторе](../integrations/vscode-rentgen/README.md#сравнение-трёх-снимков-git), [команды CLI](../rust/semantic-core/README.md#план-по-трём-снимкам) |
 | Собрать отчёт владельца проекта | [Состав отчёта](product/OWNER-REPORT.md) |
 | Сохранить и прочитать отчёт через CLI/MCP | [Хранение отчётов](product/OWNER-REPORT-STORE.md) |
-| Подключить подтверждённые показатели | [Показатели исполнения](product/RUNTIME-METRICS.md) и [экспорт регистра 1С/ERP](product/RUNTIME-SOURCE.md) |
+| Подключить подтверждённые показатели | [Показатели исполнения](product/RUNTIME-METRICS.md) и [выгрузка данных из регистра или ERP](product/RUNTIME-SOURCE.md) |
 | Отправить и принять уведомление | [Доставка](product/NOTIFICATION-DELIVERY.md) и [приём](product/NOTIFICATION-RECEIVER.md) |
 | Изучить запуск и установку Windows-службы | [Хост службы](product/SERVICE-HOST.md), [установка](product/SERVICE-INSTALLER.md), [квалификация состава процессов](product/STOCK-PROCESS-INVENTORY-QUALIFICATION.md) |
 
@@ -210,7 +212,7 @@ BSL, платформа и тесты требуют своей подготов
 
 Для этих маршрутов понадобятся три исходных состояния: база сравнения
 (base), ваша текущая версия (current) и входящее обновление (upstream).
-EDT — среда разработки 1С:Enterprise Development Tools.
+EDT (Enterprise Development Tools) — среда разработки конфигураций.
 
 | Ваша задача | Инструкция |
 | :--- | :--- |
@@ -231,7 +233,7 @@ EDT — среда разработки 1С:Enterprise Development Tools.
 | Что хотите узнать | Документ |
 | :--- | :--- |
 | Границы компонентов и источник истины | [Архитектура](../ARCHITECTURE.md) |
-| Исследовать устройство фиксированной версии репозитория | [Статический атлас исходников](../tools/anatomy-atlas/README.md) — отдельный инструмент, не рабочее место 1С |
+| Исследовать устройство фиксированной версии репозитория | [Статический атлас исходников](../tools/anatomy-atlas/README.md) — отдельный инструмент для анализа кода самого Рентгена |
 | Цели и незавершённые критерии | [План развития](../ROADMAP.md) |
 | Что принято на Windows и что переносится на Linux/macOS | [Поддержка платформ](product/PLATFORM-SUPPORT.md) |
 | Критерии приёмки ежедневной работы и платформы | [Ежедневная разработка](product/DAILY-DEVELOPMENT-ACCEPTANCE.md) и [платформа](product/PLATFORM-ACCEPTANCE.md) |

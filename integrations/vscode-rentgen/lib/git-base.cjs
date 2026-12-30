@@ -9,7 +9,7 @@ const gitMessages = {
   GIT_PLAN_CURSOR_INVALID:'План изменился. Откройте сравнение заново.',
   GIT_PLAN_SELECTION_MISMATCH:'Выбранного файла нет на этой странице плана. Откройте сравнение заново.',
   GIT_PLAN_RETURN_EMPTY:'Сначала откройте модуль или описание в сравнении трёх снимков Git.',
-  GIT_MODULE_IDENTITY_UNAVAILABLE:'Не удалось однозначно связать модуль с описаниями объектов 1С в снимках.',
+  GIT_MODULE_IDENTITY_UNAVAILABLE:'Не удалось однозначно связать модуль с описаниями объектов конфигурации в снимках.',
   GIT_LAYER_TARGET_UNAVAILABLE:'Не удалось подтвердить перенос в выбранный слой. Сверьте объект и владельца в плане Git.',
   GIT_DESCRIPTOR_LIMIT:'Превышен лимит проверки описания. Допускается до 32 разных путей модулей на три снимка. Проверьте отдельную форму или модуль.',
   GIT_PLAN_PATH_COLLISION:'В снимках пересекаются имена файлов или каталогов. Проверьте регистр и написание путей.',
@@ -68,9 +68,9 @@ function createGitBase(vscode, context, {config,client,views,rustIndex}) {
       (row.tree_entries_outside_layers+row.tree_entries_outside_snapshot)+' записей вне выборки';
     if (current) return 'Общий предок '+base.commit.slice(0,12)+' · черновик v'+current.draft.revision+
       ' в '+current.commit.slice(0,12)+' · входящая версия '+upstream.commit.slice(0,12)+
-      '. Сверены все отслеживаемые файлы. Поставщик и запуск в 1С не проверялись.';
+      '. Сверены все отслеживаемые файлы. Поставщик и запуск на платформе не проверялись.';
     return 'Git подтверждает предка '+base.commit.slice(0,12)+' ('+counts(base)+') → '+
-      upstream.commit.slice(0,12)+' ('+counts(upstream)+'). Поставщик и запуск в 1С не проверялись.';
+      upstream.commit.slice(0,12)+' ('+counts(upstream)+'). Поставщик и запуск на платформе не проверялись.';
   }
   async function verify(supplied) {
     if (active) throw new Error('GIT_BASE_BUSY');

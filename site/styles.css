@@ -112,13 +112,6 @@ em {
   stroke:var(--paper);
   stroke-width:4;
 }
-.brand-tag {
-  font-size:13px;
-  letter-spacing:0;
-  align-self:flex-start;
-  margin-top:7px;
-  font-weight:500;
-}
 .header nav {
   display:flex;
   align-items:center;
@@ -1061,9 +1054,6 @@ h1>span {
   .brand {
     font-size:28px;
   }
-  .brand-tag {
-    font-size:11px;
-  }
   .brand svg {
     width:29px;
     height:29px;
@@ -1306,10 +1296,6 @@ h1>span {
   .brand svg {
     width:26px;
     height:26px;
-  }
-  .brand-tag {
-    font-size:10px;
-    margin-top:6px;
   }
   .nav-github {
     font-size:13px;

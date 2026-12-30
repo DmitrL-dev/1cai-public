@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "rentgen-core"
 version = "0.1.0.dev20"
-description = "Local 1C source snapshots and reviewable drafts; early-access core"
+description = "Local BSL source snapshots and reviewable drafts for Rentgen"
 readme = "packaging/core/README.md"
 requires-python = ">=3.11"
 license = "MIT"

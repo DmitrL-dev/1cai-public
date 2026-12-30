@@ -227,7 +227,7 @@ def check_proposal_platform_json(ctx, raw_json, platform, *, limits, operation_i
         )
         if not proposal.source_ref.relative_path.lower().endswith(".bsl"):
             raise CoreError(
-                "PLATFORM_SOURCE_UNSUPPORTED", "1C compilation requires BSL"
+                "PLATFORM_SOURCE_UNSUPPORTED", "Platform compilation requires BSL"
             )
         with ctx.state.transaction(ctx.principal) as tx:
             tx.require_all(PERMISSIONS)

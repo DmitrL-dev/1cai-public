@@ -42,7 +42,7 @@ function detail(result) {
   const scope = result.receipt_binding === 'matched' ? 'ID входа модуля совпал с квитанцией сборки.' :
     result.receipt_binding === 'legacy' ? 'Старая квитанция не содержит ID входа модуля.' : '';
   return [saved,descriptor,owner,identity,input,total,editor[result.editor],scope,coverage,build[result.build]+artifact,applied[result.database],
-    ...result.reasons.map(reason => reasons[reason]),'Текущее состояние базы и исполнение в 1С не проверялись.']
+    ...result.reasons.map(reason => reasons[reason]),'Текущее состояние базы и исполнение на платформе не проверялись.']
     .filter(Boolean).join('\n');
 }
 
@@ -119,7 +119,7 @@ function breakpointDetail(result) {
     'Процесс · '+result.observed_target.process_instance_id,
     'Подключение · '+result.observed_target.connection_id,
     result.mismatch && why[result.mismatch],...result.reasons.map(k=>reasons[k]),...rows,
-    'Сверена запись отладчика. Текущее исполнение в 1С не проверялось.'].filter(Boolean).join('\n');
+    'Сверена запись отладчика. Текущее исполнение на платформе не проверялось.'].filter(Boolean).join('\n');
 }
 
 function createRevisionUI(vscode, context, {config, views, edit, client, rustIndex}) {

@@ -213,7 +213,7 @@ This archive preserves the canonical accepted Windows-kit pure Python wheel
 and the exact separately qualified main Linux CI Rust binary. It includes MIT,
 Rust dependency notices, original license files and input provenance. Review
 rust/input-core/THIRD_PARTY_NOTICES.md for remaining attribution limitations.
-No Python dependencies, Python interpreter, 1C platform or models are bundled.
+No Python dependencies, Python interpreter, external platform or models are bundled.
 
 Verify the archive with experimental-linux-SHA256SUMS against a trusted release
 record before extraction. From the directory containing the verified archive:
@@ -244,7 +244,7 @@ Read the exact-source Linux diagnostic report in the CI run identified by
 build-inputs.json for executed, skipped, failed and errored cases. A successful
 baseline comparison may include known failures; it is separate from the
 installed-smoke receipt and does not qualify unsupported operations.
-This does not qualify native 1C, Editor, Observer, live apply, macOS, model quality,
+This does not qualify native platform execution, Editor, Observer, live apply, macOS, model quality,
 full product readiness or acceleration. No speedup is claimed.
 
 build-inputs.json binds source commit/tree, exact input hashes and CI artifact

@@ -8,7 +8,17 @@
 [Целевая архитектура](../../ARCHITECTURE.md#целевая-архитектура-ide) ·
 [Распределение требований](#требования-по-этапам) · [Зависимости](BACKLOG.md)
 · [Проверки исходников](CONTINUATION.md)
-· [Платформа 1С и Zword](#дополнительные-условия-по-платформе)
+· [Исходная платформа и Zword](#дополнительные-условия-по-платформе)
+
+## Независимое исполнение
+
+**30 декабря 2026.** В полный план включена [полная замена исходной платформы](INDEPENDENT-RUNTIME.md).
+Цель охватывает исполнение прикладных решений, данные, клиент, обновление
+и восстановление без установленной исходной среды. На переходном этапе
+новый исполнитель можно будет проверять из знакомой формы. Сохраняем
+127 исходных ID и 24 сценария. На каждом из восьми этапов добавляем
+[отдельную проверку самостоятельности](INDEPENDENT-RUNTIME.md#восемь-этапов-замены).
+Готовность IDE сама по себе не подтверждает готовность платформы.
 
 ## Что подтверждено и что открыто
 
@@ -53,10 +63,10 @@
 Приёмочные статусы реестра сохранены.
 
 - Принятый Core dev19 связан с source `5eee97ea050c9f4c06eaceb4d191f16868fb0141`; Companion 0.1.20 — с release-record commit `d5c4022dfaf413581614875c87df7ab679d87102`. [Квалификация](../../releases/core/0.1.0.dev19/qualification.json), [tag receipt](evidence/companion-0.1.20-tag-20261015.json) и [публичные downloads](evidence/release-dev19-publication-20261015.json) сохраняют свой точный scope. Новый HEAD не подменяет эти байты.
-- Приёмка dev19 включает ограниченные Windows installed/Companion→CLI и Linux ZIP/HTTP/Rust/browser сценарии. Она не доказывает новую активацию настоящего редактора, native 1С business workflow, качество AI, весь Linux/macOS продукт или полную IDE. Более поздний development main имеет отдельную автоматическую editor API-приёмку ниже; опубликованные пакеты она не подменяет.
+- Приёмка dev19 включает ограниченные Windows installed/Companion→CLI и Linux ZIP/HTTP/Rust/browser сценарии. Она не доказывает новую активацию настоящего редактора, прикладной сценарий на платформе, качество AI, весь Linux/macOS продукт или полную IDE. Более поздний development main имеет отдельную автоматическую editor API-приёмку ниже; опубликованные пакеты она не подменяет.
 - Все 24 полных IDE-сценария открыты. Наличие отдельного reader, planner, GUI-среза или unit test не закрывает строку целиком.
-- Историческая own-фикстура 1С 8.3.27.2342 имеет положительный round-trip 42/42/43. Реальная ежедневная AI-задача со swallowed exception осталась отрицательной; поздние VM/API contracts не сделали её положительной.
-- По подтверждению владельца проекта на 15 октября 2026 **доступного лицензированного стенда 1С/EDT пока нет**. Реализация и обычный CI продолжаются. Все требующие этого стенда native-gates остаются открытыми; отсутствие runtime не считается успехом или основанием сузить цель.
+- Историческая проверка на собственном примере в версии 8.3.27.2342 имеет положительный round-trip 42/42/43. Реальная ежедневная AI-задача со swallowed exception осталась отрицательной; поздние VM/API contracts не сделали её положительной.
+- По подтверждению владельца проекта на 15 октября 2026 **доступного лицензированного стенда с платформой и EDT пока нет**. Реализация и обычный CI продолжаются. Все требующие этого стенда native-gates остаются открытыми; отсутствие runtime не считается успехом или основанием сузить цель.
 - Для [source-facts #84](SOURCE-FACTS-REVIEW.md) сохраняются отдельные
   проверки lifecycle/full176/whole-process/source-cohort/installed.
   Черновик остаётся за пределами принятой поставки до их прохождения.
@@ -86,7 +96,9 @@
 На `17f0345` [сверены три системы и две сборки Linux](INDEX-MEASUREMENTS.md#одна-таблица-путей-снимка).
 Общего снижения RSS для всех способов чтения нет. Для [вызова BSL](../../rust/platform-research/README.md#от-вызова-к-макету)
 добавлена [проверка повторного открытия в Core](../../rust/semantic-core/README.md#повторное-открытие-сравнения).
-Открыты её приёмка, реальные форматы выгрузки, возврат из сравнения в IDE и привязка к сеансу 1С.
+На [`4aee3f9`](evidence/zword-review-4aee3f9.json) повтор проверен в новых
+процессах. Открыты реальные форматы выгрузки, возврат из сравнения в IDE
+и привязка к сеансу на платформе.
 
 На `8282445` в установленных Theia и VSCodium [активный документ сохранил
 фокус](WORKBENCH.md#фокус-при-возврате-к-черновику) вплоть до перечитывания
@@ -140,7 +152,7 @@ CLI и MCP могут использовать Rust при чтении исхо
 [пробелы наблюдения](OBSERVER.md), [актуальность отчёта](OWNER-REPORT-STORE.md)
 и [восстановление получателя уведомлений](NOTIFICATION-RECEIVER.md).
 Это части реализации. Для перехода к полной IDE нужны также привязка фоновых
-операций к проекту, проверка на выбранных версиях 1С и установленный комплект.
+операций к проекту, проверка на выбранных версиях платформы и установленный комплект.
 
 ### Ранее проверенные части
 
@@ -172,11 +184,11 @@ Manifest кандидата сохраняет `accepted:false` / `published:fal
 
 | Часть | Проверенная область или source-контракт | Что необходимо принять отдельно |
 | --- | --- | --- |
-| B01: metadata workbench | Настоящий installed Windows editor API first/restart, navigation, revision Problems, draft/conflict/revocation и recovery в точных `c9` / `8e` | Human keyboard/accessibility, новая поставка, native 1С и полные IDE-сценарии открыты |
+| B01: metadata workbench | Настоящий installed Windows editor API first/restart, navigation, revision Problems, draft/conflict/revocation и recovery в точных `c9` / `8e` | Human keyboard/accessibility, новая поставка, запуск на платформе и полные IDE-сценарии открыты |
 | Часть B07/B08: Linux capture и retained source/graph | [PR #102](evidence/development-ci-366db69-20261016.json) и последующие scoped receipts: private bootstrap, scanner, graph/generation, publication CAS, source/history/replay, source SDK и installed CLI | GNU/Linux amd64 новый private project/default base; capture defaults 64 МиБ total / 16 МиБ file / 4096 entries не квалифицируют максимальный workload, metadata/drafts/native/live/macOS или весь B07 |
 | Часть B07/B10: Linux offline CLI/MCP | [Exact-source kit](../../scripts/release/OWNED-LINUX-KIT.md) принят на синтетических actual `c9` / `8e` fixtures; original API pins и четыре публичных файла проверены независимо | Каждая новая сборка требует своей проверенной `acceptance.json` source/bytes. Minimum platform, OS-wide airgap, Python 3.12 offline SDK, публикация и полный продукт открыты |
 | Часть B07: SNAP-DIFF-01 | [Source-контракт](SNAPSHOT-DIFF.md) и [exact-source CI `c2b6cd2`](evidence/development-ci-c2b6cd2-20261016.json): Linux paired CLI/MCP, общий ранний POSIX budget, installed CLI/SDK pair и Windows regression на синтетических fixtures | Windows CLI legacy, новый MCP common deadline с per-session resources; public macOS закрыт; minimum platform, OS-wide airgap и выпуск открыты |
-| Часть B02/B06: TEST-RUN-QUAL-01 | [Source-контракт](TEST-RUN-QUALIFICATION.md): повторная сверка retained YAxUnit JUnit/exit/settings/журналов/inventory/roundtrip в Core, CLI и Companion без исполнения | Exact-source CI новой сборки; настоящие native pass/fail/crash/timeout/no-tests на стенде 1С/YAxUnit — backlog до появления стенда |
+| Часть B02/B06: TEST-RUN-QUAL-01 | [Source-контракт](TEST-RUN-QUALIFICATION.md): повторная сверка retained YAxUnit JUnit/exit/settings/журналов/inventory/roundtrip в Core, CLI и Companion без исполнения | Exact-source CI новой сборки; настоящие native pass/fail/crash/timeout/no-tests на стенде с платформой и YAxUnit — backlog до появления стенда |
 | Часть B06: isolated diagnostic pilot | Broker, frozen inputs, policy adapters, evaluator и terminal-only `model_one_shot` | One-request ablation имеет ноль новых observations; независимый holdout, actual model/native evidence открыты |
 | Часть B10: candidate release audit | [Read-only план выпуска](../../scripts/release/RELEASE-PLAN-CONTRACT.md): source/tree/record, bytes, typed claims, 127 ID и шесть OS/role targets | Bound claims не аутентифицируют эксперименты; полные criterion/topology/dependency adapters и stable packaging/publication отсутствуют |
 
@@ -203,7 +215,7 @@ B01–B10 обозначают состав продукта. В [дорожно
 | B09 — первый результат и измерения | Открыт | Новый пользователь и прерывание; representative cold/warm/start/search/index/edit-to-run/RSS/model-cost с точными corpus/hardware/versions |
 | B10 — полный финальный выпуск | Частично в работе | Read-only candidate audit реализован отдельно от release authority; полные критерии и admission adapters, stable-channel packaging, совместимость компонентов, OS/arch/dependencies, exact-source CI и installed/editor/native/model gates, принятые bytes, tag/download/Pages остаются открытыми |
 
-Отсутствующий 1С/EDT стенд задерживает его реальные native-gates, но не подготовку backend, fixtures, orchestration, UI и обычного CI. Выбор Theia/Companion, DAP и AI-архитектуры требует сравнения и решения; все взаимоисключающие альтернативы одновременно реализовывать не требуется.
+Отсутствующий стенд с платформой и EDT задерживает его реальные native-gates, но не подготовку backend, fixtures, orchestration, UI и обычного CI. Выбор Theia/Companion, DAP и AI-архитектуры требует сравнения и решения; все взаимоисключающие альтернативы одновременно реализовывать не требуется.
 
 [Backlog](BACKLOG.md) классифицирует каждую из 127 строк ровно один раз:
 `stand`, `model`, `human`, `platform`, `decision`, `gated`, `dev` или `pr84`.
@@ -211,7 +223,7 @@ B01–B10 обозначают состав продукта. В [дорожно
 
 ## Дополнительные условия по платформе
 
-[Интеграция Zword и исследование 1С](PLATFORM-RESEARCH.md) входят в объём
+[Интеграция Zword и исследование платформы](PLATFORM-RESEARCH.md) входят в объём
 полного плана. Для каждой строки ниже сохраняем первоначальный критерий
 и отдельно проверяем дополнение. В [матрице](PLATFORM-RESEARCH.md#проверки-для-24-сценариев)
 указано, что повторить в каждом из 24 сценариев.
@@ -281,7 +293,7 @@ B01–B10 обозначают состав продукта. В [дорожно
 
 | ID | Краткий критерий | Статус S | Источник S |
 | --- | --- | --- | --- |
-| `IDE-SC-01` | Проект и 1С-хранилище: Подключение к ожидаемой базе и хранилищу; несовместимый формат или доступ дают точную причину без неявной замены конфигурации | incomplete | [IDE-DEVELOPMENT-PLAN.md:202](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/IDE-DEVELOPMENT-PLAN.md#L202) |
+| `IDE-SC-01` | Проект и хранилище конфигурации: Подключение к ожидаемой базе и хранилищу; несовместимый формат или доступ дают точную причину без неявной замены конфигурации | incomplete | [IDE-DEVELOPMENT-PLAN.md:202](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/IDE-DEVELOPMENT-PLAN.md#L202) |
 | `IDE-SC-02` | Захват и помещение объектов: Чужой захват сохранён, scope UUID точен, потеря ответа после commit разрешается read-back | incomplete | [IDE-DEVELOPMENT-PLAN.md:203](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/IDE-DEVELOPMENT-PLAN.md#L203) |
 | `IDE-SC-03` | Git-ветки и dev-базы: Смена ветки не притворяется обновлением базы; локальные изменения и связь с worktree сохранены | incomplete | [IDE-DEVELOPMENT-PLAN.md:204](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/IDE-DEVELOPMENT-PLAN.md#L204) |
 | `IDE-SC-04` | Сравнение и трёхстороннее слияние: Выбранные решения совпадают с итоговым native diff; чужие изменения не потеряны | incomplete | [IDE-DEVELOPMENT-PLAN.md:205](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/IDE-DEVELOPMENT-PLAN.md#L205) |
@@ -309,7 +321,7 @@ B01–B10 обозначают состав продукта. В [дорожно
 | `IDE-STATE-02` | Привязать requested/resolved и pending/bound/rejected/stale breakpoint к исполняемой ревизии. | incomplete | [IDE-DEVELOPMENT-PLAN.md:152–153](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/IDE-DEVELOPMENT-PLAN.md#L152-L153) |
 | `IDE-GATE-01` | Принять матрицу фикстур, no-op/minimal diff, native-цепочку, отрицательные ветки и установленный комплект. | incomplete | [IDE-DEVELOPMENT-PLAN.md:249](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/IDE-DEVELOPMENT-PLAN.md#L249) |
 | `IDE-OS-01` | Квалифицировать IDE-клиент и исполнитель отдельно по ОС, архитектуре и локальной/удалённой топологии. | incomplete | [IDE-DEVELOPMENT-PLAN.md:241–247](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/IDE-DEVELOPMENT-PLAN.md#L241-L247) |
-| `IDE-VERSION-01` | Фиксировать полный build 1С 8.3.27, EDT 2026.1.3, Java, плагины и workspace; test-версии проверять отдельно. | incomplete | [IDE-DEVELOPMENT-PLAN.md:229–232](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/IDE-DEVELOPMENT-PLAN.md#L229-L232) |
+| `IDE-VERSION-01` | Фиксировать полный номер сборки платформы 8.3.27, EDT 2026.1.3, Java, плагины и workspace; test-версии проверять отдельно. | incomplete | [IDE-DEVELOPMENT-PLAN.md:229–232](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/IDE-DEVELOPMENT-PLAN.md#L229-L232) |
 | `FINAL-ONBOARD-01` | Измерить первый результат нового пользователя и восстановление после прерывания. | incomplete | [RELEASE-PLAN-20261015.md:18](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/RELEASE-PLAN-20261015.md#L18) |
 | `FINAL-IDE-01` | Завершить все 24 IDE-сценария и подтвердить выбранную оболочку, storage/search/debug и AI benchmark. | incomplete | [RELEASE-PLAN-20261015.md:19](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/RELEASE-PLAN-20261015.md#L19) |
 | `FINAL-AI-01` | Получить новый семантически верный ежедневный результат модели с независимой функциональной проверкой. | incomplete | [RELEASE-PLAN-20261015.md:20](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/RELEASE-PLAN-20261015.md#L20) |
@@ -327,7 +339,7 @@ B01–B10 обозначают состав продукта. В [дорожно
 | `COMPONENT-LINUX-19` | Принят ограниченный Linux installed ZIP/HTTP/Rust/browser маршрут dev19. | proven (component) | [RELEASE-PLAN-20261015.md:57–58](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/RELEASE-PLAN-20261015.md#L57-L58) |
 | `COMPONENT-PUBLIC-19` | Десять публичных файлов компонентных выпусков сверены анонимной загрузкой. | proven (component) | [RELEASE-PLAN-20261015.md:69–71](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/RELEASE-PLAN-20261015.md#L69-L71) |
 | `ROADMAP-01` | Понятный первый результат из чистого окружения с измерением времени и восстановлением. | incomplete | [ROADMAP.md:54](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/ROADMAP.md#L54) |
-| `ROADMAP-02` | Проверяемое узкое рассуждение о 1С, независимые факты и честное «недостаточно данных». | incomplete | [ROADMAP.md:74](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/ROADMAP.md#L74) |
+| `ROADMAP-02` | Проверяемое рассуждение о поведении платформы, независимые факты и честное «недостаточно данных». | incomplete | [ROADMAP.md:74](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/ROADMAP.md#L74) |
 | `ROADMAP-03` | Переносимость по операциям с отдельными identity/IO/process/delivery адаптерами. | incomplete | [ROADMAP.md:98](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/ROADMAP.md#L98) |
 | `ROADMAP-04` | Измерения, затем оптимизация реального bottleneck без ослабления проверок. | incomplete | [ROADMAP.md:143](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/ROADMAP.md#L143) |
 | `ROADMAP-05` | Надёжный выпуск, точные установленные байты и проверяемый ежедневный цикл. | incomplete | [ROADMAP.md:163](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/ROADMAP.md#L163) |
@@ -347,11 +359,11 @@ B01–B10 обозначают состав продукта. В [дорожно
 | `WORKFLOW-MIGRATION-01` | Явная verified-backup миграция сохраняет refs/hash/history; проверить crash/corrupt/revoke/concurrent/read-back. | incomplete | [WORKFLOW-STATE-ADR.md:91](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/WORKFLOW-STATE-ADR.md#L91) |
 | `DAILY-SEMANTIC-01` | Исправление swallowed exception должно пройти независимую семантическую проверку, а не только BSL clean. | contradicted | [DAILY-DEVELOPMENT-ACCEPTANCE.md:1–12](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/DAILY-DEVELOPMENT-ACCEPTANCE.md#L1-L12) |
 | `DAILY-FROZEN-01` | Зафиксировать входы и выбранную revision; отдельный owned output, точные receipts и полный raw evidence. | incomplete | [DAILY-SEMANTIC-CONTRACTS.md:17](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/DAILY-SEMANTIC-CONTRACTS.md#L17) |
-| `DAILY-NATIVE-01` | Выполнить реальный editor/model/1С сценарий с JUnit/exit/settings/logs и roundtrip выбранной revision. | incomplete | [DAILY-SEMANTIC-CONTRACTS.md:42](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/DAILY-SEMANTIC-CONTRACTS.md#L42) |
+| `DAILY-NATIVE-01` | Выполнить реальный сценарий в редакторе с моделью и платформой с JUnit/exit/settings/logs и roundtrip выбранной revision. | incomplete | [DAILY-SEMANTIC-CONTRACTS.md:42](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/DAILY-SEMANTIC-CONTRACTS.md#L42) |
 | `EDITOR-CURRENT-01` | Принять новую установленную активацию редактора, задачу и restart отдельно от старого tiny-edit опыта. | incomplete | [OPEN-EDITOR-ACCEPTANCE.md:1–12](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/OPEN-EDITOR-ACCEPTANCE.md#L1-L12) |
 | `EDITOR-REPAIR-01` | Принять текущий repair UI, реальные команды/диалоги, cancel/missing-ack/recovery и семантический результат. | incomplete | [EDITOR-REPAIR-ACCEPTANCE.md:1–12](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/EDITOR-REPAIR-ACCEPTANCE.md#L1-L12) |
 | `CONFIG-MATRIX-01` | Явно принять object/format/extension матрицу; parsing не доказывает поддержку неизвестной семантики и .cf/.cfe. | incomplete | [CONFIGURATION-COMPATIBILITY.md:78](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/CONFIGURATION-COMPATIBILITY.md#L78) |
-| `HIST-NATIVE-20260915` | Историческая own-фикстура 1С 8.3.27.2342: good→reject→repair, runtime 42/42/43, UUID сохранены. | proven (история) | [PLATFORM-ACCEPTANCE.md:3–5](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/PLATFORM-ACCEPTANCE.md#L3-L5) |
+| `HIST-NATIVE-20260915` | Историческая проверка на собственном примере в версии 8.3.27.2342: good→reject→repair, runtime 42/42/43, UUID сохранены. | proven (история) | [PLATFORM-ACCEPTANCE.md:3–5](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/PLATFORM-ACCEPTANCE.md#L3-L5) |
 | `PORT-RETAINED-01` | Реализовать безопасное retained чтение по ОС: no-follow/path-swap/special/concurrency, integrity и lifetime. | weak | [PORTABLE-CORE.md:76](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/PORTABLE-CORE.md#L76) |
 | `PORT-IDENTITY-01` | Доверенная identity установки/UID, private durable publication, без молчаливого переноса прав между машинами. | weak | [PORTABLE-CORE.md:45](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/PORTABLE-CORE.md#L45) |
 | `PORT-GATE-01` | CLI/MCP/editor/service/native явно сообщают поддержку; unsupported отказывает до побочных эффектов. | weak | [PLATFORM-SUPPORT.md:51–54](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/PLATFORM-SUPPORT.md#L51-L54) |
@@ -379,7 +391,7 @@ B01–B10 обозначают состав продукта. В [дорожно
 | `OWNER-RUNTIME-01` | Runtime evidence подтверждает identity/context/freshness/privacy; финансовые значения не выводятся из кода. | weak | [RUNTIME-SOURCE.md:10](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/RUNTIME-SOURCE.md#L10) |
 | `OWNER-NOTIFY-01` | Идемпотентная доставка с проверкой прав, transport failure/retry и private receipts. | weak | [NOTIFICATION-DELIVERY.md:31](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/NOTIFICATION-DELIVERY.md#L31) |
 | `TEST-PROFILE-01` | Закрепить corpus/runtime/selection/test-copy и trusted executor/report; skip-only не является passed. | weak | [TEST-PROFILES.md:36](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/TEST-PROFILES.md#L36) |
-| `TEST-YAXUNIT-01` | Реальные 1С YAxUnit pass/fail/crash/timeout/no-tests связаны с source/candidate/result. | weak | [YAXUNIT-PLATFORM-PROFILE.md:39](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/YAXUNIT-PLATFORM-PROFILE.md#L39) |
+| `TEST-YAXUNIT-01` | Реальные запуски YAxUnit на платформе pass/fail/crash/timeout/no-tests связаны с source/candidate/result. | weak | [YAXUNIT-PLATFORM-PROFILE.md:39](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/YAXUNIT-PLATFORM-PROFILE.md#L39) |
 | `ANALYZER-01` | Закрепить analyzer version и source/candidate hash; unavailable/partial report не становится clean. | weak | [ANALYZER-ADAPTERS.md:10](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/ANALYZER-ADAPTERS.md#L10) |
 | `PERF-LOCAL-01` | Измерить реальные editor/model requests/context/cost/latency на корректной задаче и frozen inputs. | weak | [LOCAL-AGENT-PERFORMANCE.md:47](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/LOCAL-AGENT-PERFORMANCE.md#L47) |
 | `IDE-AI-01` | Сравнить ready-agent, Rust и hybrid на одинаковых facts/tools/budgets/known truth до выбора архитектуры. | incomplete | [IDE-DEVELOPMENT-PLAN.md:92–110](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/IDE-DEVELOPMENT-PLAN.md#L92-L110) |
@@ -397,7 +409,7 @@ B01–B10 обозначают состав продукта. В [дорожно
 | `DIAG-CHECK-01` | Детерминированный полезный check, prerequisites/consent/cumulative budget, bounded request и явный stop. | weak | [NARROW-DIAGNOSTICS-PLAN.md:170–200](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/NARROW-DIAGNOSTICS-PLAN.md#L170-L200) |
 | `DIAG-INDEPENDENT-01` | Закрытый synthetic catalog и frozen family-separated holdout с независимой truth/criteria/baselines; без oracle leakage. | incomplete | [NARROW-DIAGNOSTICS-PLAN.md:204–246](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/NARROW-DIAGNOSTICS-PLAN.md#L204-L246) |
 | `DIAG-CONTROLS-01` | Counterfactual/unknown/replay/revoke/stale/conflict/privacy controls и заранее фиксированные safety/utility метрики. | incomplete | [NARROW-DIAGNOSTICS-PLAN.md:247–278](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/NARROW-DIAGNOSTICS-PLAN.md#L247-L278) |
-| `DIAG-NATIVE-01` | Квалифицировать source-fact/native witness adapters на точной 1С: old/fresh session, extensions и unrelated edit. | missing | [NARROW-DIAGNOSTICS-PLAN.md:280–292](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/NARROW-DIAGNOSTICS-PLAN.md#L280-L292) |
+| `DIAG-NATIVE-01` | Квалифицировать source-fact/native witness adapters на точной сборке платформы: old/fresh session, extensions и unrelated edit. | missing | [NARROW-DIAGNOSTICS-PLAN.md:280–292](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/NARROW-DIAGNOSTICS-PLAN.md#L280-L292) |
 | `DIAG-DELIVERY-01` | После A/B — permission-bound CLI/MCP/draft receipts, revision/cancel/restart/revoke и installed OS/native-квалификация. | missing | [NARROW-DIAGNOSTICS-PLAN.md:294–301](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/NARROW-DIAGNOSTICS-PLAN.md#L294-L301) |
 | `DAILY-RED-01` | Сохранить отрицательный swallowed-exception результат; новый кандидат обязан передавать исключение, а не просто Сообщить. | contradicted | [DAILY-DEVELOPMENT-ACCEPTANCE.md:9–30](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/DAILY-DEVELOPMENT-ACCEPTANCE.md#L9-L30) |
 | `PLATFORM-FINAL-01` | Native-роль охватывает заявленные формы/business/supplier/data-backup/rollback/client-server/versions. | incomplete | [PLATFORM-ACCEPTANCE.md:57–83](https://github.com/DmitrL-dev/1cai-public/blob/f287412502e1af514bf00e8f894779048c18c675/docs/product/PLATFORM-ACCEPTANCE.md#L57-L83) |
@@ -411,10 +423,10 @@ B01–B10 обозначают состав продукта. В [дорожно
 
 ## Оставшиеся внешние условия
 
-- Лицензированный exact-build 1С/EDT host и owned test bases для нового native, debugger, data/rollback и object/runtime matrix. Сейчас недоступны.
-- Квалификация закреплённого editor host связывает точные Core/VSIX/BSL bytes с activation/restart/recovery/Problems; keyboard/accessibility и native 1С остаются отдельными gates.
+- Лицензированный стенд с точными сборками платформы и EDT и owned test bases для нового native, debugger, data/rollback и object/runtime matrix. Сейчас недоступны.
+- Квалификация закреплённого editor host связывает точные Core/VSIX/BSL bytes с activation/restart/recovery/Problems; keyboard/accessibility и запуск на платформе остаются отдельными gates.
 - Реальный выбранный model endpoint и независимый frozen holdout с разрешёнными fixtures/лицензиями для сравнения policies и новой daily AI-задачи.
-- Настоящие заявленные Windows/Linux/macOS/arch/filesystem топологии; обычные hosted Windows SCM/Git checks не являются native 1С business workflow.
+- Настоящие заявленные Windows/Linux/macOS/arch/filesystem топологии; обычные hosted Windows SCM/Git checks не являются прикладной сценарий на платформе.
 - Независимый новый пользователь для первого результата и времени; automated offline install этого не заменяет.
 
 Разработка идёт готовыми пользовательскими блоками: функция, tests и инструкции вместе; проверочные remote commits допустимы ради CI. Независимый готовый PR по умолчанию squash, зависимая цепочка или явное указание человека — обычный merge. Версии/tag не создаются для каждого PR. Служебные qualification/publication records появляются после фактических bytes/публикации и объединяются с post-release docs; прежние принятые records, теги и assets неизменны.

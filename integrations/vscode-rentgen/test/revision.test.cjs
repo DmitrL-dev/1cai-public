@@ -99,7 +99,7 @@ test('the active document, verified bytes and pinned session agree before report
       assert.match(f.notes[0],/Привязана → стр\. 2/);
       assert.match(f.notes[0],/Отклонена · Нет исполняемого кода/);
       assert.match(f.notes[0],/Нет подтверждения/);
-      assert.match(f.notes[0],/Текущее исполнение в 1С не проверялось/);
+      assert.match(f.notes[0],/Текущее исполнение на платформе не проверялось/);
       receipt.revision=2;
       const stale=await f.breakpoints();
       assert.ok(stale.points.every(p=>p.state==='stale'&&!p.resolved));
@@ -251,7 +251,7 @@ test('a v2 build input pins the exact draft even if several revisions have the o
     assert.equal(exact.live_verified,false);
     assert.equal(exact.module_input_id,vector.observations.artifact.module_input_id);
     assert.ok(f.notes[0].includes(exact.module_input_id));
-    assert.match(f.notes[0],/исполнение в 1С не проверялись/);
+    assert.match(f.notes[0],/Текущее состояние базы и исполнение на платформе не проверялись/);
     receipt.revision=3;
     const stale=await f.command();
     assert.equal(stale.receipts_match,false);
@@ -579,7 +579,7 @@ test('pinned Rust WASM compares actual Core v1 records without claiming a live o
     assert.equal(report.live_verified,false);
     assert.equal(report.database,'receipt_matched');
     assert.equal(report.saved_sha256,sha(original));
-    assert.match(f.notes[0],/исполнение в 1С не проверялись/);
+    assert.match(f.notes[0],/Текущее состояние базы и исполнение на платформе не проверялись/);
     assert.doesNotMatch(f.notes[0],/Учебная|Процедура/);
     assert.deepEqual(engine.stats(),{scans:0,hits:0});
     assert.equal((await ui(engine,null,{...config,workbench_database_id:'Другая'}).inspect()).database,'stale');
