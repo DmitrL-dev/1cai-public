@@ -18,8 +18,8 @@ jobs:
     runs-on: ubuntu-24.04
     # The focused and full suites and installed verification reached 40 minutes
     # on 3.12 before the final byte comparison. Keep every check and the
-    # separate offline kit deadlines on 3.11.
-    timeout-minutes: ${{ matrix.python == '3.11' && 55 || 50 }}
+    # separate offline kit and development SDK deadlines on 3.11.
+    timeout-minutes: ${{ matrix.python == '3.11' && 65 || 50 }}
     strategy:
       fail-fast: false
       matrix:
@@ -487,6 +487,35 @@ jobs:
             "$RENTGEN_SEMANTIC_MODULE" "$RENTGEN_PAIRED_SOURCES" "${wheels[0]}" output/verified-linux-semantic
           cmp "$RENTGEN_SEMANTIC_MODULE" output/verified-linux-semantic/_rentgen_semantic.so
           cmp "$RENTGEN_PAIRED_SOURCES" output/verified-linux-semantic/paired_sources
+      - name: Reopen the index and cross-check ordered sources with the installed SDK and development module
+        if: matrix.python == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          sdk="$PWD/output/installed-owned-linux"
+          "$sdk/cli/environment/bin/python" -I -B -X "pycache_prefix=$sdk/sdk-work/unused-bytecode" \
+            scripts/verification/installed_source_queries.py "$PWD/output" "$GITHUB_SHA" "$(git rev-parse 'HEAD^{tree}')"
+          jq -e --arg sha "$GITHUB_SHA" --arg tree "$(git rev-parse 'HEAD^{tree}')" --arg archive "$OWNED_LINUX_ARCHIVE_SHA256" \
+            --arg module "$(sha256sum "$RENTGEN_SEMANTIC_MODULE" | cut -d ' ' -f1)" \
+            --slurpfile semantic output/installed-linux-capture/semantic.json '
+            .schema == 1 and .development_only == true and .source_commit == $sha and .source_tree == $tree and
+            .mcp == "1.30.0" and (.installed_inventory | type == "string" and test("^[a-f0-9]{64}$")) and
+            .archive_sha256 == $archive and .module_sha256 == $module and .wheel_sha256 == $semantic[0].wheel_sha256 and
+            .source_absent == true and .head_unchanged == true and .scanner_enabled_during_reads == false and
+            .output_scope_private == true and
+            .reauthorized == ["rentgen_source_list","rentgen_source_read","rentgen_source_batch","rentgen_semantic_query"] and
+            .refused_cursor == "INVALID_SOURCE_CURSOR" and .refused_pair == "SOURCE_REF_MISMATCH" and
+            .paired_modules == 2 and (.observations | type == "array" and length == 6) and
+            all(.observations[]; .snapshot | type == "string" and test("^[a-f0-9]{64}$")) and
+            ([.observations[].snapshot] | unique | length) == 2 and
+            ([.observations[:3][].snapshot] | unique | length) == 1 and
+            ([.observations[3:][].snapshot] | unique | length) == 1 and
+            [.observations[].channel] == ["sdk-first","cli-restart","sdk-restart","sdk-update","sdk-regrant","cli-update"] and
+            [.observations[].scanned] == [2,0,0,1,0,0] and [.observations[].reused] == [0,2,2,1,2,2] and
+            [.observations[].line] == [2,2,2,3,3,3]
+          ' output/installed-source-queries.json
       - name: Upload scoped evidence and development artifacts
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
@@ -499,6 +528,7 @@ jobs:
             output/semantic-core.xml
             output/verified-linux-semantic/
             output/installed-linux-capture/semantic.json
+            output/installed-source-queries.json
             output/installed-linux-capture/source-pairs.json
             output/installed-linux-capture/metadata-pairs.json
             output/installed-linux-capture/preview-pairs.json

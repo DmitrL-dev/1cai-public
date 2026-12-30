@@ -1,0 +1,419 @@
+{
+  "schema": 1,
+  "source": "4aee3f9c3c380e9b94138f4526f858fd9a6c27f6",
+  "tree": "ace7e8de00a10213a1cf3e9ba9f8d4c92e763968",
+  "run": 52699712499,
+  "scope": "Installed Companion on GitHub-hosted Windows with the owned BSL project. Process identifiers omitted. The attachment trial uses a separate profile. Group peaks are cumulative.",
+  "artifacts": [
+    {
+      "id": 18220406850,
+      "name": "native-editor-workbench-evidence",
+      "bytes": 13619,
+      "sha256": "bd3dd7248def8b082a600c7ef30a752d3d75670da15e2d59608de922e080a8de"
+    },
+    {
+      "id": 18219988106,
+      "name": "concurrent-navigation-evidence",
+      "bytes": 3289,
+      "sha256": "89e8c6837602e0f40101eb63e494574a199a98eedae7b50d822d79e9c1064eff"
+    },
+    {
+      "id": 18220856422,
+      "name": "python-contract-report",
+      "bytes": 125216,
+      "sha256": "cbcce9b5b7ec7d3405e6df027aeff6961d9063865bbdf4af2cd2669f4086cf59"
+    }
+  ],
+  "windows": {
+    "passed": 5411,
+    "skipped": 1462,
+    "extra": 51
+  },
+  "bindings": {
+    "workbench_wasm_sha256": "aea38c18be5b6339a6d631998082d0e0ab8412ae8fff4b441ea91144bdaee036",
+    "semantic_module_sha256": "cc7fce9aecfec42f04b51c32d3913cbe8b178e3ff5e3be1667e42ffd3f6d120f",
+    "git_sha256": "eb67dcd0f977339831558d5cbd0e8896c3b3b78eef50f707df403830e2c6e696",
+    "git_fixture_sha256": "5b3c60a3611e7e486d25e73a49b672ebe8ea85c4277b6af510ce2ec33e73a99f",
+    "editor_exe_sha256": "0a00f7fad6c4106f479d8123bfcf23693eda136220b22247e0cced5c634eead0",
+    "kit_sha256": "0dc87886e160da70e863800dbbeb3a59e881be4660a727f2660aa43e382fb0cc",
+    "wheel_sha256": "6794783576278a80135f493a85fbce31bfca0e960dd2bf488cfb57252e717f66",
+    "scanner_sha256": "25dcf8d7304464e1cbb73fccc0d983705367226460b7cd3bf3e880b414b81ce3",
+    "vsix_sha256": "fa6e6362552d0a2b23cb4673cdea2a1cf21de69acf8d94c5af085c715fff3179",
+    "source_inventory_sha256": "35fe820f2dbb64862a79437ca4b94b18caf633ddc9a4371bddb312885aef00b5"
+  },
+  "live_1c_apply": false,
+  "human_gui_accessibility": "NOT_RUN",
+  "full_product_ready": false,
+  "restart": {
+    "git_return_dirty": true,
+    "git_verified": true,
+    "bsl_update_read_only": true,
+    "fixture_dirty_preserved": true,
+    "git_proof": {
+      "plan_id": "0e3877fe3ede40bb07fae87b89f5f07bf5a11d64eae086a5172bf62a279565dd",
+      "comparison_id": "a3501ef4011fadd8bc83819e17f91476d7b2e4d1d1ffe6c034dfe5906584cda2",
+      "evidence_id": "dbd5c32627d511282255d8fee44d9642bf528e5a595668d34a3a489609521072",
+      "file_plan_id": "9ee1d750a7f32fb29ce024e6bef9a8fdf959037e0dfac7f4bfd7130555cee1fe",
+      "file_evidence_id": "f8ad9be7bf9c73f91a6f58e8bdb100bc0d99d1f112ac464d5dafbdaf540ac17a",
+      "common_review_id": "40f13d7cc0b7fc1bef61ed096329538a8a30706e9e2cd50686e369403f79f1a9",
+      "form_review_id": "10ca24bbe9fe864670faa377f420c558b8d74caedd7df94a6f0d3854015024b2",
+      "renamed_plan_id": "4a2c52419f4c9e7493789ae60564138dafdf3c2fcefee4c46c3694f52fd736f8",
+      "renamed_evidence_id": "0893e5a43ec2bba958dfa14b80c66a975f72fb81af7c235734c4101460aefbdc",
+      "move_review_id": "ba76410270a3a191ce266656eb1950e8a7d6e47a7eecc96d58ed277f418d3c64",
+      "xml_review_id": "7244144d8883ede80236490b52463f4e219be48f674e57f2ace8c553254a8191",
+      "edt_review_id": "ea9f69e605fd43f7c05da4ac809788581a2fc917fcc5c9a7c73213c0c55ada75",
+      "layer_review_id": "12b43f232332bdce96e33c3da5299fd8d95ae8da8773f4be7bcb00963c15672d",
+      "selection_id": "9b995981bd93897418de64ffdd7f0d05923fdb0714e406df5c4e4ebdda925401",
+      "selection_evidence_id": "30eba816d0fafbc01f61aa1aeb64fdfe9d6781b92d605fa572e00197e7ed57ea",
+      "merge_evidence_id": "b8095c4f50157bb1f575752680f8d46ce8fd8d1c2b6b7a025b47e3595706c7ef",
+      "merge_comparison_id": "01fd7c40f2f03617161959b5aab88226e4f043b1f5d170c59b8c3148925f8b27",
+      "resolution_id": "6306b27d6c95674db68c0508eb3a6dbaa01bf16791eb7c899cebdfbad3dbb57f",
+      "resolution_comparison_id": "f4162ec1efe0e180c10a95523a15fc49ee3eda9bd8cdef379edbc0b38a7a1858",
+      "merge_resolution_evidence_id": "bb8982674a3b3f643cd5650983bd309afc23c0b3479787daa8b67eec10b6b892",
+      "merge_resolution_comparison_id": "c89a1de0f96d985d84123c9f5a354bc44e88bdea25043b24f6bfc4763afc1256"
+    }
+  },
+  "navigation": {
+    "theia": {
+      "attachment_trial": {
+        "attachment_us": 342634,
+        "back_us": 354106,
+        "cleanup_complete": true,
+        "host_rss_bytes": 196587520,
+        "peak_job_bytes": 1745858560,
+        "returned_to_module": true,
+        "reversed_selection_restored": true,
+        "scope": "owned-bsl-source-only",
+        "selection_verified": true,
+        "source_rss_after": 181710848,
+        "source_rss_before": 181518336,
+        "source_sha256": "dce01a94772589fd05fa57ade1768d5eb3f47e94384ee43e097d4a1c5c76c420",
+        "working": {
+          "attachment_us": 368897,
+          "back_us": 342735,
+          "dirty_retained": true,
+          "disk_unchanged": true,
+          "reversed_selection_restored": true,
+          "rss_after": 191332352,
+          "rss_before": 182517760,
+          "scope": "owned-unsaved-bsl-buffer",
+          "source_sha256": "c451758c2a5e103fe2c4ee38829f634357afdcda107ee99164c603ba0a445eb7"
+        }
+      },
+      "editor_sha256": "d18b0705491506785fd7ef9c6f5c7f71af4a85d223d724ec9656155288b3eef8",
+      "installed_extension_matches": true,
+      "live_1c_apply": false,
+      "observations": [
+        {
+          "activate_us": 4032160,
+          "change_us": 506982,
+          "cleanup_complete": true,
+          "draft_restore": "passive",
+          "host_rss_bytes": 180903936,
+          "peak_job_bytes": 1447223296,
+          "phase": "nav-owner",
+          "probe_entry_ms": 9013,
+          "probe_ready_us": 4101854,
+          "ready_ms": 13115,
+          "selection_published": true,
+          "selection_restored": true
+        },
+        {
+          "activate_us": 2438889,
+          "autosave_off": true,
+          "cleanup_complete": true,
+          "dirty_before_reload": true,
+          "dirty_retained": true,
+          "draft_restore": "deferred",
+          "explicit_save_verified": true,
+          "focus_before_edit": true,
+          "focus_retained": true,
+          "host_rss_bytes": 180129792,
+          "peak_job_bytes": 1439195136,
+          "peer_activation": "direct",
+          "peer_activation_us": 2356203,
+          "phase": "nav-peer",
+          "probe_entry_ms": 9066,
+          "probe_ready_us": 2480253,
+          "ready_ms": 11546,
+          "reload_us": 673125,
+          "selection_reloaded": true,
+          "selection_restored": true,
+          "stale_reset_refused": true,
+          "stale_reset_us": 257069,
+          "stale_save_refused": true,
+          "stale_save_us": 6916
+        },
+        {
+          "activate_us": 2571543,
+          "cleanup_complete": true,
+          "companion": {
+            "contexts_us": 373180,
+            "entry_ms": 5762,
+            "imports_us": 22192,
+            "initial_read_us": 327152,
+            "module_to_ready_us": 2655436,
+            "profile_us": 1626,
+            "publish_us": 15588,
+            "restore_us": 1860293,
+            "services_us": 350022,
+            "until_activate_us": 25296,
+            "wasm_us": 7239
+          },
+          "host_rss_bytes": 179589120,
+          "peak_job_bytes": 1375498240,
+          "phase": "nav-reopen",
+          "probe_entry_ms": 5815,
+          "probe_ready_us": 2602905,
+          "ready_ms": 8418,
+          "recheck_us": 352992,
+          "selection_restored": true,
+          "source_activation": "direct",
+          "source_activation_us": 1387065,
+          "source_layout_ms": 1300,
+          "source_overlap_ms": 0,
+          "source_rechecked": true,
+          "source_reload": {
+            "models": 1,
+            "rows": [
+              {
+                "direct_read": true,
+                "heap": 42849484,
+                "open": 1,
+                "rss": 179048448,
+                "selection_retained": true,
+                "us": 346971
+              },
+              {
+                "direct_read": true,
+                "heap": 43233380,
+                "open": 1,
+                "rss": 179322880,
+                "selection_retained": true,
+                "us": 337509
+              },
+              {
+                "direct_read": true,
+                "heap": 43220612,
+                "open": 1,
+                "rss": 179347456,
+                "selection_retained": true,
+                "us": 335229
+              },
+              {
+                "direct_read": true,
+                "heap": 43361540,
+                "open": 1,
+                "rss": 179380224,
+                "selection_retained": true,
+                "us": 325713
+              },
+              {
+                "direct_read": true,
+                "heap": 43501672,
+                "open": 1,
+                "rss": 180248576,
+                "selection_retained": true,
+                "us": 320041
+              },
+              {
+                "direct_read": true,
+                "heap": 43664792,
+                "open": 1,
+                "rss": 179589120,
+                "selection_retained": true,
+                "us": 318623
+              }
+            ],
+            "start": {
+              "heap": 42641908,
+              "open": 1,
+              "rss": 178962432
+            },
+            "switches": 0
+          },
+          "source_remaining_ms": 1300,
+          "source_verified": true
+        }
+      ],
+      "schema": 1,
+      "scope": "two-windows-durable-v1",
+      "shell": "theia",
+      "source_commit": "4aee3f9c3c380e9b94138f4526f858fd9a6c27f6",
+      "vsix_sha256": "fa6e6362552d0a2b23cb4673cdea2a1cf21de69acf8d94c5af085c715fff3179",
+      "wasm_sha256": "aea38c18be5b6339a6d631998082d0e0ab8412ae8fff4b441ea91144bdaee036",
+      "wheel_sha256": "6794783576278a80135f493a85fbce31bfca0e960dd2bf488cfb57252e717f66"
+    },
+    "codium": {
+      "attachment_trial": {
+        "attachment_us": 376682,
+        "back_us": 419934,
+        "cleanup_complete": true,
+        "host_rss_bytes": 175222784,
+        "peak_job_bytes": 1545568256,
+        "returned_to_module": true,
+        "reversed_selection_restored": true,
+        "scope": "owned-bsl-source-only",
+        "selection_verified": true,
+        "source_rss_after": 163282944,
+        "source_rss_before": 163016704,
+        "source_sha256": "dce01a94772589fd05fa57ade1768d5eb3f47e94384ee43e097d4a1c5c76c420",
+        "working": {
+          "attachment_us": 395175,
+          "back_us": 403470,
+          "dirty_retained": true,
+          "disk_unchanged": true,
+          "reversed_selection_restored": true,
+          "rss_after": 172511232,
+          "rss_before": 163573760,
+          "scope": "owned-unsaved-bsl-buffer",
+          "source_sha256": "c451758c2a5e103fe2c4ee38829f634357afdcda107ee99164c603ba0a445eb7"
+        }
+      },
+      "editor_sha256": "0a00f7fad6c4106f479d8123bfcf23693eda136220b22247e0cced5c634eead0",
+      "installed_extension_matches": true,
+      "live_1c_apply": false,
+      "observations": [
+        {
+          "activate_us": 1893421,
+          "change_us": 380997,
+          "cleanup_complete": true,
+          "draft_restore": "direct",
+          "host_rss_bytes": 161341440,
+          "peak_job_bytes": 988856320,
+          "phase": "nav-owner",
+          "probe_entry_ms": 5588,
+          "probe_ready_us": 1905603,
+          "ready_ms": 7493,
+          "selection_published": true,
+          "selection_restored": true
+        },
+        {
+          "activate_us": 1988961,
+          "autosave_off": true,
+          "cleanup_complete": true,
+          "dirty_before_reload": true,
+          "dirty_retained": true,
+          "draft_restore": "direct",
+          "explicit_save_verified": true,
+          "focus_before_edit": true,
+          "focus_retained": true,
+          "host_rss_bytes": 169689088,
+          "peak_job_bytes": 967933952,
+          "peer_activation": "direct",
+          "peer_activation_us": 36209,
+          "phase": "nav-peer",
+          "probe_entry_ms": 5610,
+          "probe_ready_us": 2003544,
+          "ready_ms": 7613,
+          "reload_us": 699563,
+          "selection_reloaded": true,
+          "selection_restored": true,
+          "stale_reset_refused": true,
+          "stale_reset_us": 282194,
+          "stale_save_refused": true,
+          "stale_save_us": 7389
+        },
+        {
+          "activate_us": 858045,
+          "cleanup_complete": true,
+          "companion": {
+            "contexts_us": 41060,
+            "entry_ms": 3099,
+            "imports_us": 23311,
+            "initial_read_us": 369167,
+            "module_to_ready_us": 906263,
+            "profile_us": 1539,
+            "publish_us": 21799,
+            "restore_us": 493212,
+            "services_us": 305061,
+            "until_activate_us": 13380,
+            "wasm_us": 6901
+          },
+          "host_rss_bytes": 163942400,
+          "peak_job_bytes": 1021747200,
+          "phase": "nav-reopen",
+          "probe_entry_ms": 3139,
+          "probe_ready_us": 867621,
+          "ready_ms": 4007,
+          "recheck_us": 356384,
+          "selection_restored": true,
+          "source_activation": "direct",
+          "source_activation_us": 36123,
+          "source_layout_ms": 0,
+          "source_overlap_ms": 0,
+          "source_rechecked": true,
+          "source_reload": {
+            "models": 1,
+            "rows": [
+              {
+                "direct_read": true,
+                "heap": 34164072,
+                "open": 1,
+                "rss": 163168256,
+                "selection_retained": true,
+                "us": 342887
+              },
+              {
+                "direct_read": true,
+                "heap": 34585220,
+                "open": 1,
+                "rss": 163360768,
+                "selection_retained": true,
+                "us": 325419
+              },
+              {
+                "direct_read": true,
+                "heap": 34427504,
+                "open": 1,
+                "rss": 163528704,
+                "selection_retained": true,
+                "us": 351175
+              },
+              {
+                "direct_read": true,
+                "heap": 34951872,
+                "open": 1,
+                "rss": 163717120,
+                "selection_retained": true,
+                "us": 338171
+              },
+              {
+                "direct_read": true,
+                "heap": 34690956,
+                "open": 1,
+                "rss": 163864576,
+                "selection_retained": true,
+                "us": 332814
+              },
+              {
+                "direct_read": true,
+                "heap": 35007692,
+                "open": 1,
+                "rss": 163942400,
+                "selection_retained": true,
+                "us": 329826
+              }
+            ],
+            "start": {
+              "heap": 33746628,
+              "open": 1,
+              "rss": 162635776
+            },
+            "switches": 0
+          },
+          "source_remaining_ms": 0,
+          "source_verified": true
+        }
+      ],
+      "schema": 1,
+      "scope": "two-windows-durable-v1",
+      "shell": "codium",
+      "source_commit": "4aee3f9c3c380e9b94138f4526f858fd9a6c27f6",
+      "vsix_sha256": "fa6e6362552d0a2b23cb4673cdea2a1cf21de69acf8d94c5af085c715fff3179",
+      "wasm_sha256": "aea38c18be5b6339a6d631998082d0e0ab8412ae8fff4b441ea91144bdaee036",
+      "wheel_sha256": "6794783576278a80135f493a85fbce31bfca0e960dd2bf488cfb57252e717f66"
+    }
+  },
+  "pairs": {}
+}

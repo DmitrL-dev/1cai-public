@@ -1,6 +1,8 @@
 """The native reader is an explicit local choice. It never changes the stored draft format."""
 import base64
+from copy import deepcopy
 from dataclasses import replace
+import io
 import json
 import os
 from pathlib import Path
@@ -55,6 +57,14 @@ def test_pinned_cli_preserves_source_listing_bytes_and_access(installed, tmp_pat
         old = invoke(installed, tmp_path, runner, command)
         assert invoke(installed, tmp_path, runner, command, pins) == old
     assert base64.b64decode(old["data"], validate=True) == g.contents[MODULE]
+    saved = tmp_path / "ref.json"
+    saved.write_text(json.dumps(old["ref"]), encoding="utf-8")
+    by_ref = ["source-read", "--source-ref-json", saved, "--base64"]
+    assert invoke(installed, tmp_path, runner, by_ref, pins) == old
+    saved.write_text(json.dumps(dict(old["ref"], raw_sha256="0" * 64)), encoding="utf-8")
+    invoke(installed, tmp_path, runner, by_ref, pins, denied="SOURCE_REF_MISMATCH")
+    invoke(installed, tmp_path, runner, ["source-read", "--layer", "base", "--path", "absent.bsl",
+                                        "--base64"], pins, denied="SOURCE_NOT_FOUND")
     for bad in [pins[:2], pins[2:], pins + pins[:2]]:
         invoke(installed, tmp_path, runner, calls[1], bad, denied="INVALID_ARGUMENT")
     wrong = pins[:-1] + ["0" * 64]
@@ -149,10 +159,11 @@ def test_final_inventory_rejects_changed_peer_and_releases_native_table(installe
 
 
 @native
-def test_sdk_uses_one_read_connection_per_verified_session_and_closes_it(installed, monkeypatch):
+@pytest.mark.parametrize("tool", [READ, LIST])
+def test_sdk_uses_one_read_connection_per_verified_session_and_closes_it(installed, monkeypatch, tool):
     g, runtime, config = installed
     linux_fixture(monkeypatch)
-    dbs, sessions = [], []
+    dbs, sessions, closed = [], [], []
     connect = sqlite3.connect
     enter = posix._PosixSnapshotSession.__enter__
 
@@ -166,22 +177,36 @@ def test_sdk_uses_one_read_connection_per_verified_session_and_closes_it(install
 
     def note(self):
         active = enter(self)
-        expected = (1 if sessions else 0) if self._checkpoints is not None else len(g.contents)
-        assert len(self._buffers) == expected
+        expected = {MODULE} if tool == READ else set()
+        assert {r.relative_path for r in self._buffers} == (
+            expected if self._checkpoints is not None else set(g.contents))
+        assert self._used == g.copied
         sessions.append(self._checkpoints)
+        closed.append(self)
         return active
 
     monkeypatch.setattr(sqlite3, "connect", trace)
     monkeypatch.setattr(posix._PosixSnapshotSession, "__enter__", note)
-    scope = mcp.McpScope(PROJECT, [READ], config[:2] + (None,), native_snapshot_reads=True)
-    args = dict(project_id=PROJECT, snapshot_id=g.snapshot.snapshot_id, layer_id="base", relative_path=MODULE)
-    reply = mcp._execute(runtime, g.principal, READ, args, scope=scope)
+    scope = mcp.McpScope(PROJECT, [tool], config[:2] + (None,), native_snapshot_reads=True)
+    args = dict(project_id=PROJECT, snapshot_id=g.snapshot.snapshot_id)
+    if tool == READ:
+        args.update(layer_id="base", relative_path=MODULE)
+    else:
+        args.update(limit=1)
+    reply = mcp._execute(runtime, g.principal, tool, args, scope=scope)
     assert not reply.isError, reply.structuredContent.get("error")
     raw = reply.structuredContent["result"]
-    assert base64.b64decode(raw["data"], validate=True) == g.contents[MODULE]
-    assert len(sessions) == 2 and sessions[0] is not sessions[1] and all(sessions)
+    if tool == READ:
+        assert base64.b64decode(raw["data"], validate=True) == g.contents[MODULE]
+    else:
+        assert len(raw["entries"]) == 1 and raw["next_cursor"]
+    assert len(sessions) == 1 and all(sessions)
+    assert not closed[0]._buffers and not closed[0]._stamps
+    summary = closed[0].validation_summary
+    assert summary["verified_source_files"] == len(g.contents)
+    assert summary["inventory_checks"] == "entry_postcopy_exit"
     used = [events for _, events in dbs if events.count("BEGIN") > 1]
-    assert len(used) == 2
+    assert len(used) == 1
     for events in used:
         count = events.count("BEGIN")
         assert count > len(g.contents) and count == events.count("COMMIT")
@@ -192,17 +217,20 @@ def test_sdk_uses_one_read_connection_per_verified_session_and_closes_it(install
         with pytest.raises(sqlite3.ProgrammingError):
             db.execute("SELECT 1")
     sessions.clear()
-    old = mcp._execute(runtime, g.principal, READ, args, scope=mcp.McpScope(PROJECT, [READ]))
+    old = mcp._execute(runtime, g.principal, tool, args, scope=mcp.McpScope(PROJECT, [tool]))
     assert not old.isError and old.structuredContent["result"] == raw and sessions == [None, None]
 
 
 @native
-@pytest.mark.parametrize("mode", ["revoke", "replace", "close"])
-def test_disclosure_waits_for_recheck_and_reader_close(installed, monkeypatch, mode):
+@pytest.mark.parametrize("route,mode", [
+    (route, mode) for route in ("context", "cli", "sdk") for mode in ("revoke", "replace", "close", "peer")
+] + [("sdk", "cancel"), ("sdk", "late_revoke"), ("cli", "registry")])
+def test_disclosure_waits_for_recheck_and_reader_close(installed, monkeypatch, tmp_path, route, mode):
     linux_fixture(monkeypatch)
     g, runtime, config = installed
     pinned = replace(runtime, snapshot_core=config[:2], graph_reader_factory=g.options["graph_reader_factory"])
-    ctx = pinned.resolve(g.principal, PROJECT, g.snapshot.snapshot_id)
+    if route == "context":
+        ctx = pinned.resolve(g.principal, PROJECT, g.snapshot.snapshot_id)
     original = posix._PosixSnapshotSession._entry
     close = _sqlite.close_checkpoints
     readers = []
@@ -217,22 +245,155 @@ def test_disclosure_waits_for_recheck_and_reader_close(installed, monkeypatch, m
         elif mode == "replace":
             with _sqlite.transaction(g.state.path, write=True) as tx:
                 tx.execute("UPDATE snapshots SET graph_hash=?", ("e" * 64,))
+        elif mode == "peer":
+            (g.path / "sources/base/data.xml").unlink()
         return answer
 
     def finish(reader):
         close(reader)
         if mode == "close":
             raise CoreError("STATE_UNAVAILABLE", "Simulated close error")
+        if mode == "late_revoke":
+            with g.state.transaction(g.owner, write=True) as tx:
+                revoke_membership(tx, g.principal)
+        if mode == "registry":
+            with _sqlite.transaction(runtime.registry_path, write=True) as tx:
+                tx.execute("UPDATE projects SET display_name='other' WHERE project_id=?", (PROJECT,))
 
     monkeypatch.setattr(_sqlite, "close_checkpoints", finish)
     monkeypatch.setattr(posix._PosixSnapshotSession, "_entry", changed)
-    with pytest.raises(CoreError) as err:
-        ctx.sources.read_path("base", MODULE)
-    assert err.value.code == {"revoke":"PROJECT_FORBIDDEN", "replace":"SNAPSHOT_CORRUPT",
-                              "close":"STATE_UNAVAILABLE"}[mode]
-    assert len(readers) == 1 and ctx.sources._busy is False
+    expected = {"revoke": "PROJECT_FORBIDDEN", "replace": "SNAPSHOT_CORRUPT", "close": "STATE_UNAVAILABLE",
+                "cancel": "OPERATION_INTERRUPTED", "peer": "SNAPSHOT_CORRUPT", "late_revoke": "PROJECT_FORBIDDEN",
+                "registry": "SOURCE_REF_MISMATCH"}[mode]
+    if route == "sdk":
+        scope = mcp.McpScope(PROJECT, [READ], config[:2] + (None,), native_snapshot_reads=True)
+        args = dict(project_id=PROJECT, snapshot_id=g.snapshot.snapshot_id, layer_id="base", relative_path=MODULE)
+        reply = mcp._execute(runtime, g.principal, READ, args, scope=scope,
+                             cancelled=lambda: mode == "cancel" and bool(readers))
+        assert reply.isError and reply.structuredContent["error"]["code"] == expected
+        assert "result" not in reply.structuredContent
+        assert base64.b64encode(g.contents[MODULE]).decode() not in reply.content[0].text
+    elif route == "cli":
+        output = tmp_path / "must-not-exist.bsl"
+        args = SimpleNamespace(command="source-read", snapshot=g.snapshot.snapshot_id, project=PROJECT,
+                               source_ref_json=None, layer="base", path=MODULE, base64=False, output=output)
+        with pytest.raises(CoreError) as err:
+            cli._snapshot_command(args, pinned, g.principal)
+        assert err.value.code == expected and not output.exists()
+    else:
+        with pytest.raises(CoreError) as err:
+            ctx.sources.read_path("base", MODULE)
+        assert err.value.code == expected and ctx.sources._busy is False
+    assert len(readers) == 1
     with pytest.raises(CoreError):
         readers[0].checkout(g.state.path, lambda *_: pytest.fail("closed reader reopened"))
+
+
+@native
+@pytest.mark.parametrize("tool", [READ, LIST])
+def test_serialized_native_sources_recheck_access_and_both_sdk_representations(installed, monkeypatch, tool):
+    from mcp.types import JSONRPCResponse
+
+    linux_fixture(monkeypatch)
+    g, runtime, config = installed
+    scope = mcp.McpScope(PROJECT, [tool], config[:2] + (None,), native_snapshot_reads=True)
+    args = dict(project_id=PROJECT, snapshot_id=g.snapshot.snapshot_id)
+    if tool == READ:
+        args.update(layer_id="base", relative_path=MODULE)
+    reply = mcp._execute(runtime, g.principal, tool, args, scope=scope, protocol_request_id=41)
+    assert not reply.isError
+    frame = JSONRPCResponse(jsonrpc="2.0", id=41, result=reply.model_dump(
+        mode="json", by_alias=True, exclude_none=True)).model_dump(mode="json", by_alias=True, exclude_none=True)
+    assert frame["result"]["_meta"]["rentgenOutputScope"]["family"] == "source"
+
+    def deliver(wire, denied=None):
+        output = io.BytesIO()
+        writer = mcp._GuardedOutput(output, runtime, g.principal, scope=scope)
+        writer._write(json.dumps(wire) + "\n")
+        raw = output.getvalue()
+        assert b"rentgenOutputScope" not in raw
+        result = json.loads(raw)["result"]
+        assert result["structuredContent"] == json.loads(result["content"][0]["text"])
+        if denied:
+            assert result["isError"] and result["structuredContent"]["error"]["code"] == denied
+            assert "result" not in result["structuredContent"]
+            assert base64.b64encode(g.contents[MODULE]) not in raw and MODULE.encode() not in raw
+        else:
+            assert result["structuredContent"] == reply.structuredContent
+
+    deliver(frame)
+    for fault in ("unmarked", "other_id", "text", "both", "binding"):
+        broken = deepcopy(frame)
+        body = broken["result"]
+        if fault == "unmarked":
+            del body["_meta"]
+        elif fault == "other_id":
+            broken["id"] += 1
+        elif fault == "binding":
+            body["_meta"]["rentgenOutputScope"]["binding"] = "0" * 64
+        else:
+            value = json.loads(body["content"][0]["text"])
+            value["result"]["extra"] = 42
+            body["content"][0]["text"] = json.dumps(value)
+            if fault == "both":
+                body["structuredContent"] = value
+        deliver(broken, "PROJECT_ACCESS_UNAVAILABLE")
+    with g.state.transaction(g.owner, write=True) as tx:
+        revoke_membership(tx, g.principal)
+    deliver(frame, "PROJECT_FORBIDDEN")
+
+
+@native
+@pytest.mark.parametrize("installed", [{"T/exact.bin": b"a" * 1024**2, "T/over.bin": b"b" * (1024**2 + 1)}],
+                         indirect=True)
+def test_single_session_keeps_the_mcp_source_byte_limit(installed, monkeypatch):
+    linux_fixture(monkeypatch)
+    g, runtime, config = installed
+    scope = mcp.McpScope(PROJECT, [READ], config[:2] + (None,), native_snapshot_reads=True)
+    for path in ("T/exact.bin", "T/over.bin"):
+        args = dict(project_id=PROJECT, snapshot_id=g.snapshot.snapshot_id, layer_id="base", relative_path=path)
+        reply = mcp._execute(runtime, g.principal, READ, args, scope=scope, protocol_request_id=73)
+        if path.endswith("over.bin"):
+            assert reply.isError and reply.structuredContent["error"]["code"] == "SOURCE_OUTPUT_LIMIT_EXCEEDED"
+            assert "result" not in reply.structuredContent
+            continue
+        assert not reply.isError
+        output = io.BytesIO()
+        writer = mcp._GuardedOutput(output, runtime, g.principal, scope=scope)
+        frame = dict(jsonrpc="2.0", id=73, result=reply.model_dump(mode="json", by_alias=True, exclude_none=True))
+        writer._write(json.dumps(frame) + "\n")
+        body = json.loads(output.getvalue())["result"]["structuredContent"]["result"]
+        assert base64.b64decode(body["data"], validate=True) == g.contents[path]
+
+
+@native
+@pytest.mark.parametrize("tool", [READ, LIST])
+def test_single_query_rejects_substitution_after_session_close(installed, monkeypatch, tool):
+    from rentgen_core._posix_snapshot_facade import PosixSnapshotSources
+
+    linux_fixture(monkeypatch)
+    g, runtime, config = installed
+    run = PosixSnapshotSources._run
+    completed = []
+
+    def substitute(self, *args, **kwargs):
+        result = run(self, *args, **kwargs)
+        assert not self._busy and result is not None
+        completed.append(True)
+        if tool == READ:
+            return result[0], result[1] + b"extra"
+        first = result.entries[0]
+        other = replace(first.ref.snapshot, snapshot_id="1" * 64, manifest_hash="1" * 64)
+        return replace(result, entries=(replace(first, ref=replace(first.ref, snapshot=other)),))
+
+    monkeypatch.setattr(PosixSnapshotSources, "_run", substitute)
+    scope = mcp.McpScope(PROJECT, [tool], config[:2] + (None,), native_snapshot_reads=True)
+    args = dict(project_id=PROJECT, snapshot_id=g.snapshot.snapshot_id)
+    if tool == READ:
+        args.update(layer_id="base", relative_path=MODULE)
+    reply = mcp._execute(runtime, g.principal, tool, args, scope=scope)
+    assert completed == [True] and reply.isError and "result" not in reply.structuredContent
+    assert reply.structuredContent["error"]["code"] == "SOURCE_REF_MISMATCH"
 
 
 @native
@@ -244,10 +405,14 @@ def test_legacy_module_and_other_platform_keep_their_reader(installed, monkeypat
     ctx = pinned.resolve(g.principal, PROJECT, g.snapshot.snapshot_id)
     assert ctx.sources._checkpoint_reader is None
     assert ctx.sources.read_path("base", MODULE)[1] == g.contents[MODULE]
+    assert pinned._source_request(g.principal, PROJECT, None, layer="base", path=MODULE)[1] == g.contents[MODULE]
     monkeypatch.setattr(resolver, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(local, "_semantic_module", lambda *_: pytest.fail("platform not admitted"))
     with pytest.raises(CoreError) as caught:
         pinned.resolve(g.principal, PROJECT, g.snapshot.snapshot_id)
+    assert caught.value.code == "CAPABILITY_UNAVAILABLE"
+    with pytest.raises(CoreError) as caught:
+        pinned._source_request(g.principal, PROJECT, None, layer="base", path=MODULE)
     assert caught.value.code == "CAPABILITY_UNAVAILABLE"
 
 

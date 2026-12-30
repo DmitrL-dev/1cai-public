@@ -744,24 +744,19 @@ def _snapshot_command(args, runtime, principal):
     runtime = replace(
         runtime, graph_reader_factory=runtime.graph_reader_factory or _graph_factory()
     )
-    ctx = runtime.resolve(principal, args.project, snapshot_id)
-    require_snapshot(ctx)
     if args.command == "source-list":
-        return ctx.sources.list_entries(
-            limit=100 if args.limit is None else args.limit,
-            cursor=args.cursor,
-            **filters,
-        )
+        page = dict(limit=100 if args.limit is None else args.limit, cursor=args.cursor, **filters)
+        return runtime._source_request(principal, args.project, snapshot_id, page=page)
     if args.command in {"graph-resolve", "impact"}:
+        ctx = runtime.resolve(principal, args.project, snapshot_id)
+        require_snapshot(ctx)
         if ref is None:
             ref = ctx.sources.resolve(args.layer, args.path)
         if args.command == "graph-resolve":
             return ctx.graph.resolve_module(ref)
         return ctx.graph.impact(ref, depth=1 if args.depth is None else args.depth)
-    if ref is None:
-        ref, raw = ctx.sources.read_path(args.layer, args.path)
-    else:
-        raw = ctx.sources.read_source(ref)
+    ref, raw = runtime._source_request(principal, args.project, snapshot_id, ref=ref,
+                                       layer=args.layer, path=args.path)
     result = {"ref": ref, "raw_sha256": ref.raw_sha256, "size_bytes": len(raw)}
     if args.base64:
         return {

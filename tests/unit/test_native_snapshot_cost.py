@@ -35,9 +35,11 @@ sys.path.insert(0, sys.argv[1])
 from rentgen_core._posix_snapshot_session import _PosixSnapshotSession as Session
 output, detail, sys.argv = sys.argv[2], sys.argv[3], sys.argv[4:]
 marks = []
+events = []
 parts = {}
 def timed(method):
     def call(*args, **kwargs):
+        events.append(method.__name__)
         marks.append(time.perf_counter_ns())
         result = method(*args, **kwargs)
         marks.append(time.perf_counter_ns())
@@ -77,7 +79,7 @@ try:
     runpy.run_path(sys.argv[0], run_name="__main__")
 finally:
     with open(output, "x", encoding="utf-8") as target:
-        json.dump({"marks": marks, "parts": parts}, target)
+        json.dump({"marks": marks, "events": events, "parts": parts}, target)
 """
 
 
@@ -105,6 +107,7 @@ def batch_pairs(tmp_path, apps, roots, generation, runtime, paths, outputs, key,
                 assert item["raw_sha256"] == sha256(raw).hexdigest() and item["size_bytes"] == len(raw)
             if clock:
                 diagnostic = json.loads(marks.read_text(encoding="utf-8"))
+                assert diagnostic["events"] == ["__enter__", "__exit__"]
                 start, entered, closing, closed = diagnostic["marks"]
                 assert start < entered < closing < closed and closed - start < cost["ns"]
                 cost.update(enter_ns=entered-start, active_ns=closing-entered, exit_ns=closed-closing)
@@ -158,6 +161,64 @@ def staged_module(root, module, checkout, flags):
             module.unlink()
     finally:
         root.unlink()
+
+
+def source_queries(tmp_path, apps, roots, generation, runtime, ref, saved_ref):
+    """Count full sessions separately from the fresh, uninstrumented process pairs."""
+    commands = {
+        "read": ["source-read", "--layer", "base", "--path", MODULE, "--base64"],
+        "reference": ["source-read", "--source-ref-json", saved_ref, "--base64"],
+        "list": ["source-list", "--kind", "module", "--limit", "1"],
+    }
+    common = ["--registry", runtime.registry_path, "--project", PROJECT,
+              "--snapshot", generation.snapshot.snapshot_id]
+    answers, counts, samples, cross_read = {}, [], [], {}
+
+    def call(launcher, flags, key, *probe):
+        cost, result = measure([sys.executable, "-I", "-B", "-X", "utf8", *probe, launcher,
+                                *commands[key], *common, *flags], tmp_path)
+        if key == "list":
+            assert len(result["entries"]) == 1 and result["next_cursor"]
+            entry = result["entries"][0]["ref"]
+            assert entry["snapshot"] == asdict(generation.snapshot)
+            assert entry["raw_sha256"] == sha256(generation.contents[entry["relative_path"]]).hexdigest()
+        else:
+            assert result["ref"] == asdict(ref)
+            assert base64.b64decode(result["data"], validate=True) == generation.contents[MODULE]
+        assert result == answers.setdefault("list" if key == "list" else "read", result)
+        return cost, result
+
+    # Neither changing just the host nor changing just the module opts in.
+    for host in ("previous", "after"):
+        for plugin in ("previous", "after"):
+            row = dict(host=host, plugin=plugin)
+            expected = 1 if host == plugin == "after" else 2
+            for key in commands:
+                output = tmp_path / f"source-{host}-{plugin}-{key}.json"
+                _, result = call(apps[host][0], apps[plugin][1], key, "-c", SESSION_CLOCK,
+                                 roots[host], output, "session")
+                if key == "read" and host != plugin:
+                    cross_read[host] = stable_hash(result)
+                trace = json.loads(output.read_bytes())
+                assert trace["events"] == ["__enter__", "__exit__"] * expected
+                marks = trace["marks"]
+                assert len(marks) == 4 * expected and all(a < b for a, b in zip(marks, marks[1:]))
+                row[key] = len(marks) // 4
+            counts.append(row)
+
+    # The same final library, launcher, source path and module path on both
+    # sides. Alternate which host goes first and which operation is first.
+    with TemporaryDirectory(dir=tmp_path) as scratch:
+        folder = Path(scratch)
+        root, module = folder / "src", folder / "_rentgen_semantic.so"
+        launcher = private_launcher(folder, root=root)
+        for trial in range(1, 7):
+            keys = ("read", "list") if trial in (1, 4, 5) else ("list", "read")
+            for host in (("previous", "after") if trial % 2 else ("after", "previous")):
+                with staged_module(root, module, roots[host], apps["after"][1]) as flags:
+                    calls = {key: call(launcher, flags, key)[0] for key in keys}
+                    samples.append(dict(trial=trial, name=host, library=flags[3], calls=calls))
+    return counts, samples, {key: stable_hash(value) for key, value in answers.items()}, cross_read
 
 
 def read_layout_pairs(tmp_path, apps, roots, generation, runtime, expected):
@@ -388,19 +449,10 @@ def test_same_cli_read_and_saved_bytes_on_a_full_snapshot(tmp_path, monkeypatch,
     ctx = runtime.state_context(g.principal, PROJECT)
     original_head = runtime.head(g.principal, PROJECT)
     assert len(g.contents) == 1024
-    # Outside the timings, call each Python host with the opposite pinned
-    # ABI 1 reader. The old reader has only the original stamp API.
-    cross_read = {}
+    cross_read, query_outputs, session_counts, shared_samples = {}, {}, [], []
     if previous_digest:
-        for host, plugin in (("after", "previous"), ("previous", "after")):
-            launcher = apps[host][0]
-            _, result = measure([sys.executable, "-I", "-B", "-X", "utf8", launcher,
-                                 "source-read", "--registry", runtime.registry_path,
-                                 "--project", PROJECT, "--snapshot", g.snapshot.snapshot_id,
-                                 *apps[plugin][1], "--layer", "base", "--path", MODULE, "--base64"], tmp_path)
-            assert result["ref"] == asdict(ref)
-            assert base64.b64decode(result["data"], validate=True) == original
-            cross_read[host] = stable_hash(result)
+        session_counts, shared_samples, query_outputs, cross_read = source_queries(
+            tmp_path, apps, roots, g, runtime, ref, saved_ref)
         assert runtime.head(g.principal, PROJECT) == original_head
     samples, outputs, drafts = [], {}, set()
     order = ["before", "previous", "after"] if previous_digest else ["before", "after"]
@@ -464,6 +516,7 @@ def test_same_cli_read_and_saved_bytes_on_a_full_snapshot(tmp_path, monkeypatch,
     result = dict(files=len(g.contents), library=digest, previous_library=previous_digest, snapshot=g.snapshot.snapshot_id,
                   library_bytes=lib.stat().st_size, previous_library_bytes=module.stat().st_size if previous_digest else None,
                   layout_samples=layouts, template=template, cross_read=cross_read,
+                  session_counts=session_counts, shared_samples=shared_samples, query_outputs=query_outputs,
                   batch_samples=batches, session_samples=phases, opening_samples=details, limit_samples=large_batches,
                   limit_snapshot=large_snapshot, batch_bytes={k: outputs[k]["total_bytes"]
                                                                for k in ("batch", "limit") if k in outputs},

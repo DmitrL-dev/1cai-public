@@ -2,7 +2,7 @@
 
 This is a separate, local-only server for the published snapshot core. It uses
 the official Python MCP SDK 1.30.0. It does not mount the legacy MCP application,
-HTTP routes, portal handlers or a live 1C proxy.
+HTTP routes, portal handlers or a live platform proxy.
 
 Run it in the supported Windows Python 3.11 environment with the MCP dependency
 installed and a registry created through the local CLI:
@@ -117,6 +117,15 @@ Each session checks the selected snapshot and current permissions again
 before returning data. Drafts retain their usual revision and operation IDs.
 Omit the switch and the module settings for the original source-only mode.
 
+With `Checkpoints.source_request`, a list or direct read verifies one complete
+snapshot in a single session. The SDK worker can observe cancellation during
+that session. Once the reader has closed, the host rechecks access and catalog
+identity. The stdio writer checks the two serialized representations, request
+ID and project binding, removes its private metadata and reauthorizes the
+snapshot immediately before writing. Direct file reads keep the 1 MiB raw
+limit. The 2 MiB JSON limit applies before the SDK adds its second copy.
+An older pinned module still verifies twice. No new client fields are needed.
+
 ## Development generation diagnostics
 
 After dev19, Windows/Linux additionally expose `rentgen_generation_attribution`
@@ -227,7 +236,7 @@ Source reads return `ref`, `raw_sha256`, `size_bytes`, `encoding: "base64"` and
 `data`. Base64 decodes to the exact captured bytes, including BOM, line endings
 and opaque/invalid-UTF-8 payloads. Graph methods return the core pinned
 project/snapshot/manifest/capability envelope. Quality remains `unavailable`;
-source-path locators do not become verified 1C metadata UUIDs.
+source-path locators do not become verified platform metadata UUIDs.
 
 ## Source/build: bounded snapshot-pair comparison
 
@@ -294,7 +303,7 @@ the get receipt or each list summary; list still omits the full `report`.
 The server evaluates age from retained `report.generated_at` using its own
 clock (one value for the whole list); callers cannot supply `as_of`.
 Older-than-policy or future-dated reports are marked historical. This view
-does not change stored bytes or receipt hashes and is not evidence of live 1C
+does not change stored bytes or receipt hashes and is not evidence of live platform
 data freshness. Omitting the policy preserves the previous response shape.
 Invalid policies fail with `INVALID_ARGUMENT` before project state access.
 Public owner-report CLI/MCP admission remains Windows-only; details and fields

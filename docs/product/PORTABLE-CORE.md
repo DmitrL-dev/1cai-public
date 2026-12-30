@@ -92,7 +92,7 @@ native execution, diagnostics и непроверенные state writes воз�
 после следующего head без live source или настроенного scanner. Gate включён в
 native source suite и installed Windows/Linux CLI; каждой сборке нужна собственная
 квитанция. Барьер находится до write transaction, записи выполняются последовательно:
-это не проверка одновременного COMMIT, cleanup lease, power-loss или 1С/EDT.
+это не проверка одновременного COMMIT, cleanup lease, power-loss или стенда с платформой и EDT.
 
 ## Windows: cooperative отмена публикации в development
 
@@ -104,7 +104,7 @@ validation и непосредственно перед write transaction. Си�
 смены head и удаления live source. Подробности и отдельный installed SDK gate —
 [Windows publication cancellation](SNAPSHOT-PUBLICATION-ADR.md#windows-cooperative-publication-cancellation-development-source).
 Это development-контракт с обязательной квитанцией каждой сборки, без нового
-выпуска, cleanup lease или расширения macOS/1С/EDT-поддержки.
+выпуска, cleanup lease или расширения поддержки macOS, платформы и EDT.
 
 ## Linux capture и чтение снимков
 
@@ -138,6 +138,11 @@ Fresh main push CI — отдельная проверка; PR receipt её не
 - [Read facade](../../rentgen_core/POSIX-SNAPSHOT-FACADE.md): `source-list`, `source-read`,
   `graph-resolve` и `impact` из catalogued snapshot, с проверкой bytes и прав вокруг
   каждого чтения. Старые снимки читаются независимо от текущего live source.
+  Для CLI и MCP с закреплённым модулем разработки доступен
+  [один сеанс проверки на запрос файла или списка](../../rust/semantic-core/README.md#один-сеанс-для-файла-или-списка).
+  [Отдельный опыт с установленным SDK](../../scripts/verification/installed_source_queries.py)
+  использует модуль, проверенный по хешу после сборки. Этот файл остаётся
+  за пределами архива автономной установки.
 
 CLI `capture --scanner <absolute-executable> --scanner-sha256 <trusted-sha256>`
 требует заранее доверенные executable bytes. MCP получает те же параметры только
@@ -168,7 +173,7 @@ permissions отсутствуют.
 свой scope. Actual Linux/source SDK, installed CLI и Windows regression отдельно
 приняты для указанного PR source `366db69`; следующие source/bytes и fresh main
 push требуют своих проверок. Offline installed SDK closure, весь Linux/macOS
-продукт, native 1С/EDT и финальный релиз остаются открытыми.
+продукт, проверка на платформе и в EDT и финальный релиз остаются открытыми.
 
 ## Повторное чтение из CLI и MCP в разработке
 
@@ -398,6 +403,6 @@ Windows capability contract и не выдаются за Linux live-apply пр�
 
 Полный старый Windows-oriented unit suite на Linux имеет отдельные известные
 platform/runtime failures. Сравнение с неизменённым baseline необходимо: нельзя
-объявлять полный suite зелёным по одному целевому набору. Native 1С, macOS, квалификация нового capture/retained-reader блока, native tools,
+объявлять полный suite зелёным по одному целевому набору. Исполнение на платформе, macOS, квалификация нового capture/retained-reader блока, native tools,
 Linux Companion и полный Linux offline-kit остаются отдельными этапами. Более
-поздний Windows editor API main CI не квалифицирует Linux Companion или native 1С.
+поздний Windows editor API main CI не квалифицирует Linux Companion или исполнение на платформе.

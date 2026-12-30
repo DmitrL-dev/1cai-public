@@ -83,7 +83,8 @@ def test_diff_schema_requires_explicit_pair_and_has_no_budget_controls(changes):
 
 
 @pytest.mark.parametrize("platform", ["linux", "win32"])
-@pytest.mark.parametrize("tool", ["rentgen_snapshot_diff", "rentgen_semantic_query"])
+@pytest.mark.parametrize("tool", ["rentgen_snapshot_diff", "rentgen_semantic_query",
+                                  "rentgen_source_list", "rentgen_source_read"])
 def test_sdk_diff_worker_keeps_cancel_callback_until_owner_drains(monkeypatch, platform, tool):
     monkeypatch.setattr(stdio_mcp, "sys", SimpleNamespace(platform=platform))
     cancellations = stdio_mcp._WorkerCancellations()
@@ -103,7 +104,14 @@ def test_sdk_diff_worker_keeps_cancel_callback_until_owner_drains(monkeypatch, p
     monkeypatch.setattr(stdio_mcp, "_execute", execute)
 
     async def scenario():
-        server = stdio_mcp.create_server(object(), PRINCIPAL, cancellations=cancellations)
+        scope = None
+        if tool in {"rentgen_source_list", "rentgen_source_read"}:
+            from pathlib import Path
+
+            # Only the SDK callback lifetime is tested here. No module is loaded.
+            scope = stdio_mcp.McpScope(PROJECT, [tool], (Path(__file__).absolute(), "0" * 64, None),
+                                       native_snapshot_reads=True)
+        server = stdio_mcp.create_server(object(), PRINCIPAL, cancellations=cancellations, scope=scope)
         token = request_ctx.set(SimpleNamespace(request_id=request_id))
         task = None
         try:
@@ -188,6 +196,97 @@ def _response(reply, protocol_request_id="diff-7"):
         jsonrpc="2.0", id=protocol_request_id,
         result=reply.model_dump(by_alias=True, mode="json", exclude_none=True),
     ).model_dump(by_alias=True, mode="json", exclude_none=True)
+
+
+@pytest.mark.parametrize("tool", ["rentgen_source_read", "rentgen_source_list"])
+def test_source_writer_requires_complete_frame_and_current_registration(tmp_path, monkeypatch, tool):
+    """Real SDK, registry and authorization with a controlled source result."""
+    from hashlib import sha256
+    from uuid import uuid4
+
+    from rentgen_core import _sqlite
+    from rentgen_core.context import SnapshotRef
+    from rentgen_core.local import LocalRuntime
+    from rentgen_core.registry import ProjectRegistry
+    from rentgen_core.snapshots import SnapshotCatalogEntry, SnapshotLayer
+    from rentgen_core.sources import SourceEntry, SourcePage, SourceRef
+
+    monkeypatch.setattr(capabilities, "_platform", "linux")
+    registry = ProjectRegistry.create(tmp_path / "registry.sqlite3")
+    root = tmp_path / "live"
+    root.mkdir()
+    project = registry.register(PRINCIPAL, source_root=root, state_root=tmp_path / "state", display_name="Source")
+    runtime = LocalRuntime(registry.path, graph_reader_factory=object())
+    snapshot = SnapshotRef(project.project_id, BEFORE, BEFORE)
+    catalog = SnapshotCatalogEntry(
+        snapshot, "c" * 64, "d" * 64, "generations/" + BEFORE, 1, "2026-01-01T00:00:00+00:00",
+    )
+    with runtime.state_context(PRINCIPAL, project.project_id).state.transaction(PRINCIPAL, write=True) as tx:
+        tx.commit_publication(
+            expected_head=tx.get_project_head(), catalog=catalog,
+            layers=(SnapshotLayer("base", 0, "base", None, "unresolved", "unknown"),),
+            operation_id=str(uuid4()),
+        )
+    raw = b"ABC"
+    entries = tuple(SourceEntry(SourceRef(snapshot, "base", path, sha256(raw).hexdigest()), len(raw), "utf-8")
+                    for path in ("First.bsl", "PRIVATE_SOURCE.bsl"))
+    args = dict(project_id=project.project_id, snapshot_id=BEFORE)
+    listing = tool == "rentgen_source_list"
+    if not listing:
+        args.update(layer_id="base", relative_path=entries[-1].ref.relative_path)
+    value = SourcePage(entries, None) if listing else (entries[-1].ref, raw)
+    monkeypatch.setattr(LocalRuntime, "_source_request", lambda *a, **kw: value)
+    scope = stdio_mcp.McpScope(project.project_id, [tool], (tmp_path / "unused.so", "0" * 64, None),
+                               native_snapshot_reads=True)
+    reply = stdio_mcp._execute(runtime, PRINCIPAL, tool, args, scope=scope, protocol_request_id=41)
+    assert not reply.isError, reply.structuredContent
+    frame = _response(reply, 41)
+
+    def deliver(document, *, denied=True):
+        stream = io.BytesIO()
+        stdio_mcp._GuardedOutput(stream, runtime, PRINCIPAL, scope=scope)._write(json.dumps(document) + "\n")
+        output = stream.getvalue()
+        result = json.loads(output)["result"]
+        assert "_meta" not in result and json.loads(result["content"][0]["text"]) == result["structuredContent"]
+        if denied:
+            assert result["isError"] and result["structuredContent"]["error"]["code"] == "PROJECT_ACCESS_UNAVAILABLE"
+            assert b"PRIVATE_SOURCE" not in output and b"QUJD" not in output
+        else:
+            assert result["structuredContent"] == reply.structuredContent
+
+    deliver(frame, denied=False)
+    for fault in ("partial", "id_type", "scope_id_type", "text_number", "extra_meta", "extra_content", "snapshot"):
+        broken = deepcopy(frame)
+        result = broken["result"]
+        payload = deepcopy(result["structuredContent"]) if fault == "text_number" else result["structuredContent"]
+        body = payload["result"]
+        row = body["entries"][-1] if listing else body
+        if fault == "partial":
+            result.pop("_meta")
+            body.pop("next_cursor" if listing else "raw_sha256")
+        elif fault == "id_type":
+            broken["id"] = 41.0
+        elif fault == "scope_id_type":
+            result["_meta"][stdio_mcp._OUTPUT_SCOPE]["protocol_request_id"] = 41.0
+        elif fault == "text_number":
+            row["size_bytes"] = float(len(raw))
+        elif fault == "extra_meta":
+            result["_meta"]["unexpected"] = "PRIVATE_SOURCE"
+        elif fault == "extra_content":
+            result["content"][0]["unexpected"] = "PRIVATE_SOURCE"
+        else:
+            row["ref"]["snapshot"].update(snapshot_id=AFTER, manifest_hash=AFTER)
+            result["_meta"][stdio_mcp._OUTPUT_SCOPE]["payload_sha256"] = stdio_mcp._diff_payload_hash(payload)
+        result["content"][0]["text"] = stdio_mcp._json(payload)
+        deliver(broken)
+
+    # The original state path, membership and catalog remain valid.
+    with _sqlite.transaction(registry.path, write=True) as db:
+        if listing:
+            db.execute("UPDATE projects SET display_name=?", ("renamed",))
+        else:
+            db.execute("UPDATE projects SET source_root=?", (str(tmp_path / "moved"),))
+    deliver(frame)
 
 
 def _emit(boundary, document, *, guard=None):

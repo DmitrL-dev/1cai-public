@@ -7,6 +7,7 @@ on:
     paths:
       - .github/workflows/snapshot-cost.yml
       - tests/unit/test_native_snapshot_cost.py
+      - tests/unit/test_native_snapshot_facade.py
       - tests/unit/test_native_owned_component.py
       - rust/platform-research/fixtures/**
       - rust/input-core/**
@@ -15,6 +16,9 @@ on:
       - rust/semantic-core/**
       - rust/workbench-runtime/src/semantic/batch.rs
       - rentgen_core/generation_verification.py
+      - rentgen_core/cli.py
+      - rentgen_core/stdio_mcp.py
+      - rentgen_core/resolver.py
       - rentgen_core/local.py
       - rentgen_core/_posix_snapshot_session.py
       - rentgen_core/_posix_source_tree.py
@@ -146,11 +150,11 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       CONTROL: f73f274d98509ef25e152fe04df1ec26f4736d3a
-      # Last measured reader with separate manifest, seen and metadata tables.
-      PREVIOUS: 4731a2bb154bec13e4ea3aabce4bb49ba5434a0c
+      # Verified unified inventory, two sessions per direct read and no bound review.
+      PREVIOUS: 17f03453d1a0377a05d0363876e4beb51ecc3634
       # Last reader with archive support but no two-snapshot review. Never timed.
       LEGACY: 8b8015288ad246685d3255c616c3f07899d0c1ea
       PYTHONUTF8: '1'
@@ -210,7 +214,7 @@ jobs:
             cmp ../previous/rust/semantic-core/ci/linux_build.rs rust/semantic-core/ci/linux_build.rs
             rustc +1.92.0 --edition=2021 -Dwarnings -O rust/semantic-core/ci/linux_build.rs -o "$RUNNER_TEMP/linux_build"
             (cd ../previous && "$RUNNER_TEMP/linux_build" "$RUNNER_TEMP/previous-target")
-            echo "c3fc1d890d386a4710b9336d61c81fc9c8f5211faadf105431fed9cc85b90d45  $RUNNER_TEMP/previous-target/release/lib_rentgen_semantic.so" | sha256sum --check -
+            echo "d5982503ae6dc8f6038bacba007701240b69fed5603b6142d85276e87368f692  $RUNNER_TEMP/previous-target/release/lib_rentgen_semantic.so" | sha256sum --check -
             "$RUNNER_TEMP/linux_build" "$RUNNER_TEMP/target"
           else
             cargo +1.92.0 build --release --locked --manifest-path ../previous/rust/semantic-core/Cargo.toml --target-dir "$RUNNER_TEMP/previous-target"
@@ -307,6 +311,14 @@ jobs:
             .files == 1024 and .library == $lib and .previous_library == $previous and
             (.outputs.read | test("^[0-9a-f]{64}$")) and
             .cross_read == {after:.outputs.read, previous:.outputs.read} and
+            .query_outputs.read == .outputs.read and (.query_outputs.list | test("^[0-9a-f]{64}$")) and
+            .session_counts == [("previous","after") as $host | ("previous","after") as $plugin |
+              (if $host == "after" and $plugin == "after" then 1 else 2 end) as $n |
+              {host:$host,plugin:$plugin,read:$n,reference:$n,list:$n}] and
+            ([.shared_samples[] | [.trial,.name]] == [range(1;7) as $i |
+              (if $i % 2 == 1 then "previous","after" else "after","previous" end) | [$i,.]]) and
+            all(.shared_samples[]; .library == $lib and
+              all((.calls.read,.calls.list); .ns > 0 and .rss_bytes > 0)) and
             .library_bytes == $current_size and .previous_library_bytes == $prior_size and
             $current_size > 0 and $prior_size > 0 and
             (.template | template) and

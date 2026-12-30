@@ -39,11 +39,12 @@ _SEMANTIC_TOOL = "rentgen_semantic_query"
 _BATCH_TOOL = "rentgen_source_batch"
 _MODULE_TOOL = "rentgen_module_source"
 _NATIVE_READ = {_SEMANTIC_TOOL: "semantic", _BATCH_TOOL: "source_batch", _MODULE_TOOL: "module_source"}
+_SOURCE_TOOLS = frozenset({"rentgen_source_list", "rentgen_source_read"})
 _PINNED_SNAPSHOTS = frozenset({
-    "rentgen_source_list", "rentgen_source_read",
+    *_SOURCE_TOOLS,
     "rentgen_draft_start", "rentgen_draft_edit", "rentgen_draft_save",
 })
-_READ_FAMILIES = frozenset({"report", *_NATIVE_READ.values()})
+_READ_FAMILIES = frozenset({"report", "source", *_NATIVE_READ.values()})
 
 
 def _object(properties, required=None):
@@ -295,7 +296,7 @@ TOOL_SCHEMAS.update(
 _DESCRIPTIONS = {
     "rentgen_proposal_check": "Run the installed pinned BSL analyzer on an exact ephemeral proposal. Requires editing and analysis rights. Reports single-module diagnostics; tests are not run and apply is unavailable.",
     "rentgen_proposal_create": "Build an ephemeral single-module proposal and bounded diff from an exact SourceRef. Requires editing rights; no tests or source writes. Candidate limit 8 KiB.",
-    "rentgen_proposal_live_apply": "Apply one validated BSL proposal to one existing base Designer XML source file with a sealed journal, compare-and-swap precondition and explicit recovery. This writes the registered source tree, never a 1C information base.",
+    "rentgen_proposal_live_apply": "Apply one validated BSL proposal to one existing base Designer XML source file with a sealed journal, compare-and-swap precondition and explicit recovery. This writes the registered source tree, never an information base.",
     "rentgen_proposal_live_undo": "Undo a confirmed direct BSL proposal only while the source tree still matches its after inventory.",
     "rentgen_proposal_live_status": "Read the sealed status of one direct BSL proposal operation without replaying it.",
     "rentgen_proposal_live_recover": "Recover an interrupted direct BSL proposal operation to its sealed original source using explicit recovery.",
@@ -853,6 +854,10 @@ def _proposal_dispatch(runtime, principal, name, args, *, state_ctx=None):
 
 
 def _family_limit(family):
+    if family == "source":
+        # The original 2 MiB limit applies to the JSON payload. The SDK
+        # duplicates it as escaped text and structured data on the wire.
+        return 3 * MAX_RESULT_BYTES + 2 * MAX_FRAME_BYTES
     if family == "diff":
         from .snapshot_diff import MAX_DIFF_OUTPUT_BYTES
 
@@ -1070,21 +1075,23 @@ def _dispatch(runtime, principal, name, args, *, cancelled=lambda: False):
         from rentgen_graph.snapshot_adapter import RentgenGraphReaderFactory
 
         runtime = replace(runtime, graph_reader_factory=RentgenGraphReaderFactory())
-    ctx = runtime.resolve(principal, project, args["snapshot_id"])
     if name == "rentgen_source_list":
-        return ctx.sources.list_entries(
+        page = dict(
             limit=args.get("limit", 100),
             cursor=args.get("cursor"),
             query=args.get("query", ""),
             kind=args.get("kind", "all"),
             layer=args.get("layer"),
         )
+        return runtime._source_request(principal, project, args["snapshot_id"], page=page, cancelled=cancelled)
     if name in {"rentgen_graph_resolve", "rentgen_impact"}:
+        ctx = runtime.resolve(principal, project, args["snapshot_id"])
         ref = ctx.sources.resolve(args["layer_id"], args["relative_path"])
         if name == "rentgen_graph_resolve":
             return ctx.graph.resolve_module(ref)
         return ctx.graph.impact(ref, depth=args.get("depth", 1))
-    ref, raw = ctx.sources.read_path(args["layer_id"], args["relative_path"])
+    ref, raw = runtime._source_request(principal, project, args["snapshot_id"], layer=args["layer_id"],
+                                       path=args["relative_path"], cancelled=cancelled)
     if len(raw) > MAX_SOURCE_BYTES:
         raise CoreError(
             "SOURCE_OUTPUT_LIMIT_EXCEEDED",
@@ -1115,6 +1122,48 @@ def _json(value):
     )
 
 
+def _source_binding(runtime, principal, project, snapshot):
+    """Keep only a fingerprint on the SDK envelope between worker and writer."""
+    from .context import Explicit
+    from .resolver import ContextResolver
+
+    registry = runtime.registry
+    # Select the catalog under project:read using this same registration.
+    _, registration, _, catalog = ContextResolver(registry)._select(principal, Explicit(project), snapshot)
+    return _diff_payload_hash([
+        str(registry.path), registration.project_id, str(registration.source_root),
+        str(registration.state_root), registration.display_name, asdict(catalog),
+    ])
+
+
+def _validate_source_output(document, scope, project):
+    """Validate the public frame after removing its one private scope."""
+    result = document["result"]
+    payload = result["structuredContent"]
+    if (
+        set(document) != {"jsonrpc", "id", "result"} or document["jsonrpc"] != "2.0"
+        or type(document["id"]) not in {int, str}
+        or type(scope["protocol_request_id"]) is not type(document["id"])
+        or scope["protocol_request_id"] != document["id"] or scope["project_id"] != project
+        or set(result) != {"content", "structuredContent", "isError"} or result["isError"] is not False
+        or type(payload) is not dict or set(payload) != {"result", "request_id"}
+        or payload["request_id"] != scope["request_id"] or type(payload["result"]) is not dict
+        or result["content"] != [{"type": "text", "text": _json(payload)}]
+        or _diff_payload_hash(payload) != scope["payload_sha256"]
+    ):
+        raise ValueError("Invalid snapshot source output")
+    expected = asdict(SnapshotRef(project, scope["snapshot_id"], scope["snapshot_id"]))
+    body = payload["result"]
+    if set(body) == {"entries", "next_cursor"} and type(body["entries"]) is list:
+        rows = body["entries"]
+    elif set(body) == {"ref", "raw_sha256", "size_bytes", "encoding", "data"}:
+        rows = (body,)
+    else:
+        raise ValueError("Invalid snapshot source result")
+    if any(row["ref"]["snapshot"] != expected for row in rows):
+        raise ValueError("Source reference belongs to another snapshot")
+
+
 def _execute(
     runtime, principal, name, arguments, *, protocol_request_id=None, scope=None,
     cancelled=lambda: False,
@@ -1128,8 +1177,11 @@ def _execute(
     try:
         prepared = validate_arguments(name, arguments, scope=scope)
         require_operation(name)
+        source_binding = None
         if name in _PINNED_SNAPSHOTS and type(scope) is McpScope and scope.native_snapshot_reads:
             runtime = replace(runtime, snapshot_core=scope.semantic[:2])
+            if name in _SOURCE_TOOLS:
+                source_binding = _source_binding(runtime, principal, scope.project_id, arguments["snapshot_id"])
         if name in mcp_generations.TOOLS:
             return mcp_generations.execute(runtime, principal, name, arguments, request_id, protocol_request_id)
         elif name == _DIFF_TOOL:
@@ -1362,7 +1414,7 @@ def _execute(
         else:
             result = _dispatch(
                 runtime, principal, name, arguments,
-                **({"cancelled": cancelled} if name == "rentgen_capture" else {}),
+                cancelled=cancelled,
             )
         if isinstance(result, _ProposalToolResult):
             return _proposal_reply(result, request_id, protocol_request_id)
@@ -1373,9 +1425,17 @@ def _execute(
                 "OUTPUT_LIMIT_EXCEEDED",
                 "Tool result exceeds 2 MiB; use a smaller page or the local CLI",
             )
+        structured = json.loads(text)
+        private = None
+        if source_binding is not None:
+            private = _wire_scope(scope, {"project:read"}, request_id, "source")
+            private[_OUTPUT_SCOPE].update(snapshot_id=arguments["snapshot_id"], binding=source_binding,
+                                          protocol_request_id=protocol_request_id,
+                                          payload_sha256=_diff_payload_hash(structured))
         return CallToolResult(
             content=[TextContent(type="text", text=text)],
-            structuredContent=json.loads(text),
+            structuredContent=structured,
+            _meta=private,
         )
     except CoreError as exc:
         payload = exc.to_dict(request_id)
@@ -1525,7 +1585,8 @@ def create_server(runtime, principal, *, cancellations=None, scope=None):
                     protocol_request_id=request_id,
                     scope=scope,
                     **({"cancelled": lambda: cancellations.active.get(request_id, False)}
-                       if name in {_DIFF_TOOL, *_NATIVE_READ, "rentgen_capture"} else {}),
+                       if name in {_DIFF_TOOL, *_NATIVE_READ, "rentgen_capture"}
+                       or (scope.native_snapshot_reads and name in _SOURCE_TOOLS) else {}),
                 ),
                 abandon_on_cancel=False,
                 limiter=limiter,
@@ -1550,10 +1611,11 @@ class _GuardedOutput:
     custom transports around create_server need their own output authorization.
     """
 
-    def __init__(self, stream, runtime, principal):
+    def __init__(self, stream, runtime, principal, *, scope=None):
         self._stream = stream
         self._runtime = runtime
         self._principal = principal
+        self._source_project = scope.project_id if scope is not None and scope.native_snapshot_reads else None
 
     @staticmethod
     def _error(document, request_id, code, message):
@@ -1637,6 +1699,12 @@ class _GuardedOutput:
                     "owner_reports",
                     *_NATIVE_READ.values(),
                 } & body.keys()
+                # A damaged SDK frame can lose its scope and individual fields
+                # while still carrying source bytes, paths or a page cursor.
+                if self._source_project is not None and (
+                    {"ref", "raw_sha256", "data", "entries", "next_cursor"} & body.keys()
+                ):
+                    protected_keys.add("source")
                 if type(body.get("draft")) is dict and "diagnostic" in body["draft"]:
                     draft_diagnostic = True
         protected = bool(protected_keys)
@@ -1659,6 +1727,8 @@ class _GuardedOutput:
                     "permissions",
                     "request_id",
                 } | ({"family"} if family in {"draft", "admin", *_READ_FAMILIES} else set())
+                if family == "source":
+                    expected_keys.update({"snapshot_id", "binding", "payload_sha256", "protocol_request_id"})
                 if (
                     type(scope) is not dict
                     or family not in {"draft", "proposal", "admin", *_READ_FAMILIES}
@@ -1672,6 +1742,7 @@ class _GuardedOutput:
                         and family != "proposal"
                     )
                     or ("archive" in protected_keys and family != "admin")
+                    or ("source" in protected_keys and family != "source")
                     or any(key in protected_keys and family != key for key in _NATIVE_READ.values())
                     or (
                         bool({"owner_report", "owner_reports"} & protected_keys)
@@ -1702,6 +1773,8 @@ class _GuardedOutput:
                     )
                 if type(permissions) is not list or permissions not in allowed:
                     raise ValueError("Invalid internal output permissions")
+                if family == "source":
+                    _validate_source_output(document, scope, self._source_project)
                 if family in _NATIVE_READ.values() and (family in protected_keys or not result.get("isError")):
                     if (malformed_text or len(payloads) != 2 or payloads[0] != payloads[1]
                             or result.get("isError") or protected_keys != {family}
@@ -1737,11 +1810,16 @@ class _GuardedOutput:
                 # All transformations and size checks precede this last access
                 # check. Write and flush run synchronously in this same worker.
                 try:
-                    self._runtime.state_context(
-                        self._principal,
-                        scope["project_id"],
-                        permissions=frozenset(permissions),
-                    )
+                    if family == "source":
+                        current = _source_binding(self._runtime, self._principal, scope["project_id"], scope["snapshot_id"])
+                        if current != scope["binding"]:
+                            raise ValueError("Source snapshot changed before delivery")
+                    else:
+                        self._runtime.state_context(
+                            self._principal,
+                            scope["project_id"],
+                            permissions=frozenset(permissions),
+                        )
                 except Exception as exc:
                     forbidden = (
                         isinstance(exc, CoreError) and exc.code == "PROJECT_FORBIDDEN"
@@ -1814,7 +1892,7 @@ async def serve(runtime, principal, scope=None):
     cancellations = _WorkerCancellations()
     server = create_server(runtime, principal, cancellations=cancellations, scope=scope)
     stdin = _BoundedInput(sys.stdin.buffer, cancellations)
-    stdout = _GuardedOutput(sys.stdout.buffer, runtime, principal)
+    stdout = _GuardedOutput(sys.stdout.buffer, runtime, principal, scope=scope)
     async with stdio_server(stdin=stdin, stdout=stdout) as (read, write):
         await server.run(read, write, server.create_initialization_options())
 

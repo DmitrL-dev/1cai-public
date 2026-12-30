@@ -13,7 +13,7 @@ shared. Graph results remain bounded static calls, with quality unavailable,
 source-path identity and temporal atomicity not proven. The extracted source
 pagination function is pure; Windows/default delegation retains its behavior.
 
-Actual Linux `ContextResolver` uses the POSIX eager verifier and facade. Its two
+Linux `ContextResolver.resolve_context` uses the POSIX eager verifier and facade. Its two
 optional overrides require `PosixSnapshotLimits` and `VerifiedGraphLimits`.
 Defaults explicitly bound copied images to 2560 MiB, resident image accounting
 to 4 GiB, graph images to 2 GiB, 20,000 source entries and 1024 retained FDs.
@@ -21,11 +21,20 @@ These are accounting ceilings, not allocations, hard process RSS, performance
 qualification or a 100,000-file claim. All bounds are checked per operation;
 there is no automatic budget widening or fallback after refusal.
 
-No Windows session/path adapter, capture/publication admission, command group,
-CLI/MCP tool, snapshot-diff or metadata admission is changed. The facade has no
-`_path`. Its `read_session` method is a zero-IO `CAPABILITY_UNAVAILABLE` refusal
-for legacy Windows retained-session consumers, never a session compatibility
-adapter. Metadata, drafts, diff and native materialization remain unadmitted.
-macOS filesystem and real
-SQLite tests use constructed scanner records; they do not qualify actual Linux
-resolver dispatch, scanner process isolation, capture or native 1C behavior.
+The local Linux CLI and project-scoped stdio MCP server can pin an optional
+Rust module. For a direct source page or file, `Checkpoints.source_request`
+selects exactly one facade call after authentication. The session verifies
+the complete inventory, source contents and graph. A list keeps no source
+buffers. A file request keeps only the selected source. Rust checks the
+returned snapshot references and the digest of the selected bytes. It then
+reopens the authority check through the host and compares the registration
+and catalog entry. A close error or cancellation prevents delivery. No
+deferred context is returned. Earlier modules retain both eager verification
+and the fresh session for the operation.
+
+The facade has no `_path`. Only `proposal-source` and `metadata-navigation`
+can use its purpose-specific `read_session` with typed limits. Other legacy
+purposes receive `CAPABILITY_UNAVAILABLE` before I/O. Graph access, draft
+authoring, capture, publication and snapshot diff retain their existing
+admission rules. Internal macOS trials exercise the POSIX storage path on
+constructed data. Public macOS admission and native 1C are outside this scope.

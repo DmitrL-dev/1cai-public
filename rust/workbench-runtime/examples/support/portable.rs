@@ -269,8 +269,20 @@ impl Artifacts<'_> {
         {
             return false;
         }
-        for (receipt, batches) in [(sources, true), (metadata, false)] {
-            let m = &receipt["measurement"];
+        let rows = &sources["measurement"]["rows_sha256"];
+        if !rows.as_str().is_some_and(|s| is_hex(s, 64))
+            || sources["measurement"]["individual_pinned"] != false
+            || sources["pinned"]["individual_pinned"] != true
+            || &sources["pinned"]["rows_sha256"] != rows
+        {
+            return false;
+        }
+        for (receipt, key, batches) in [
+            (sources, "measurement", true),
+            (sources, "pinned", true),
+            (metadata, "measurement", false),
+        ] {
+            let m = &receipt[key];
             if receipt["helper_sha256"] != helper
                 || receipt["wheel_sha256"] != wheel
                 || m["module_sha256"] != module
@@ -373,9 +385,26 @@ fn linux_evidence_is_bound_to_both_snapshots_and_executables() {
         json!({"source_commit":commit,"wheel_sha256":hash(inputs.wheel),
             "helper_sha256":hash(inputs.helper),"measurement":m})
     };
-    let a = receipt(&["before", "after"]);
+    let mut a = receipt(&["before", "after"]);
+    a["measurement"]["rows_sha256"] = json!("3".repeat(64));
+    a["measurement"]["individual_pinned"] = json!(false);
+    a["pinned"] = a["measurement"].clone();
+    a["pinned"]["individual_pinned"] = json!(true);
     let b = receipt(&["before", "cold", "reopen"]);
     assert!(inputs.verified(&capture, &page, &a, &b));
+    for key in [
+        "/measurement/individual_pinned",
+        "/pinned/individual_pinned",
+        "/pinned/module_sha256",
+        "/pinned/rows_sha256",
+        "/pinned/snapshot",
+        "/pinned/samples/0/processes",
+        "/pinned/medians/before/peak_rss_bytes",
+    ] {
+        let mut changed = a.clone();
+        *changed.pointer_mut(key).unwrap() = Value::Null;
+        assert!(!inputs.verified(&capture, &page, &changed, &b), "{key}");
+    }
     for flag in [
         "refused_unverified_module_identity",
         "refused_unverified_module_source",

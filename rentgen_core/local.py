@@ -395,6 +395,17 @@ class LocalRuntime:
         family = {"source-batch": "source_batch", "module-source": "module_source"}.get(operation, "semantic")
         return {family: json.loads(raw)}
 
+    def _source_request(self, principal, project_id, snapshot_id, *, cancelled=lambda: False, **query):
+        def checkpoint():
+            if cancelled():
+                raise CoreError("OPERATION_INTERRUPTED", "Source read cancelled")
+
+        resolver = ContextResolver(self.registry, graph_reader_factory=self.graph_reader_factory)
+        return resolver._source_request(
+            principal, Explicit(project_id), snapshot_id, authorize_read=checkpoint,
+            loader=self._checkpoint_reader if self.snapshot_core is not None else None, **query,
+        )
+
     def resolve(
         self,
         principal,

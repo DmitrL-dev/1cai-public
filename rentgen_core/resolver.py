@@ -51,49 +51,15 @@ class ContextResolver:
         Absence is represented by UseConfiguredDefault; blank/unknown selectors
         must never be retried through default. No global current project exists.
         """
-        if isinstance(selection, Explicit):
-            project_id = selection.project_id
-        elif (
-            isinstance(selection, UseConfiguredDefault)
-            and self.configured_default is not None
-        ):
-            project_id = self.configured_default
-        else:
-            raise CoreError(
-                "PROJECT_REQUIRED", "An explicit or configured project is required"
-            )
-        project = self.registry.get(project_id)
-        state = ProjectState(project.state_root / "state.sqlite3", project_id)
-        with state.transaction(principal) as tx:
-            if snapshot_id is not None:
-                SnapshotRef(project_id, snapshot_id, snapshot_id)
-                catalog = tx.get_snapshot(snapshot_id)
-            else:
-                head = tx.get_project_head()
-                catalog = (
-                    None
-                    if head.snapshot is None
-                    else tx.get_snapshot(head.snapshot.snapshot_id)
-                )
+        project_id, project, state, catalog = self._select(principal, selection, snapshot_id)
         snapshot, sources, graph = None, None, None
         if posix_checkpoint_loader is not None and sys.platform != "linux":
             raise CoreError("CAPABILITY_UNAVAILABLE", "Native snapshot checkpoints require Linux")
         if catalog is not None:
             if sys.platform == "linux":
-                from ._posix_snapshot_facade import PosixSnapshotSources, PosixSnapshotGraph
-                from ._posix_snapshot_session import PosixSnapshotLimits
-                from ._verified_graph import VerifiedGraphLimits
+                from ._posix_snapshot_facade import PosixSnapshotGraph
 
-                sources = PosixSnapshotSources(
-                    catalog.snapshot, state, principal, self.graph_reader_factory,
-                    (PosixSnapshotLimits(copied_byte_budget=2560 * 1024**2,
-                                         resident_byte_budget=4 * 1024**3)
-                     if self.posix_snapshot_limits is None else self.posix_snapshot_limits),
-                    (VerifiedGraphLimits(image_buffer_budget=2 * 1024**3)
-                     if self.posix_graph_limits is None else self.posix_graph_limits),
-                    authorize_read if authorize_read is not None else lambda: None,
-                    _checkpoint_reader=(posix_checkpoint_loader() if posix_checkpoint_loader is not None else None),
-                )
+                sources = self._posix_sources(principal, state, catalog, authorize_read, posix_checkpoint_loader)
                 sources._verify()
                 snapshot = catalog.snapshot
                 graph = PosixSnapshotGraph(snapshot, sources)
@@ -121,6 +87,83 @@ class ContextResolver:
             sources,
             graph,
         )
+
+    def _select(self, principal, selection, snapshot_id):
+        if isinstance(selection, Explicit):
+            project_id = selection.project_id
+        elif (
+            isinstance(selection, UseConfiguredDefault)
+            and self.configured_default is not None
+        ):
+            project_id = self.configured_default
+        else:
+            raise CoreError(
+                "PROJECT_REQUIRED", "An explicit or configured project is required"
+            )
+        project = self.registry.get(project_id)
+        state = ProjectState(project.state_root / "state.sqlite3", project_id)
+        with state.transaction(principal) as tx:
+            if snapshot_id is not None:
+                SnapshotRef(project_id, snapshot_id, snapshot_id)
+                catalog = tx.get_snapshot(snapshot_id)
+            else:
+                head = tx.get_project_head()
+                catalog = (
+                    None
+                    if head.snapshot is None
+                    else tx.get_snapshot(head.snapshot.snapshot_id)
+                )
+        return project_id, project, state, catalog
+
+    def _posix_sources(self, principal, state, catalog, authorize_read, loader):
+        from ._posix_snapshot_facade import PosixSnapshotSources
+        from ._posix_snapshot_session import PosixSnapshotLimits
+        from ._verified_graph import VerifiedGraphLimits
+
+        return PosixSnapshotSources(
+            catalog.snapshot, state, principal, self.graph_reader_factory,
+            (PosixSnapshotLimits(copied_byte_budget=2560 * 1024**2,
+                                 resident_byte_budget=4 * 1024**3)
+             if self.posix_snapshot_limits is None else self.posix_snapshot_limits),
+            (VerifiedGraphLimits(image_buffer_budget=2 * 1024**3)
+             if self.posix_graph_limits is None else self.posix_graph_limits),
+            authorize_read if authorize_read is not None else lambda: None,
+            _checkpoint_reader=loader() if loader is not None else None,
+        )
+
+    def _source_request(self, principal, selection, snapshot_id, *, loader, authorize_read,
+                        page=None, ref=None, layer=None, path=None):
+        """Return only the requested data. No unverified context escapes to the caller."""
+        if loader is None:
+            context = self.resolve_context(principal, selection, snapshot_id)
+            require_snapshot(context)
+            sources = context.sources
+        else:
+            project_id, project, state, catalog = self._select(principal, selection, snapshot_id)
+            if sys.platform != "linux":
+                raise CoreError("CAPABILITY_UNAVAILABLE", "Native snapshot checkpoints require Linux")
+            if catalog is None:
+                raise CoreError("SNAPSHOT_REQUIRED", "A published project snapshot is required")
+            authorize_read()
+            sources = self._posix_sources(principal, state, catalog, authorize_read, loader)
+            request = getattr(sources._checkpoint_reader, "source_request", None)
+            if request is not None:
+                def current():
+                    registration = self.registry.get(project_id)
+                    with state.transaction(principal) as tx:
+                        tx.require_all({"project:read"})
+                        published = tx.get_snapshot(catalog.snapshot.snapshot_id)
+                    authorize_read()
+                    return registration, published
+
+                return request(sources, (project, catalog), current, page=page, reference=ref,
+                               layer=layer, path=path)
+            sources._verify()  # Earlier ABI 1 modules keep the original two sessions.
+        if page is not None:
+            return sources.list_entries(**page)
+        if ref is not None:
+            return ref, sources.read_source(ref)
+        return sources.read_path(layer, path)
 
 
 def require_permission(ctx: ProjectContext, permission: str) -> None:

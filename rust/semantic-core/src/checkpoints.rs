@@ -3,8 +3,9 @@
 //! principal, decision or catalog row. The host closes us before publishing.
 use pyo3::{
     prelude::*,
-    types::{PyInt, PyString, PyTuple},
+    types::{PyBytes, PyDict, PyInt, PyString, PyTuple},
 };
+use rentgen_workbench_runtime::{digest, semantic::Failure};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -134,6 +135,72 @@ impl Checkpoints {
 
 #[pymethods]
 impl Checkpoints {
+    /// Select one facade operation. Each call owns a complete verified POSIX
+    /// session. No open handle or pending decision may escape this boundary.
+    #[staticmethod]
+    #[pyo3(signature=(sources, binding, authorize, *, page=None, reference=None, layer=None, path=None))]
+    fn source_request<'py>(
+        sources: &Bound<'py, PyAny>,
+        binding: &Bound<'py, PyTuple>,
+        authorize: &Bound<'py, PyAny>,
+        page: Option<&Bound<'py, PyDict>>,
+        reference: Option<&Bound<'py, PyAny>>,
+        layer: Option<&Bound<'py, PyAny>>,
+        path: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let py = sources.py();
+        let wrong = || crate::invalid(py, Failure::RefMismatch);
+        let snapshot = binding.get_item(1)?.getattr("snapshot")?;
+        if !sources.getattr("snapshot")?.eq(&snapshot)? {
+            return Err(wrong());
+        }
+        let result = match (page, reference, layer, path) {
+            (Some(filters), None, None, None) => {
+                let result = sources.call_method("list_entries", (), Some(filters))?;
+                let entries = result.getattr("entries")?;
+                for entry in entries.cast::<PyTuple>()?.iter() {
+                    if !entry.getattr("ref")?.getattr("snapshot")?.eq(&snapshot)? {
+                        return Err(wrong());
+                    }
+                }
+                result
+            }
+            (None, None, Some(layer), Some(path)) => {
+                let result = sources.call_method1("read_path", (layer, path))?;
+                let selected = result.cast::<PyTuple>()?.get_item(0)?;
+                if !selected.getattr("layer_id")?.eq(layer)?
+                    || !selected.getattr("relative_path")?.eq(path)?
+                {
+                    return Err(wrong());
+                }
+                result
+            }
+            (None, Some(reference), None, None) => {
+                let bytes = sources.call_method1("read_source", (reference,))?;
+                PyTuple::new(py, [reference.clone(), bytes])?.into_any()
+            }
+            _ => return Err(crate::invalid(py, Failure::InvalidQuery)),
+        };
+        if page.is_none() {
+            let pair = result.cast::<PyTuple>()?;
+            let selected = pair.get_item(0)?;
+            let bytes = pair.get_item(1)?;
+            let expected = crate::hash(&selected.getattr("raw_sha256")?.extract::<String>()?)
+                .map_err(|_| wrong())?;
+            if !selected.getattr("snapshot")?.eq(&snapshot)?
+                || digest(bytes.cast::<PyBytes>()?.as_bytes()) != expected
+            {
+                return Err(wrong());
+            }
+        }
+        // The callback reopens the authorization transaction *after* the
+        // session, its descriptors and its private state reader have closed.
+        if sources.getattr("_busy")?.extract::<bool>()? || !binding.eq(authorize.call0()?)? {
+            return Err(wrong());
+        }
+        Ok(result)
+    }
+
     #[staticmethod]
     fn snapshot_inventory() -> crate::inventory::Inventory {
         crate::inventory::Inventory::default()

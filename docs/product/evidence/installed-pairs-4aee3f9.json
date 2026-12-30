@@ -1,0 +1,246 @@
+{
+  "schema": 1,
+  "source": "4aee3f9c3c380e9b94138f4526f858fd9a6c27f6",
+  "tree": "ace7e8de00a10213a1cf3e9ba9f8d4c92e763968",
+  "run": 52699712505,
+  "by_version": {
+    "3.11": {
+      "artifact": {
+        "id": 18219359956,
+        "name": "experimental-linux-python-3.11",
+        "bytes": 7317002,
+        "sha256": "4c276d2aaabaaeac1a797222365cb08a86f839e7e0c655e1f854988bb7b642c5"
+      },
+      "report": {
+        "helper_sha256": "29be474d0d03e40d69b4a9eb1ed131f384f37e1b39c699126e81617fe818b82c",
+        "measurement": {
+          "files": 4,
+          "identical_rows": true,
+          "installed": true,
+          "medians": {
+            "after": {
+              "elapsed_us": 150926,
+              "peak_rss_bytes": 36483072
+            },
+            "before": {
+              "elapsed_us": 1253235,
+              "peak_rss_bytes": 34066432
+            }
+          },
+          "method": "alternating order, fresh CLI, sum wall times including /usr/bin/time, max process RSS across sequential calls",
+          "module_sha256": "ace7373152c2f12abac2eaa1c96bfbe22e120f7b082ee8c5eaa3264698eaba91",
+          "samples": [
+            {
+              "elapsed_us": 1255216,
+              "path": "before",
+              "peak_rss_bytes": 34082816,
+              "processes": 4,
+              "trial": 0
+            },
+            {
+              "elapsed_us": 151149,
+              "path": "after",
+              "peak_rss_bytes": 36483072,
+              "processes": 1,
+              "trial": 0
+            },
+            {
+              "elapsed_us": 150096,
+              "path": "after",
+              "peak_rss_bytes": 36364288,
+              "processes": 1,
+              "trial": 1
+            },
+            {
+              "elapsed_us": 1242447,
+              "path": "before",
+              "peak_rss_bytes": 34058240,
+              "processes": 4,
+              "trial": 1
+            },
+            {
+              "elapsed_us": 1255904,
+              "path": "before",
+              "peak_rss_bytes": 34058240,
+              "processes": 4,
+              "trial": 2
+            },
+            {
+              "elapsed_us": 151590,
+              "path": "after",
+              "peak_rss_bytes": 36483072,
+              "processes": 1,
+              "trial": 2
+            },
+            {
+              "elapsed_us": 150780,
+              "path": "after",
+              "peak_rss_bytes": 36319232,
+              "processes": 1,
+              "trial": 3
+            },
+            {
+              "elapsed_us": 1251651,
+              "path": "before",
+              "peak_rss_bytes": 34074624,
+              "processes": 4,
+              "trial": 3
+            },
+            {
+              "elapsed_us": 1249439,
+              "path": "before",
+              "peak_rss_bytes": 34050048,
+              "processes": 4,
+              "trial": 4
+            },
+            {
+              "elapsed_us": 151073,
+              "path": "after",
+              "peak_rss_bytes": 36483072,
+              "processes": 1,
+              "trial": 4
+            },
+            {
+              "elapsed_us": 150509,
+              "path": "after",
+              "peak_rss_bytes": 36491264,
+              "processes": 1,
+              "trial": 5
+            },
+            {
+              "elapsed_us": 1254819,
+              "path": "before",
+              "peak_rss_bytes": 34078720,
+              "processes": 4,
+              "trial": 5
+            }
+          ],
+          "schema": 1,
+          "snapshot": "4da6cd5ad64c4945f92aecdcc35bd743ea5572fe2e6bbee6a8e7e569611545b7",
+          "total_bytes": 314
+        },
+        "source_commit": "4aee3f9c3c380e9b94138f4526f858fd9a6c27f6",
+        "wheel_sha256": "773c502c67fe1a5d0b6b3eec685ca55f5eca0d5c748b7a3ef87cd04998ce2ec3"
+      }
+    },
+    "3.12": {
+      "artifact": {
+        "id": 18220883362,
+        "name": "experimental-linux-python-3.12",
+        "bytes": 7316722,
+        "sha256": "c4f2465ebca13fe302a9207fa2a54e9a720b721ded1981cdfede80a44aab71d3"
+      },
+      "report": {
+        "helper_sha256": "29be474d0d03e40d69b4a9eb1ed131f384f37e1b39c699126e81617fe818b82c",
+        "measurement": {
+          "files": 4,
+          "identical_rows": true,
+          "installed": true,
+          "medians": {
+            "after": {
+              "elapsed_us": 174887,
+              "peak_rss_bytes": 36767744
+            },
+            "before": {
+              "elapsed_us": 1394814,
+              "peak_rss_bytes": 34545664
+            }
+          },
+          "method": "alternating order, fresh CLI, sum wall times including /usr/bin/time, max process RSS across sequential calls",
+          "module_sha256": "ace7373152c2f12abac2eaa1c96bfbe22e120f7b082ee8c5eaa3264698eaba91",
+          "samples": [
+            {
+              "elapsed_us": 1393501,
+              "path": "before",
+              "peak_rss_bytes": 34578432,
+              "processes": 4,
+              "trial": 0
+            },
+            {
+              "elapsed_us": 174519,
+              "path": "after",
+              "peak_rss_bytes": 36757504,
+              "processes": 1,
+              "trial": 0
+            },
+            {
+              "elapsed_us": 174918,
+              "path": "after",
+              "peak_rss_bytes": 36892672,
+              "processes": 1,
+              "trial": 1
+            },
+            {
+              "elapsed_us": 1399043,
+              "path": "before",
+              "peak_rss_bytes": 34496512,
+              "processes": 4,
+              "trial": 1
+            },
+            {
+              "elapsed_us": 1392405,
+              "path": "before",
+              "peak_rss_bytes": 34590720,
+              "processes": 4,
+              "trial": 2
+            },
+            {
+              "elapsed_us": 175155,
+              "path": "after",
+              "peak_rss_bytes": 36773888,
+              "processes": 1,
+              "trial": 2
+            },
+            {
+              "elapsed_us": 174891,
+              "path": "after",
+              "peak_rss_bytes": 36761600,
+              "processes": 1,
+              "trial": 3
+            },
+            {
+              "elapsed_us": 1393487,
+              "path": "before",
+              "peak_rss_bytes": 34484224,
+              "processes": 4,
+              "trial": 3
+            },
+            {
+              "elapsed_us": 1401257,
+              "path": "before",
+              "peak_rss_bytes": 34574336,
+              "processes": 4,
+              "trial": 4
+            },
+            {
+              "elapsed_us": 174076,
+              "path": "after",
+              "peak_rss_bytes": 36716544,
+              "processes": 1,
+              "trial": 4
+            },
+            {
+              "elapsed_us": 174883,
+              "path": "after",
+              "peak_rss_bytes": 36843520,
+              "processes": 1,
+              "trial": 5
+            },
+            {
+              "elapsed_us": 1396127,
+              "path": "before",
+              "peak_rss_bytes": 34516992,
+              "processes": 4,
+              "trial": 5
+            }
+          ],
+          "schema": 1,
+          "snapshot": "1bda3229052241f118ce8f1fd99b499365767bc75141df3076fbc3c80d3c6d2c",
+          "total_bytes": 314
+        },
+        "source_commit": "4aee3f9c3c380e9b94138f4526f858fd9a6c27f6",
+        "wheel_sha256": "773c502c67fe1a5d0b6b3eec685ca55f5eca0d5c748b7a3ef87cd04998ce2ec3"
+      }
+    }
+  }
+}

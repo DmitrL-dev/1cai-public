@@ -584,17 +584,25 @@ print(json.dumps({'version':importlib.metadata.version('rentgen-core'),
             except (OSError, VerificationError):
                 raise VerificationError("Expected a separate bounded single-link benchmark binary") from None
             copy_owned(helper, helper_bytes, 0o700)
-            code, raw, err = run([helper, python, "installed", registry, profile, library, sha(image),
-                                  json.dumps(list(first_refs.values()))], cwd=workspace, timeout=240)
-            require(code == 0 and not err, "Installed source pair benchmark failed")
-            timing = json.loads(raw)
-            require(timing["installed"] is True and timing["identical_rows"] is True
-                    and timing["module_sha256"] == sha(image)
-                    and timing["files"] == len(IMAGES) and timing["total_bytes"] == sum(map(len, IMAGES.values()))
-                    and timing["snapshot"] == first["snapshot"]["snapshot_id"] and len(timing["samples"]) == 12,
-                    "Installed source pair evidence differs")
+            def timed_sources(pinned):
+                options = ["--pinned-reads"] if pinned else []
+                code, raw, err = run([helper, *options, python, "installed", registry, profile, library, sha(image),
+                                      json.dumps(list(first_refs.values()))], cwd=workspace, timeout=240)
+                require(code == 0 and not err, "Installed source pair benchmark failed")
+                timing = json.loads(raw)
+                expected_rows = [dict(ref=ref, encoding="base64", raw_sha256=ref["raw_sha256"],
+                                      size_bytes=len(IMAGES[name]), data=base64.b64encode(IMAGES[name]).decode("ascii"))
+                                 for name, ref in first_refs.items()]
+                require(timing["installed"] is True and timing["identical_rows"] is True
+                        and timing["module_sha256"] == sha(image) and timing["individual_pinned"] is pinned
+                        and timing["rows_sha256"] == sha(canonical(expected_rows))
+                        and timing["files"] == len(IMAGES) and timing["total_bytes"] == sum(map(len, IMAGES.values()))
+                        and timing["snapshot"] == first["snapshot"]["snapshot_id"] and len(timing["samples"]) == 12,
+                        "Installed source pair evidence differs")
+                return timing
+
             save(output / "source-pairs.json", dict(source_commit=source_commit, wheel_sha256=sha(wheel_raw),
-                 helper_sha256=sha(helper_bytes), measurement=timing))
+                 helper_sha256=sha(helper_bytes), measurement=timed_sources(False), pinned=timed_sources(True)))
             request = dict(snapshot=first["snapshot"], term="DueDate", candidates=1, matches=1, cache=str(cache))
             code, raw, err = run([helper, "--metadata", python, "installed", registry, profile, library, sha(image),
                                   json.dumps(request)], cwd=workspace, timeout=240)

@@ -151,12 +151,14 @@ fn main() {
         );
     }
     let metadata = args.first().is_some_and(|s| s == "--metadata");
+    let pinned = args.first().is_some_and(|s| s == "--pinned-reads");
     assert!(previous.is_none() || metadata);
-    if metadata {
+    if metadata || pinned {
         args.remove(0);
     }
     let [python, launcher, registry, identity, library, hash, requested]: [String; 7] =
         args.try_into().unwrap();
+    assert!(!pinned || (cfg!(target_os = "linux") && launcher == "installed"));
     assert!(matches!(env::consts::OS, "linux" | "macos"));
     assert!(Path::new(&python).is_absolute() && Path::new(&registry).is_absolute());
     assert_eq!(hex(digest(&fs::read(&library).unwrap())), hash);
@@ -186,6 +188,15 @@ fn main() {
     }
     let refs = input.as_array().unwrap();
     assert!((2..=32).contains(&refs.len()) && refs.iter().all(|r| &r["snapshot"] == pin));
+    let mut individual = common.clone();
+    if pinned {
+        individual.extend([
+            "--semantic-module",
+            library.as_str(),
+            "--semantic-sha256",
+            hash.as_str(),
+        ]);
+    }
     let mut oracle = None;
     let mut samples = Vec::with_capacity(TRIALS * 2);
     let mut bytes = 0;
@@ -199,7 +210,7 @@ fn main() {
                         &python,
                         &launcher,
                         "source-read",
-                        &common,
+                        &individual,
                         &[
                             "--layer",
                             r["layer_id"].as_str().unwrap(),
@@ -261,10 +272,13 @@ fn main() {
         }
     }
     let medians = summarize(&samples, &["before", "after"]);
+    let rows = hex(digest(&serde_json::to_vec(&oracle.unwrap()).unwrap()));
+    assert_eq!(hex(digest(&fs::read(&library).unwrap())), hash);
     println!(
         "{}",
         json!({"schema":1,"files":refs.len(),"total_bytes":bytes,"installed":launcher=="installed",
         "module_sha256":hash,"snapshot":snapshot,"identical_rows":true,"samples":samples,"medians":medians,
+        "individual_pinned":pinned,"rows_sha256":rows,
         "method":"alternating order, fresh CLI, sum wall times including /usr/bin/time, max process RSS across sequential calls"})
     );
 }
