@@ -1,6 +1,8 @@
 //! Compare installed Companion versions, keeping this job's Core, WASM,
 //! editors, captured data and durable selection fixed. Windows CI only.
-use super::{digest, file_hashes, inventory, project, read, reason_label, visible};
+use super::{
+    digest, file_hashes, inventory, project, publication, read, reason_label, visible, without_pids,
+};
 use rentgen_workbench_runtime::persistence::{before_show, layout_overlap};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -87,7 +89,7 @@ fn layout_receipt(mode: &str, theia: bool, host: &Value, mut result: Value) -> O
     Some(result)
 }
 
-fn save(path: &Path, data: &Value) {
+pub(super) fn save(path: &Path, data: &Value) {
     let mut file = fs::File::create_new(path).unwrap();
     file.write_all(data.to_string().as_bytes()).unwrap();
     file.sync_all().unwrap();
@@ -95,7 +97,7 @@ fn save(path: &Path, data: &Value) {
 
 // The independent test extension starts in host.cjs. Pin its exact staged
 // files to the checkout, separately from the installed Companion VSIX.
-fn probe_files(harness: &Path) -> BTreeMap<String, String> {
+pub(super) fn probe_files(harness: &Path) -> BTreeMap<String, String> {
     let package = read(&harness.join("package.json"));
     assert_eq!(package["main"], "host.cjs");
     assert_eq!(package["name"], "editor-workbench-acceptance");
@@ -105,6 +107,7 @@ fn probe_files(harness: &Path) -> BTreeMap<String, String> {
         "host.cjs",
         "package.json",
         "phase.cjs",
+        "publication.cjs",
     ]
     .into_iter()
     .map(|name| (name.to_owned(), digest(&harness.join(name))))
@@ -249,20 +252,19 @@ impl Runner<'_> {
         let host = read(&profile.join(format!("result-{mode}.json")));
         let checked = project(mode, &host, &owner)
             .and_then(|result| layout_receipt(mode, theia, &host, result));
-        let mut reduced = checked.unwrap_or_else(|| {
+        let reduced = checked.unwrap_or_else(|| {
             let stage = host["checkpoint"]
                 .as_str()
                 .filter(|s| s.len() < 64 && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'));
-            if visible_start {
-                let diagnostic = visible::failure(self.commit, mode, &host);
-                save(
-                    &self
-                        .root
-                        .join("evidence/reload-pairs-theia-visible-failure.json"),
-                    &diagnostic,
-                );
-                eprintln!("Visible startup observation: {diagnostic}");
-            }
+            let shell = if theia { "theia" } else { "codium" };
+            let suffix = if visible_start { "-visible" } else { "" };
+            let diagnostic = publication::failure(self.commit, shell, mode, &host);
+            save(
+                &self.root.join(format!(
+                    "evidence/reload-pairs-{shell}{suffix}-failure.json"
+                )),
+                &diagnostic,
+            );
             panic!(
                 "Paired editor check failed in {mode} at {stage:?}: {}",
                 reason_label(&host)
@@ -291,9 +293,7 @@ impl Runner<'_> {
                 );
             }
         }
-        let output = reduced.as_object_mut().unwrap();
-        output.remove("host_pid");
-        output.remove("editor_pid");
+        let mut reduced = without_pids(reduced);
         reduced["side"] = json!(side);
         reduced
     }
@@ -414,7 +414,11 @@ fn copy_theia_probe_uses_its_own_checked_files() {
     let harness =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/verification/editor_workbench");
     let expected = probe_files(&harness);
-    assert_eq!(expected.len(), 5);
+    assert_eq!(expected.len(), 6);
+    assert_eq!(
+        expected["publication.cjs"],
+        digest(&harness.join("publication.cjs"))
+    );
     assert!(!expected.contains_key("extension.cjs"));
     let root = std::env::temp_dir().join(format!("rg-probe-copy-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
@@ -459,6 +463,7 @@ pub(super) fn run(root: &Path, supervisor: &Path, commit: &str) {
     let prior = runner.install(&main);
     let old = inventory(&prior);
     let new = inventory(current);
+    let probe = probe_files(supervisor.parent().unwrap());
     // Context writes changed in activation. The layout and WASM adapters
     // must be identical in the two installed extensions.
     assert_ne!(old["extension.cjs"], new["extension.cjs"]);
@@ -471,6 +476,7 @@ pub(super) fn run(root: &Path, supervisor: &Path, commit: &str) {
         let nav = read(&root.join(format!("evidence/navigation-{shell}.json")));
         assert!(
             nav["source_commit"] == commit
+                && nav["publication_probe_sha256"] == probe["publication.cjs"]
                 && nav["installed_extension_matches"] == true
                 && nav["shell"] == shell
                 && nav["vsix_sha256"] == bindings["vsix_sha256"]
@@ -495,6 +501,7 @@ pub(super) fn run(root: &Path, supervisor: &Path, commit: &str) {
             );
             assert_eq!(inventory(&prior), old);
             assert_eq!(inventory(current), new);
+            assert_eq!(probe_files(supervisor.parent().unwrap()), probe);
         };
         let measure = |series: &str| {
             let mut samples = Vec::new();
@@ -514,6 +521,7 @@ pub(super) fn run(root: &Path, supervisor: &Path, commit: &str) {
             samples
         };
         let mut report = json!({"schema":1,"scope":"installed-companion-same-core-and-wasm-v1",
+            "publication_probe_sha256":probe["publication.cjs"],
             "source_commit":commit,"control_source":SOURCE,"control_vsix_sha256":VSIX,
             "shell":shell,"editor_sha256":nav["editor_sha256"],"wheel_sha256":nav["wheel_sha256"],
             "vsix_sha256":nav["vsix_sha256"],"wasm_sha256":nav["wasm_sha256"],

@@ -2,6 +2,8 @@
 //! fresh host. Raw editor logs and workspace contents stay in the private kit.
 #[path = "window_trial/pairs.rs"]
 mod pairs;
+#[path = "window_trial/publication.rs"]
+mod publication;
 #[path = "window_trial/visible.rs"]
 mod visible;
 
@@ -377,6 +379,11 @@ fn project(phase: &str, host: &Value, owner: &Value) -> Option<Value> {
     for &key in flags.iter().chain(times) {
         output[key] = host[key].clone();
     }
+    if reopening || switching {
+        output["editor_publication"] = publication::project(phase, host, false)?;
+    } else if host.get("editor_publication").is_some() {
+        return None;
+    }
     if !reopening && !switching {
         match host["draft_restore"].as_str()? {
             mode @ ("direct" | "passive" | "deferred") => output["draft_restore"] = json!(mode),
@@ -428,6 +435,13 @@ fn distinct(rows: &[Value]) -> bool {
         })
 }
 
+fn without_pids(mut row: Value) -> Value {
+    let fields = row.as_object_mut().unwrap();
+    fields.remove("host_pid");
+    fields.remove("editor_pid");
+    row
+}
+
 fn main() {
     let [work, shell, supervisor, commit]: [String; 4] =
         env::args().skip(1).collect::<Vec<_>>().try_into().unwrap();
@@ -465,10 +479,16 @@ fn main() {
     };
     let original = inventory(installed);
     let editor = Path::new(trial["editor"].as_str().unwrap());
+    let harness = Path::new(&supervisor).parent().unwrap();
+    let probe = pairs::probe_files(harness);
     let check = || {
         assert_eq!(digest(editor), trial["editor_exe_sha256"]);
         if shell == "codium" {
             assert_eq!(trial["editor_exe_sha256"], bindings["editor_exe_sha256"]);
+            assert_eq!(Path::new(trial["harness"].as_str().unwrap()), harness);
+            assert_eq!(pairs::probe_files(harness), probe);
+        } else {
+            assert_eq!(file_hashes(&base.join("plugins/probe")), probe);
         }
         assert_eq!(
             digest(Path::new(main["vsix"].as_str().unwrap())),
@@ -510,6 +530,12 @@ fn main() {
             project(phase, &host, &owner)
         };
         if !status.success() || result.is_none() {
+            if phase == "nav-reopen" {
+                pairs::save(
+                    &root.join(format!("evidence/navigation-{shell}-failure.json")),
+                    &publication::failure(&commit, &shell, phase, &host),
+                );
+            }
             let checkpoint = host["checkpoint"]
                 .as_str()
                 .filter(|s| {
@@ -540,6 +566,7 @@ fn main() {
     }
     assert_eq!(rows[2]["source_layout_ms"] == 0, shell == "codium");
     assert!(distinct(&rows));
+    let rows = rows.map(without_pids);
     check();
     // A separate capture in the original shell experiment. Do not change
     // the durable workspace or include this command in its six reloads.
@@ -568,6 +595,7 @@ fn main() {
     .expect("Unverified installed attachment jump or return");
     let evidence = json!({"schema":1,"source_commit":commit,"shell":shell,"scope":"two-windows-durable-v1",
         "attachment_trial":attachment,
+        "publication_probe_sha256":probe["publication.cjs"],
         "editor_sha256":trial["editor_exe_sha256"],"vsix_sha256":bindings["vsix_sha256"],
         "wasm_sha256":bindings["workbench_wasm_sha256"],"wheel_sha256":bindings["wheel_sha256"],
         "installed_extension_matches":true,"live_1c_apply":false,"observations":rows});
@@ -582,7 +610,7 @@ fn main() {
 mod tests {
     use super::*;
     fn input(phase: &str) -> (Value, Value) {
-        (
+        let (mut host, owner) = (
             json!({"phase":phase,"passed":true,"checkpoint":"complete","pid":1,"trusted":true,"navigation_storage":"durable-v1",
             "activation_ms":10,"activate_us":9005,"probe_ready_us":12000,
             "companion_clock":{"entry_ms":11,"marks_us":[11,12,13,15,21,24,160,161],"initial_read_us":80},
@@ -597,7 +625,11 @@ mod tests {
             "stale_save_us":12,"stale_reset_us":23,"reload_us":22,"change_us":11,"private":"unpublished"}),
             json!({"schema":1,"mode":phase,"editor_process_id":7,"runtime":"actual_windows_process_tree",
             "credential_environment":"explicit_allowlist","cleanup_complete":true,"accepted":true,"peak_job_bytes":909}),
-        )
+        );
+        if phase == "nav-reopen" || pairs::before(phase).is_some() || phase == visible::SWITCH {
+            host["editor_publication"] = publication::fixture(phase);
+        }
+        (host, owner)
     }
     #[test]
     fn all_commands_and_host_boundaries_are_required_for_a_long_trial() {
@@ -940,6 +972,33 @@ mod tests {
     }
 
     #[test]
+    fn publication_is_required_only_when_reopening_or_interrupting_a_source() {
+        for phase in [
+            "nav-owner",
+            "nav-peer",
+            "nav-reopen",
+            "reload-0",
+            "reload-1",
+            "visible-0",
+            "visible-1",
+        ] {
+            let (mut host, owner) = if phase.starts_with("visible-") {
+                visible_input(phase)
+            } else {
+                input(phase)
+            };
+            let expected = !matches!(phase, "nav-owner" | "nav-peer");
+            let output = project(phase, &host, &owner).unwrap();
+            assert_eq!(output.get("editor_publication").is_some(), expected);
+            if expected {
+                host.as_object_mut().unwrap().remove("editor_publication");
+            } else {
+                host["editor_publication"] = publication::fixture(phase);
+            }
+            assert!(project(phase, &host, &owner).is_none(), "{phase}");
+        }
+    }
+    #[test]
     fn interrupted_visible_start_never_counts_as_a_restored_source() {
         let phase = visible::SWITCH;
         let (mut host, owner) = visible_input(phase);
@@ -1191,6 +1250,9 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert!(distinct(&rows));
+        for row in rows.clone().into_iter().map(without_pids) {
+            assert!(!row.to_string().contains("pid"));
+        }
         assert!(!distinct(&rows[..2]));
         let mut stale = rows.clone();
         stale[1]["host_pid"] = stale[0]["host_pid"].clone();

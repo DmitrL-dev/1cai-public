@@ -594,8 +594,6 @@ mod corpus_diagnostics {
             ("", "empty_or_comments"),
             ("\u{feff}\r\n// Procedure Secret()\r\n", "empty_or_comments"),
             ("X = \"Procedure Secret()\";", "no_bodies"),
-            ("Procedure Secret\nEndProcedure", "declaration"),
-            ("Procedure Secret() Extra\nEndProcedure", "declaration"),
             ("Procedure Secret()\nEndFunction", "body_end"),
             ("EndProcedure", "body_end"),
             ("Procedure Secret()\n", "body_end"),
@@ -634,6 +632,72 @@ mod corpus_diagnostics {
     }
 
     #[test]
+    fn rejected_signatures_report_only_the_first_failed_boundary() {
+        for (text, reason) in [
+            ("Call(Procedure Hidden());", "declaration_depth"),
+            (
+                "Procedure Outer()\nFunction Inner()\nEndFunction\nEndProcedure",
+                "declaration_nested",
+            ),
+            ("X Async Procedure Hidden()", "declaration_start"),
+            ("Procedure", "declaration_name_missing"),
+            ("Function ()\nEndFunction", "declaration_name_missing"),
+            ("Процедура\nКонецПроцедуры", "declaration_name_missing"),
+            ("Function 123()\nEndFunction", "declaration_name_invalid"),
+            ("Procedure\n\"// Hidden\"", "declaration_name_invalid"),
+            ("Procedure\nHidden()\nEndProcedure", "declaration_name_line"),
+            ("Procedure Secret\nEndProcedure", "declaration_open_missing"),
+            (
+                "Function Secret // Private\nEndFunction",
+                "declaration_open_missing",
+            ),
+            (
+                "Функция Пример\r\n()\r\nКонецФункции",
+                "declaration_open_line",
+            ),
+            (
+                "Procedure\n#If Secret Then\nHidden()",
+                "declaration_directive",
+            ),
+            (
+                "Функция Пример\n#Если Сервер Тогда\n()",
+                "declaration_directive",
+            ),
+            (
+                "\u{feff}Асинх Процедура // Скрыто\r\nПример()\r\nКонецПроцедуры",
+                "declaration_comment",
+            ),
+            (
+                "Procedure Secret\n // Private\n()\nEndProcedure",
+                "declaration_comment",
+            ),
+            ("Procedure Secret(); // Private", "declaration_semicolon"),
+            ("Функция Пример() Экспорт;", "declaration_semicolon"),
+            ("Procedure Secret() Extra\nEndProcedure", "declaration_tail"),
+            ("Procedure Secret(); Hidden()", "declaration_tail"),
+            ("Function F() Export Extra", "declaration_export_tail"),
+            // The existing checks for duplicate names and directives within
+            // parameters still take precedence over later signature problems.
+            (
+                "Procedure Secret()\nEndProcedure\nFunction SECRET\n()",
+                "duplicate_name",
+            ),
+            (
+                "Procedure Secret(\n#If A Then\nX\n#EndIf\n)\nEndProcedure",
+                "preprocessor_placement",
+            ),
+        ] {
+            rejected(text.as_bytes(), "BSL_UPDATE_LAYOUT", reason);
+        }
+        let long = format!("Procedure {}()\nEndProcedure", "Я".repeat(257));
+        rejected(
+            long.as_bytes(),
+            "BSL_UPDATE_LAYOUT",
+            "declaration_name_invalid",
+        );
+    }
+
+    #[test]
     fn format_checks_still_precede_lexical_rejections() {
         rejected(b"\xff\0", "BSL_UPDATE_FORMAT", "invalid_utf8");
         rejected(b"\0\r", "BSL_UPDATE_FORMAT", "nul_or_bom");
@@ -663,6 +727,8 @@ mod corpus_diagnostics {
     fn accepted_counts_include_empty_bodies_and_guarded_declarations() {
         for (text, count) in [
             ("Procedure Secret()\nEndProcedure", 1),
+            ("Procedure Secret( // X\nArg)\nEndProcedure", 1),
+            ("Асинх Функция Пример() Экспорт // Текст\nКонецФункции", 1),
             ("#If A Then\nFunction Secret()\nEndFunction\n#EndIf", 1),
             (MODULE, 2),
         ] {

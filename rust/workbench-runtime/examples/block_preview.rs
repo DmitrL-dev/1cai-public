@@ -164,15 +164,18 @@ fn corpus_reports_only_counts_and_fixed_labels() {
     coverage.observe(b"// Private/Module.bsl");
     coverage.observe(b"");
     coverage.observe(b"Secret = 42;");
+    coverage.observe(b"Procedure Hidden // Private/Path\n()\nEndProcedure");
+    coverage.observe(b"Procedure Hidden() Export;\nEndProcedure");
     coverage.observe(b"Secret\0");
     coverage.observe(&vec![0xff; MAX_SOURCE + 1]);
     assert_eq!(
         json!(coverage),
         json!({
-            "modules":6, "blocks":2, "multiple_bodies":1,
-            "outcomes":{"layout_only":1,"BSL_UPDATE_LAYOUT":3,"BSL_UPDATE_FORMAT":1,"BSL_UPDATE_LIMIT":1},
+            "modules":8, "blocks":2, "multiple_bodies":1,
+            "outcomes":{"layout_only":1,"BSL_UPDATE_LAYOUT":5,"BSL_UPDATE_FORMAT":1,"BSL_UPDATE_LIMIT":1},
             "rejected_by_reason":{
-                "BSL_UPDATE_LAYOUT":{"empty_or_comments":2,"no_bodies":1},
+                "BSL_UPDATE_LAYOUT":{"empty_or_comments":2,"no_bodies":1,
+                    "declaration_comment":1,"declaration_semicolon":1},
                 "BSL_UPDATE_FORMAT":{"nul_or_bom":1},
                 "BSL_UPDATE_LIMIT":{"source_bytes":1}
             }

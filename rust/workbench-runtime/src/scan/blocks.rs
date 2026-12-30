@@ -27,6 +27,7 @@ const fn rejection(code: &'static str, _reason: &'static str) -> Rejection {
 
 const EMPTY_OR_COMMENTS: Rejection = rejection(LAYOUT, "empty_or_comments");
 const NO_BODIES: Rejection = rejection(LAYOUT, "no_bodies");
+#[cfg(target_arch = "wasm32")]
 const DECLARATION: Rejection = rejection(LAYOUT, "declaration");
 const BODY_END: Rejection = rejection(LAYOUT, "body_end");
 const DUPLICATE_NAME: Rejection = rejection(LAYOUT, "duplicate_name");
@@ -96,6 +97,58 @@ fn line_start(t: &[Token<'_>], i: usize) -> bool {
 }
 fn line_end(t: &[Token<'_>], i: usize) -> bool {
     t.get(i + 1).is_none_or(|v| v.line > t[i].end)
+}
+
+// Evaluate the native diagnostics only at an existing failed check.
+// Keep both the extra source inspection and its labels out of the WASM parser.
+macro_rules! declaration_error {
+    ($reason:expr) => {{
+        #[cfg(target_arch = "wasm32")]
+        let error = DECLARATION;
+        #[cfg(not(target_arch = "wasm32"))]
+        let error = rejection(LAYOUT, $reason);
+        error
+    }};
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+enum Expected {
+    Name,
+    OpenParen,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn declaration_gap(
+    text: &str,
+    offsets: &[usize],
+    keyword: &Token<'_>,
+    next: Option<&Token<'_>>,
+    expected: Expected,
+) -> &'static str {
+    if next.is_some_and(|token| token.text == "#") {
+        return "declaration_directive";
+    }
+    let (token, split) = match (expected, next) {
+        (Expected::Name, None) => return "declaration_name_missing",
+        (Expected::Name, Some(t)) if t.text == "(" || end_of_body(t.text) => {
+            return "declaration_name_missing"
+        }
+        (Expected::Name, Some(t)) if !t.ident() || !identifier(t.text) => {
+            return "declaration_name_invalid"
+        }
+        (Expected::Name, Some(t)) => (t, "declaration_name_line"),
+        (Expected::OpenParen, Some(t)) if t.text == "(" => (t, "declaration_open_line"),
+        (Expected::OpenParen, _) => return "declaration_open_missing",
+    };
+    // The lexer omits comments. The prefix on the first line has already
+    // passed placement and can contain only Async, the keyword and a name.
+    // Exclude the next token's line so a quoted "//" cannot match here.
+    let gap = &text[offsets[keyword.line as usize - 1]..offsets[token.line as usize - 1]];
+    if gap.contains("//") {
+        "declaration_comment"
+    } else {
+        split
+    }
 }
 
 enum Section {
@@ -308,12 +361,26 @@ fn parse(text: &str) -> Result<Layout<'_>> {
                     && !(line_start(&t, i - 1)
                         && matches!(t[i - 1].text.to_lowercase().as_str(), "async" | "асинх")))
             {
-                return Err(DECLARATION);
+                return Err(declaration_error!(if depth != 0 {
+                    "declaration_depth"
+                } else if open.is_some() {
+                    "declaration_nested"
+                } else {
+                    "declaration_start"
+                }));
             }
             let id = t
                 .get(i + 1)
                 .filter(|n| n.line == v.line && n.ident() && identifier(n.text))
-                .ok_or(DECLARATION)?;
+                .ok_or_else(|| {
+                    declaration_error!(declaration_gap(
+                        text,
+                        &offsets,
+                        v,
+                        t.get(i + 1),
+                        Expected::Name,
+                    ))
+                })?;
             if bodies.len() >= 2048 {
                 return Err(BODIES);
             }
@@ -323,14 +390,30 @@ fn parse(text: &str) -> Result<Layout<'_>> {
             let paren = t
                 .get(i + 2)
                 .filter(|n| n.line == v.line && n.text == "(")
-                .ok_or(DECLARATION)?;
+                .ok_or_else(|| {
+                    declaration_error!(declaration_gap(
+                        text,
+                        &offsets,
+                        v,
+                        t.get(i + 2),
+                        Expected::OpenParen,
+                    ))
+                })?;
             let mut last = paren.mate().ok_or(UNMATCHED_DELIMITER)?;
             if !line_end(&t, last) {
                 last += 1;
-                if !matches!(t[last].text.to_lowercase().as_str(), "export" | "экспорт")
-                    || !line_end(&t, last)
-                {
-                    return Err(DECLARATION);
+                let export = matches!(t[last].text.to_lowercase().as_str(), "export" | "экспорт");
+                if !export || !line_end(&t, last) {
+                    return Err(declaration_error!({
+                        let extra = last + usize::from(export);
+                        if t[extra].text == ";" && line_end(&t, extra) {
+                            "declaration_semicolon"
+                        } else if export {
+                            "declaration_export_tail"
+                        } else {
+                            "declaration_tail"
+                        }
+                    }));
                 }
             }
             let function = matches!(v.text.to_lowercase().as_str(), "function" | "функция");

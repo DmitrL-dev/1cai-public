@@ -12,7 +12,12 @@ const {failure} = require('./phase.cjs');
 function focusSnapshot(attempt) {
   const win=vscode.window, doc=win.activeTextEditor?.document;
   const kind=uri=>!uri?'none':['file','output','untitled','rentgen-view'].includes(uri.scheme)?uri.scheme:'other';
-  return {active:kind(doc?.uri),tab:kind(win.tabGroups?.activeTabGroup?.activeTab?.input?.uri),
+  let tab=null;
+  try {
+    const group=win.tabGroups?.activeTabGroup;
+    if (group && 'activeTab' in group) tab=kind(group.activeTab?.input?.uri);
+  } catch { /* Preserve the original failure when tab groups are unsupported. */ }
+  return {active:kind(doc?.uri),tab,
     layout_ms:attempt?.layout_ms,overlap_ms:attempt?.overlap_ms,
     activity:attempt?.activity,had_editor:attempt?.had_editor,
     same_editor:attempt?.same_editor,acknowledged:attempt?.acknowledged,
@@ -95,7 +100,7 @@ exports.run = async ({moduleRow,replace,problems}) => {
   const report = {phase,passed:false,checkpoint:'environment',pid:process.pid,api:vscode.version,
     activation_ms:Date.now()-Number(process.env.RENTGEN_START_MS)};
   const probeStart=process.hrtime.bigint();
-  let peer, visible;
+  let peer, visible, publication;
   const mark = async (name,run) => {
     report.checkpoint = name;
     const start = process.hrtime.bigint();
@@ -103,6 +108,11 @@ exports.run = async ({moduleRow,replace,problems}) => {
     finally { report[name+'_us'] = Number((process.hrtime.bigint()-start)/1000n); }
   };
   try {
+    const paired=/^(?:reload|visible)-(?:[0-9]|1[01])$/.test(phase);
+    const switching=phase==='visible-switch';
+    const reopening=phase==='nav-reopen' || paired;
+    if (reopening || switching)
+      publication=require('./publication.cjs').observePublication(vscode,probeStart);
     const scenario = await read('scenario');
     report.breakpoints = 'untested';
     const commands = await vscode.commands.getCommands();
@@ -119,9 +129,6 @@ exports.run = async ({moduleRow,replace,problems}) => {
       path.resolve(scenario.workspace).toLowerCase());
     report.checkpoint = 'extension';
     const ext = vscode.extensions.getExtension('rentgen.project-companion');
-    const paired=/^(?:reload|visible)-(?:[0-9]|1[01])$/.test(phase);
-    const switching=phase==='visible-switch';
-    const reopening=phase==='nav-reopen' || paired;
     const trial = await read(paired || switching ? phase : 'trial');
     assert.equal(ext?.packageJSON?.version, trial.version);
     if (paired || switching) {
@@ -136,6 +143,7 @@ exports.run = async ({moduleRow,replace,problems}) => {
       report.source_sha256=scenario.original_sha256;
     }
     const api = await mark('activate',()=>ext.activate());
+    publication?.activated();
     if (phase.startsWith('visible-')) {
       report.checkpoint='visible-start';
       assert.ok(trial.durable && trial.shell==='theia');
@@ -199,9 +207,11 @@ exports.run = async ({moduleRow,replace,problems}) => {
     assert.deepEqual(api.selectedSnapshot(),scenario.snapshot);
     report.ready_ms = Date.now()-Number(process.env.RENTGEN_START_MS);
     report.probe_ready_us = Number((process.hrtime.bigint()-probeStart)/1000n);
+    publication?.ready(report.probe_ready_us);
     if (switching) {
       // Recovery has a separate receipt. Never count it as a paired startup.
       report.recovered=true;
+      report.editor_publication=publication.finish('recovered');
     } else if (phase.startsWith('nav-') || paired) {
       assert.equal(trial.durable,true);
       const prior = await read('expected');
@@ -354,6 +364,7 @@ exports.run = async ({moduleRow,replace,problems}) => {
         assert.deepEqual(api.workbenchSnapshot().selection,restored);
         report.source_rechecked=true;
         report.source_verified=true;
+        report.editor_publication=publication.finish('verified',document);
         // Keep the user's nonempty selection, including its direction.
         // Record only the outcome, never the selected text or a user position.
         report.checkpoint='nav-source-selection';
@@ -613,6 +624,7 @@ exports.run = async ({moduleRow,replace,problems}) => {
       'EDIT_BUFFER_CHANGED','SOURCE_REF_MISMATCH','UNKNOWN_EDIT_DOCUMENT','PROJECT_FORBIDDEN'].includes(error.message))
       report.reason=error.message;
   } finally {
+    if (publication && !report.editor_publication) report.editor_publication=publication.finish('failed');
     peer?.dispose();
     report.host_rss_bytes = process.memoryUsage().rss;
     await write('result-'+phase,report);

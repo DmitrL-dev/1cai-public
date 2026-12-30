@@ -1,0 +1,305 @@
+//! A passive extension-host timeline. The provider's internal return time and
+//! the end of shell layout restoration are not observable through this API.
+use super::visible;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+const SIGNALS: [&str; 9] = [
+    "active", "visible", "focus", "tabs", "groups", "opened", "closed", "edit", "input",
+];
+const LIMIT: usize = 60;
+
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+enum Model {
+    None,
+    File,
+    RentgenView,
+    Other,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Event {
+    us: u64,
+    kind: String,
+    model: Option<Model>,
+    active: Option<Model>,
+    dirty: Option<bool>,
+    visible: Option<u16>,
+    view_visible: Option<bool>,
+    tabs: Option<u16>,
+    tab: Option<Model>,
+    focused: Option<bool>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SourceEvents {
+    opened: Option<u8>,
+    active: Option<u8>,
+    visible: Option<u8>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Trace {
+    schema: u8,
+    subscriptions: BTreeMap<String, bool>,
+    truncated: bool,
+    events: Vec<Event>,
+    source_events: Option<SourceEvents>,
+}
+
+// Missing optional APIs and unobserved callbacks are explicit. Never infer an
+// open time from the first snapshot of an already active or visible document.
+pub(super) fn project(phase: &str, host: &Value, diagnostic: bool) -> Option<Value> {
+    let raw = host.get("editor_publication")?;
+    if host["phase"] != phase || !(2..=LIMIT + 4).contains(&raw["events"].as_array()?.len()) {
+        return None;
+    }
+    let trace: Trace = serde_json::from_value(raw.clone()).ok()?;
+    let clean = serde_json::to_value(&trace).ok()?;
+    // Require explicit nulls too. Serde otherwise treats absent Option keys as None.
+    if &clean != raw
+        || trace.schema != 1
+        || trace.subscriptions.len() != SIGNALS.len()
+        || SIGNALS
+            .iter()
+            .any(|key| !trace.subscriptions.contains_key(*key))
+        || trace.events.first()?.kind != "entry"
+        || !trace.events.iter().map(|event| event.us).is_sorted()
+        || trace.events.last()?.us > 155_000_000
+    {
+        return None;
+    }
+    let mut markers = Vec::new();
+    let mut count = 0;
+    for event in &trace.events {
+        let kind = event.kind.as_str();
+        if event.model == Some(Model::None)
+            || (event.model.is_some() && !matches!(kind, "opened" | "closed" | "edit" | "input"))
+            || (event.active == Some(Model::None) && event.dirty.is_some())
+            || (event.visible.is_none() && event.view_visible.is_some())
+            || (event.visible == Some(0) && event.view_visible != Some(false))
+        {
+            return None;
+        }
+        match trace.subscriptions.get(kind) {
+            Some(true) => count += 1,
+            Some(false) => return None,
+            None => {
+                if kind == "ready" && event.us != host["probe_ready_us"].as_u64()? {
+                    return None;
+                }
+                markers.push(kind);
+            }
+        }
+    }
+    if count > LIMIT || (trace.truncated && count != LIMIT) {
+        return None;
+    }
+    let end = trace.events.last()?.kind.as_str();
+    if end == "failed" {
+        if !diagnostic
+            || !matches!(
+                markers.as_slice(),
+                ["entry", "failed"]
+                    | ["entry", "activated", "failed"]
+                    | ["entry", "activated", "ready", "failed"]
+            )
+        {
+            return None;
+        }
+    } else {
+        let expected = if phase == visible::SWITCH {
+            "recovered"
+        } else {
+            "verified"
+        };
+        if end != expected || markers != ["entry", "activated", "ready", expected] {
+            return None;
+        }
+    }
+    if end == "verified" {
+        let source = trace.source_events.as_ref()?;
+        // Indices identify callbacks for the specific rechecked model. Event
+        // order across different APIs is an observation, never an assumption.
+        for (name, index) in [
+            ("opened", source.opened),
+            ("active", source.active),
+            ("visible", source.visible),
+        ] {
+            if let Some(i) = index {
+                let event = trace.events.get(usize::from(i))?;
+                if event.kind != name
+                    || !match name {
+                        "opened" => event.model == Some(Model::RentgenView),
+                        "active" => event.active == Some(Model::RentgenView),
+                        _ => event.view_visible == Some(true),
+                    }
+                {
+                    return None;
+                }
+            }
+        }
+    } else if trace.source_events.is_some() {
+        return None;
+    }
+    Some(clean)
+}
+
+pub(super) fn failure(commit: &str, shell: &str, phase: &str, host: &Value) -> Value {
+    let mut receipt = if phase.starts_with("visible-") {
+        visible::failure(commit, phase, host)
+    } else {
+        json!({"schema":1,"accepted":false,"source_commit":commit,"phase":phase,
+            "reason":super::reason_label(host)})
+    };
+    receipt["shell"] = json!(shell);
+    let trace = project(phase, host, true);
+    receipt["publication_status"] = json!(if trace.is_some() {
+        "recorded"
+    } else if host.get("editor_publication").is_some() {
+        "invalid"
+    } else {
+        "missing"
+    });
+    receipt["editor_publication"] = trace.unwrap_or(Value::Null);
+    receipt
+}
+
+#[cfg(test)]
+pub(super) fn fixture(phase: &str) -> Value {
+    let interrupted = phase == visible::SWITCH;
+    let event = |kind: &str, us: u64| {
+        json!({"us":us,"kind":kind,"model":null,"active":null,"visible":null,
+            "view_visible":null,"dirty":null,"tabs":null,"tab":null,"focused":null})
+    };
+    let mut trace = json!({
+        "schema":1,"subscriptions":SIGNALS.map(|k|(k,false)).into_iter().collect::<BTreeMap<_,_>>(),
+        "truncated":false,"source_events":null,
+        "events":[event("entry",0),event("activated",10000),event("ready",12000),
+            event(if interrupted {"recovered"} else {"verified"},12300)]
+    });
+    if !interrupted {
+        trace["source_events"] = json!({"opened":null,"active":null,"visible":null});
+    }
+    trace
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PHASE: &str = "nav-reopen";
+    fn host() -> Value {
+        json!({"phase":PHASE,"probe_ready_us":12000,"editor_publication":fixture(PHASE)})
+    }
+
+    #[test]
+    fn callbacks_require_a_subscription_and_a_matching_model() {
+        let mut input = host();
+        assert_eq!(project(PHASE, &input, false).unwrap(), fixture(PHASE));
+        let trace = &mut input["editor_publication"];
+        let sample = trace["events"][0].clone();
+        for (offset, kind) in ["opened", "visible", "active"].into_iter().enumerate() {
+            let mut event = sample.clone();
+            event["kind"] = json!(kind);
+            event["us"] = json!(1000 + offset);
+            match kind {
+                "opened" => event["model"] = json!("rentgen-view"),
+                "visible" => {
+                    event["visible"] = json!(1);
+                    event["view_visible"] = json!(true);
+                }
+                _ => event["active"] = json!("rentgen-view"),
+            }
+            trace["events"]
+                .as_array_mut()
+                .unwrap()
+                .insert(offset + 1, event);
+            trace["subscriptions"][kind] = json!(true);
+            trace["source_events"][kind] = json!(offset + 1);
+        }
+        assert!(project(PHASE, &input, false).is_some());
+        for (key, bad) in [
+            ("/subscriptions/opened", json!(false)),
+            ("/source_events/active", json!(2)),
+            ("/source_events/opened", json!(65)),
+            ("/events/1/model", json!("file")),
+            ("/events/2/view_visible", json!(false)),
+            ("/events/2/visible", json!(0)),
+            ("/events/3/active", json!("other")),
+            ("/events/3/us", json!(998)),
+            ("/events/4/kind", json!("ready")),
+            ("/events/5/us", json!(12001)),
+            ("/events/6/us", json!(155_000_001)),
+            ("/events/0/tabs", json!(65536)),
+            ("/events/0/active", json!("file:///private")),
+            ("/events/0/tab", json!("private")),
+            ("/events/0/focused", json!(0)),
+            ("/truncated", json!(true)),
+        ] {
+            let mut wrong = input.clone();
+            *wrong["editor_publication"].pointer_mut(key).unwrap() = bad;
+            assert!(project(PHASE, &wrong, false).is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn overflow_preserves_milestones_and_cannot_widen_the_receipt() {
+        let mut input = host();
+        let trace = &mut input["editor_publication"];
+        trace["truncated"] = json!(true);
+        trace["subscriptions"]["tabs"] = json!(true);
+        let mut event = trace["events"][0].clone();
+        event["kind"] = json!("tabs");
+        for _ in 0..LIMIT {
+            trace["events"]
+                .as_array_mut()
+                .unwrap()
+                .insert(1, event.clone());
+        }
+        let clean = project(PHASE, &input, false).unwrap();
+        assert_eq!(clean["events"].as_array().unwrap().len(), 64);
+        input["editor_publication"]["events"]
+            .as_array_mut()
+            .unwrap()
+            .insert(1, event);
+        assert!(project(PHASE, &input, false).is_none());
+    }
+
+    #[test]
+    fn failure_keeps_only_a_valid_partial_trace_and_never_qualifies_as_success() {
+        let mut input = host();
+        input["reason"] = json!("private");
+        let trace = &mut input["editor_publication"];
+        trace["events"].as_array_mut().unwrap().truncate(2);
+        trace["events"][1]["kind"] = json!("failed");
+        trace["source_events"] = Value::Null;
+        input.as_object_mut().unwrap().remove("probe_ready_us");
+        let reduce = |host: &Value| failure(&"f".repeat(40), "theia", PHASE, host);
+        assert!(project(PHASE, &input, false).is_none());
+        let clean = reduce(&input);
+        assert_eq!(clean["accepted"], false);
+        assert_eq!(clean["publication_status"], "recorded");
+        assert_eq!(reduce(&json!({}))["publication_status"], "missing");
+        assert_eq!(clean["editor_publication"], input["editor_publication"]);
+        assert!(!clean.to_string().contains("private"));
+        for path in ["", "/events/0", "/subscriptions"] {
+            let mut wrong = input.clone();
+            wrong["editor_publication"].pointer_mut(path).unwrap()["pid"] = json!("private");
+            let diagnostic = reduce(&wrong);
+            assert_eq!(diagnostic["publication_status"], "invalid");
+            assert!(diagnostic["editor_publication"].is_null());
+            assert!(!diagnostic.to_string().contains("private"));
+        }
+        input["editor_publication"]["events"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("tabs");
+        assert!(reduce(&input)["editor_publication"].is_null());
+    }
+}

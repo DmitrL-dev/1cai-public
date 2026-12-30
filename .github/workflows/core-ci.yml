@@ -70,7 +70,7 @@ jobs:
             Write-Output '::error title=Python contracts::Pytest exited non-zero without a testcase failure in JUnit'
           }
       - name: Companion contracts
-        run: node --test integrations/vscode-rentgen/test/*.test.cjs scripts/verification/companion_host/*.test.cjs
+        run: node --test integrations/vscode-rentgen/test/*.test.cjs integrations/expense-debug/test/*.test.cjs scripts/verification/companion_host/*.test.cjs scripts/verification/editor_workbench/publication.test.cjs
       - name: Private pipe and runtime download controls
         shell: pwsh
         run: |
@@ -765,7 +765,11 @@ jobs:
                  type == "object" and length > 0 and
                  all(to_entries[]; (.key | test("^[a-z][a-z0-9_]{0,63}$")) and
                    (.value | type == "number" and . > 0 and . == floor));
-               { BSL_UPDATE_LAYOUT: ["empty_or_comments","no_bodies","declaration","body_end","duplicate_name",
+               { BSL_UPDATE_LAYOUT: ["empty_or_comments","no_bodies",
+                   "declaration_depth","declaration_nested","declaration_start","declaration_name_missing",
+                   "declaration_name_invalid","declaration_name_line","declaration_open_missing",
+                   "declaration_open_line","declaration_directive","declaration_comment","declaration_semicolon",
+                   "declaration_tail","declaration_export_tail","body_end","duplicate_name",
                    "unmatched_delimiter","annotation_in_body","preprocessor_placement","preprocessor_condition",
                    "preprocessor_section","unterminated_literal","multiline_literal"],
                  BSL_UPDATE_FORMAT: ["invalid_utf8","nul_or_bom","line_endings"],
@@ -773,6 +777,8 @@ jobs:
                . as $result | .rejected_by_reason as $by |
                .modules == 2109 and .outcomes.layout_only >= 1892 and .multiple_bodies >= 1522 and
                .blocks >= 27422 and ([.outcomes[]] | add) == .modules and
+               ([$by.BSL_UPDATE_LAYOUT | to_entries[] |
+                  select(.key | startswith("declaration_")) | .value] | add) == 81 and
                ($by | type == "object" and keys == ($result.outcomes | del(.layout_only) | keys)) and
                all($by | keys[]; . as $code |
                  ($known | has($code)) and ((($by[$code] | keys) - $known[$code]) | length == 0) and

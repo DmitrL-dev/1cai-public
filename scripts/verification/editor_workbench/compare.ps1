@@ -57,7 +57,7 @@ foreach ($trial in @('codium','theia','theia-delayed','codium-durable','theia-du
         }
         New-Item -ItemType Directory -Path "$base/plugins/probe" | Out-Null
         Copy-Item -LiteralPath $launch.extension_path -Destination "$base/plugins/companion" -Recurse
-        foreach ($file in @('package.json','activation.cjs','host.cjs','compare.cjs','phase.cjs')) {
+        foreach ($file in @('package.json','activation.cjs','host.cjs','compare.cjs','phase.cjs','publication.cjs')) {
             Copy-Item -LiteralPath "$PSScriptRoot/$file" -Destination "$base/plugins/probe"
         }
     }
