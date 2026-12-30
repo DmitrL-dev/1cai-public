@@ -299,6 +299,17 @@ fn restored_copy_replays_old_success_and_rejection_before_accepting_new_work() {
     assert_eq!(metadata.mode() & 0o777, 0o600);
     assert_eq!(metadata.nlink(), 1);
     assert_eq!(parse(&raw)["schema"], "rentgen.expense.backup/1");
+    // This filename was legal for a v1 backup outside the warehouse.
+    ws.reject(
+        &["journal", "backup", DIR, "access.json"],
+        b"",
+        "UNSAFE_BACKUP",
+    );
+    fs::copy(&path, ws.0.join("access.json")).unwrap();
+    assert_eq!(
+        success(ws.call(&["journal", "restore", "old", "access.json", &pin], b"")),
+        snapshot
+    );
     // Further changes on either side never update the other copy.
     ws.apply(&post("REQ-4", "NEW"));
     let current = fs::read(ws.history()).unwrap();

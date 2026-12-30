@@ -1,4 +1,4 @@
-//! A correction occupies two ordinary v1 request slots in one publication.
+//! A correction occupies two request slots in the same scope and publication.
 use super::*;
 use rentgen_posting_core::{
     correction::{calculate, Correction},
@@ -24,6 +24,18 @@ fn sha256(scenario: &Scenario) -> Result<String> {
 }
 
 pub(super) fn apply(dir: &Path, id: &OsStr, base: &OsStr, change: &Correction) -> Result<Summary> {
+    let lock = Locked::open(dir)?;
+    apply_locked(&lock, lock.load()?, RequestScope::Owner, id, base, change)
+}
+
+pub(super) fn apply_locked(
+    lock: &Locked,
+    mut history: History,
+    scope: RequestScope,
+    id: &OsStr,
+    base: &OsStr,
+    change: &Correction,
+) -> Result<Summary> {
     let id = id
         .to_str()
         .filter(|id| id.len() <= 30 && valid_code(id))
@@ -35,11 +47,12 @@ pub(super) fn apply(dir: &Path, id: &OsStr, base: &OsStr, change: &Correction) -
     let cancel_id = format!("{id}-C");
     let post_id = format!("{id}-P");
 
-    let lock = Locked::open(dir)?;
-    let mut history = lock.load()?;
     let mut before = history.report()?.scenario;
     let position = |key: &str| history.entries.iter().position(|e| e.request_id == key);
-    let retry = match (position(&cancel_id), position(&post_id)) {
+    let retry = match (
+        position(&scope.key(&cancel_id)?),
+        position(&scope.key(&post_id)?),
+    ) {
         (None, None) => false,
         (Some(c), Some(p)) if c + 1 == p => {
             // A retry refers to the original prefix even after later requests.
@@ -62,11 +75,14 @@ pub(super) fn apply(dir: &Path, id: &OsStr, base: &OsStr, change: &Correction) -
     // order, and reconstructs its original one-based receipt. Neither call
     // touches disk, even if the second request conflicts or fails.
     let mut receipt = |request_id: String, command: &Command| {
-        let (receipt, appended) = history.apply(Operation {
-            warehouse: change.warehouse.clone(),
-            request_id,
-            command: command.clone(),
-        })?;
+        let (receipt, appended) = history.apply_scoped(
+            scope,
+            Operation {
+                warehouse: change.warehouse.clone(),
+                request_id,
+                command: command.clone(),
+            },
+        )?;
         if appended == retry || receipt.step.status != "OK" {
             return Err(CONFLICT);
         }
@@ -74,7 +90,7 @@ pub(super) fn apply(dir: &Path, id: &OsStr, base: &OsStr, change: &Correction) -
     };
     let summary = Summary {
         schema: "rentgen.expense.correction/1",
-        request_id: id.into(),
+        request_id: scope.key(id)?,
         base_sha256: base.into(),
         scenario_sha256: sha256(&after)?,
         cancel: receipt(cancel_id, cancel)?,

@@ -1,10 +1,10 @@
-//! Single-owner, cooperative process profile on a local Linux filesystem.
+//! One private owner on Linux. Other UIDs must use the optional local channel.
 //! A complete new history is published in one rename. Receipts are replayable
 //! even if the caller loses stdout after the rename.
 
 use rentgen_posting_core::{
     application,
-    history::{History, Operation, Receipt},
+    history::{History, Operation, Receipt, RequestScope},
     operation, replay, MAX_OPERATION, MAX_SCENARIO,
 };
 use serde::{Deserialize, Serialize};
@@ -18,8 +18,11 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+mod access;
 mod backup;
+mod channel;
 mod correction;
+mod shared;
 
 type Result<T> = std::result::Result<T, &'static str>;
 const CORRUPT: &str = "CORRUPT_HISTORY";
@@ -134,7 +137,10 @@ struct Locked {
 
 impl Locked {
     fn open(path: &Path) -> Result<Self> {
-        let dir = directory(path)?;
+        Self::acquire(directory(path)?)
+    }
+
+    fn acquire(dir: File) -> Result<Self> {
         let start = Instant::now();
         loop {
             match dir.try_lock() {
@@ -164,11 +170,16 @@ impl Locked {
         let (tmp, mut file) = temporary(&root, ".pending-")?;
         #[cfg(test)]
         tests::interrupt("created");
-        file.write_all(&bytes)
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(0o600))
+            .and_then(|_| file.write_all(&bytes))
             .and_then(|_| file.sync_all())
             .map_err(|_| STORAGE)?;
         #[cfg(test)]
         tests::interrupt("prepared");
+        if !backup::staged_file(&tmp, &file) {
+            return Err(STORAGE);
+        }
         fs::rename(&tmp, root.join("history.json")).map_err(|_| STORAGE)?;
         #[cfg(test)]
         tests::interrupt("renamed");
@@ -227,6 +238,26 @@ fn publish_new(parent: &File, from: &OsStr, to: &OsStr) -> Result<()> {
     }
 }
 
+// A strict inherited umask may even remove the owner's access bits. Pin the
+// newly created private directory before restoring those bits. Never chmod a
+// caller-supplied name or change the process umask.
+fn lock_new(path: &Path) -> Result<Locked> {
+    use std::os::unix::fs::PermissionsExt;
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|_| STORAGE)?;
+    let meta = file.metadata().map_err(|_| STORAGE)?;
+    if !meta.is_dir() || !owner_only(&meta) {
+        return Err(UNSAFE);
+    }
+    let anchor = pinned(&file);
+    fs::set_permissions(&anchor, fs::Permissions::from_mode(0o700)).map_err(|_| STORAGE)?;
+    let dir = File::open(&anchor).map_err(|_| STORAGE)?;
+    Locked::acquire(dir)
+}
+
 fn init(dir: &Path, initial: History) -> Result<()> {
     let (parent, name) = parent_and_name(dir)?;
     let root = pinned(&parent);
@@ -242,8 +273,14 @@ fn init(dir: &Path, initial: History) -> Result<()> {
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
             Err(_) => return Err(STORAGE),
         }
-        let lock = Locked::open(&path)?;
+        let lock = lock_new(&path)?;
         lock.write(&initial)?;
+        let target = lock.dir.metadata().map_err(|_| STORAGE)?;
+        if !fs::symlink_metadata(&path).is_ok_and(|info| {
+            info.is_dir() && (target.dev(), target.ino()) == (info.dev(), info.ino())
+        }) {
+            return Err(UNSAFE);
+        }
         if let Err(error) = publish_new(&parent, OsStr::new(&tmp), name) {
             // Only this newly created, unpublished copy can be discarded.
             let meta = lock.dir.metadata().map_err(|_| STORAGE)?;
@@ -264,8 +301,16 @@ fn init(dir: &Path, initial: History) -> Result<()> {
 
 fn apply(dir: &Path, operation: Operation) -> Result<Receipt> {
     let lock = Locked::open(dir)?;
-    let mut history = lock.load()?;
-    let (receipt, appended) = history.apply(operation)?;
+    apply_locked(&lock, lock.load()?, RequestScope::Owner, operation)
+}
+
+fn apply_locked(
+    lock: &Locked,
+    mut history: History,
+    scope: RequestScope,
+    operation: Operation,
+) -> Result<Receipt> {
+    let (receipt, appended) = history.apply_scoped(scope, operation)?;
     if appended {
         lock.write(&history)?;
     } else {
@@ -284,6 +329,16 @@ fn snapshot(dir: &Path) -> Result<Vec<u8>> {
 
 pub(super) fn execute(args: &[OsString]) -> Result<()> {
     match args {
+        [cmd, dir, revision, input] if cmd == "access" => {
+            let raw = super::read(input, MAX_OPERATION, "INVALID_ACCESS")?;
+            super::print(access::replace(Path::new(dir),revision,&raw)?)
+        }
+        [cmd, dir] if cmd == "permissions" => super::print(access::inspect(Path::new(dir))?),
+        [cmd, dir, path, count] if cmd == "serve" => shared::serve(Path::new(dir),Path::new(path),count),
+        [cmd, path, owner, input] if cmd == "call" => {
+            let raw=super::read(input,MAX_OPERATION,"INVALID_REQUEST")?;
+            super::print(channel::call(Path::new(path),owner,&raw)?)
+        }
         [cmd, dir, input] if cmd == "init" => {
             let report = replay(&super::read(input, MAX_SCENARIO, "INVALID_SCENARIO")?)?;
             let history = History::new(report.scenario.clone())?;
@@ -321,7 +376,7 @@ pub(super) fn execute(args: &[OsString]) -> Result<()> {
         [cmd, dir, file, sha256] if cmd == "restore" => {
             super::print(backup::restore(Path::new(dir), Path::new(file), sha256)?)
         }
-        _ => Err("USAGE: journal init DIR INPUT | apply DIR OPERATION | attest DIR | correct DIR REQUEST_ID SCENARIO_SHA256 INPUT | report DIR | export DIR | register DIR AFTER THROUGH | backup DIR FILE | restore NEW_DIR FILE TRUSTED_SHA256"),
+        _ => Err("USAGE: journal init DIR INPUT | apply DIR OPERATION | attest DIR | correct DIR REQUEST_ID SCENARIO_SHA256 INPUT | report DIR | export DIR | register DIR AFTER THROUGH | backup DIR FILE | restore NEW_DIR FILE TRUSTED_SHA256 | access DIR EXPECTED_REVISION INPUT | permissions DIR | serve DIR CHANNEL CONNECTIONS | call CHANNEL OWNER_UID INPUT"),
     }
 }
 

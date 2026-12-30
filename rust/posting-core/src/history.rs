@@ -7,7 +7,39 @@ use std::collections::BTreeSet;
 
 pub const MAX_COMMANDS: usize = crate::ledger::MAX_COMMANDS;
 const HISTORY_SCHEMA: &str = "rentgen.expense.history/1";
+const SHARED_SCHEMA: &str = "rentgen.expense.history/2";
 const CORRUPT: &str = "CORRUPT_HISTORY";
+
+/// The caller authenticates the peer separately. Never deserialize this choice
+/// from an operation. A colon cannot occur in any valid owner or local ID.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RequestScope {
+    Owner,
+    Peer(u32),
+}
+
+impl RequestScope {
+    pub fn key(self, id: &str) -> Result<String, &'static str> {
+        if !valid_code(id) {
+            return Err("INVALID_OPERATION");
+        }
+        match self {
+            Self::Owner => Ok(id.to_owned()),
+            Self::Peer(0 | u32::MAX) => Err("INVALID_OPERATION"),
+            Self::Peer(uid) => Ok(format!("U{uid}:{id}")),
+        }
+    }
+}
+
+fn peer_key(key: &str) -> bool {
+    let Some((uid, local)) = key.strip_prefix('U').and_then(|s| s.split_once(':')) else {
+        return false;
+    };
+    uid.parse::<u32>()
+        .ok()
+        .and_then(|n| RequestScope::Peer(n).key(local).ok())
+        .is_some_and(|canonical| canonical == key)
+}
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -50,20 +82,24 @@ impl History {
 
     /// Revalidate the entire journal, including histories supplied by a caller.
     pub fn report(&self) -> Result<Report, &'static str> {
-        if self.schema != HISTORY_SCHEMA
-            || !self.initial.commands.is_empty()
-            || self.entries.len() > MAX_COMMANDS
-        {
+        if !self.initial.commands.is_empty() || self.entries.len() > MAX_COMMANDS {
             return Err(CORRUPT);
         }
         let mut ids = BTreeSet::new();
+        let mut expected = HISTORY_SCHEMA;
         for entry in &self.entries {
-            if entry.warehouse != self.initial.warehouse
-                || !valid_code(&entry.request_id)
-                || !ids.insert(entry.request_id.as_str())
-            {
+            if !valid_code(&entry.request_id) {
+                if !peer_key(&entry.request_id) {
+                    return Err(CORRUPT);
+                }
+                expected = SHARED_SCHEMA;
+            }
+            if entry.warehouse != self.initial.warehouse || !ids.insert(entry.request_id.as_str()) {
                 return Err(CORRUPT);
             }
+        }
+        if self.schema != expected {
+            return Err(CORRUPT);
         }
         let mut scenario = self.initial.clone();
         scenario.commands = self.entries.iter().map(|e| e.command.clone()).collect();
@@ -74,13 +110,19 @@ impl History {
     /// Return the original receipt and whether this call appended the request.
     /// Business rejections occupy a position and can be replayed.
     pub fn apply(&mut self, op: Operation) -> Result<(Receipt, bool), &'static str> {
+        self.apply_scoped(RequestScope::Owner, op)
+    }
+
+    pub fn apply_scoped(
+        &mut self,
+        scope: RequestScope,
+        mut op: Operation,
+    ) -> Result<(Receipt, bool), &'static str> {
         let Report {
             mut scenario,
             trace,
         } = self.report()?;
-        if !valid_code(&op.request_id) {
-            return Err("INVALID_OPERATION");
-        }
+        op.request_id = scope.key(&op.request_id)?;
         // Validate the wire fields even for conflicts and full journals. Only the
         // final replay below determines the actual business outcome.
         let single = Scenario {
@@ -118,6 +160,9 @@ impl History {
         };
         let appended = existing.is_none();
         if appended {
+            if matches!(scope, RequestScope::Peer(_)) {
+                self.schema = SHARED_SCHEMA.into();
+            }
             self.entries.push(op);
         }
         Ok((receipt, appended))
@@ -204,6 +249,44 @@ mod tests {
             loaded.apply(post("R4", "E", 1)).unwrap().0.step.status,
             "OK"
         );
+    }
+
+    #[test]
+    fn old_owner_ids_and_scoped_requests_cannot_alias_across_restarts() {
+        let mut history = History::new(initial()).unwrap();
+        let owner = post("U22102-ORDER", "D", 1);
+        let local = post("ORDER", "D", 1);
+        let first = history.apply(owner.clone()).unwrap().0;
+        assert_eq!(history.schema, HISTORY_SCHEMA);
+        let peer = RequestScope::Peer(22102);
+        let second = history.apply_scoped(peer, local.clone()).unwrap().0;
+        assert_eq!(second.request_id, "U22102:ORDER");
+        assert_eq!((first.position, second.position), (1, 2));
+        assert_eq!(history.schema, SHARED_SCHEMA);
+        let mut saved: History =
+            serde_json::from_slice(&serde_json::to_vec(&history).unwrap()).unwrap();
+        assert_eq!(saved.apply(owner), Ok((first, false)));
+        assert_eq!(saved.apply_scoped(peer, local), Ok((second, false)));
+        unchanged_on_error(
+            &mut saved,
+            post("U22102:ORDER", "D", 1),
+            "INVALID_OPERATION",
+        );
+        saved.schema = HISTORY_SCHEMA.into();
+        assert_eq!(saved.report(), Err(CORRUPT));
+        saved.schema = SHARED_SCHEMA.into();
+        for id in [
+            "U022102:ORDER",
+            "U+22102:ORDER",
+            "U0:ORDER",
+            "U4294967295:X",
+            "U1:U2:X",
+            "U1:",
+            "OWNER",
+        ] {
+            saved.entries[1].request_id = id.into();
+            assert_eq!(saved.report(), Err(CORRUPT));
+        }
     }
 
     #[test]

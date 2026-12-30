@@ -16,10 +16,10 @@ pub(super) fn interrupt(stage: &str) {
     }
 }
 
-struct Case(PathBuf);
+pub(super) struct Case(PathBuf);
 
 impl Case {
-    fn create() -> Self {
+    pub(super) fn create() -> Self {
         static ID: AtomicUsize = AtomicUsize::new(0);
         let prefix = std::env::temp_dir();
         for _ in 0..128 {
@@ -41,7 +41,7 @@ impl Case {
         panic!("No fresh test directory");
     }
 
-    fn store(&self) -> PathBuf {
+    pub(super) fn store(&self) -> PathBuf {
         self.0.join("journal")
     }
 
@@ -257,6 +257,44 @@ fn interrupted_writer() {
         assert_eq!(case.history().entries, [issue()]);
         assert_eq!(case.history().report().unwrap().trace.steps, [retried.step]);
     }
+}
+
+#[test]
+fn restrictive_umask_keeps_an_initial_and_updated_journal_readable() {
+    const CHILD: &str = "RENTGEN_STRICT_MASK_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let history = Locked::open(Path::new("journal")).unwrap().load().unwrap();
+        // SAFETY: umask has no invalid inputs. Only this isolated test process
+        // changes it, no other tests or application code share the process.
+        unsafe {
+            libc::umask(0o777);
+        }
+        let store = Path::new("strict");
+        init(store, history).unwrap();
+        apply(store, issue()).unwrap();
+        assert_eq!(
+            Locked::open(store).unwrap().load().unwrap().entries.len(),
+            1
+        );
+        return;
+    }
+    let case = Case::create();
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "journal::tests::restrictive_umask_keeps_an_initial_and_updated_journal_readable",
+        ])
+        .current_dir(&case.0)
+        .env(CHILD, "1")
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let store = case.0.join("strict");
+    assert_eq!(fs::metadata(&store).unwrap().mode() & 0o777, 0o700);
+    assert_eq!(
+        fs::metadata(store.join("history.json")).unwrap().mode() & 0o777,
+        0o600
+    );
 }
 
 #[test]

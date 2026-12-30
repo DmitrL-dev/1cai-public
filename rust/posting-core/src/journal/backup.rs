@@ -15,7 +15,7 @@ pub(super) struct Summary {
     entries: usize,
 }
 
-fn location(path: &Path) -> Result<(File, &OsStr)> {
+fn location(path: &Path, writing: bool) -> Result<(File, &OsStr)> {
     // Path::file_name strips trailing separators and '/.'. Reject directory
     // spellings rather than publishing an unintended regular file.
     let raw = path.as_os_str().as_bytes();
@@ -26,6 +26,7 @@ fn location(path: &Path) -> Result<(File, &OsStr)> {
     let bytes = name.as_bytes();
     if bytes == b"-"
         || bytes == b"history.json"
+        || (writing && bytes == b"access.json")
         || bytes.starts_with(b".pending-")
         || bytes.starts_with(b".expense-init-")
         || bytes.starts_with(b".expense-backup-")
@@ -35,7 +36,7 @@ fn location(path: &Path) -> Result<(File, &OsStr)> {
     Ok((parent, name))
 }
 
-fn staged_file(path: &Path, file: &File) -> bool {
+pub(super) fn staged_file(path: &Path, file: &File) -> bool {
     let Ok(meta) = file.metadata() else {
         return false;
     };
@@ -51,7 +52,7 @@ pub(super) fn create(dir: &Path, path: &Path) -> Result<Summary> {
     let history = lock.load()?;
     history.report()?;
     let bytes = encode(&history, Some(SCHEMA))?;
-    let (parent, name) = location(path)?;
+    let (parent, name) = location(path, true)?;
     let root = pinned(&parent);
     ensure_absent(&root, name)?;
     let (tmp, mut file) = temporary(&root, ".expense-backup-")?;
@@ -97,7 +98,7 @@ pub(super) fn restore(dir: &Path, path: &Path, trusted: &OsStr) -> Result<Report
     {
         return Err("INVALID_SHA256");
     }
-    let (parent, name) = location(path)?;
+    let (parent, name) = location(path, false)?;
     let bytes = read_private(&pinned(&parent).join(name), UNSAFE_BACKUP, CORRUPT_BACKUP)?;
     // Verify the separately retained digest before parsing any supplied history.
     if digest(&bytes).as_bytes() != trusted {
