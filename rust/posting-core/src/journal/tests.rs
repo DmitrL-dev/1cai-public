@@ -1,9 +1,13 @@
 //! These interruption points exist only in the Rust test executable.
 use super::*;
-use rentgen_posting_core::model::Scenario;
+use rentgen_posting_core::{
+    correction::Correction,
+    model::{Line, Scenario},
+};
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Barrier;
 
 pub(super) fn interrupt(stage: &str) {
     if std::env::var("RENTGEN_EXPENSE_TEST_STAGE").as_deref() == Ok(stage) {
@@ -62,6 +66,159 @@ fn issue() -> Operation {
         request_id: "ISSUE-1".into(),
         command: scenario.commands[0].clone(),
     }
+}
+
+fn correction_base(dir: &Path) -> String {
+    application::attest(&snapshot(dir).unwrap())
+        .unwrap()
+        .scenario_sha256
+}
+
+fn correct(dir: &Path, id: &str, base: &str, milli: i64) -> Result<correction::Summary> {
+    let op = issue();
+    let change = Correction {
+        warehouse: op.warehouse,
+        document: op.command.document,
+        expected_revision: 1,
+        lines: vec![Line {
+            sku: "CABLE".into(),
+            milli,
+        }],
+    };
+    correction::apply(dir, OsStr::new(id), OsStr::new(base), &change)
+}
+
+fn pair() -> [Operation; 2] {
+    let mut cancel = issue();
+    cancel.request_id = "FIX-C".into();
+    cancel.command.op = "cancel".into();
+    cancel.command.expected_revision = 1;
+    cancel.command.lines.clear();
+    let mut post = issue();
+    post.request_id = "FIX-P".into();
+    post.command.expected_revision = 2;
+    post.command.lines = vec![Line {
+        sku: "CABLE".into(),
+        milli: 5_000,
+    }];
+    [cancel, post]
+}
+
+#[test]
+fn interrupted_correction() {
+    if std::env::var_os("RENTGEN_EXPENSE_TEST_STAGE").is_some() {
+        let dir = Path::new("journal");
+        correct(dir, "FIX", &correction_base(dir), 5_000).unwrap();
+        panic!("Missing correction interruption");
+    }
+    for (stage, published) in [("prepared", false), ("renamed", true)] {
+        let case = Case::create();
+        let dir = case.store();
+        apply(&dir, issue()).unwrap();
+        let base = correction_base(&dir);
+        let original = case.history();
+        let mut both = original.clone();
+        let [cancel, post] = pair().map(|op| both.apply(op).unwrap().0);
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "journal::tests::interrupted_correction"])
+            .current_dir(&case.0)
+            .env("RENTGEN_EXPENSE_TEST_STAGE", stage)
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(71), "{stage}");
+        assert_eq!(&case.history(), if published { &both } else { &original });
+        let result = correct(&dir, "FIX", &base, 5_000).unwrap();
+        assert_eq!(result.cancel, cancel);
+        assert_eq!(result.post, post);
+        assert_eq!(result.scenario_sha256, correction_base(&dir));
+        assert_eq!(correct(&dir, "FIX", &base, 5_000), Ok(result));
+        assert_eq!(case.history(), both);
+    }
+}
+
+#[test]
+fn concurrent_corrections_publish_one_pair_and_replay_only_the_winner() {
+    let case = Case::create();
+    let dir = case.store();
+    apply(&dir, issue()).unwrap();
+    let base = correction_base(&dir);
+    let ids = ["FIRST", "FIRST", "SECOND", "SECOND"];
+    let barrier = Barrier::new(ids.len());
+    let submit = |id: &str| {
+        barrier.wait();
+        correct(&dir, id, &base, 5_000)
+    };
+    let results = std::thread::scope(|scope| {
+        ids.map(|id| scope.spawn(move || submit(id)))
+            .map(|worker| worker.join().unwrap())
+    });
+    assert_eq!(results[0], results[1]);
+    assert_eq!(results[2], results[3]);
+    let (winner, loser) = if results[0].is_ok() { (0, 2) } else { (2, 0) };
+    assert_eq!(results[loser], Err("STALE_SCENARIO"));
+    let receipt = results[winner].as_ref().unwrap();
+    assert_eq!(receipt.cancel.position, 2);
+    assert_eq!(receipt.post.position, 3);
+    assert_eq!(receipt.post.step.balances[0].milli, 115_000);
+    assert_eq!(case.history().entries.len(), 3);
+}
+
+#[test]
+fn correction_conflicts_never_complete_or_repair_an_existing_pair() {
+    let [cancel, post] = pair();
+    let mut between = issue();
+    between.request_id = "BETWEEN".into();
+    let mut rejected = post.clone();
+    rejected.command.lines[0].milli = 120_001;
+    for (entries, milli) in [
+        (vec![cancel.clone()], 5_000),
+        (vec![post.clone()], 5_000),
+        (vec![post.clone(), cancel.clone()], 5_000),
+        (vec![cancel.clone(), between, post.clone()], 5_000),
+        (vec![cancel.clone(), post], 5_001),
+        (vec![cancel, rejected], 120_001),
+    ] {
+        let case = Case::create();
+        let dir = case.store();
+        apply(&dir, issue()).unwrap();
+        let base = correction_base(&dir);
+        for entry in entries {
+            apply(&dir, entry).unwrap();
+        }
+        let before = case.history();
+        assert_eq!(correct(&dir, "FIX", &base, milli), Err("REQUEST_CONFLICT"));
+        assert_eq!(case.history(), before);
+    }
+}
+
+#[test]
+fn failed_correction_reserves_no_id_and_a_manual_pair_survives_later_requests() {
+    let case = Case::create();
+    let dir = case.store();
+    apply(&dir, issue()).unwrap();
+    let base = correction_base(&dir);
+    let original = case.history();
+    assert_eq!(
+        correct(&dir, "FIX", &base, 120_001),
+        Err("INSUFFICIENT_STOCK")
+    );
+    assert_eq!(case.history(), original);
+    let [cancel, post] = pair().map(|op| apply(&dir, op).unwrap());
+    let after = correction_base(&dir);
+    let receipt = correct(&dir, "FIX", &base, 5_000).unwrap();
+    assert_eq!(receipt.cancel, cancel);
+    assert_eq!(receipt.post, post);
+    assert_eq!(receipt.scenario_sha256, after);
+    let mut later = issue();
+    later.request_id = "LATER".into();
+    later.command.document = "RN-002".into();
+    apply(&dir, later).unwrap();
+    let path = dir.join("history.json");
+    let inode = fs::metadata(&path).unwrap().ino();
+    assert_eq!(correct(&dir, "FIX", &base, 5_000), Ok(receipt));
+    assert_eq!(correct(&dir, "FIX", &after, 5_000), Err("REQUEST_CONFLICT"));
+    assert_eq!(fs::metadata(path).unwrap().ino(), inode);
+    assert_eq!(case.history().entries.len(), 4);
 }
 
 #[test]

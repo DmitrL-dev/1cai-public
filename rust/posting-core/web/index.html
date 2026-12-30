@@ -16,6 +16,7 @@
     <symbol id="compare-icon" viewBox="0 0 24 24"><path d="M4 8h16l-4-4m4 12H4l4 4"/></symbol>
     <symbol id="receipt-icon" viewBox="0 0 24 24"><path d="M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21zM9 7h6m-6 5 2 2 4-4"/></symbol>
     <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="edit" viewBox="0 0 24 24"><path d="m4 16 12-12 4 4L8 20H4zm9-9 4 4M13 20h7"/></symbol>
     <symbol id="undo" viewBox="0 0 24 24"><path d="m8 4-5 5 5 5M3 9h12a5 5 0 0 1 0 10H9"/></symbol>
     <symbol id="repeat" viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8.2 8.2 0 1 1 .6 6"/></symbol>
     <symbol id="cross" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
@@ -58,6 +59,7 @@
           <div>Склад<strong id="warehouse"></strong></div>
           <div>Ревизия<strong id="revision">0</strong></div>
         </div>
+        <p id="correction-note" hidden><strong>Исправление накладной.</strong> Пока вы меняете строки, действует прежнее проведение. После проверки Рентген запишет сразу два шага — отмену и новое проведение.</p>
         <div class="section-head">
           <h2 id="goods-title">Товары</h2>
           <span class="count" id="line-count"></span>
@@ -68,9 +70,14 @@
           <tbody id="lines"></tbody>
         </table>
         <p class="hint" id="limit" hidden>В истории 64 шага. Сохраните сценарий и начните новый.</p>
+        <p class="hint" id="correction-limit" hidden>В истории остался один свободный шаг. Для исправления нужны два.</p>
+        <p id="correction-error" role="alert" data-tone="error"></p>
         <div class="actions">
           <button id="post" class="primary" type="button"><svg aria-hidden="true"><use href="#check"></use></svg>Провести</button>
+          <button id="correction-open" class="primary" type="button" hidden><svg aria-hidden="true"><use href="#edit"></use></svg>Исправить накладную</button>
           <button id="cancel" type="button"><svg aria-hidden="true"><use href="#undo"></use></svg>Отменить проведение</button>
+          <button id="correction-apply" class="primary" type="button" hidden><svg aria-hidden="true"><use href="#check"></use></svg>Применить исправление</button>
+          <button id="correction-discard" type="button" hidden>Без изменений</button>
         </div>
       </section>
       <section class="paper stock" aria-labelledby="stock-title">

@@ -3,6 +3,7 @@
 
 pub mod application;
 pub mod bsl;
+pub mod correction;
 pub mod history;
 pub mod ledger;
 pub mod model;
@@ -33,6 +34,13 @@ pub fn replay(input: &[u8]) -> Result<Report, &'static str> {
     let scenario: Scenario = decode(input, MAX_SCENARIO).ok_or("INVALID_SCENARIO")?;
     let trace = ledger::run(&scenario)?;
     Ok(Report { scenario, trace })
+}
+
+/// Return a new, fully accepted history or an error. The caller owns the original.
+pub fn correct(input: &[u8], change: &[u8]) -> Result<Report, &'static str> {
+    let scenario: Scenario = decode(input, MAX_SCENARIO).ok_or("INVALID_SCENARIO")?;
+    ledger::validate(&scenario)?;
+    correction::calculate(&scenario, &correction::parse(change)?)
 }
 
 pub fn operation(input: &[u8]) -> Result<history::Operation, &'static str> {

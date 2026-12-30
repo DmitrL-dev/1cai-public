@@ -53,6 +53,23 @@ assert.deepEqual(replayReceipt, {
   scenario_sha256: digestTyped(typed.scenario), report_sha256: digestTyped(typed),
   register_sha256: digestTyped(register), decisions: explanation.decisions,
 });
+const correctionBytes = readFileSync(resolve(output, "correction-journal.json"));
+const correction = JSON.parse(correctionBytes);
+assert.equal(correction.source, source);
+assert.equal(correction.run, process.env.GITHUB_RUN_ID);
+assert.equal(correction.attempt, process.env.GITHUB_RUN_ATTEMPT);
+assert.equal(correction.cli, hash(readFileSync(cli)));
+assert.equal(correction.native_session, false);
+const prefix = readFileSync(resolve(output, "before-correction.json"));
+const change = readFileSync(resolve(fixtures, "correction.json"));
+const corrected = readFileSync(resolve(output, "corrected.json"));
+assert.equal(correction.prefix_sha256, hash(prefix));
+assert.equal(correction.change_sha256, hash(change));
+assert.equal(correction.corrected_sha256, hash(corrected));
+assert.equal(correction.receipt.base_sha256, digestTyped(JSON.parse(prefix)));
+assert.equal(correction.receipt.scenario_sha256, digestTyped(JSON.parse(corrected).scenario));
+assert.deepEqual(JSON.parse(corrected).trace.steps.slice(1),
+  [correction.receipt.cancel.step, correction.receipt.post.step]);
 const moduleLines = clientModule.toString("utf8").split(/\r?\n/);
 const start = moduleLines.indexOf("// rentgen.expense.logic.begin") + 1;
 const end = moduleLines.indexOf("// rentgen.expense.logic.end");
@@ -442,6 +459,7 @@ const receipt = {
   debug: hash(readFileSync(resolve(output, "debug.json"))),
   register: hash(readFileSync(resolve(output, "register.json"))),
   application: hash(appBytes), replay_receipt: hash(replayBytes),
+  correction_journal: hash(correctionBytes), prefix: hash(prefix), change: hash(change), corrected: hash(corrected),
   scenario: hash(scenario), expected: hash(readFileSync(resolve(fixtures, "expected.json"))),
   reports,
 };

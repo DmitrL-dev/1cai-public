@@ -3,6 +3,7 @@
 //! even if the caller loses stdout after the rename.
 
 use rentgen_posting_core::{
+    application,
     history::{History, Operation, Receipt},
     operation, replay, MAX_OPERATION, MAX_SCENARIO,
 };
@@ -18,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 mod backup;
+mod correction;
 
 type Result<T> = std::result::Result<T, &'static str>;
 const CORRUPT: &str = "CORRUPT_HISTORY";
@@ -273,6 +275,13 @@ fn apply(dir: &Path, operation: Operation) -> Result<Receipt> {
     Ok(receipt)
 }
 
+fn snapshot(dir: &Path) -> Result<Vec<u8>> {
+    // Capture one validated generation, then release the lock before running
+    // the interpreter or writing to a potentially slow stdout consumer.
+    let scenario = Locked::open(dir)?.load()?.report()?.scenario;
+    serde_json::to_vec(&scenario).map_err(|_| CORRUPT)
+}
+
 pub(super) fn execute(args: &[OsString]) -> Result<()> {
     match args {
         [cmd, dir, input] if cmd == "init" => {
@@ -287,6 +296,14 @@ pub(super) fn execute(args: &[OsString]) -> Result<()> {
             let receipt = apply(Path::new(dir), op)?;
             super::print(receipt)
         }
+        [cmd, dir] if cmd == "attest" => {
+            super::print(application::attest(&snapshot(Path::new(dir))?)?)
+        }
+        [cmd, dir, id, sha256, input] if cmd == "correct" => {
+            let raw = super::read(input, MAX_OPERATION, "INVALID_CORRECTION")?;
+            let change = rentgen_posting_core::correction::parse(&raw)?;
+            super::print(correction::apply(Path::new(dir), id, sha256, &change)?)
+        }
         [cmd, dir] if cmd == "report" || cmd == "export" => {
             let report = Locked::open(Path::new(dir))?.load()?.report()?;
             if cmd == "export" {
@@ -296,11 +313,7 @@ pub(super) fn execute(args: &[OsString]) -> Result<()> {
             }
         }
         [cmd, dir, after, through] if cmd == "register" => {
-            // Capture one validated generation before releasing the lock.
-            // A slow stdout consumer must never hold up the next writer.
-            let scenario = Locked::open(Path::new(dir))?.load()?.report()?.scenario;
-            let raw = serde_json::to_vec(&scenario).map_err(|_| CORRUPT)?;
-            super::show_register(&raw, after, through)
+            super::show_register(&snapshot(Path::new(dir))?, after, through)
         }
         [cmd, dir, file] if cmd == "backup" => {
             super::print(backup::create(Path::new(dir), Path::new(file))?)
@@ -308,7 +321,7 @@ pub(super) fn execute(args: &[OsString]) -> Result<()> {
         [cmd, dir, file, sha256] if cmd == "restore" => {
             super::print(backup::restore(Path::new(dir), Path::new(file), sha256)?)
         }
-        _ => Err("USAGE: journal init DIR INPUT | apply DIR OPERATION | report DIR | export DIR | register DIR AFTER THROUGH | backup DIR FILE | restore NEW_DIR FILE TRUSTED_SHA256"),
+        _ => Err("USAGE: journal init DIR INPUT | apply DIR OPERATION | attest DIR | correct DIR REQUEST_ID SCENARIO_SHA256 INPUT | report DIR | export DIR | register DIR AFTER THROUGH | backup DIR FILE | restore NEW_DIR FILE TRUSTED_SHA256"),
     }
 }
 

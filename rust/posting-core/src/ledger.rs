@@ -18,7 +18,8 @@ const INVALID: &str = "INVALID_SCENARIO";
 
 type Positions<'a> = BTreeMap<&'a str, usize>;
 
-pub(crate) fn valid_code(code: &str) -> bool {
+/// True if an application code or journal request ID fits the shared grammar.
+pub fn valid_code(code: &str) -> bool {
     (MIN_CODE_LEN..=MAX_CODE_LEN).contains(&code.len())
         && code.bytes().all(|b| CODE_ALPHABET.as_bytes().contains(&b))
 }
@@ -41,23 +42,27 @@ pub(crate) fn validate(scenario: &Scenario) -> Result<Positions<'_>, &'static st
         }
     }
     for cmd in &scenario.commands {
-        if !valid_code(&cmd.document) || cmd.expected_revision > MAX_COMMANDS as u32 {
-            return Err(INVALID);
-        }
-        match cmd.op.as_str() {
-            POST if (MIN_ITEMS..=MAX_ITEMS).contains(&cmd.lines.len()) => {
-                for line in &cmd.lines {
-                    if !valid_code(&line.sku) || !(MIN_LINE_MILLI..=MAX_MILLI).contains(&line.milli)
-                    {
-                        return Err(INVALID);
-                    }
-                }
-            }
-            CANCEL if cmd.lines.is_empty() => {}
-            _ => return Err(INVALID),
-        }
+        validate_command(cmd)?;
     }
     Ok(positions)
+}
+
+pub(crate) fn validate_command(cmd: &Command) -> Result<(), &'static str> {
+    if !valid_code(&cmd.document) || cmd.expected_revision > MAX_COMMANDS as u32 {
+        return Err(INVALID);
+    }
+    match cmd.op.as_str() {
+        POST if (MIN_ITEMS..=MAX_ITEMS).contains(&cmd.lines.len()) => {
+            for line in &cmd.lines {
+                if !valid_code(&line.sku) || !(MIN_LINE_MILLI..=MAX_MILLI).contains(&line.milli) {
+                    return Err(INVALID);
+                }
+            }
+        }
+        CANCEL if cmd.lines.is_empty() => {}
+        _ => return Err(INVALID),
+    }
+    Ok(())
 }
 
 #[derive(Default)]

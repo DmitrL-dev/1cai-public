@@ -65,6 +65,7 @@ pub extern "C" fn expense_execute(kind: u32, split: usize) -> usize {
                 application::attest(scenario).map(|receipt| json!({"ok":true, "receipt":receipt}))
             }
             6 => application::verify(scenario, report).map(|()| json!({"ok":true, "matched":true})),
+            7 => crate::correct(scenario, report).map(|r| json!({"ok":true, "report":r})),
             _ => Err("INVALID_SCENARIO"),
         }
     } else {

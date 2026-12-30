@@ -29,8 +29,15 @@
     NOT_POSTED: "Накладная ещё не проведена",
     UNKNOWN_SKU: "В накладной есть неизвестный товар",
     INSUFFICIENT_STOCK: "Недостаточно товара на складе",
+    WAREHOUSE_MISMATCH: "Исправление относится к другому складу",
+    INVALID_CORRECTION: "Проверьте строки исправленной накладной",
+    HISTORY_FULL: "В истории нет места для двух шагов исправления",
+    BSL_MISMATCH: "Результат встроенного исполнителя BSL расходится с расчётом склада",
+    BSL_LIMIT: "Превышен лимит встроенного исполнителя BSL",
   };
   const drafts = new Map();
+  const correctionError = byId("correction-error");
+  let correction = null;
   let report;
   let active;
   let changed = false;
@@ -89,15 +96,29 @@
     }));
   }
 
-  function rowsFor(code) {
-    if (drafts.has(code)) return drafts.get(code);
+  function recordedLines(code) {
     // A rejected repost may contain different lines from the posted invoice.
-    const command = report.scenario.commands.findLast((cmd, index) => {
+    return report.scenario.commands.findLast((cmd, index) => {
       const step = report.trace.steps[index];
       return cmd.document === code && cmd.op === "post" && (!step.posted || step.status === "OK");
-    });
-    if (command) return command.lines.map(item => ({ sku: item.sku, value: quantity(item.milli) }));
+    })?.lines;
+  }
+
+  function rowsFor(code) {
+    if (drafts.has(code)) return drafts.get(code);
+    const items = recordedLines(code);
+    if (items) return items.map(item => ({ sku: item.sku, value: quantity(item.milli) }));
     return [{ sku: report.scenario.opening[0].sku, value: "1" }];
+  }
+
+  function clearCorrectionError() {
+    correctionError.textContent = "";
+    delete correctionError.dataset.error;
+  }
+
+  function invoiceEdited() {
+    if (correction) clearCorrectionError();
+    else changed = true;
   }
 
   function appendRow({ sku, value }) {
@@ -118,7 +139,7 @@
     row.querySelector("button").addEventListener("click", () => {
       const index = row.sectionRowIndex;
       row.remove();
-      changed = true;
+      invoiceEdited();
       updateControls();
       (lines.rows[index] || lines.lastElementChild).querySelector("select").focus();
     });
@@ -129,21 +150,35 @@
   function updateControls() {
     const step = lastStep(active);
     const posted = step?.posted ?? false;
-    const full = report.trace.steps.length >= 64;
+    const used = report.trace.steps.length;
+    const full = used >= 64;
+    const editing = correction !== null;
+    const locked = full || (posted && !editing);
+    number.disabled = editing;
     byId("revision").textContent = step?.revision ?? 0;
     byId("state").textContent = posted ? "Проведена" : (step ? "Не проведена" : "Черновик");
     byId("state").dataset.tone = posted ? "success" : "neutral";
     byId("limit").hidden = !full;
+    byId("correction-limit").hidden = !posted || used !== 63;
+    byId("correction-note").hidden = !editing;
+    byId("correction-open").hidden = !posted || editing;
+    byId("correction-open").disabled = !posted || editing || used >= 63;
+    byId("correction-apply").hidden = !editing;
+    byId("correction-apply").disabled = !editing;
+    byId("correction-discard").hidden = !editing;
+    byId("post").hidden = posted;
     byId("post").disabled = full || posted;
-    byId("cancel").disabled = full || !posted;
-    byId("add-line").disabled = full || posted || lines.rows.length >= 32;
+    byId("cancel").hidden = editing;
+    byId("cancel").disabled = full || !posted || editing;
+    byId("add-line").disabled = locked || lines.rows.length >= 32;
     byId("line-count").textContent = lines.rows.length + " / 32";
     Array.from(lines.rows).forEach((row, index) => {
       row.querySelector(".index").textContent = index + 1;
+      if (editing && !index) row.querySelector("input").setAttribute("aria-describedby", "correction-note");
       const labels = ["Товар", "Количество", "Удалить"];
       row.querySelectorAll("select, input, button").forEach((control, i) => {
         control.setAttribute("aria-label", labels[i] + ", строка " + (index + 1));
-        control.disabled = posted || full || (i === 2 && lines.rows.length === 1);
+        control.disabled = locked || (i === 2 && lines.rows.length === 1);
       });
     });
   }
@@ -166,13 +201,14 @@
     note.hidden = !step || (inspected === report.trace.steps.length - 1 && step.document === active);
     note.textContent = note.hidden ? "" : "Просмотр шага " + (inspected + 1) + " по документу " + step.document +
       ". В форме остаётся текущая накладная " + active + " (ревизия " + (lastStep(active)?.revision ?? 0) +
-      "). Проведение и отмена относятся к ней.";
+      "). Действия в форме относятся к ней.";
   }
 
   function switchDocument() {
-    if (number.value === active || !validCode(number)) return;
+    if (correction || number.value === active || !validCode(number)) return;
+    notice();
     const previous = currentRows();
-    drafts.set(active, previous);
+    if (!lastStep(active)?.posted) drafts.set(active, previous);
     const renaming = !lastStep(active) && !lastStep(number.value) && !drafts.has(number.value);
     active = number.value;
     showRows(renaming ? previous : rowsFor(active));
@@ -181,11 +217,11 @@
 
   number.addEventListener("input", showDocumentCode);
   number.addEventListener("change", switchDocument);
-  byId("invoice").addEventListener("input", () => { changed = true; });
+  byId("invoice").addEventListener("input", invoiceEdited);
   byId("add-line").addEventListener("click", () => {
     const opening = report.scenario.opening;
     const select = appendRow({ sku: opening[lines.rows.length % opening.length].sku, value: "1" });
-    changed = true;
+    invoiceEdited();
     updateControls();
     select.focus();
   });
@@ -801,28 +837,106 @@
     }
   });
 
-  function applyCommand(op) {
-    notice();
-    if (!validCode(number)) return;
-    switchDocument();
-    if (byId(op).disabled) return;
-    const command = { op, document: active, expected_revision: lastStep(active)?.revision ?? 0, lines: [] };
-    if (op === "post") {
-      for (const row of lines.rows) {
-        const milli = readQuantity(row.querySelector("input"));
-        if (milli === null) return;
-        command.lines.push({ sku: row.querySelector("select").value, milli });
-      }
+  function readLines() {
+    const items = [];
+    for (const row of lines.rows) {
+      const milli = readQuantity(row.querySelector("input"));
+      if (milli === null) return null;
+      items.push({ sku: row.querySelector("select").value, milli });
     }
-    const scenario = report.scenario;
-    const result = window.expenseRun({ ...scenario, commands: [...scenario.commands, command] });
-    if (!result.ok) return notice("Не удалось выполнить команду. " + result.error, true);
-    report = result.report;
+    return items;
+  }
+
+  function acceptReport(next) {
+    report = next;
     changed = true;
     drafts.delete(active);
     showRows(rowsFor(active));
     showHistory();
     byId("status").scrollIntoView({ block: "nearest" });
+  }
+
+  function applyCommand(op) {
+    if (correction || !validCode(number)) return;
+    notice();
+    switchDocument();
+    if (byId(op).disabled) return;
+    const items = op === "post" ? readLines() : [];
+    if (!items) return;
+    const command = { op, document: active, expected_revision: lastStep(active)?.revision ?? 0, lines: items };
+    const scenario = report.scenario;
+    const result = window.expenseRun({ ...scenario, commands: [...scenario.commands, command] });
+    if (!result.ok) return notice("Не удалось выполнить команду. " + result.error, true);
+    acceptReport(result.report);
+  }
+
+  byId("correction-open").addEventListener("click", () => {
+    if (!validCode(number)) return;
+    switchDocument();
+    if (byId("correction-open").disabled) return;
+    notice();
+    correction = {
+      warehouse: report.scenario.warehouse, document: active, expected_revision: lastStep(active).revision,
+    };
+    showRows(rowsFor(active));
+    const first = lines.querySelector("input");
+    first.focus();
+    first.select();
+  });
+
+  byId("correction-discard").addEventListener("click", () => {
+    if (!correction) return;
+    correction = null;
+    clearCorrectionError();
+    showRows(rowsFor(active));
+    byId("correction-open").focus();
+  });
+
+  function completeCorrection(next) {
+    const start = report.trace.steps.length;
+    const commands = next?.scenario?.commands;
+    const steps = next?.trace?.steps;
+    if (commands?.length !== start + 2 || steps?.length !== start + 2) return false;
+    return ["cancel", "post"].every((op, i) => {
+      const command = commands[start + i];
+      const step = steps[start + i];
+      return command?.op === op && command.document === active && step?.op === op &&
+        step.document === active && step.status === "OK" && step.posted === (op === "post");
+    });
+  }
+
+  function applyCorrection() {
+    if (!correction) return;
+    clearCorrectionError();
+    const items = readLines();
+    if (!items) return;
+    const previous = recordedLines(active);
+    if (items.length === previous.length &&
+        items.every(({ sku, milli }, i) => sku === previous[i].sku && milli === previous[i].milli)) {
+      correctionError.textContent = "Строки не изменились. Измените товар или количество, добавьте или удалите строку.";
+      correctionError.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    // Only the engine sees the intermediate cancellation. Never submit it on its own.
+    let result;
+    try {
+      result = window.expenseCorrect(JSON.stringify(report.scenario), JSON.stringify({ ...correction, lines: items }));
+    } catch {
+      result = null;
+    }
+    if (result?.ok !== true || !completeCorrection(result.report)) {
+      const code = result?.error || "CALCULATION_FAILED";
+      correctionError.dataset.error = code;
+      correctionError.textContent = (reasons[code] || "Не удалось исправить накладную") +
+        ". История и остатки не изменились.";
+      correctionError.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    correction = null;
+    acceptReport(result.report);
+    notice("Накладная исправлена. В историю добавлены отмена и новое проведение. Ревизия " + lastStep(active).revision + ".");
+    const open = byId("correction-open");
+    (open.disabled ? number : open).focus({ preventScroll: true });
   }
 
   // A sandbox can block form submission before a submit event is dispatched.
@@ -832,7 +946,7 @@
     const target = byId(button);
     target.addEventListener("click", action);
     byId(container).addEventListener("keydown", event => {
-      if (event.key !== "Enter" || event.repeat || event.isComposing || event.defaultPrevented ||
+      if (target.disabled || event.key !== "Enter" || event.repeat || event.isComposing || event.defaultPrevented ||
           event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
           !event.target.matches("input:not([list])")) return;
       event.preventDefault();
@@ -840,6 +954,7 @@
     });
   }
   localAction("invoice", "post", () => applyCommand("post"));
+  localAction("invoice", "correction-apply", applyCorrection);
   byId("cancel").addEventListener("click", () => applyCommand("cancel"));
   byId("replay").addEventListener("click", () => {
     const result = window.expenseRun(report.scenario);
@@ -857,6 +972,8 @@
     }
     report = result.report;
     drafts.clear();
+    correction = null;
+    clearCorrectionError();
     changed = false;
     active = report.trace.steps.at(-1)?.document || "RN-001";
     number.value = active;
@@ -930,7 +1047,7 @@
       else notice(error, true);
       return;
     }
-    if (!changed) return openValidated(result);
+    if (!changed && !correction) return openValidated(result);
     replacement = result;
     openDialog(replaceDialog, "replace-cancel");
   }

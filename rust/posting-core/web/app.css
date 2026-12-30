@@ -136,7 +136,14 @@ header { background: white; border-bottom: 1px solid var(--line); }
 .count, .index, .unit, .sku, .hint, footer { color: var(--muted); }
 .count { font-size: 13px; }
 .hint { padding: 0 var(--pad) 22px; font-size: 14px; }
-#limit { padding-top: 12px; }
+#limit, #correction-limit { padding-top: 12px; }
+#correction-error:not(:empty) {
+  margin: 0 var(--pad) 16px;
+  padding: 11px 14px;
+  border-radius: 8px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
 .actions { padding: 18px var(--pad); gap: 10px; flex-wrap: wrap; border-top: 1px solid var(--line); }
 #invoice .actions button { min-height: 43px; padding-inline: 18px; font-size: 15px; }
 
@@ -163,7 +170,7 @@ tr > :last-child { padding-right: var(--pad); }
 
 .stock { grid-column: 2; grid-row: 1 / span 2; }
 #stock-title { scroll-margin-top: 22px; }
-#history-note {
+#history-note, #correction-note {
   margin: 0 var(--pad) 12px;
   padding: 10px 12px;
   color: #244588;
@@ -172,6 +179,7 @@ tr > :last-child { padding-right: var(--pad); }
   font-size: 14px;
   overflow-wrap: anywhere;
 }
+#correction-note { margin-block: 16px 0; }
 #status {
   margin: 0 var(--pad) 12px;
   padding: 11px 14px;
@@ -371,6 +379,8 @@ dialog .actions { justify-content: flex-end; padding: 18px 0 0; border: 0; }
   .register-table, #register-movements button { font-size: 13px; }
 }
 
+/* A dialog has its own scroll box. Keep the full link hit area inside it. */
+#inspect-dialog button.link { margin-right: 0; }
 #inspect-dialog { width: min(800px, 95vw); overflow-wrap: anywhere; }
 #inspect-context { color: var(--ink); margin: 4px 0 12px; font-weight: 550; }
 #inspect-error, #debug-error { padding: 12px; border-radius: 8px; }

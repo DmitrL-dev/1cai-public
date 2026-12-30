@@ -67,7 +67,7 @@ async function openRecording(step) {
 
 async function checkWidth(width) {
   const dimensions = await page.evaluate(() => [
-    document.documentElement, ...document.querySelectorAll("#inspect-dialog, #debug-panel, #debug-source, #debug-locals, #debug-stack"),
+    document.documentElement, ...document.querySelectorAll("#inspect-dialog, #debug-panel, .debug-heading, #debug-source, #debug-locals, #debug-stack"),
   ].map(node => [node.id, node.clientWidth, node.scrollWidth]));
   assert.equal(dimensions[0][1], width);
   for (const [id, client, scroll] of dimensions) {

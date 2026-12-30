@@ -1,0 +1,89 @@
+//! A correction occupies two ordinary v1 request slots in one publication.
+use super::*;
+use rentgen_posting_core::{
+    correction::{calculate, Correction},
+    ledger::valid_code,
+    model::{Command, Scenario},
+};
+
+const CONFLICT: &str = "REQUEST_CONFLICT";
+
+#[derive(Debug, Eq, PartialEq, Serialize)]
+pub(super) struct Summary {
+    schema: &'static str,
+    request_id: String,
+    base_sha256: String,
+    pub(super) scenario_sha256: String,
+    pub(super) cancel: Receipt,
+    pub(super) post: Receipt,
+}
+
+fn sha256(scenario: &Scenario) -> Result<String> {
+    // Same typed bytes as application::attest, without the CLI's trailing LF.
+    Ok(digest(&serde_json::to_vec(scenario).map_err(|_| CORRUPT)?))
+}
+
+pub(super) fn apply(dir: &Path, id: &OsStr, base: &OsStr, change: &Correction) -> Result<Summary> {
+    let id = id
+        .to_str()
+        .filter(|id| id.len() <= 30 && valid_code(id))
+        .ok_or("INVALID_REQUEST_ID")?;
+    let base = base
+        .to_str()
+        .filter(|s| s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+        .ok_or("INVALID_SCENARIO_HASH")?;
+    let cancel_id = format!("{id}-C");
+    let post_id = format!("{id}-P");
+
+    let lock = Locked::open(dir)?;
+    let mut history = lock.load()?;
+    let mut before = history.report()?.scenario;
+    let position = |key: &str| history.entries.iter().position(|e| e.request_id == key);
+    let retry = match (position(&cancel_id), position(&post_id)) {
+        (None, None) => false,
+        (Some(c), Some(p)) if c + 1 == p => {
+            // A retry refers to the original prefix even after later requests.
+            before.commands.truncate(c);
+            true
+        }
+        _ => return Err(CONFLICT),
+    };
+    if sha256(&before)? != base {
+        return Err(if retry { CONFLICT } else { "STALE_SCENARIO" });
+    }
+
+    let after = calculate(&before, change)
+        .map_err(|err| if retry { CONFLICT } else { err })?
+        .scenario;
+    let Some([cancel, post]) = after.commands.get(before.commands.len()..) else {
+        return Err(CORRUPT);
+    };
+    // History::apply compares the entire operation on retry, including line
+    // order, and reconstructs its original one-based receipt. Neither call
+    // touches disk, even if the second request conflicts or fails.
+    let mut receipt = |request_id: String, command: &Command| {
+        let (receipt, appended) = history.apply(Operation {
+            warehouse: change.warehouse.clone(),
+            request_id,
+            command: command.clone(),
+        })?;
+        if appended == retry || receipt.step.status != "OK" {
+            return Err(CONFLICT);
+        }
+        Ok(receipt)
+    };
+    let summary = Summary {
+        schema: "rentgen.expense.correction/1",
+        request_id: id.into(),
+        base_sha256: base.into(),
+        scenario_sha256: sha256(&after)?,
+        cancel: receipt(cancel_id, cancel)?,
+        post: receipt(post_id, post)?,
+    };
+    if retry {
+        lock.durable()?;
+    } else {
+        lock.write(&history)?;
+    }
+    Ok(summary)
+}

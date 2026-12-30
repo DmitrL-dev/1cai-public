@@ -13,7 +13,9 @@ on:
       - tests/gui/browser/expense-debug.mjs
       - tests/gui/browser/expense-register.mjs
       - tests/gui/browser/expense-receipt.mjs
+      - tests/gui/browser/expense-correction.mjs
       - scripts/verification/expense_journal.py
+      - scripts/verification/expense_correction.py
       - tests/gui/browser/package*.json
   pull_request:
     paths:
@@ -25,7 +27,9 @@ on:
       - tests/gui/browser/expense-debug.mjs
       - tests/gui/browser/expense-register.mjs
       - tests/gui/browser/expense-receipt.mjs
+      - tests/gui/browser/expense-correction.mjs
       - scripts/verification/expense_journal.py
+      - scripts/verification/expense_correction.py
       - tests/gui/browser/package*.json
 
 permissions:
@@ -175,6 +179,7 @@ jobs:
         if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
         run: |
           python3 -B scripts/verification/expense_journal.py
+          python3 -B scripts/verification/expense_correction.py
       - name: Open without a network and replay in fresh sandboxed browser processes
         if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
         run: |
@@ -239,8 +244,18 @@ jobs:
             npx --no-install playwright install "$ENGINE"
           fi
       - name: Exercise the unchanged HTML offline
+        id: portable
         if: matrix.engine != 'cli'
-        run: node tests/gui/browser/expense-portable.mjs ${{ matrix.engine }}
+        shell: bash
+        env:
+          ENGINE: ${{ matrix.engine }}
+        run: |
+          set -euo pipefail
+          if [[ "$ENGINE" == webkit ]]; then
+            unshare --user --map-current-user --net -- node tests/gui/browser/expense-portable.mjs "$ENGINE"
+          else
+            node tests/gui/browser/expense-portable.mjs "$ENGINE"
+          fi
       - name: Inspect the actual trace and variables in a sandboxed browser
         if: matrix.engine == 'chromium' && runner.os == 'Linux'
         run: node tests/gui/browser/expense-debug.mjs
@@ -250,6 +265,9 @@ jobs:
       - name: Recalculate the typed receipt and reject a changed decision or model
         if: ${{ !cancelled() && matrix.engine == 'chromium' && runner.os == 'Linux' }}
         run: node tests/gui/browser/expense-receipt.mjs
+      - name: Correct a posted document without losing the original on refusal
+        if: ${{ !cancelled() && matrix.engine == 'chromium' && runner.os == 'Linux' }}
+        run: node tests/gui/browser/expense-correction.mjs
       - if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
@@ -259,9 +277,10 @@ jobs:
             output/expense/debug-failure.png
             output/expense/register-failure.png
             output/expense/receipt-failure.png
+            output/expense/correction-failure.png
           if-no-files-found: ignore
       - name: Retain the browser observation
-        if: matrix.engine != 'cli'
+        if: ${{ !cancelled() && steps.portable.outcome == 'success' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: expense-${{ runner.os }}-${{ matrix.engine }}
@@ -279,6 +298,8 @@ jobs:
             output/expense/register-browser.json
             output/expense/receipt.png
             output/expense/receipt-browser.json
+            output/expense/correction.png
+            output/expense/correction-browser.json
           if-no-files-found: error
       - name: Reproduce the ledger and each BSL decision in the Windows CLI
         if: matrix.engine == 'cli'
@@ -316,6 +337,15 @@ jobs:
           assert app.stdout == (golden / "application.json").read_bytes() and not app.stderr
           assert run("attest") == (golden / "replay-receipt.json").read_bytes()
           assert json.loads(run("verify-receipt", golden / "replay-receipt.json")) == {"matched": True}
+          change = Path("fixtures/correction.json")
+          before = golden / "before-correction.json"
+          corrected = subprocess.run([exe, "correct", before, change], capture_output=True,
+                                     check=True, timeout=20)
+          assert not corrected.stderr and corrected.stdout == (golden / "corrected.json").read_bytes()
+          large = dict(json.loads(change.read_bytes()), lines=[dict(sku="CABLE", milli=121000)])
+          refused = subprocess.run([exe, "correct", before, "-"], input=json.dumps(large).encode(),
+                                   capture_output=True, timeout=20)
+          assert refused.returncode == 2 and refused.stdout == b"" and refused.stderr == b"INSUFFICIENT_STOCK\n"
           assert (out / "NOTICES.txt").read_bytes() == (golden / "NOTICES.txt").read_bytes()
           result = subprocess.run([exe, "journal", "report", "unused"], capture_output=True, timeout=10)
           assert result.returncode == 2 and result.stdout == b"" and result.stderr == b"LINUX_JOURNAL_REQUIRED\n"
@@ -325,6 +355,8 @@ jobs:
                      cli=sha(exe), report=sha(golden/"actual.json"), explanation=sha(golden/"explanation.json"),
                      notices=sha(out/"NOTICES.txt"), debug=sha(golden/"debug.json"), register=sha(golden/"register.json"),
                      replay_receipt=sha(golden/"replay-receipt.json"), application=sha(golden/"application.json"),
+                     change_sha256=sha(change), prefix_sha256=sha(before),
+                     corrected_sha256=sha(golden/"corrected.json"), correction_refused=True,
                      identical=True, journal_refused=True, native_session=False)
           with (out/"windows-cli.json").open("x", encoding="utf-8") as stream:
               json.dump(doc, stream)

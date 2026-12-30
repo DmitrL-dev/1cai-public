@@ -44,6 +44,14 @@ const proof = JSON.parse(attestation);
 assert.deepEqual(proof.application, model);
 assert.equal(model.source_sha256, receipt.client_module);
 assert.deepEqual(proof.decisions, explanation.decisions);
+const beforeCorrection = verified(artifact("before-correction.json"), receipt.prefix);
+const change = verified(fixture("correction.json"), receipt.change);
+const corrected = JSON.parse(verified(artifact("corrected.json"), receipt.corrected));
+const correctionJournal = JSON.parse(verified(artifact("correction-journal.json"), receipt.correction_journal));
+assert.equal(correctionJournal.source, source);
+assert.equal(correctionJournal.corrected_sha256, receipt.corrected);
+assert.deepEqual(corrected.trace.steps.slice(1),
+  [correctionJournal.receipt.cancel.step, correctionJournal.receipt.post.step]);
 const scenario = verified(fixture("expense.json"), receipt.scenario);
 const expected = JSON.parse(verified(fixture("expected.json"), receipt.expected));
 const actual = readFileSync(artifact("actual.json"), "utf8");
@@ -89,6 +97,12 @@ async function exercise(page) {
   const entry = n => page.locator("#history button[data-step='" + n + "']");
   await expect(page.locator("#notice")).toHaveText("");
   await expect(page.locator("#lines tr")).toHaveCount(2);
+  await expect(history).toHaveCount(0);
+  const correct = text => page.evaluate(([input, patch]) => window.expenseCorrect(input, patch),
+    [beforeCorrection, text]);
+  const excessive = {...JSON.parse(change), lines: [{sku: "CABLE", milli: 121000}]};
+  assert.deepEqual(await correct(JSON.stringify(excessive)), {ok: false, error: "INSUFFICIENT_STOCK"});
+  assert.deepEqual(await correct(change), {ok: true, report: corrected});
   await expect(history).toHaveCount(0);
   await expect(page.locator("#inspect-open")).toBeHidden();
   await page.click("#copy-open");
@@ -182,10 +196,25 @@ async function exercise(page) {
     text_steps: steps.length, rejection_step: rejection, rejection_line: decision, full_fragment: true,
     latest_step: steps.length, trace_matched: true, reopened_steps: saved.commands.length,
     receipt_verified: true, changed_decision_refused: true,
+    correction_matched: true, correction_refused: true,
     replayed: true, posted_revision: 3, cable_milli: 119999,
   };
 }
 
+// The Linux WebKit offline emulation can refuse the file: navigation itself.
+// In that job the browser starts in an OS network namespace with only a down
+// loopback interface. Keep the real file URL, CSP and request assertions.
+const kernelOffline = engine === "webkit";
+function verifyNetwork() {
+  if (!kernelOffline) return;
+  assert.equal(process.platform, "linux");
+  const names = readFileSync("/proc/self/net/dev", "ascii").trimEnd().split("\n").slice(2)
+    .map(line => line.split(":")[0].trim());
+  assert.deepEqual(names, ["lo"], "Expected a fresh network namespace");
+  assert.equal(readFileSync("/proc/self/net/route", "ascii").trimEnd().split("\n").length, 1);
+  assert.equal(readFileSync("/proc/self/net/if_inet6", "ascii").trim(), "");
+}
+verifyNetwork();
 const url = pathToFileURL(file).href;
 const browser = await engines.get(engine).launch({
   headless: true, ...(engine === "chromium" ? {channel: "chromium", chromiumSandbox: true} : {}),
@@ -194,7 +223,7 @@ const requests = [];
 const pageErrors = [];
 let page;
 try {
-  const context = await browser.newContext({offline: true, serviceWorkers: "block", locale: "ru-RU"});
+  const context = await browser.newContext({offline: !kernelOffline, serviceWorkers: "block", locale: "ru-RU"});
   context.on("request", request => {
     if (request.url() !== url) requests.push(request.resourceType());
   });
@@ -203,15 +232,21 @@ try {
   page.on("pageerror", error => pageErrors.push(error.name));
   page.on("websocket", () => requests.push("websocket"));
   await page.goto(url);
+  assert.equal(page.url(), url);
+  if (kernelOffline) await context.setOffline(true);
+  verifyNetwork();
   const checks = await exercise(page);
+  verifyNetwork();
   assert.deepEqual(requests, []);
   assert.deepEqual(pageErrors, []);
   const report = {
     schema: 1, scope: "expense-portable", source, run, attempt, platform: process.platform,
+    isolation: kernelOffline ? "linux-netns" : "browser-offline",
     engine, browser: browser.version(), html: receipt.html, wasm: receipt.wasm,
     client_module: receipt.client_module, explanation: receipt.explanation, debug: receipt.debug,
     register: receipt.register, saved: savedHash,
     application: receipt.application, replay_receipt: receipt.replay_receipt,
+    corrected: receipt.corrected, correction_journal: receipt.correction_journal,
     native_session: false, offline: true, requests, page_errors: pageErrors, checks,
   };
   writeFileSync(resolve(output, "portable.json"), JSON.stringify(report, null, 2) + "\n", {flag: "wx"});
