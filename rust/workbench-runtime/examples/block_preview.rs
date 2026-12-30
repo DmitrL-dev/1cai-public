@@ -1,5 +1,7 @@
 //! Offline benchmark. Only the generated inputs use synthetic source bindings.
 //! The corpus pass measures lexical eligibility alone, without inventing identities.
+#[cfg(not(target_arch = "wasm32"))]
+use rentgen_workbench_runtime::bsl_update::{inspect_layout_site, DeclarationSite};
 use rentgen_workbench_runtime::bsl_update::{preview, resolve};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -97,6 +99,14 @@ fn measure(dir: &Path, resolving: bool) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[derive(serde::Serialize)]
+struct SiteCount {
+    #[serde(flatten)]
+    site: DeclarationSite,
+    count: usize,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default, serde::Serialize)]
 struct Coverage {
     modules: usize,
@@ -104,23 +114,29 @@ struct Coverage {
     blocks: usize,
     multiple_bodies: usize,
     rejected_by_reason: BTreeMap<&'static str, BTreeMap<&'static str, usize>>,
+    declaration_sites: BTreeMap<&'static str, Vec<SiteCount>>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Coverage {
     fn observe(&mut self, bytes: &[u8]) {
-        use rentgen_workbench_runtime::bsl_update::inspect_layout_diagnostic;
-
         self.modules += 1;
-        let status = match inspect_layout_diagnostic(bytes) {
+        let status = match inspect_layout_site(bytes) {
             Ok(n) => {
                 self.blocks += n;
                 self.multiple_bodies += usize::from(n > 1);
                 "layout_only"
             }
-            Err((code, reason)) => {
+            Err((code, reason, site)) => {
                 let reasons = self.rejected_by_reason.entry(code).or_default();
                 *reasons.entry(reason).or_default() += 1;
+                if let Some(site) = site {
+                    let rows = self.declaration_sites.entry(reason).or_default();
+                    match rows.binary_search_by_key(&site, |row| row.site) {
+                        Ok(i) => rows[i].count += 1,
+                        Err(i) => rows.insert(i, SiteCount { site, count: 1 }),
+                    }
+                }
                 code
             }
         };
@@ -161,23 +177,36 @@ fn corpus_reports_only_counts_and_fixed_labels() {
     let mut coverage = Coverage::default();
     coverage.observe(b"Procedure Secret()\nEndProcedure\nFunction Other()\nEndFunction");
     assert_eq!(json!(coverage)["rejected_by_reason"], json!({}));
+    assert_eq!(json!(coverage)["declaration_sites"], json!({}));
     coverage.observe(b"// Private/Module.bsl");
     coverage.observe(b"");
     coverage.observe(b"Secret = 42;");
     coverage.observe(b"Procedure Hidden // Private/Path\n()\nEndProcedure");
     coverage.observe(b"Procedure Hidden() Export;\nEndProcedure");
+    coverage.observe(b"Procedure OtherName() Export;\nEndProcedure");
+    coverage.observe("Процедура Тест()\nПоле.Функция = 1; // Скрыто".as_bytes());
+    coverage.observe(b"Outer(Private.Procedure());");
     coverage.observe(b"Secret\0");
     coverage.observe(&vec![0xff; MAX_SOURCE + 1]);
     assert_eq!(
         json!(coverage),
         json!({
-            "modules":8, "blocks":2, "multiple_bodies":1,
-            "outcomes":{"layout_only":1,"BSL_UPDATE_LAYOUT":5,"BSL_UPDATE_FORMAT":1,"BSL_UPDATE_LIMIT":1},
+            "modules":11, "blocks":2, "multiple_bodies":1,
+            "outcomes":{"layout_only":1,"BSL_UPDATE_LAYOUT":8,"BSL_UPDATE_FORMAT":1,"BSL_UPDATE_LIMIT":1},
             "rejected_by_reason":{
                 "BSL_UPDATE_LAYOUT":{"empty_or_comments":2,"no_bodies":1,
-                    "declaration_comment":1,"declaration_semicolon":1},
+                    "declaration_comment":1,"declaration_semicolon":2,
+                    "declaration_nested":1,"declaration_depth":1},
                 "BSL_UPDATE_FORMAT":{"nul_or_bom":1},
                 "BSL_UPDATE_LIMIT":{"source_bytes":1}
+            },
+            "declaration_sites":{
+                "declaration_semicolon":[{"scope":"declaration","keyword":"procedure_en","dot":"none",
+                    "shape":"export_semicolon","closing":"same_line","enclosing":"none","line":"code","count":2}],
+                "declaration_nested":[{"scope":"body","keyword":"function_ru","dot":"identifier",
+                    "shape":"before_equal","closing":"none","enclosing":"none","line":"comment","count":1}],
+                "declaration_depth":[{"scope":"module","keyword":"procedure_en","dot":"identifier",
+                    "shape":"call","closing":"same_line","enclosing":"paren","line":"code","count":1}]
             }
         })
     );

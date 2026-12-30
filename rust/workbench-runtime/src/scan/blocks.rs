@@ -14,6 +14,8 @@ pub(crate) struct Rejection {
     pub code: &'static str,
     #[cfg(not(target_arch = "wasm32"))]
     pub reason: &'static str,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub site: Option<Box<DeclarationSite>>,
 }
 type Result<T> = std::result::Result<T, Rejection>;
 
@@ -22,6 +24,8 @@ const fn rejection(code: &'static str, _reason: &'static str) -> Rejection {
         code,
         #[cfg(not(target_arch = "wasm32"))]
         reason: _reason,
+        #[cfg(not(target_arch = "wasm32"))]
+        site: None,
     }
 }
 
@@ -97,6 +101,171 @@ fn line_start(t: &[Token<'_>], i: usize) -> bool {
 }
 fn line_end(t: &[Token<'_>], i: usize) -> bool {
     t.get(i + 1).is_none_or(|v| v.line > t[i].end)
+}
+
+/// Native corpus evidence for a single rejected token. These are lexical
+/// observations, never an assertion that a member or a declaration is legal.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+pub struct DeclarationSite {
+    pub scope: &'static str,
+    pub keyword: &'static str,
+    pub dot: &'static str,
+    pub shape: &'static str,
+    pub closing: &'static str,
+    pub enclosing: &'static str,
+    pub line: &'static str,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn closing(t: &[Token<'_>], open: usize) -> &'static str {
+    let Some(close) = t[open].mate() else {
+        return "unmatched";
+    };
+    // The lexer can pair an outer '(' across a stray ']'. Such a signature
+    // can hit the semicolon check before the main loop reaches the stray token.
+    if t[open + 1..close]
+        .iter()
+        .any(|v| matches!(v.text, "(" | "[" | ")" | "]") && v.mate().is_none())
+    {
+        "unbalanced"
+    } else if t[open].line == t[close].line {
+        "same_line"
+    } else {
+        "multiline"
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn dot_receiver(t: &[Token<'_>], i: usize) -> &'static str {
+    if i == 0 || t[i - 1].text != "." {
+        "none"
+    } else if i < 2 {
+        "other"
+    } else if t[i - 1].line != t[i].line || t[i - 2].end != t[i].line {
+        "split"
+    } else if t[i - 2].ident() && identifier(t[i - 2].text) {
+        "identifier"
+    } else if matches!(t[i - 2].text, ")" | "]") && t[i - 2].mate().is_some() {
+        "postfix"
+    } else {
+        "other"
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Rejection {
+    fn with_site(
+        mut self,
+        text: &str,
+        offsets: &[usize],
+        t: &[Token<'_>],
+        i: usize,
+        at: usize,
+        body_start: Option<u32>,
+    ) -> Self {
+        if !matches!(
+            self.reason,
+            "declaration_depth" | "declaration_nested" | "declaration_semicolon"
+        ) {
+            return self;
+        }
+        // The semicolon can be on a later line than the keyword. Include a
+        // continued string which starts before the observed physical line.
+        let row = t[at].line;
+        let first = t[..=at].partition_point(|v| v.end < row);
+        let end = at + t[at..].partition_point(|v| v.line == row);
+        let last = &t[end - 1];
+        let literal = t[first..end].iter().any(|v| v.text.starts_with('"'));
+        // Every token is a slice of the original UTF-8. The lexer omits
+        // comments, so only look beyond the final token, never inside quotes.
+        let comment = last.end == row && {
+            let after = last.text.as_ptr().addr() - text.as_ptr().addr() + last.text.len();
+            let limit = offsets.get(row as usize).copied().unwrap_or(text.len());
+            text[after..limit].trim_start().starts_with("//")
+        };
+        let line = match (literal, comment) {
+            (false, false) => "code",
+            (false, true) => "comment",
+            (true, false) => "literal",
+            (true, true) => "literal_comment",
+        };
+        let scope = match body_start {
+            _ if self.reason == "declaration_semicolon" => "declaration",
+            _ if matches!(t[first].text, "#" | "&") => "directive",
+            Some(start) if row >= start => "body",
+            Some(_) if self.reason == "declaration_depth" => "parameters",
+            Some(_) => "declaration",
+            None => "module",
+        };
+        // Record the nearest open pair around the keyword separately from
+        // parentheses following it. A member access need not be a call.
+        let enclosing = if self.reason == "declaration_depth" {
+            match t[..i]
+                .iter()
+                .rev()
+                .find(|v| v.mate().is_some_and(|j| j > i))
+            {
+                Some(v) if v.text == "[" => "bracket",
+                Some(_) => "paren",
+                None => "none",
+            }
+        } else {
+            "none"
+        };
+        let keyword = match t[i].text.to_lowercase().as_str() {
+            "функция" => "function_ru",
+            "процедура" => "procedure_ru",
+            "function" => "function_en",
+            _ => "procedure_en",
+        };
+        let (shape, closing) = if self.reason == "declaration_semicolon" {
+            let shape = if t[at - 1].text == ")" {
+                "semicolon"
+            } else {
+                "export_semicolon"
+            };
+            (shape, closing(t, i + 2))
+        } else if t.get(i + 1).is_some_and(|v| v.text == "(") {
+            ("call", closing(t, i + 1))
+        } else if t
+            .get(i + 1)
+            .is_some_and(|v| v.ident() && identifier(v.text))
+            && t.get(i + 2).is_some_and(|v| v.text == "(")
+        {
+            let shape = if t[i + 2].line != row {
+                "split_header"
+            } else if line_start(t, i)
+                || (line_start(t, i - 1)
+                    && matches!(t[i - 1].text.to_lowercase().as_str(), "async" | "асинх"))
+            {
+                "header"
+            } else {
+                "inline_header"
+            };
+            (shape, closing(t, i + 2))
+        } else {
+            // An '=' can be either comparison or assignment. Report only
+            // the next significant token, without guessing its semantics.
+            match t.get(i + 1).map(|v| v.text) {
+                Some("=") => ("before_equal", "none"),
+                Some(".") => ("before_dot", "none"),
+                Some("[") => ("before_index", closing(t, i + 1)),
+                Some(";" | "," | ")" | "]") => ("before_separator", "none"),
+                _ => ("other", "none"),
+            }
+        };
+        self.site = Some(Box::new(DeclarationSite {
+            scope,
+            keyword,
+            dot: dot_receiver(t, i),
+            shape,
+            closing,
+            enclosing,
+            line,
+        }));
+        self
+    }
 }
 
 // Evaluate the native diagnostics only at an existing failed check.
@@ -361,13 +530,17 @@ fn parse(text: &str) -> Result<Layout<'_>> {
                     && !(line_start(&t, i - 1)
                         && matches!(t[i - 1].text.to_lowercase().as_str(), "async" | "асинх")))
             {
-                return Err(declaration_error!(if depth != 0 {
+                let error = declaration_error!(if depth != 0 {
                     "declaration_depth"
                 } else if open.is_some() {
                     "declaration_nested"
                 } else {
                     "declaration_start"
-                }));
+                });
+                #[cfg(not(target_arch = "wasm32"))]
+                let error =
+                    error.with_site(text, &offsets, &t, i, i, open.map(|(_, _, start)| start));
+                return Err(error);
             }
             let id = t
                 .get(i + 1)
@@ -404,7 +577,7 @@ fn parse(text: &str) -> Result<Layout<'_>> {
                 last += 1;
                 let export = matches!(t[last].text.to_lowercase().as_str(), "export" | "экспорт");
                 if !export || !line_end(&t, last) {
-                    return Err(declaration_error!({
+                    let error = declaration_error!({
                         let extra = last + usize::from(export);
                         if t[extra].text == ";" && line_end(&t, extra) {
                             "declaration_semicolon"
@@ -413,7 +586,11 @@ fn parse(text: &str) -> Result<Layout<'_>> {
                         } else {
                             "declaration_tail"
                         }
-                    }));
+                    });
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let error =
+                        error.with_site(text, &offsets, &t, i, last + usize::from(export), None);
+                    return Err(error);
                 }
             }
             let function = matches!(v.text.to_lowercase().as_str(), "function" | "функция");

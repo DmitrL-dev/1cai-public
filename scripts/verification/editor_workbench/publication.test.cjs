@@ -108,6 +108,56 @@ test('a late tab snapshot does not backfill a missing event subscription', () =>
   assert.equal(trace.source_events,null);
 });
 
+test('late open, empty callbacks and partially unavailable editors keep exact source indices', () => {
+  const [visible, active, opened] = [signal(), signal(), signal()];
+  const doc = {uri:{scheme:'rentgen-view'},isDirty:false}, editor = {document:doc};
+  const closing = {get document() {throw new Error('private');}};
+  const win = {onDidChangeVisibleTextEditors:visible.subscribe,
+    onDidChangeActiveTextEditor:active.subscribe};
+  const {probe,ready} = observe(win,{onDidOpenTextDocument:opened.subscribe});
+  active.emit(undefined);
+  visible.emit([]);
+  visible.emit([closing]);
+  active.emit(win.activeTextEditor = editor);
+  visible.emit([closing,editor]);
+  opened.emit(doc);
+  ready();
+  const {events,source_events} = probe.finish('verified',doc);
+  assert.equal(events[1].active,'none');
+  assert.deepEqual(events.slice(2,4).map(e => e.view_visible),[false,null]);
+  assert.equal(events[5].view_visible,true);
+  assert.deepEqual(source_events,{active:4,visible:5,opened:6});
+});
+
+test('a changed document getter cannot attach a previous notification to its replacement', () => {
+  const visible = signal();
+  const first = {uri:{scheme:'rentgen-view'}}, replacement = {...first};
+  const win = {onDidChangeVisibleTextEditors:visible.subscribe};
+  const {probe,ready} = observe(win);
+  let reads = 0;
+  win.activeTextEditor = {get document() {return reads++ ? replacement : first;}};
+  visible.emit([win.activeTextEditor]);
+  win.activeTextEditor = {document:replacement};
+  ready();
+  const trace = probe.finish('verified',replacement);
+  assert.equal(reads,1);
+  assert.equal(trace.events[1].view_visible,true);
+  assert.equal(trace.source_events.visible,null);
+});
+
+test('a different active model at confirmation leaves a failed trace, even for the same URI', () => {
+  const opened = signal(), doc = {uri:{scheme:'rentgen-view'}};
+  const win = {activeTextEditor:{document:doc}};
+  const {probe,ready} = observe(win,{onDidOpenTextDocument:opened.subscribe});
+  opened.emit(doc);
+  ready();
+  win.activeTextEditor = {document:{...doc}};
+  const trace = probe.finish('verified',doc);
+  assert.equal(trace.events.at(-1).kind,'failed');
+  assert.equal(trace.source_events,null);
+  assert.equal(opened.count(),0);
+});
+
 test('notification storms cannot hide readiness, failure or listener cleanup', () => {
   const focus = signal();
   const {probe,ready} = observe({onDidChangeWindowState:focus.subscribe});

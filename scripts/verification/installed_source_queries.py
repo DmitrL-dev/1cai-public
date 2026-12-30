@@ -41,12 +41,46 @@ IN_DELETE_SELF, IN_MOVE_SELF, IN_DONT_FOLLOW = 0x400, 0x800, 0x02000000
 EVENT = struct.Struct("=iIII")
 
 
-def _stamp(path):
-    info = path.lstat()
-    require(path.resolve(strict=True) == path and stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+def _private_stamp(info):
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
             and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o600 and info.st_size > 0,
             "Expected a private, nonempty retained file")
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _stamp(path):
+    info = path.lstat()
+    require(path.resolve(strict=True) == path, "Unexpected retained file alias")
+    return _private_stamp(info)
+
+
+@contextmanager
+def _damaged_source(path, stamp, original):
+    """Flip one byte of a verified disposable input, then restore the pinned inode."""
+    require(_stamp(path) == stamp and len(original) == stamp[2], "Unexpected damage target")
+    fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK | os.O_NOCTTY)
+    try:
+        def contents():
+            return os.pread(fd, len(original) + 1, 0)
+
+        require(_private_stamp(os.fstat(fd)) == stamp and contents() == original, "Damage target changed")
+        changed = bytes([original[0] ^ 1]) + original[1:]
+        try:
+            require(os.pwrite(fd, changed[:1], 0) == 1, "Could not change the fixture byte")
+            os.fsync(fd)
+            require(contents() == changed and _stamp(path) == _private_stamp(os.fstat(fd)),
+                    "Damaged input differs from the fixture")
+            yield
+        finally:
+            # Never reopen the name for writing or overwrite an unrelated edit.
+            if contents() == changed:
+                require(_private_stamp(os.fstat(fd))[:3] == stamp[:3], "Unsafe fixture restoration")
+                require(os.pwrite(fd, original[:1], 0) == 1, "Could not restore the fixture byte")
+                os.fsync(fd)
+            require(contents() == original and _stamp(path) == _private_stamp(os.fstat(fd)),
+                    "Restored input differs from the fixture")
+    finally:
+        os.close(fd)
 
 
 def _retained_files(probe, fixture, snapshot, images):
@@ -183,6 +217,33 @@ def cache_state(probe, cache):
     return state
 
 
+async def unrequested_source(probe, config, fixture, selected, native, snapshot, images):
+    """Both readers must reject a changed binary even when returning only the caller."""
+    files = _retained_files(probe, fixture, snapshot, images)
+    target = probe.generation(fixture, snapshot) / "sources/base/fixture.bin"
+    private = Path(config["workspace"]) / "native-source-queries/state/generations"
+    require(target.is_relative_to(private) and target in files and probe.CALLER != "fixture.bin",
+            "Expected the isolated, unrequested source")
+    args = dict(project_id=fixture["project_id"], snapshot_id=snapshot, layer_id="base", relative_path=probe.CALLER)
+    report = {}
+    module, digest, cache = native
+    before = cache_state(probe, cache)
+    code = "SNAPSHOT_CORRUPT"
+    with _damaged_source(target, files[target], images["fixture.bin"]):
+        for mode, settings in (("plain", None), ("native", native)):
+            flags = [] if settings is None else ["--semantic-module", module, "--semantic-sha256", digest]
+            async with probe.server(config, fixture, scanner=False, native_sources=settings) as (session, _):
+                mcp = await request(session, READ, args, refused=code)
+                cli = probe.command(config, "source-read", *selected, *flags, "--snapshot", snapshot,
+                                    "--layer", "base", "--path", probe.CALLER, "--base64", expected_error=code)
+                require(set(cli) == {"error"} and cli["error"]["code"] == code and not cli["error"]["details"],
+                        "Unexpected CLI corruption refusal")
+                report[mode] = dict(cli=cli["error"]["code"], mcp=mcp)
+    require(cache_state(probe, cache) == before, "Corruption refusal changed the semantic index")
+    # The following measured replay rebinds every file and checks both answers.
+    return dict(changed_bytes=1, restored=True, **report)
+
+
 async def source_cycles(probe, config, fixture, selected, native, images, answers, query, set_access):
     """Replay the verified answers in ordinary installed processes with a fresh index."""
     generations = {pin: _retained_files(probe, fixture, pin, files) for pin, files in images.items()}
@@ -192,12 +253,10 @@ async def source_cycles(probe, config, fixture, selected, native, images, answer
     module, digest, original_cache = native
     cache = original_cache.with_name("native-cycle-cache")
     cache.mkdir(mode=0o700)
-    report = dict(method="linux-inotify", files_per_snapshot=width,
-                  native=dict(cli={}, mcp={}), plain=dict(cli={}, mcp={}), denied=dict(cli={}, mcp={}))
 
-    async def compare(session, mode, snapshot):
-        expected = {"plain": 2, "native": 1, "denied": 0}[mode]
-        refused = "PROJECT_FORBIDDEN" if mode == "denied" else None
+    async def compare(session, mode, snapshot, *, denied=False):
+        expected = 0 if denied else {"plain": 2, "native": 1}[mode]
+        refused = "PROJECT_FORBIDDEN" if denied else None
         flags = [] if mode == "plain" else ["--semantic-module", module, "--semantic-sha256", digest]
         refs = [row["ref"] for row in answers[snapshot][BATCH]["source_batch"]["sources"]]
         commands = [
@@ -212,6 +271,7 @@ async def source_cycles(probe, config, fixture, selected, native, images, answer
                                            "--path", query["path"], "--name", query["name"]]),
             ])
         pin = dict(project_id=fixture["project_id"], snapshot_id=snapshot)
+        observed = dict(cli={}, mcp={})
         for key, tool, args, command in commands:
             count()
             mcp = await request(session, tool, dict(pin, **args), refused=refused)
@@ -228,25 +288,40 @@ async def source_cycles(probe, config, fixture, selected, native, images, answer
                         "Semantic replay differs from the checked generation")
             else:
                 require(mcp == cli == answers[snapshot][tool], "Retained replay differs from the checked generation")
-            for channel, observed in (("cli", cli_cycles), ("mcp", sdk_cycles)):
-                if mode == "native":
-                    report[mode][channel].setdefault(key, []).append(observed)
-                else:
-                    report[mode][channel][key] = observed
+            observed["cli"][key] = cli_cycles
+            observed["mcp"][key] = sdk_cycles
+        return observed
+
+    async def both(session, mode, *, denied=False):
+        results = dict(cli={}, mcp={})
+        for snapshot in (old, new):
+            row = await compare(session, mode, snapshot, denied=denied)
+            for channel, calls in row.items():
+                for name, cycles in calls.items():
+                    results[channel].setdefault(name, []).append(cycles)
+        return results
 
     with _watch_cycles(generations) as count:
         async with probe.server(config, fixture, scanner=False) as (session, _):
-            await compare(session, "plain", old)
-        async with probe.server(config, fixture, scanner=False,
-                                native_sources=(module, digest, cache)) as (session, _):
-            await compare(session, "native", old)
-            await compare(session, "native", new)
+            allowed = await both(session, "plain")
             set_access(False)
             try:
-                await compare(session, "denied", new)
+                forbidden = await both(session, "plain", denied=True)
             finally:
                 set_access(True)
-    return report
+            regranted = await both(session, "plain")
+        async with probe.server(config, fixture, scanner=False,
+                                native_sources=(module, digest, cache)) as (session, _):
+            accelerated = await both(session, "native")
+            set_access(False)
+            try:
+                denied = await compare(session, "native", new, denied=True)
+            finally:
+                set_access(True)
+    # Keep the original plain result for the older snapshot as a scalar.
+    plain = {channel: {name: values[0] for name, values in calls.items()} for channel, calls in allowed.items()}
+    return dict(method="linux-inotify", files_per_snapshot=width, native=accelerated, plain=plain, denied=denied,
+                plain_by_snapshot=dict(snapshots=[old, new], allowed=allowed, denied=forbidden, regranted=regranted))
 
 
 async def exercise(probe, config, install, digest, cache):
@@ -381,12 +456,12 @@ async def exercise(probe, config, install, digest, cache):
         result = await request(session, QUERY, calls[QUERY])
         check_index(result["semantic"], "sdk-regrant", new, 0)
     check_index(cli_index(new), "cli-update", new, 0)
-    cycles = await source_cycles(probe, config, fixture, selected, native,
-                                 {old: probe.IMAGES, new: {**probe.IMAGES, probe.CALLER: second_caller}},
-                                 answers, query, set_access)
+    images = {old: probe.IMAGES, new: {**probe.IMAGES, probe.CALLER: second_caller}}
+    corruption = await unrequested_source(probe, config, fixture, selected, native, new, images[new])
+    cycles = await source_cycles(probe, config, fixture, selected, native, images, answers, query, set_access)
     require(not fixture["source"].exists() and probe.command(config, "project-head", *selected) == second["head"],
             "Retained reads altered the publication")
-    return dict(observations=observed, source_cycles=cycles, reauthorized=list(TOOLS),
+    return dict(observations=observed, source_cycles=cycles, unrequested_source=corruption, reauthorized=list(TOOLS),
                 refused_cursor="INVALID_SOURCE_CURSOR", refused_pair="SOURCE_REF_MISMATCH",
                 source_absent=True, head_unchanged=True,
                 recovery=dict(cli_refused=cli_refused, sdk_refused=sdk_refused, cache_unchanged=True,

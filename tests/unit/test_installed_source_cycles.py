@@ -115,3 +115,51 @@ def test_false_passes_rejected_on_real_watches(captures, fault, reason):
 def test_duplicate_generation_cannot_share_a_watch(captures):
     with pytest.raises(RuntimeError, match="duplicate"), subject._watch_cycles(dict.fromkeys(captures, captures["old"])):
         pytest.fail("A single watched generation represented two snapshots")
+
+
+@pytest.fixture
+def binary(tmp_path):
+    path = tmp_path / "fixture.bin"
+    path.write_bytes(b"\0\xff")
+    path.chmod(0o600)
+    return path, subject._stamp(path)
+
+
+@linux
+def test_damage_restores_the_exact_fixture_after_a_failed_probe(binary):
+    path, stamp = binary
+    with pytest.raises(TimeoutError), subject._damaged_source(path, stamp, b"\0\xff"):
+        assert path.read_bytes() == b"\1\xff"
+        raise TimeoutError
+    assert path.read_bytes() == b"\0\xff" and subject._stamp(path)[:3] == stamp[:3]
+
+
+@linux
+@pytest.mark.parametrize("fault", ["symlink", "hardlink", "replacement", "wrong-bytes"])
+def test_damage_refuses_an_unbound_input(binary, fault):
+    path, stamp = binary
+    other = path.with_name("other")
+    if fault == "hardlink":
+        other.hardlink_to(path)
+    elif fault == "symlink":
+        path.rename(other)
+        path.symlink_to(other)
+    elif fault == "replacement":
+        path.rename(other)
+        path.write_bytes(b"\0\xff")
+        path.chmod(0o600)
+    expected = b"xy" if fault == "wrong-bytes" else b"\0\xff"
+    with pytest.raises(RuntimeError), subject._damaged_source(path, stamp, expected):
+        pytest.fail("Changed an unbound fixture")
+    assert path.read_bytes() == b"\0\xff"
+
+
+@linux
+def test_restore_follows_the_pinned_inode_and_rejects_a_reused_name(binary):
+    path, stamp = binary
+    moved = path.with_name("moved")
+    with pytest.raises(RuntimeError, match="Restored input"), subject._damaged_source(path, stamp, b"\0\xff"):
+        path.rename(moved)
+        path.write_bytes(b"xy")
+        path.chmod(0o600)
+    assert moved.read_bytes() == b"\0\xff" and path.read_bytes() == b"xy"

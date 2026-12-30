@@ -381,6 +381,20 @@ pub fn inspect_layout_diagnostic(
     blocks::inspect(bytes, MAX_SOURCE).map_err(|e| (e.code, e.reason))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+pub use blocks::DeclarationSite;
+
+/// Return the same first rejection with optional, fixed-label context from
+/// the very same parse. No positions or fragments of input leave the parser.
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+pub fn inspect_layout_site(
+    bytes: &[u8],
+) -> std::result::Result<usize, (&'static str, &'static str, Option<DeclarationSite>)> {
+    blocks::inspect(bytes, MAX_SOURCE).map_err(|e| (e.code, e.reason, e.site.map(|site| *site)))
+}
+
 /// Payload concatenates the exact UTF-8 base, saved replacement and retained head.
 /// On conflict only bounded evidence is returned. This is never an apply receipt.
 pub fn preview(header: &[u8], payload: &[u8]) -> Result<Value> {

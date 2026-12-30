@@ -569,10 +569,19 @@ fn conditional_nesting_must_preserve_method_and_region_boundaries() {
 mod corpus_diagnostics {
     use super::*;
     use rentgen_workbench_runtime::bsl_update::{
-        inspect_layout, inspect_layout_diagnostic, MAX_SOURCE,
+        inspect_layout, inspect_layout_diagnostic, inspect_layout_site, DeclarationSite, MAX_SOURCE,
     };
 
     fn rejected(bytes: &[u8], code: &'static str, reason: &'static str) {
+        let (actual, first, site) = inspect_layout_site(bytes).unwrap_err();
+        assert_eq!((actual, first), (code, reason));
+        assert_eq!(
+            site.is_some(),
+            matches!(
+                reason,
+                "declaration_depth" | "declaration_nested" | "declaration_semicolon"
+            )
+        );
         assert_eq!(inspect_layout_diagnostic(bytes), Err((code, reason)));
         assert_eq!(inspect_layout(bytes), Err(code));
 
@@ -586,6 +595,148 @@ mod corpus_diagnostics {
         let header = wire(&header);
         assert_eq!(preview(&header, &payload), Err(code));
         assert_eq!(resolve(&header, &payload, &wire(&decision)), Err(code));
+    }
+
+    fn site(text: &str, reason: &'static str) -> DeclarationSite {
+        rejected(text.as_bytes(), "BSL_UPDATE_LAYOUT", reason);
+        inspect_layout_site(text.as_bytes()).unwrap_err().2.unwrap()
+    }
+
+    #[test]
+    fn semicolon_uses_the_closing_line_and_checks_the_whole_pair() {
+        let reason = "declaration_semicolon";
+        let plain = site("Procedure Hidden(); // Private", reason);
+        assert_eq!(
+            plain,
+            DeclarationSite {
+                scope: "declaration",
+                keyword: "procedure_en",
+                dot: "none",
+                shape: "semicolon",
+                closing: "same_line",
+                enclosing: "none",
+                line: "comment",
+            }
+        );
+        let text = "\u{feff}Асинх Функция Имя(\r\nЗначение = \"// ; )\") Экспорт; // Скрыто\r\nКонецФункции";
+        assert_eq!(
+            site(text, reason),
+            DeclarationSite {
+                keyword: "function_ru",
+                shape: "export_semicolon",
+                closing: "multiline",
+                line: "literal_comment",
+                ..plain
+            }
+        );
+        for text in [
+            "Procedure Hidden(X = \"// ; \"\"quoted\"\"\");",
+            "Procedure Hidden(X = \"Text\n|// Hidden\");",
+        ] {
+            assert_eq!(site(text, reason).line, "literal");
+        }
+        assert_eq!(site("Procedure P(X = \"//\"\n);", reason).line, "code");
+        assert_eq!(site("Procedure P(X]);", reason).closing, "unbalanced");
+        rejected(
+            b"Procedure P(X];",
+            "BSL_UPDATE_LAYOUT",
+            "unmatched_delimiter",
+        );
+    }
+
+    #[test]
+    fn dot_is_lexical_evidence_and_never_a_permission_to_merge() {
+        for (line, keyword, dot, shape, closing) in [
+            (
+                "Объект.ФуНкЦиЯ = 1;",
+                "function_ru",
+                "identifier",
+                "before_equal",
+                "none",
+            ),
+            (
+                "Список[0].Процедура;",
+                "procedure_ru",
+                "postfix",
+                "before_separator",
+                "none",
+            ),
+            (
+                "Get().Function(\n1);",
+                "function_en",
+                "postfix",
+                "call",
+                "multiline",
+            ),
+            (
+                "X.Procedure[2];",
+                "procedure_en",
+                "identifier",
+                "before_index",
+                "same_line",
+            ),
+            (
+                "X. // Text\nФункция.Y;",
+                "function_ru",
+                "split",
+                "before_dot",
+                "none",
+            ),
+            ("1.Procedure", "procedure_en", "other", "other", "none"),
+            (
+                "Async Function Inner()",
+                "function_en",
+                "none",
+                "header",
+                "same_line",
+            ),
+            (
+                "Функция Имя\n()",
+                "function_ru",
+                "none",
+                "split_header",
+                "same_line",
+            ),
+            (
+                "Procedure Inner(",
+                "procedure_en",
+                "none",
+                "header",
+                "unmatched",
+            ),
+        ] {
+            let text = format!("Procedure Outer()\n{line}\nEndProcedure");
+            let found = site(&text, "declaration_nested");
+            assert_eq!((found.scope, found.enclosing), ("body", "none"));
+            assert_eq!((found.keyword, found.dot), (keyword, dot));
+            assert_eq!((found.shape, found.closing), (shape, closing));
+        }
+        let name = site("Procedure Function()\nEndProcedure", "declaration_nested");
+        assert_eq!((name.scope, name.shape), ("declaration", "call"));
+    }
+
+    #[test]
+    fn enclosing_delimiter_is_distinct_from_the_following_call() {
+        let reason = "declaration_depth";
+        let parameter = site("Procedure P(A = X.Функция)\nEndProcedure", reason);
+        assert_eq!(
+            (parameter.scope, parameter.enclosing),
+            ("parameters", "paren")
+        );
+        assert_eq!(
+            (parameter.shape, parameter.closing),
+            ("before_separator", "none")
+        );
+        let body = site("Procedure P()\nX[Y.Процедура()];\nEndProcedure", reason);
+        assert_eq!((body.scope, body.enclosing), ("body", "bracket"));
+        assert_eq!((body.shape, body.closing), ("call", "same_line"));
+        let annotation = site("&Before(X.Function)\nProcedure P()\nEndProcedure", reason);
+        assert_eq!(
+            (annotation.scope, annotation.dot),
+            ("directive", "identifier")
+        );
+        let module = site("Call(Procedure Hidden());", reason);
+        assert_eq!((module.scope, module.shape), ("module", "inline_header"));
     }
 
     #[test]
@@ -730,8 +881,10 @@ mod corpus_diagnostics {
             ("Procedure Secret( // X\nArg)\nEndProcedure", 1),
             ("Асинх Функция Пример() Экспорт // Текст\nКонецФункции", 1),
             ("#If A Then\nFunction Secret()\nEndFunction\n#EndIf", 1),
+            ("#Region Function\nProcedure P()\n// X.Procedure\nY = \"X.Функция\";\nEndProcedure\n#EndRegion", 1),
             (MODULE, 2),
         ] {
+            assert_eq!(inspect_layout_site(text.as_bytes()), Ok(count));
             assert_eq!(inspect_layout_diagnostic(text.as_bytes()), Ok(count));
             assert_eq!(inspect_layout(text.as_bytes()), Ok(count));
         }

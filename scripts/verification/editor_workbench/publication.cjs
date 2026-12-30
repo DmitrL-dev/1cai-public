@@ -36,7 +36,6 @@ function observePublication(vscode, start) {
     return !tab ? 'none' : category(tab.input?.uri) ?? 'other';
   }
   function remember(doc, kind, index) {
-    if (kindOf(doc) !== 'rentgen-view') return;
     if (!seen.has(doc)) seen.set(doc, {opened:null, active:null, visible:null});
     seen.get(doc)[kind] ??= index;
   }
@@ -50,20 +49,29 @@ function observePublication(vscode, start) {
       kind === 'edit' ? read(() => event.document) :
       kind === 'input' ? read(() => event.textEditor?.document) : null;
     const index = events.length;
+    const model = kindOf(subject), active = editor === undefined ? 'none' : kindOf(doc);
+    if (kind === 'opened' && model === 'rentgen-view') remember(subject, kind, index);
+    if (kind === 'active' && active === 'rentgen-view') remember(doc, kind, index);
+    // A getter can fail for a closing editor. Inspect each handle once, so
+    // the recorded flag and the model index refer to the same observation.
+    let view_visible = visible === null ? null : false;
+    if (visible !== null) {
+      for (const item of editors) {
+        const same = item && item === editor;
+        const current = same ? doc : read(() => item.document);
+        const type = same ? active : kindOf(current);
+        if (type === 'rentgen-view') {
+          view_visible = true;
+          if (kind === 'visible') remember(current, kind, index);
+        } else if (type === null && !view_visible) view_visible = null;
+      }
+    }
     events.push({
-      us, kind, model:kindOf(subject),
-      active:editor === undefined ? 'none' : kindOf(doc), dirty:flag(read(() => doc?.isDirty)),
-      visible, view_visible:visible === null ? null : read(() => {
-        const kinds = editors.map(e => kindOf(e.document));
-        return kinds.includes('rentgen-view') ? true : kinds.includes(null) ? null : false;
-      }),
+      us, kind, model, active, dirty:flag(read(() => doc?.isDirty)), visible, view_visible,
       tabs:read(tabCount), tab:read(activeTab),
       focused:flag(read(() => (kind === 'focus' ? event : win.state)?.focused))
     });
-    if (kind === 'opened') remember(event, kind, index);
-    if (kind === 'active') remember(doc, kind, index);
-    if (kind === 'visible' && Array.isArray(editors))
-      for (const item of editors) remember(read(() => item.document), kind, index);
+    return doc;
   }
   function watch(kind, target, method, include = () => true) {
     subscriptions[kind] = false;
@@ -99,8 +107,14 @@ function observePublication(vscode, start) {
     finish(kind, verified) {
       if (!finished) {
         finished = true;
-        capture(kind);
-        if (verified) trace.source_events = seen.get(verified) ?? {opened:null, active:null, visible:null};
+        const current = capture(kind);
+        if (verified && current && current !== verified) {
+          // The URI may survive a model replacement. Keep a failed trace
+          // for diagnosis, without attributing events to the replacement.
+          events.at(-1).kind = 'failed';
+        } else if (verified) {
+          trace.source_events = seen.get(verified) ?? {opened:null, active:null, visible:null};
+        }
         for (const listener of listeners) read(() => listener.dispose());
       }
       return trace;

@@ -765,6 +765,27 @@ jobs:
                  type == "object" and length > 0 and
                  all(to_entries[]; (.key | test("^[a-z][a-z0-9_]{0,63}$")) and
                    (.value | type == "number" and . > 0 and . == floor));
+               def site($reason):
+                 . as $row |
+                 type == "object" and
+                 keys == ["closing","count","dot","enclosing","keyword","line","scope","shape"] and
+                 (.count | type == "number" and . > 0 and . == floor) and
+                 (del(.count) | all(.[]; type == "string")) and
+                 (["declaration","parameters","body","directive","module"] | index($row.scope) != null) and
+                 (["function_ru","procedure_ru","function_en","procedure_en"] | index($row.keyword) != null) and
+                 (["none","identifier","postfix","split","other"] | index($row.dot) != null) and
+                 (["header","inline_header","split_header","call","before_equal","before_dot","before_index",
+                   "before_separator","other","semicolon","export_semicolon"] | index($row.shape) != null) and
+                 (["none","same_line","multiline","unmatched","unbalanced"] | index($row.closing) != null) and
+                 (["none","paren","bracket"] | index($row.enclosing) != null) and
+                 (["code","comment","literal","literal_comment"] | index($row.line) != null) and
+                 ((.enclosing != "none") == ($reason == "declaration_depth")) and
+                 ((.closing == "none") ==
+                   (["before_equal","before_dot","before_separator","other"] | index($row.shape) != null)) and
+                 (if $reason == "declaration_semicolon" then
+                    .scope == "declaration" and (.shape == "semicolon" or .shape == "export_semicolon") and
+                    .closing != "unmatched"
+                  else .shape != "semicolon" and .shape != "export_semicolon" end);
                { BSL_UPDATE_LAYOUT: ["empty_or_comments","no_bodies",
                    "declaration_depth","declaration_nested","declaration_start","declaration_name_missing",
                    "declaration_name_invalid","declaration_name_line","declaration_open_missing",
@@ -775,10 +796,19 @@ jobs:
                  BSL_UPDATE_FORMAT: ["invalid_utf8","nul_or_bom","line_endings"],
                  BSL_UPDATE_LIMIT: ["source_bytes","lines","tokens","bodies","preprocessor_depth"] } as $known |
                . as $result | .rejected_by_reason as $by |
-               .modules == 2109 and .outcomes.layout_only >= 1892 and .multiple_bodies >= 1522 and
-               .blocks >= 27422 and ([.outcomes[]] | add) == .modules and
+               {declaration_depth:4,declaration_nested:45,declaration_semicolon:32} as $expected |
+               .declaration_sites as $sites |
+               keys == ["blocks","declaration_sites","modules","multiple_bodies","outcomes","rejected_by_reason"] and
+               .modules == 2109 and .outcomes.layout_only == 1892 and .multiple_bodies == 1522 and
+               .blocks == 27422 and ([.outcomes[]] | add) == .modules and
                ([$by.BSL_UPDATE_LAYOUT | to_entries[] |
                   select(.key | startswith("declaration_")) | .value] | add) == 81 and
+               ($sites | type == "object" and keys == ($expected | keys)) and
+               all($expected | keys[]; . as $reason |
+                 $by.BSL_UPDATE_LAYOUT[$reason] == $expected[$reason] and
+                 ($sites[$reason] | type == "array" and length > 0 and
+                   all(.[]; site($reason)) and length == (unique_by(del(.count)) | length) and
+                   ([.[].count] | add) == $expected[$reason])) and
                ($by | type == "object" and keys == ($result.outcomes | del(.layout_only) | keys)) and
                all($by | keys[]; . as $code |
                  ($known | has($code)) and ((($by[$code] | keys) - $known[$code]) | length == 0) and

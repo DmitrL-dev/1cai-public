@@ -75,6 +75,7 @@ pub(super) fn project(phase: &str, host: &Value, diagnostic: bool) -> Option<Val
         return None;
     }
     let mut markers = Vec::new();
+    let mut activated = None;
     let mut count = 0;
     for event in &trace.events {
         let kind = event.kind.as_str();
@@ -90,8 +91,20 @@ pub(super) fn project(phase: &str, host: &Value, diagnostic: bool) -> Option<Val
             Some(true) => count += 1,
             Some(false) => return None,
             None => {
-                if kind == "ready" && event.us != host["probe_ready_us"].as_u64()? {
-                    return None;
+                // compare.cjs times these calls on the same monotonic clock.
+                // Companion's own activation may have started before the probe.
+                if kind == "activated" {
+                    if event.us - trace.events.first()?.us < host["activate_us"].as_u64()? {
+                        return None;
+                    }
+                    activated = Some(event.us);
+                } else if kind == "ready" {
+                    if event.us != host["probe_ready_us"].as_u64()?
+                        || (phase == visible::SWITCH
+                            && event.us - activated? < host["reload_us"].as_u64()?)
+                    {
+                        return None;
+                    }
                 }
                 markers.push(kind);
             }
@@ -100,7 +113,8 @@ pub(super) fn project(phase: &str, host: &Value, diagnostic: bool) -> Option<Val
     if count > LIMIT || (trace.truncated && count != LIMIT) {
         return None;
     }
-    let end = trace.events.last()?.kind.as_str();
+    let terminal = trace.events.last()?;
+    let end = terminal.kind.as_str();
     if end == "failed" {
         if !diagnostic
             || !matches!(
@@ -123,6 +137,12 @@ pub(super) fn project(phase: &str, host: &Value, diagnostic: bool) -> Option<Val
         }
     }
     if end == "verified" {
+        if terminal.us - host["probe_ready_us"].as_u64()? < host["recheck_us"].as_u64()?
+            || !matches!(terminal.active, None | Some(Model::RentgenView))
+            || terminal.dirty == Some(true)
+        {
+            return None;
+        }
         let source = trace.source_events.as_ref()?;
         // Indices identify callbacks for the specific rechecked model. Event
         // order across different APIs is an observation, never an assumption.
@@ -145,6 +165,16 @@ pub(super) fn project(phase: &str, host: &Value, diagnostic: bool) -> Option<Val
             }
         }
     } else if trace.source_events.is_some() {
+        return None;
+    }
+    // The interrupted trial confirms the dirty file after explicit reload.
+    // Missing observations cannot contradict the independent witness.
+    if end == "recovered"
+        && (!matches!(terminal.active, None | Some(Model::File))
+            || terminal.dirty == Some(false)
+            || terminal.focused == Some(false)
+            || terminal.view_visible == Some(true))
+    {
         return None;
     }
     Some(clean)
@@ -195,7 +225,8 @@ mod tests {
 
     const PHASE: &str = "nav-reopen";
     fn host() -> Value {
-        json!({"phase":PHASE,"probe_ready_us":12000,"editor_publication":fixture(PHASE)})
+        json!({"phase":PHASE,"probe_ready_us":12000,"activate_us":9005,"recheck_us":143,
+            "editor_publication":fixture(PHASE)})
     }
 
     #[test]
@@ -224,6 +255,14 @@ mod tests {
             trace["source_events"][kind] = json!(offset + 1);
         }
         assert!(project(PHASE, &input, false).is_some());
+        let mut late = input.clone();
+        let reordered = &mut late["editor_publication"];
+        reordered["events"].as_array_mut().unwrap().swap(1, 3);
+        for i in 1..=3 {
+            reordered["events"][i]["us"] = json!(1000);
+        }
+        reordered["source_events"] = json!({"active":1,"visible":2,"opened":3});
+        assert!(project(PHASE, &late, false).is_some());
         for (key, bad) in [
             ("/subscriptions/opened", json!(false)),
             ("/source_events/active", json!(2)),
@@ -233,9 +272,14 @@ mod tests {
             ("/events/2/visible", json!(0)),
             ("/events/3/active", json!("other")),
             ("/events/3/us", json!(998)),
+            ("/events/0/us", json!(996)),
             ("/events/4/kind", json!("ready")),
+            ("/events/4/us", json!(9004)),
             ("/events/5/us", json!(12001)),
+            ("/events/6/us", json!(12142)),
             ("/events/6/us", json!(155_000_001)),
+            ("/events/6/active", json!("file")),
+            ("/events/6/dirty", json!(true)),
             ("/events/0/tabs", json!(65536)),
             ("/events/0/active", json!("file:///private")),
             ("/events/0/tab", json!("private")),
@@ -245,6 +289,32 @@ mod tests {
             let mut wrong = input.clone();
             *wrong["editor_publication"].pointer_mut(key).unwrap() = bad;
             assert!(project(PHASE, &wrong, false).is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn recovery_includes_the_reload_and_keeps_the_edited_file_when_observable() {
+        let phase = visible::SWITCH;
+        let mut input = json!({"phase":phase,"activate_us":10000,"reload_us":2000,
+            "probe_ready_us":12000,"editor_publication":fixture(phase)});
+        assert!(project(phase, &input, false).is_some());
+        let last = &mut input["editor_publication"]["events"][3];
+        last["active"] = json!("file");
+        last["dirty"] = json!(true);
+        last["focused"] = json!(true);
+        last["visible"] = json!(1);
+        last["view_visible"] = json!(false);
+        assert!(project(phase, &input, false).is_some());
+        for (path, bad) in [
+            ("/reload_us", json!(2001)),
+            ("/editor_publication/events/3/active", json!("rentgen-view")),
+            ("/editor_publication/events/3/dirty", json!(false)),
+            ("/editor_publication/events/3/focused", json!(false)),
+            ("/editor_publication/events/3/view_visible", json!(true)),
+        ] {
+            let mut wrong = input.clone();
+            *wrong.pointer_mut(path).unwrap() = bad;
+            assert!(project(phase, &wrong, false).is_none(), "{path}");
         }
     }
 
