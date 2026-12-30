@@ -352,6 +352,7 @@
   function clearPrint() {
     setPrintable(false);
     printPage.replaceChildren();
+    document.documentElement.style.removeProperty("--print-page-label");
     byId("print-lines").replaceChildren();
     byId("print-totals").replaceChildren();
     for (const id of Object.values(printFields)) byId(id).textContent = "";
@@ -416,6 +417,10 @@
     const copy = printSheet.cloneNode(true);
     copy.querySelectorAll("[id]").forEach(node => node.removeAttribute("id"));
     printPage.replaceChildren(...copy.children);
+    // The page margin inherits from the root. Keep only the verified document
+    // code here, as a quoted CSS string, for the lifetime of the preview.
+    document.documentElement.style.setProperty("--print-page-label",
+      JSON.stringify("Накладная " + form.document + " · Лист "));
     setPrintable(true);
   }
 

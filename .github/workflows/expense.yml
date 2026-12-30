@@ -330,7 +330,12 @@ jobs:
               ([.receipt_sha256, .print_form_sha256, .backup_sha256, .rollback_backup_sha256] |
                 all(.[]; type == "string" and test("^[a-f0-9]{64}$")) and (unique | length) == 4) and
               ([.restart_retry_identical, .request_conflict_refused, .replacement_refused,
-                .rollback_replay_identical, .newer_unchanged, .source_unchanged] | all(.[]; . == true)))
+                .rollback_replay_identical, .newer_unchanged, .source_unchanged] | all(.[]; . == true))) and
+            (.return_check |
+              .base_entries == $c.from_entries and .current_entries == $c.entries and
+              .reverse_refused == true and .pin_refused == true and .inputs_unchanged == true and
+              ([.extended_sha256, .identical_sha256] |
+                all(.[]; type == "string" and test("^[a-f0-9]{64}$")) and (unique | length) == 2))
           ' output/expense-transfer.json
       - name: Drive the Linux adapter through two pipes and reject invalid requests
         if: matrix.check == 'dap'
@@ -356,6 +361,20 @@ jobs:
               other_denied:true, denied_actions:["report","attest","query","apply","correct"],
               live_switch:true, not_posted:["absent","cancelled"], current_revision:3,
               live_revocation:true, history_unchanged:true, restored_regrant:true
+            } and
+            .controls.resumed == {
+              base_entries:3, entries:5, connected_before_eof:2,
+              posted:1, refused:1, closing_milli:0,
+              policy_absent:true, restart_retries_identical:true, restored_retries_identical:true,
+              backup_unchanged:true, source_unchanged:true
+            } and
+            .controls.cancellation == {
+              document:"RN-001", granted_revision:1, cancelled_revision:2, reposted_revision:3,
+              entries:4, returns:1, pregrant_denied:true, future_grant_refused:true, other_denied:true,
+              denied_actions:["report","attest","query","print","apply","correct"],
+              exact_receipt:true, retry_identical:true, stale_refused:true,
+              revoked_retry_denied:true, repost_protected:true, regrant_retry_identical:true,
+              policy_absent:true, restored_retry_identical:true, backup_unchanged:true
             }
           ' output/expense/warehouse-users.json
       - if: matrix.check == 'window'
@@ -509,7 +528,7 @@ jobs:
           python -I -B "$verifier" > "$dir/print-pdf.json"
           jq -e '
             .paper == "A4" and .pages >= 2 and (.page_rows | length) == .pages and
-            .repeated_headers >= 1 and ([.page_rows[].lines] | add) == 32 and
+            .numbered_pages == .pages and .repeated_headers >= 1 and ([.page_rows[].lines] | add) == 32 and
             ([.page_rows[].totals] | add) == 32 and .native_session == false
           ' "$dir/print-pdf.json"
       - name: Recalculate the typed receipt and reject a changed decision or model

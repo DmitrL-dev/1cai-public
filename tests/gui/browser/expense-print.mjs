@@ -85,6 +85,7 @@ async function close(before, escape = true) {
   await expect(paper).toBeHidden();
   await expect(paper.locator("*")).toHaveCount(0);
   await expect(element("#print-lines tr, #print-totals tr")).toHaveCount(0);
+  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--print-page-label")), "");
   assert.deepEqual(await snapshot(), before);
 }
 
@@ -193,6 +194,8 @@ async function printPreview(selected, {multipage = false} = {}) {
   await expect(element("body > :not(#print-page):visible")).toHaveCount(0);
   await expect(element("#print-page button, #print-page input, #print-page select")).toHaveCount(0);
   await checkRows(paper, selected);
+  const label = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--print-page-label"));
+  assert.equal(JSON.parse(label), "Накладная " + selected.document + " · Лист ");
   const printed = normalize(await element("body").innerText());
   assert.equal(printed, expected);
   assert.ok(printed.includes(selected.document.toLowerCase()) && printed.includes(selected.scenario_sha256));

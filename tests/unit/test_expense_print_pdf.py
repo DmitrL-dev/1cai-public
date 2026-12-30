@@ -45,6 +45,11 @@ def bbox(pages):
                                   yMin=str(y), yMax=str(y + 10)).text = part
                     x = right + 1
                 x += 20
+        x = 388
+        for part in ("Наклад", "ная", "RN", "-", "LONG", "·", "Лист", str(index + 1), "из", str(len(pages))):
+            right = x + 5 * len(part)
+            ET.SubElement(page, "word", xMin=str(x), xMax=str(right), yMin="817", yMax="827").text = part
+            x = right + 2
         page[:] = sorted(page, key=lambda node: float(node.attrib["xMin"]), reverse=True)
     return b'<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "fixture.dtd">' + ET.tostring(
         html, encoding="utf-8")
@@ -59,14 +64,62 @@ class ExpensePrintPdfTest(unittest.TestCase):
         return check.page_layout(bbox(self.pages), self.form)
 
     def test_geometric_order_fragmented_tokens_and_variable_breaks(self):
-        self.assertEqual(self.inspect(), dict(paper="A4", pages=3, repeated_headers=2,
+        self.assertEqual(self.inspect(), dict(paper="A4", pages=3, numbered_pages=3, repeated_headers=2,
             page_rows=[dict(lines=16, totals=0), dict(lines=16, totals=8), dict(lines=0, totals=24)]))
         # Move the table break and put both sections on a shared final page.
         self.pages[0].extend(self.pages[1][1:15])
         self.pages[1] = [HEAD, *self.pages[1][15:], *self.pages[2][1:]]
         self.pages.pop()
-        self.assertEqual(self.inspect(), dict(paper="A4", pages=2, repeated_headers=1,
+        self.assertEqual(self.inspect(), dict(paper="A4", pages=2, numbered_pages=2, repeated_headers=1,
             page_rows=[dict(lines=30, totals=0), dict(lines=2, totals=32)]))
+
+    def test_numbering_requires_exactly_one_correct_footer_on_each_page(self):
+        for mode in ("missing_first", "missing_last", "duplicate", "number", "count", "document",
+                     "separator", "extra", "split", "too_high", "overlap", "clipped"):
+            with self.subTest(mode=mode):
+                tree = ET.fromstring(bbox(self.pages))
+                pages = tree.findall(".//{*}page")
+                page = pages[{"missing_first": 0, "missing_last": -1}.get(mode, 1)]
+                footer = sorted((word for word in page if word.get("yMin") == "817"),
+                                key=lambda word: float(word.get("xMin")))
+                if mode.startswith("missing"):
+                    for word in footer:
+                        page.remove(word)
+                elif mode == "duplicate":
+                    for word in deepcopy(footer):
+                        word.attrib.update(yMin="804", yMax="814")
+                        page.append(word)
+                elif mode == "number":
+                    footer[-3].text = "1"
+                elif mode == "count":
+                    footer[-1].text = "2"
+                elif mode == "document":
+                    footer[4].text = "001"
+                elif mode == "separator":
+                    footer[5].text = "."
+                elif mode == "extra":
+                    footer[-1].text += " DRAFT-PRINT"
+                elif mode == "split":
+                    footer[-1].attrib.update(yMin="830", yMax="840")
+                elif mode == "too_high":
+                    for word in footer:
+                        word.attrib.update(yMin="780", yMax="790")
+                elif mode == "overlap":
+                    # Keep the final row intact but place its lower edge over the footer.
+                    body = [word for word in page if word not in footer]
+                    last = max(float(word.get("yMin")) for word in body)
+                    for word in body:
+                        if last - float(word.get("yMin")) < 2:
+                            word.attrib.update(yMin="809", yMax="819")
+                else:
+                    footer[-1].set("yMax", "842")
+                with self.assertRaisesRegex(check.Rejected, "FOOTER|BOUNDS"):
+                    check.page_layout(ET.tostring(tree, encoding="utf-8"), self.form)
+
+        # A second copy in the body must not be silently filtered out.
+        self.pages[0].insert(8, ["Накладная RN-LONG · Лист 1 из 3"])
+        with self.assertRaisesRegex(check.Rejected, "ROW"):
+            self.inspect()
 
     def test_missing_header_empty_page_and_detached_amount(self):
         for mode in ("header", "wrong_header", "empty_page", "wrong_sheet", "wrong_line", "caption", "missing"):
@@ -151,6 +204,7 @@ class ExpensePrintPdfTest(unittest.TestCase):
             receipt = check.verify(pdf, form, check.encode(browser), CTX)
             extract.assert_called_once_with(pdf)
             self.assertEqual(receipt["pages"], 3)
+            self.assertEqual(receipt["numbered_pages"], 3)
             self.assertEqual(receipt["form_sha256"], check.digest(form))
             self.assertNotIn("LINE-", json.dumps(receipt))
             self.assertNotIn("synthetic", json.dumps(receipt))

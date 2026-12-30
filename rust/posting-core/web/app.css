@@ -325,7 +325,16 @@ dialog .actions { justify-content: flex-end; padding: 18px 0 0; border: 0; }
   .print-toolbar h2 { flex-basis: 100%; font-size: 19px; }
 }
 @media print {
-  @page { size: A4 portrait; margin: 14mm 15mm; }
+  @page {
+    size: A4 portrait;
+    margin: 14mm 15mm;
+    @bottom-right {
+      content: var(--print-page-label, "Лист ") counter(page) " из " counter(pages);
+      font: 9pt Arial, sans-serif;
+      color: #343434;
+      white-space: nowrap;
+    }
+  }
   body > :not(#print-page), dialog::backdrop { display: none !important; }
   body { background: white; color: black; --muted: #343434; }
   #print-dialog[open] + #print-page:not(:empty) { display: block; font-size: 10.5pt; }
@@ -339,6 +348,12 @@ dialog .actions { justify-content: flex-end; padding: 18px 0 0; border: 0; }
   .print-sheet tr { break-inside: avoid; }
   .print-sheet tr + tr { border-color: #c5c5c5; }
   .print-sheet tr > * { padding-block: .32em; }
+  /* Keep type size and the original lines intact. A long list of totals
+     needs less space between rows than the numbered source lines. */
+  .print-sheet .print-totals:has(tbody tr:nth-child(25)) tbody tr > * {
+    padding-block: .11em;
+    line-height: 1.25;
+  }
 }
 
 #receipt-dialog { width: min(820px, 95vw); overflow-wrap: anywhere; }

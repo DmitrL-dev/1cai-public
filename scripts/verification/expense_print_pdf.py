@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = ROOT / "output/expense"
 MAX_XML = 2 * 1024**2
 COUNT = 32
+BOTTOM_MARGIN_PT = 14 * 72 / 25.4  # The print stylesheet's @page margin.
 
 
 class Rejected(ValueError):
@@ -143,6 +144,20 @@ def cells(words, expected, stage):
     require(offset == len(words), stage)
 
 
+def numbered_sheet(page, document, number, total):
+    # Poppler measures y from the top. Only the last physical line may occupy
+    # the bottom margin. Never discard an extra line by matching a text prefix.
+    lines = list(rows(page))
+    require(len(lines) > 1, "EMPTY_PAGE")
+    footer = lines.pop()
+    margin = float(page.attrib["height"]) - BOTTOM_MARGIN_PT
+    top = min(word.top for word in footer)
+    require(top >= margin and all(word.middle < margin and word.bottom < top
+                                  for line in lines for word in line), "FOOTER_POSITION")
+    cells(footer, [f"Накладная {document} · Лист {number} из {total}"], "FOOTER")
+    return lines
+
+
 def page_layout(xml, form):
     require(0 < len(xml) <= MAX_XML and b"<!ENTITY" not in xml, "MARKUP")
     try:
@@ -151,7 +166,12 @@ def page_layout(xml, form):
         require(len(bodies) == 1, "MARKUP")
         pages = list(bodies[0])
         require(len(pages) >= 2 and all(page.tag.split("}")[-1] == "page" for page in pages), "PAGES")
-        physical = [(i, line) for i, page in enumerate(pages) for line in rows(page)]
+        physical = []
+        numbered = 0
+        for i, page in enumerate(pages):
+            body = numbered_sheet(page, form["document"], i + 1, len(pages))
+            numbered += 1
+            physical.extend((i, line) for line in body)
     except Rejected:
         raise
     except (ElementTree.ParseError, KeyError, ValueError):
@@ -165,7 +185,7 @@ def page_layout(xml, form):
         cells(physical[cursor][1], expected, stage)
         cursor += 1
 
-    # Match the whole sheet. A stray draft, dialog, page footer or second
+    # Match the whole body. A stray draft, dialog, extra footer or second
     # invoice anywhere in the visible text must fail, even if all SKUs occur.
     take(["Учебный образец"], "TITLE", 0)
     take(["Расходная накладная № " + form["document"]], "TITLE", 0)
@@ -195,7 +215,8 @@ def page_layout(xml, form):
     take(["SHA-256 сценария"], "HASH", len(pages) - 1)
     printed = "".join(word.text for _, line in physical[cursor:] for word in line)
     require(printed == form["scenario_sha256"], "HASH")
-    return dict(pages=len(pages), paper="A4", page_rows=per_page, repeated_headers=repeated)
+    return dict(pages=len(pages), paper="A4", page_rows=per_page, repeated_headers=repeated,
+                numbered_pages=numbered)
 
 
 def verify(pdf, form_bytes, browser_bytes, context):
@@ -216,7 +237,8 @@ def verify(pdf, form_bytes, browser_bytes, context):
     return dict(schema=1, scope="expense-print-pdf", **context, **expected, warehouse=form["warehouse"],
                 revision=1, issued_at=1, verified_through=1, browser_sha256=digest(browser_bytes),
                 verifier_sha256=digest(read(Path(__file__).resolve(), 65536)), native_session=False,
-                paper=layout["paper"], page_rows=layout["page_rows"], repeated_headers=layout["repeated_headers"])
+                paper=layout["paper"], page_rows=layout["page_rows"], repeated_headers=layout["repeated_headers"],
+                numbered_pages=layout["numbered_pages"])
 
 
 def main():
