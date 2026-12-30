@@ -375,6 +375,16 @@ jobs:
               exact_receipt:true, retry_identical:true, stale_refused:true,
               revoked_retry_denied:true, repost_protected:true, regrant_retry_identical:true,
               policy_absent:true, restored_retry_identical:true, backup_unchanged:true
+            } and
+            .controls.quantity == {
+              document:"RN-001", granted_revision:1, line:3, previous_milli:5000,
+              rejected_milli:113500, new_milli:107500, revision:3, entries:3,
+              closing_milli:{CABLE:5000,SOCKET:36000,SWITCH:24000,DUCT:75000},
+              scope_enforced:true, other_actions_denied:true, other_roles_denied:true,
+              rejected_unchanged:true, duplicate_sku_preserved:true, exact_receipt:true,
+              history_v3_pair:true, stale_refused:true, restart_retry_identical:true,
+              revoked_retry_denied:true, policy_absent:true, restored_retry_identical:true,
+              backup_unchanged:true
             }
           ' output/expense/warehouse-users.json
       - if: matrix.check == 'window'

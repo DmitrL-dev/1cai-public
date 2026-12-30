@@ -5,10 +5,20 @@ use crate::model::{Command, Report, Scenario, Step};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+mod quantity;
+
+const QUANTITY_SCHEMA: &str = "rentgen.expense.history/3";
+
 pub const MAX_COMMANDS: usize = crate::ledger::MAX_COMMANDS;
 const HISTORY_SCHEMA: &str = "rentgen.expense.history/1";
 const SHARED_SCHEMA: &str = "rentgen.expense.history/2";
 const CORRUPT: &str = "CORRUPT_HISTORY";
+
+/// Linux service identities admitted to new access policies and quantity grants.
+/// Preserve historical U keys independently of the current access rules.
+pub fn valid_channel_uid(uid: u32) -> bool {
+    (1..=2_147_483_647).contains(&uid) && uid != 65_534
+}
 
 /// The caller authenticates the peer separately. Never deserialize this choice
 /// from an operation. A colon cannot occur in any valid owner or local ID.
@@ -16,6 +26,7 @@ const CORRUPT: &str = "CORRUPT_HISTORY";
 pub enum RequestScope {
     Owner,
     Peer(u32),
+    Quantity(u32),
 }
 
 impl RequestScope {
@@ -26,19 +37,21 @@ impl RequestScope {
         match self {
             Self::Owner => Ok(id.to_owned()),
             Self::Peer(0 | u32::MAX) => Err("INVALID_OPERATION"),
+            Self::Quantity(uid) if !valid_channel_uid(uid) => Err("INVALID_OPERATION"),
+            Self::Quantity(uid) => Ok(format!("Q{uid}:{id}")),
             Self::Peer(uid) => Ok(format!("U{uid}:{id}")),
         }
     }
 }
 
-fn peer_key(key: &str) -> bool {
-    let Some((uid, local)) = key.strip_prefix('U').and_then(|s| s.split_once(':')) else {
-        return false;
+fn peer_scope(key: &str) -> Option<RequestScope> {
+    let (principal, local) = key.split_once(':')?;
+    let scope = if let Some(uid) = principal.strip_prefix('U') {
+        RequestScope::Peer(uid.parse().ok()?)
+    } else {
+        RequestScope::Quantity(principal.strip_prefix('Q')?.parse().ok()?)
     };
-    uid.parse::<u32>()
-        .ok()
-        .and_then(|n| RequestScope::Peer(n).key(local).ok())
-        .is_some_and(|canonical| canonical == key)
+    (scope.key(local).ok()? == key).then_some(scope)
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
@@ -89,10 +102,14 @@ impl History {
         let mut expected = HISTORY_SCHEMA;
         for entry in &self.entries {
             if !valid_code(&entry.request_id) {
-                if !peer_key(&entry.request_id) {
-                    return Err(CORRUPT);
+                match peer_scope(&entry.request_id) {
+                    Some(RequestScope::Quantity(_)) => expected = QUANTITY_SCHEMA,
+                    Some(RequestScope::Peer(_)) if expected == HISTORY_SCHEMA => {
+                        expected = SHARED_SCHEMA
+                    }
+                    Some(RequestScope::Peer(_)) => {}
+                    _ => return Err(CORRUPT),
                 }
-                expected = SHARED_SCHEMA;
             }
             if entry.warehouse != self.initial.warehouse || !ids.insert(entry.request_id.as_str()) {
                 return Err(CORRUPT);
@@ -104,6 +121,9 @@ impl History {
         let mut scenario = self.initial.clone();
         scenario.commands = self.entries.iter().map(|e| e.command.clone()).collect();
         let trace = run(&scenario).map_err(|_| CORRUPT)?;
+        if expected == QUANTITY_SCHEMA {
+            quantity::validate(&self.entries, &trace.steps)?;
+        }
         Ok(Report { scenario, trace })
     }
 
@@ -122,7 +142,13 @@ impl History {
             mut scenario,
             trace,
         } = self.report()?;
+        if matches!(scope, RequestScope::Quantity(_)) {
+            return Err("INVALID_OPERATION"); // use apply_quantity_pair for atomic publication
+        }
         op.request_id = scope.key(&op.request_id)?;
+        if self.schema == QUANTITY_SCHEMA && quantity::reserved(&self.entries, &op.request_id) {
+            return Err("REQUEST_CONFLICT");
+        }
         // Validate the wire fields even for conflicts and full journals. Only the
         // final replay below determines the actual business outcome.
         let single = Scenario {
@@ -160,7 +186,7 @@ impl History {
         };
         let appended = existing.is_none();
         if appended {
-            if matches!(scope, RequestScope::Peer(_)) {
+            if matches!(scope, RequestScope::Peer(_)) && self.schema == HISTORY_SCHEMA {
                 self.schema = SHARED_SCHEMA.into();
             }
             self.entries.push(op);
@@ -272,6 +298,15 @@ mod tests {
             post("U22102:ORDER", "D", 1),
             "INVALID_OPERATION",
         );
+        for uid in [65_534, 2_147_483_648] {
+            let mut historical = saved.clone();
+            historical.entries[1].request_id = format!("U{uid}:ORDER");
+            assert!(historical.report().is_ok());
+            assert_eq!(
+                RequestScope::Quantity(uid).key("ORDER"),
+                Err("INVALID_OPERATION")
+            );
+        }
         saved.schema = HISTORY_SCHEMA.into();
         assert_eq!(saved.report(), Err(CORRUPT));
         saved.schema = SHARED_SCHEMA.into();

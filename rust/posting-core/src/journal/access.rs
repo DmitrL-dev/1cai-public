@@ -1,8 +1,8 @@
 //! Local owner-managed grants. Every request reads the current policy under
 //! the same directory lock that protects its snapshot or history publication.
 use super::*;
-use rentgen_posting_core::history::MAX_COMMANDS;
-use rentgen_posting_core::ledger::valid_code;
+use rentgen_posting_core::history::{valid_channel_uid, MAX_COMMANDS};
+use rentgen_posting_core::ledger::{valid_code, valid_quantity_change};
 use std::os::unix::fs::PermissionsExt;
 
 const NAME: &str = "access.json";
@@ -18,6 +18,7 @@ enum Role {
     Post,
     Print,
     Cancel,
+    Quantity,
 }
 
 #[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -29,13 +30,32 @@ struct Member {
     document: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     document_revision: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    line: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    new_milli: Option<i64>,
 }
 
 impl Member {
-    fn permits_cancel(&self, document: &str, revision: u32) -> bool {
-        self.role == Role::Cancel
-            && self.document.as_deref() == Some(document)
-            && self.document_revision == Some(revision)
+    fn matches_revision(&self, document: &str, revision: u32) -> bool {
+        self.document.as_deref() == Some(document) && self.document_revision == Some(revision)
+    }
+
+    fn valid_target(&self) -> bool {
+        let valid_document = match (&self.role, self.document.as_deref(), self.document_revision) {
+            (Role::Read | Role::Post, None, None) => true,
+            (Role::Print, Some(code), None) => valid_code(code),
+            (Role::Cancel | Role::Quantity, Some(code), Some(n)) => {
+                valid_code(code) && (1..=MAX_COMMANDS as u32).contains(&n)
+            }
+            _ => false,
+        };
+        valid_document
+            && match (&self.role, self.line, self.new_milli) {
+                (Role::Quantity, Some(line), Some(milli)) => valid_quantity_change(line, milli),
+                (Role::Read | Role::Post | Role::Print | Role::Cancel, None, None) => true,
+                _ => false,
+            }
     }
 }
 
@@ -64,18 +84,9 @@ struct Record<T> {
 
 fn valid_members(members: &[Member]) -> bool {
     members.len() <= 64
-        && members.iter().all(|m| {
-            (1..=2_147_483_647).contains(&m.uid)
-                && m.uid != 65_534
-                && match (&m.role, m.document.as_deref(), m.document_revision) {
-                    (Role::Read | Role::Post, None, None) => true,
-                    (Role::Print, Some(code), None) => valid_code(code),
-                    (Role::Cancel, Some(code), Some(n)) => {
-                        valid_code(code) && (1..=MAX_COMMANDS as u32).contains(&n)
-                    }
-                    _ => false,
-                }
-        })
+        && members
+            .iter()
+            .all(|m| valid_channel_uid(m.uid) && m.valid_target())
         && members.windows(2).all(|pair| pair[0].uid < pair[1].uid)
 }
 
@@ -199,18 +210,32 @@ pub(super) fn replace(dir: &Path, expected: &OsStr, input: &[u8]) -> Result<Summ
     if current.as_ref().map_or(0, |policy| policy.revision) != expected {
         return Err("STALE_ACCESS");
     }
-    // A restored journal can contain a completed cancellation. Its original
-    // posting must remain eligible for a retry, even after a later repost.
+    // A restored journal can contain a completed cancellation or correction.
+    // Its original posting must remain eligible for a retry after a repost.
     for grant in &input.members {
-        if grant.role == Role::Cancel
-            && !report.trace.steps.iter().any(|step| {
+        if !matches!(grant.role, Role::Cancel | Role::Quantity) {
+            continue;
+        }
+        let (_, post) = report
+            .trace
+            .steps
+            .iter()
+            .zip(&report.scenario.commands)
+            .find(|(step, _)| {
                 step.op == "post"
                     && step.status == "OK"
                     && step.posted
-                    && grant.permits_cancel(&step.document, step.revision)
+                    && grant.matches_revision(&step.document, step.revision)
             })
-        {
-            return Err(INVALID);
+            .ok_or(INVALID)?;
+        if grant.role == Role::Quantity {
+            // SKU codes can repeat. Resolve the one-based position in the
+            // posted command, before any grouping or sorting for reports.
+            let line = grant.line.and_then(|n| n.checked_sub(1)).ok_or(INVALID)?;
+            let original = post.lines.get(line).ok_or(INVALID)?;
+            if original.milli == grant.new_milli.ok_or(INVALID)? {
+                return Err(INVALID);
+            }
         }
     }
     let next = Summary {
@@ -270,7 +295,7 @@ pub(super) fn authorize_print(
     match grant.role {
         Role::Read | Role::Post => Ok(()),
         Role::Print if grant.document.as_deref() == Some(document) => Ok(()),
-        Role::Print | Role::Cancel => Err(DENIED),
+        Role::Print | Role::Cancel | Role::Quantity => Err(DENIED),
     }
 }
 
@@ -281,12 +306,37 @@ pub(super) fn authorize_cancel(
     document: &str,
     expected_revision: u32,
 ) -> Result<()> {
-    if member(lock, warehouse, uid)?.permits_cancel(document, expected_revision) {
+    let grant = member(lock, warehouse, uid)?;
+    if grant.role == Role::Cancel && grant.matches_revision(document, expected_revision) {
         Ok(())
     } else {
         Err(DENIED)
     }
 }
+
+pub(super) fn authorize_quantity(
+    lock: &Locked,
+    warehouse: &str,
+    uid: u32,
+    document: &str,
+    revision: u32,
+    line: usize,
+    new_milli: i64,
+) -> Result<()> {
+    let grant = member(lock, warehouse, uid)?;
+    if grant.role == Role::Quantity
+        && grant.matches_revision(document, revision)
+        && grant.line == Some(line)
+        && grant.new_milli == Some(new_milli)
+    {
+        Ok(())
+    } else {
+        Err(DENIED)
+    }
+}
+
+#[cfg(test)]
+mod quantity_tests;
 
 #[cfg(test)]
 mod tests {
@@ -296,16 +346,16 @@ mod tests {
     use std::os::unix::fs::symlink;
     use std::sync::Barrier;
 
-    const WAREHOUSE: &str = "SKLAD-01";
+    pub(super) const WAREHOUSE: &str = "SKLAD-01";
     const GRANT: &[u8] = br#"{"warehouse":"SKLAD-01","members":[
         {"uid":20,"role":"post"},{"role":"read","uid":10}]}"#;
-    const REVOKE: &[u8] = br#"{"warehouse":"SKLAD-01","members":[]}"#;
+    pub(super) const REVOKE: &[u8] = br#"{"warehouse":"SKLAD-01","members":[]}"#;
     const CANCEL: &[u8] = br#"{"warehouse":"SKLAD-01","members":[
         {"uid":40,"role":"cancel","document":"RN-001","document_revision":1},
         {"uid":30,"role":"print","document":"RN-001"},
         {"uid":10,"role":"read"},{"uid":20,"role":"post"}]}"#;
 
-    fn assert_record(dir: &Path, canonical: &str) {
+    pub(super) fn assert_record(dir: &Path, canonical: &str) {
         assert_eq!(
             fs::read_to_string(dir.join(NAME)).unwrap(),
             format!(
@@ -315,7 +365,7 @@ mod tests {
         );
     }
 
-    fn append_steps(dir: &Path, count: usize) {
+    pub(super) fn append_steps(dir: &Path, count: usize) {
         let scenario: rentgen_posting_core::model::Scenario =
             serde_json::from_str(include_str!("../../fixtures/expense.json")).unwrap();
         for (i, command) in scenario.commands.into_iter().take(count).enumerate() {

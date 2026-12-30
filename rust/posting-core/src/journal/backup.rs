@@ -51,7 +51,8 @@ pub(super) fn staged_file(path: &Path, file: &File) -> bool {
 pub(super) fn create(dir: &Path, path: &Path) -> Result<Summary> {
     let lock = Locked::open(dir)?;
     let history = lock.load()?;
-    history.report()?;
+    let report = history.report()?;
+    delta::check_pairs(&history, &report, 0).map_err(|_| CORRUPT)?;
     let bytes = encode(&history, Some(SCHEMA))?;
     publish(path, &bytes)?;
     Ok(Summary {
@@ -127,6 +128,7 @@ fn verified(path: &Path, trusted: &OsStr) -> Result<(History, Report)> {
 
 pub(super) fn restore(dir: &Path, path: &Path, trusted: &OsStr) -> Result<Report> {
     let (history, report) = verified(path, trusted)?;
+    delta::check_pairs(&history, &report, 0).map_err(|_| CORRUPT_BACKUP)?;
     init(dir, history)?;
     Ok(report)
 }

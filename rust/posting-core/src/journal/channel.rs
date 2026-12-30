@@ -1,7 +1,7 @@
 //! One EOF-delimited request per Linux stream. Only the owner can change
 //! names inside the channel. The parent and the owner are trusted.
 use super::{pinned, shared, Result};
-use rentgen_posting_core::{MAX_OPERATION, MAX_REPORT};
+use rentgen_posting_core::{history::valid_channel_uid as valid_uid, MAX_OPERATION, MAX_REPORT};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::ffi::OsStr;
@@ -83,10 +83,6 @@ fn number(raw: &OsStr, max: u32) -> Option<u32> {
     text.parse::<u32>()
         .ok()
         .filter(|n| (1..=max).contains(n) && n.to_string() == text)
-}
-
-fn valid_uid(uid: u32) -> bool {
-    (1..=2_147_483_647).contains(&uid) && uid != 65_534
 }
 
 fn peer(stream: &UnixStream) -> Result<libc::ucred> {

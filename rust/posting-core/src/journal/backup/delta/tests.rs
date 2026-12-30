@@ -66,6 +66,130 @@ fn first_peer_upgrades_the_history_and_retries_recover_the_original_receipts() {
 }
 
 #[test]
+fn quantity_pair_upgrades_a_legacy_delta_and_recovers_the_original_reply() {
+    let (case, mut history, base, pin) = workspace();
+    let dir = case.store();
+    let path = dir.with_file_name("quantity-delta");
+    let restored = dir.with_file_name("quantity-restored");
+    let [cancel, post] = pair().map(|op| op.command);
+    let apply = |h: &mut History| h.apply_quantity_pair(22102, "FIX", &cancel, &post);
+    let (receipts, appended) = apply(&mut history).unwrap();
+    assert!(appended);
+    assert_eq!(receipts[0].request_id, "Q22102:FIX-C");
+    assert_eq!(receipts[1].request_id, "Q22102:FIX-P");
+    assert_eq!(receipts[1].step.revision, 3);
+    let other = RequestScope::Peer(22103);
+    history.apply_scoped(other, issue("FIX")).unwrap();
+    assert_eq!(history.schema, "rentgen.expense.history/3");
+    let report = history.report().unwrap();
+    assert_eq!(check_pairs(&history, &report, 2), Err(DAMAGED));
+    Locked::open(&dir).unwrap().write(&history).unwrap();
+    let pin = OsStr::new(&pin);
+    let delta = create(&dir, &base, pin, &path).unwrap();
+    let loaded = restore(&restored, &base, pin, &path, OsStr::new(&delta.sha256)).unwrap();
+    assert_eq!(loaded, report);
+    let mut saved = Locked::open(&restored).unwrap().load().unwrap();
+    assert_eq!(apply(&mut saved), Ok((receipts, false)));
+    assert_eq!(saved, history);
+    for uid in [0, 65_534, 2_147_483_648, u32::MAX] {
+        let mut bad = saved.clone();
+        bad.entries[1].request_id = format!("Q{uid}:FIX-C");
+        bad.entries[2].request_id = format!("Q{uid}:FIX-P");
+        assert_eq!(bad.report(), Err("CORRUPT_HISTORY"));
+    }
+    for n in 0..11 {
+        let mut bad = saved.clone();
+        match n {
+            0 => {
+                bad.entries.remove(1);
+            }
+            1 => {
+                bad.entries.remove(2);
+            }
+            2 => bad.entries[2].request_id = "Q22103:FIX-P".into(),
+            3 => bad.entries[1].request_id = "Q022102:FIX-C".into(),
+            4 => bad.entries[3].request_id = "U22102:FIX".into(),
+            5 => bad.entries[2].command.lines[2].milli += 1,
+            6 => bad.entries[2].command.lines[1].milli = 7500,
+            7 => bad.entries[2].command.lines.swap(0, 1),
+            8 => bad.entries[2].command.lines[1].sku = "SOCKET".into(),
+            9 => bad.entries[2].command.lines[1].milli = 120_000,
+            _ => bad.schema = "rentgen.expense.history/2".into(),
+        }
+        assert_eq!(bad.report(), Err("CORRUPT_HISTORY"), "variant {n}");
+    }
+}
+
+#[test]
+fn unsuccessful_quantity_changes_never_leave_a_half_pair() {
+    let (_case, history, _, _) = workspace();
+    let [cancel, post] = pair().map(|op| op.command);
+    let mut copy = history.clone();
+    let mut changed = post.clone();
+    changed.lines[0].milli += 1;
+    for (uid, id, after) in [
+        (0, "FIX", &post),
+        (65_534, "FIX", &post),
+        (2_147_483_648, "FIX", &post),
+        (22102, "FIX-C", &post),
+        (22102, "FIX", &changed),
+    ] {
+        assert!(copy.apply_quantity_pair(uid, id, &cancel, after).is_err());
+        assert_eq!(copy, history);
+    }
+    let q = RequestScope::Quantity(22102);
+    assert_eq!(
+        copy.apply_scoped(q, issue("FIX-C")),
+        Err("INVALID_OPERATION")
+    );
+    assert_eq!(copy, history);
+}
+
+#[test]
+fn full_copies_refuse_an_incomplete_peer_pair_even_after_a_valid_quantity_change() {
+    let (case, mut history, _, _) = workspace();
+    let dir = case.store();
+    let saved = dir.with_file_name("partial");
+    let restored = dir.with_file_name("restored");
+    let [cancel, post] = pair().map(|op| op.command);
+    history
+        .apply_quantity_pair(22102, "FIX", &cancel, &post)
+        .unwrap();
+    let [mut cancel, mut post] = pair();
+    cancel.command.expected_revision = 3;
+    post.command.expected_revision = 4;
+    let peer = RequestScope::Peer(22103);
+    assert_eq!(
+        history.apply_scoped(peer, cancel).unwrap().0.step.status,
+        "OK"
+    );
+    Locked::open(&dir).unwrap().write(&history).unwrap();
+    assert_eq!(super::super::create(&dir, &saved).err(), Some(CORRUPT));
+    assert!(!saved.exists());
+    // Simulate an externally supplied, consistently hashed but incomplete copy.
+    let bytes = encode(&history, Some(SCHEMA)).unwrap();
+    publish(&saved, &bytes).unwrap();
+    assert_eq!(
+        super::super::restore(&restored, &saved, OsStr::new(&digest(&bytes))),
+        Err(CORRUPT_BACKUP)
+    );
+    assert!(!restored.exists());
+    assert_eq!(fs::read(&saved).unwrap(), bytes);
+
+    assert_eq!(
+        history.apply_scoped(peer, post).unwrap().0.step.status,
+        "OK"
+    );
+    Locked::open(&dir).unwrap().write(&history).unwrap();
+    let full = dir.with_file_name("complete");
+    let pin = super::super::create(&dir, &full).unwrap().sha256;
+    assert_eq!(
+        super::super::restore(&restored, &full, OsStr::new(&pin)),
+        history.report()
+    );
+}
+
+#[test]
 fn an_unchanged_history_still_requires_a_complete_peer_correction() {
     let (case, mut history, base, _) = workspace();
     let dir = case.store();

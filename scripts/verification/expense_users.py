@@ -323,6 +323,12 @@ def document_access(container, owner, call, access, opening, issue, change):
                 live_revocation=True, history_unchanged=True, restored_regrant=True)
 
 
+def history_stamp(container, path):
+    # Even replacing the history with identical bytes would change its inode.
+    return subprocess.check_output(command(container, OWNER, "stat", "-c", "%d:%i:%z", f"{path}/history.json"),
+                                   stdin=subprocess.DEVNULL, timeout=TIMEOUT)
+
+
 def cancellation(container, owner, call, access, opening, issue, change):
     stock, restored = f"{PRIVATE}/cancel", f"{PRIVATE}/cancel-restored"
     warehouse, document = opening["warehouse"], "RN-001"
@@ -341,11 +347,6 @@ def cancellation(container, owner, call, access, opening, issue, change):
         assert (step["document"], step["status"], step["revision"], step["posted"]) == (
             command["document"], "OK", command["expected_revision"] + 1, True)
         return step
-
-    def history_stamp(path):
-        # Even replacing the history with identical bytes would change its inode.
-        return subprocess.check_output(command(container, OWNER, "stat", "-c", "%d:%i:%z", f"{path}/history.json"),
-                                       stdin=subprocess.DEVNULL, timeout=TIMEOUT)
 
     assert owner("init", "-", body=opening, stock=stock)["scenario"] == opening
     access(0, {BOB: grant}, stock=stock, error="INVALID_ACCESS")
@@ -368,14 +369,14 @@ def cancellation(container, owner, call, access, opening, issue, change):
 
         done = call(BOB, undo)
         exact_reply(done, expected)
-        cancelled = history_stamp(stock)
+        cancelled = history_stamp(container, stock)
         assert call(BOB, undo) == done
         # A different UID cannot retrieve Bob's receipt using the same local ID.
         refused(call(ALICE, undo), "STALE_REVISION")
         refused(call(BOB, dict(undo, request_id="UNDO-2")), "STALE_REVISION")
-        assert history_stamp(stock) == cancelled
+        assert history_stamp(container, stock) == cancelled
         renewed = post(4, again)
-        reposted = history_stamp(stock)
+        reposted = history_stamp(container, stock)
         saved = f"{PRIVATE}/cancel.json"
         backup = owner("backup", saved, stock=stock)
         assert backup["entries"] == 4
@@ -385,7 +386,7 @@ def cancellation(container, owner, call, access, opening, issue, change):
         refused(call(BOB, undo))
         access(3, {BOB: grant}, stock=stock)
         assert call(BOB, undo) == done
-    assert history_stamp(stock) == reposted
+    assert history_stamp(container, stock) == reposted
 
     final = owner("report", stock=stock)
     cancel = dict(op="cancel", document=document, expected_revision=1, lines=[])
@@ -405,10 +406,10 @@ def cancellation(container, owner, call, access, opening, issue, change):
     refused(invoke(container, OWNER, "permissions", restored), "NO_ACCESS_POLICY")
     refused(invoke(container, OWNER, "serve", restored, LINK, "1"), "NO_ACCESS_POLICY")
     access(0, {BOB: grant}, stock=restored)
-    recovered = history_stamp(restored)
+    recovered = history_stamp(container, restored)
     with serve(container, 1, stock=restored):
         assert call(BOB, undo) == done
-    assert history_stamp(restored) == recovered
+    assert history_stamp(container, restored) == recovered
     assert owner("backup", f"{PRIVATE}/cancel-recovered.json", stock=restored) == backup
     return dict(document=document, granted_revision=grant["document_revision"], cancelled_revision=returned["revision"],
                 reposted_revision=renewed["revision"], entries=backup["entries"], returns=register["cancelled"],
@@ -416,6 +417,118 @@ def cancellation(container, owner, call, access, opening, issue, change):
                 denied_actions=[request["action"] for request in denied], exact_receipt=True, retry_identical=True,
                 stale_refused=True, revoked_retry_denied=True, repost_protected=True, regrant_retry_identical=True,
                 policy_absent=True, restored_retry_identical=True, backup_unchanged=True)
+
+
+def quantity_history(owner, stock, opening, issue, request, backup):
+    def compact(value):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+
+    warehouse, document = opening["warehouse"], request["document"]
+    lines = [dict(sku="SOCKET", milli=4000), dict(sku="CABLE", milli=7500), dict(sku="CABLE", milli=107500)]
+    cancel = dict(op="cancel", document=document, expected_revision=1, lines=[])
+    post = dict(op="post", document=document, expected_revision=2, lines=lines)
+    # Reconstruct the complete pinned backup independently, including the
+    # owner entry and both new scoped keys. No raw journal leaves the container.
+    key = f"Q{BOB}:{request['request_id']}"
+    history = dict(schema="rentgen.expense.history/3", initial=opening, entries=[
+        issue, dict(issue, request_id=f"{key}-C", command=cancel), dict(issue, request_id=f"{key}-P", command=post)])
+    raw = compact(dict(schema="rentgen.expense.backup/1", history=history,
+                       sha256=hashlib.sha256(compact(history)).hexdigest())) + b"\n"
+    assert backup == dict(sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw), warehouse=warehouse, entries=3)
+    final = owner("report", stock=stock)
+    scenario = dict(opening, commands=[issue["command"], cancel, post])
+    assert final["scenario"] == scenario
+    issued, returned, changed = final["trace"]["steps"]
+    assert (issued["revision"], issued["posted"], issued["status"]) == (1, True, "OK")
+    assert returned == dict(document=document, op="cancel", revision=2, posted=False, status="OK",
+                            movements=[dict(sku="CABLE", delta_milli=12500), dict(sku="SOCKET", delta_milli=4000)],
+                            balances=opening["opening"])
+    closing = dict(CABLE=5000, SOCKET=36000, SWITCH=24000, DUCT=75000)
+    assert changed == dict(document=document, op="post", revision=3, posted=True, status="OK",
+                           movements=[dict(sku="CABLE", delta_milli=-115000), dict(sku="SOCKET", delta_milli=-4000)],
+                           balances=[dict(sku=sku, milli=milli) for sku, milli in closing.items()])
+    assert owner("print-form", "3", stock=stock) == dict(
+        schema="rentgen.expense.print-form/1", warehouse=warehouse, document=document, revision=3,
+        issued_at=3, verified_through=3, scenario_sha256=hashlib.sha256(compact(scenario)).hexdigest(),
+        lines=lines, totals=[dict(sku="CABLE", milli=115000), dict(sku="SOCKET", milli=4000)])
+    return final, closing
+
+
+def quantity(container, owner, call, access, opening, issue, change):
+    stock, restored = f"{PRIVATE}/quantity", f"{PRIVATE}/quantity-restored"
+    document = "RN-001"
+    grant = dict(role="quantity", document=document, document_revision=1, line=3, new_milli=107500)
+    request = dict(action="quantity", request_id="LINE-3", document=document, expected_revision=1,
+                   line=3, new_milli=107500)
+    excess = dict(request, new_milli=113500)
+    expected = dict(schema="rentgen.expense.quantity/1", document=document, revision=3, posted=True,
+                    line=3, new_milli=107500)
+    assert issue["command"]["lines"][2] == dict(sku="CABLE", milli=5000)
+    assert owner("init", "-", body=opening, stock=stock)["scenario"] == opening
+    issued = owner("apply", "-", body=issue, stock=stock)
+    assert issued == receipt(issue["request_id"], 1, issued["step"])
+    before = owner("backup", f"{PRIVATE}/quantity-before.json", stock=stock)
+    assert before["entries"] == 1
+    original = history_stamp(container, stock)
+    base = owner("attest", stock=stock)["scenario_sha256"]
+    denied = warehouse_actions(opening["warehouse"], document, base, change) + [
+        dict(action="print", document=document),
+        dict(action="cancel", request_id="UNDO", document=document, expected_revision=1)]
+    # Line 2 has the same SKU. A smaller quantity is also outside the exact grant.
+    outside = [dict(request, line=2), dict(request, new_milli=107499), excess,
+               dict(request, document="RN-404"), dict(request, expected_revision=3)]
+    access(0, {ALICE: "read", BOB: "post"}, stock=stock)
+    with serve(container, 7 + len(denied) + len(outside), stock=stock):
+        for uid in (ALICE, BOB):
+            refused(call(uid, request))
+        access(1, {ALICE: dict(role="print", document=document),
+                   BOB: dict(role="cancel", document=document, document_revision=1)}, stock=stock)
+        for uid in (ALICE, BOB):
+            refused(call(uid, request))
+        access(2, {BOB: dict(grant, new_milli=excess["new_milli"])}, stock=stock)
+        refused(call(BOB, request))
+        # 7500 + 113500 exceeds the original 120000. Neither half of the
+        # correction may survive, and the request ID must remain available.
+        refused(call(BOB, excess), "INSUFFICIENT_STOCK")
+        policy = access(3, {BOB: grant}, stock=stock)
+        assert owner("permissions", stock=stock) == policy
+        for attempt in outside + denied:
+            refused(call(BOB, attempt))
+        assert history_stamp(container, stock) == original
+        assert owner("backup", f"{PRIVATE}/quantity-denied.json", stock=stock) == before
+        done = call(BOB, request)
+        exact_reply(done, expected)
+
+    saved = f"{PRIVATE}/quantity.json"
+    committed = history_stamp(container, stock)
+    backup = owner("backup", saved, stock=stock)
+    final, closing = quantity_history(owner, stock, opening, issue, request, backup)
+    with serve(container, 5, stock=stock):
+        assert call(BOB, request) == done
+        refused(call(BOB, dict(request, line=2)))
+        refused(call(BOB, dict(request, request_id="ANOTHER")), "STALE_REVISION")
+        access(4, {ALICE: "read"}, stock=stock)
+        refused(call(BOB, request))
+        access(5, {BOB: grant}, stock=stock)
+        assert call(BOB, request) == done
+    assert history_stamp(container, stock) == committed
+    assert owner("backup", f"{PRIVATE}/quantity-retried.json", stock=stock) == backup
+    assert owner("restore", saved, backup["sha256"], stock=restored) == final
+    refused(invoke(container, OWNER, "permissions", restored), "NO_ACCESS_POLICY")
+    refused(invoke(container, OWNER, "serve", restored, LINK, "1"), "NO_ACCESS_POLICY")
+    access(0, {BOB: grant}, stock=restored)
+    recovered = history_stamp(container, restored)
+    with serve(container, 1, stock=restored):
+        assert call(BOB, request) == done
+    assert history_stamp(container, restored) == recovered
+    assert owner("backup", f"{PRIVATE}/quantity-recovered.json", stock=restored) == backup
+    return dict(document=document, granted_revision=grant["document_revision"], line=grant["line"],
+                previous_milli=5000, rejected_milli=excess["new_milli"], new_milli=grant["new_milli"],
+                revision=expected["revision"], entries=backup["entries"], closing_milli=closing,
+                scope_enforced=True, other_actions_denied=True, other_roles_denied=True, rejected_unchanged=True,
+                duplicate_sku_preserved=True, exact_receipt=True, history_v3_pair=True, stale_refused=True,
+                restart_retry_identical=True, revoked_retry_denied=True, policy_absent=True,
+                restored_retry_identical=True, backup_unchanged=True)
 
 
 def exercise(container, peer_digest):
@@ -657,6 +770,7 @@ def exercise(container, peer_digest):
     assert owner("backup", f"{PRIVATE}/replica.json", stock=replica) == backup
     documents = document_access(container, owner, call, access, opening, issue, change)
     cancelled = cancellation(container, owner, call, access, opening, issue, change)
+    changed = quantity(container, owner, call, access, opening, issue, change)
     resumed = resume_contention(container, owner, call, access, requests, corrected,
                                 (base_file, base_backup), (saved, backup))
     assert owner("backup", f"{PRIVATE}/source.json") == backup
@@ -666,7 +780,7 @@ def exercise(container, peer_digest):
         forged_uid_refused=True, read_only_enforced=True, live_revocation=True, read_regrant=True,
         query=dict(read_and_post_match=True, projection_only=True, syntax_refused=True,
                    history_unchanged=True, revoked_before_parse=True, read_regrant=True),
-        document_access=documents, cancellation=cancelled,
+        document_access=documents, cancellation=cancelled, quantity=changed,
         correction=dict(rejected_milli=121000, posted_milli=115000, revision=steps[2]["revision"]),
         contention_connected_before_eof=len(replies),
         contention=[dict(request_id=result["request_id"], position=result["position"],

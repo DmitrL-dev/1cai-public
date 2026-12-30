@@ -71,30 +71,39 @@ pub(super) fn apply_locked(
     let Some([cancel, post]) = after.commands.get(before.commands.len()..) else {
         return Err(CORRUPT);
     };
-    // History::apply compares the entire operation on retry, including line
-    // order, and reconstructs its original one-based receipt. Neither call
-    // touches disk, even if the second request conflicts or fails.
-    let mut receipt = |request_id: String, command: &Command| {
-        let (receipt, appended) = history.apply_scoped(
-            scope,
-            Operation {
-                warehouse: change.warehouse.clone(),
-                request_id,
-                command: command.clone(),
-            },
-        )?;
-        if appended == retry || receipt.step.status != "OK" {
+    let [cancel, post] = if let RequestScope::Quantity(uid) = scope {
+        let (pair, appended) = history.apply_quantity_pair(uid, id, cancel, post)?;
+        if appended == retry {
             return Err(CONFLICT);
         }
-        Ok(receipt)
+        pair
+    } else {
+        // History::apply compares the entire operation on retry, including line
+        // order, and reconstructs its original one-based receipt. Neither call
+        // touches disk, even if the second request conflicts or fails.
+        let mut receipt = |request_id: String, command: &Command| {
+            let (receipt, appended) = history.apply_scoped(
+                scope,
+                Operation {
+                    warehouse: change.warehouse.clone(),
+                    request_id,
+                    command: command.clone(),
+                },
+            )?;
+            if appended == retry || receipt.step.status != "OK" {
+                return Err(CONFLICT);
+            }
+            Ok(receipt)
+        };
+        [receipt(cancel_id, cancel)?, receipt(post_id, post)?]
     };
     let summary = Summary {
         schema: "rentgen.expense.correction/1",
         request_id: scope.key(id)?,
         base_sha256: base.into(),
         scenario_sha256: sha256(&after)?,
-        cancel: receipt(cancel_id, cancel)?,
-        post: receipt(post_id, post)?,
+        cancel,
+        post,
     };
     if retry {
         lock.durable()?;

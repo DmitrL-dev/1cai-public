@@ -9,7 +9,7 @@ use rentgen_posting_core::{
     application,
     correction::Correction,
     ledger::valid_code,
-    model::{Command, Line},
+    model::{Command, Line, Report},
     print_form, query,
 };
 use serde::{Deserialize, Serialize};
@@ -18,6 +18,8 @@ use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+
+mod quantity;
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
@@ -31,6 +33,13 @@ enum Request {
         request_id: String,
         document: String,
         expected_revision: u32,
+    },
+    Quantity {
+        request_id: String,
+        document: String,
+        expected_revision: u32,
+        line: usize,
+        new_milli: i64,
     },
     Query {
         // Give the query decoder the original JSON, including duplicate
@@ -61,23 +70,25 @@ fn parse(raw: &[u8]) -> Result<Request> {
 }
 
 fn check_id(history: &History, scope: RequestScope, id: &str, pair: bool) -> Result<()> {
-    // A correction reserves the two suffixes. A peer's local request ID
-    // cannot also identify an unrelated single-command publication.
+    // A local ID belongs to one action family for the lifetime of this UID's
+    // history, even if its current grant differs from the original one.
     if !valid_code(id) || (pair && id.len() > 30) || id.ends_with("-C") || id.ends_with("-P") {
         return Err("INVALID_REQUEST_ID");
     }
     let key = scope.key(id)?;
-    let conflict = if pair {
-        history.entries.iter().any(|entry| entry.request_id == key)
-    } else {
-        let cancel = format!("{key}-C");
-        let post = format!("{key}-P");
-        history
-            .entries
-            .iter()
-            .any(|entry| entry.request_id == cancel || entry.request_id == post)
+    let other = match scope {
+        RequestScope::Peer(uid) if id.len() <= 30 => Some(RequestScope::Quantity(uid).key(id)?),
+        RequestScope::Quantity(uid) => Some(RequestScope::Peer(uid).key(id)?),
+        _ => None,
     };
-    if conflict {
+    if history.entries.iter().any(|entry| {
+        let stored = entry.request_id.as_str();
+        let paired = stored
+            .strip_suffix("-C")
+            .or_else(|| stored.strip_suffix("-P"));
+        let root = paired.unwrap_or(stored);
+        (root == key.as_str() && paired.is_some() != pair) || Some(root) == other.as_deref()
+    }) {
         return Err("REQUEST_CONFLICT");
     }
     Ok(())
@@ -99,8 +110,7 @@ struct Document {
     totals: Vec<Line>,
 }
 
-fn print_document(history: &History, document: &str) -> Result<Document> {
-    let report = history.report()?;
+fn active_form(report: &Report, document: &str) -> Result<print_form::PrintForm> {
     // A rejected repost can have posted=true. Find the last successful
     // transition first, then require that it wasn't a cancellation.
     let (index, posted) = report
@@ -113,12 +123,17 @@ fn print_document(history: &History, document: &str) -> Result<Document> {
         .ok_or("NOT_POSTED")?;
     let bytes = serde_json::to_vec(&report.scenario).map_err(|_| CORRUPT)?;
     let form = print_form::issue(&bytes, index + 1).map_err(|_| CORRUPT)?;
-    if form.warehouse != history.initial.warehouse
+    if form.warehouse != report.scenario.warehouse
         || form.document != document
         || form.revision != posted.revision
     {
         return Err(CORRUPT);
     }
+    Ok(form)
+}
+
+fn print_document(history: &History, document: &str) -> Result<Document> {
+    let form = active_form(&history.report()?, document)?;
     Ok(Document {
         schema: "rentgen.expense.document/1",
         warehouse: form.warehouse,
@@ -200,6 +215,21 @@ fn serve_locked(lock: &Locked, history: History, uid: u32, raw: &[u8]) -> Result
             expected_revision,
             ..
         } => access::authorize_cancel(lock, warehouse, uid, document, *expected_revision)?,
+        Request::Quantity {
+            document,
+            expected_revision,
+            line,
+            new_milli,
+            ..
+        } => access::authorize_quantity(
+            lock,
+            warehouse,
+            uid,
+            document,
+            *expected_revision,
+            *line,
+            *new_milli,
+        )?,
         Request::Report {} | Request::Attest {} | Request::Query { .. } => {
             access::authorize(lock, warehouse, uid, false)?
         }
@@ -222,6 +252,22 @@ fn serve_locked(lock: &Locked, history: History, uid: u32, raw: &[u8]) -> Result
             request_id,
             document,
             expected_revision,
+        )?),
+        Request::Quantity {
+            request_id,
+            document,
+            expected_revision,
+            line,
+            new_milli,
+        } => serde_json::to_value(quantity::apply(
+            lock,
+            history,
+            uid,
+            request_id,
+            document,
+            expected_revision,
+            line,
+            new_milli,
         )?),
         Request::Attest {} => {
             let bytes = scenario_bytes(&history)?;
@@ -286,6 +332,9 @@ pub(super) fn serve(dir: &Path, path: &Path, count: &OsStr) -> Result<()> {
 
 #[cfg(test)]
 mod cancel_tests;
+
+#[cfg(test)]
+mod quantity_tests;
 
 #[cfg(test)]
 mod tests {

@@ -24,6 +24,11 @@ pub fn valid_code(code: &str) -> bool {
         && code.bytes().all(|b| CODE_ALPHABET.as_bytes().contains(&b))
 }
 
+/// Bounds for a one-based line number and a replacement quantity.
+pub fn valid_quantity_change(line: usize, new_milli: i64) -> bool {
+    (MIN_ITEMS..=MAX_ITEMS).contains(&line) && (MIN_LINE_MILLI..=MAX_MILLI).contains(&new_milli)
+}
+
 pub(crate) fn validate(scenario: &Scenario) -> Result<Positions<'_>, &'static str> {
     if scenario.schema != SCENARIO_SCHEMA
         || !valid_code(&scenario.warehouse)
