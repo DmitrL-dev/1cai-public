@@ -1,6 +1,7 @@
 //! Local owner-managed grants. Every request reads the current policy under
 //! the same directory lock that protects its snapshot or history publication.
 use super::*;
+use rentgen_posting_core::history::MAX_COMMANDS;
 use rentgen_posting_core::ledger::valid_code;
 use std::os::unix::fs::PermissionsExt;
 
@@ -16,6 +17,7 @@ enum Role {
     Read,
     Post,
     Print,
+    Cancel,
 }
 
 #[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -25,6 +27,16 @@ struct Member {
     role: Role,
     #[serde(skip_serializing_if = "Option::is_none")]
     document: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    document_revision: Option<u32>,
+}
+
+impl Member {
+    fn permits_cancel(&self, document: &str, revision: u32) -> bool {
+        self.role == Role::Cancel
+            && self.document.as_deref() == Some(document)
+            && self.document_revision == Some(revision)
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -55,9 +67,13 @@ fn valid_members(members: &[Member]) -> bool {
         && members.iter().all(|m| {
             (1..=2_147_483_647).contains(&m.uid)
                 && m.uid != 65_534
-                && match m.role {
-                    Role::Read | Role::Post => m.document.is_none(),
-                    Role::Print => m.document.as_deref().is_some_and(valid_code),
+                && match (&m.role, m.document.as_deref(), m.document_revision) {
+                    (Role::Read | Role::Post, None, None) => true,
+                    (Role::Print, Some(code), None) => valid_code(code),
+                    (Role::Cancel, Some(code), Some(n)) => {
+                        valid_code(code) && (1..=MAX_COMMANDS as u32).contains(&n)
+                    }
+                    _ => false,
                 }
         })
         && members.windows(2).all(|pair| pair[0].uid < pair[1].uid)
@@ -68,7 +84,7 @@ fn parse(raw: &[u8]) -> Result<Input> {
         return Err(INVALID);
     }
     // Typed decoding rejects duplicate fields. Comparing the JSON shape
-    // also rejects positional arrays and explicit null for an omitted document.
+    // also rejects positional arrays and explicit null for omitted fields.
     let mut input: Input = serde_json::from_slice(raw).map_err(|_| INVALID)?;
     let value: serde_json::Value = serde_json::from_slice(raw).map_err(|_| INVALID)?;
     if !valid_code(&input.warehouse) || serde_json::to_value(&input).map_err(|_| INVALID)? != value
@@ -174,13 +190,28 @@ pub(super) fn replace(dir: &Path, expected: &OsStr, input: &[u8]) -> Result<Summ
         .ok_or(INVALID)?;
     let input = parse(input)?;
     let lock = Locked::open(dir)?;
-    let warehouse = lock.load()?.report()?.scenario.warehouse;
+    let report = lock.load()?.report()?;
+    let warehouse = report.scenario.warehouse;
     if input.warehouse != warehouse {
         return Err("WAREHOUSE_MISMATCH");
     }
     let current = load(&lock, &warehouse)?;
     if current.as_ref().map_or(0, |policy| policy.revision) != expected {
         return Err("STALE_ACCESS");
+    }
+    // A restored journal can contain a completed cancellation. Its original
+    // posting must remain eligible for a retry, even after a later repost.
+    for grant in &input.members {
+        if grant.role == Role::Cancel
+            && !report.trace.steps.iter().any(|step| {
+                step.op == "post"
+                    && step.status == "OK"
+                    && step.posted
+                    && grant.permits_cancel(&step.document, step.revision)
+            })
+        {
+            return Err(INVALID);
+        }
     }
     let next = Summary {
         schema: SCHEMA.into(),
@@ -239,7 +270,21 @@ pub(super) fn authorize_print(
     match grant.role {
         Role::Read | Role::Post => Ok(()),
         Role::Print if grant.document.as_deref() == Some(document) => Ok(()),
-        Role::Print => Err(DENIED),
+        Role::Print | Role::Cancel => Err(DENIED),
+    }
+}
+
+pub(super) fn authorize_cancel(
+    lock: &Locked,
+    warehouse: &str,
+    uid: u32,
+    document: &str,
+    expected_revision: u32,
+) -> Result<()> {
+    if member(lock, warehouse, uid)?.permits_cancel(document, expected_revision) {
+        Ok(())
+    } else {
+        Err(DENIED)
     }
 }
 
@@ -255,6 +300,33 @@ mod tests {
     const GRANT: &[u8] = br#"{"warehouse":"SKLAD-01","members":[
         {"uid":20,"role":"post"},{"role":"read","uid":10}]}"#;
     const REVOKE: &[u8] = br#"{"warehouse":"SKLAD-01","members":[]}"#;
+    const CANCEL: &[u8] = br#"{"warehouse":"SKLAD-01","members":[
+        {"uid":40,"role":"cancel","document":"RN-001","document_revision":1},
+        {"uid":30,"role":"print","document":"RN-001"},
+        {"uid":10,"role":"read"},{"uid":20,"role":"post"}]}"#;
+
+    fn assert_record(dir: &Path, canonical: &str) {
+        assert_eq!(
+            fs::read_to_string(dir.join(NAME)).unwrap(),
+            format!(
+                "{{\"access\":{canonical},\"sha256\":\"{}\"}}\n",
+                digest(canonical.as_bytes())
+            )
+        );
+    }
+
+    fn append_steps(dir: &Path, count: usize) {
+        let scenario: rentgen_posting_core::model::Scenario =
+            serde_json::from_str(include_str!("../../fixtures/expense.json")).unwrap();
+        for (i, command) in scenario.commands.into_iter().take(count).enumerate() {
+            let operation = Operation {
+                warehouse: scenario.warehouse.clone(),
+                request_id: format!("STEP-{}", i + 1),
+                command,
+            };
+            apply(dir, operation).unwrap();
+        }
+    }
 
     #[test]
     fn replacing_grants_changes_only_access_and_revokes_the_next_request() {
@@ -275,13 +347,7 @@ mod tests {
             r#"{"schema":"rentgen.expense.access/1","warehouse":"SKLAD-01","revision":1,"#,
             r#""members":[{"uid":10,"role":"read"},{"uid":20,"role":"post"}]}"#
         );
-        assert_eq!(
-            fs::read_to_string(dir.join(NAME)).unwrap(),
-            format!(
-                "{{\"access\":{legacy},\"sha256\":\"{}\"}}\n",
-                digest(legacy.as_bytes())
-            )
-        );
+        assert_record(&dir, legacy);
         assert_eq!(
             serde_json::to_value(&policy).unwrap(),
             json!({
@@ -329,6 +395,14 @@ mod tests {
             {"uid":30,"role":"print","document":"RN-001"},
             {"uid":10,"role":"read"},{"uid":20,"role":"post"}]}"#;
         replace(&dir, OsStr::new("0"), grant).unwrap();
+        assert_record(
+            &dir,
+            concat!(
+                r#"{"schema":"rentgen.expense.access/1","warehouse":"SKLAD-01","revision":1,"#,
+                r#""members":[{"uid":10,"role":"read"},{"uid":20,"role":"post"},"#,
+                r#"{"uid":30,"role":"print","document":"RN-001"}]}"#
+            ),
+        );
         let policy = serde_json::to_value(inspect(&dir).unwrap()).unwrap();
         assert_eq!(
             policy["members"],
@@ -382,13 +456,125 @@ mod tests {
     }
 
     #[test]
-    fn only_print_accepts_a_single_non_null_document() {
+    fn cancellation_requires_an_exact_grant_and_confers_no_other_access() {
+        let case = Case::create();
+        let dir = case.store();
+        append_steps(&dir, 7);
+        let policy = replace(&dir, OsStr::new("0"), CANCEL).unwrap();
+        assert_eq!(inspect(&dir), Ok(policy));
+        assert_record(
+            &dir,
+            concat!(
+                r#"{"schema":"rentgen.expense.access/1","warehouse":"SKLAD-01","revision":1,"#,
+                r#""members":[{"uid":10,"role":"read"},{"uid":20,"role":"post"},"#,
+                r#"{"uid":30,"role":"print","document":"RN-001"},"#,
+                r#"{"uid":40,"role":"cancel","document":"RN-001","document_revision":1}]}"#
+            ),
+        );
+        {
+            let lock = Locked::open(&dir).unwrap();
+            let cancel =
+                |uid, code, revision| authorize_cancel(&lock, WAREHOUSE, uid, code, revision);
+            assert_eq!(authorize_member(&lock, WAREHOUSE, 40), Ok(()));
+            assert_eq!(cancel(40, "RN-001", 1), Ok(()));
+            for uid in [0, 10, 20, 30, 41, 65_534] {
+                assert_eq!(cancel(uid, "RN-001", 1), Err(DENIED));
+            }
+            for code in ["RN-002", "RN-0010", "rn-001", ""] {
+                assert_eq!(cancel(40, code, 1), Err(DENIED));
+            }
+            for revision in [0, 2, 3, u32::MAX] {
+                assert_eq!(cancel(40, "RN-001", revision), Err(DENIED));
+            }
+            assert_eq!(
+                authorize_cancel(&lock, "OTHER", 40, "RN-001", 1),
+                Err(DENIED)
+            );
+            assert_eq!(authorize_print(&lock, WAREHOUSE, 40, "RN-001"), Err(DENIED));
+            for write in [false, true] {
+                assert_eq!(authorize(&lock, WAREHOUSE, 40, write), Err(DENIED));
+            }
+        }
+        replace(&dir, OsStr::new("1"), REVOKE).unwrap();
+        let lock = Locked::open(&dir).unwrap();
+        assert_eq!(
+            authorize_cancel(&lock, WAREHOUSE, 40, "RN-001", 1),
+            Err(DENIED)
+        );
+    }
+
+    #[test]
+    fn one_unposted_target_prevents_the_entire_policy_replacement() {
+        let case = Case::create();
+        let dir = case.store();
+        assert_eq!(replace(&dir, OsStr::new("0"), CANCEL), Err(INVALID));
+        assert_eq!(inspect(&dir), Err("NO_ACCESS_POLICY"));
+        // Step 8 cancelled RN-001. Revision 2 is the cancellation itself,
+        // revision 3 is still in the future. RN-002 has only revision 1.
+        append_steps(&dir, 8);
+        let original = replace(&dir, OsStr::new("0"), CANCEL).unwrap();
+        let file_state = |name: &str| {
+            let path = dir.join(name);
+            (fs::metadata(&path).unwrap().ino(), fs::read(path).unwrap())
+        };
+        let policy = file_state(NAME);
+        let history = file_state("history.json");
+        for (document, revision) in [("RN-001", 2), ("RN-001", 3), ("RN-002", 2), ("NONE", 1)] {
+            let raw = serde_json::to_vec(&json!({"warehouse":WAREHOUSE,"members":[
+                {"uid":40,"role":"cancel","document":"RN-002","document_revision":1},
+                {"uid":41,"role":"cancel","document":document,"document_revision":revision}
+            ]}))
+            .unwrap();
+            assert_eq!(replace(&dir, OsStr::new("1"), &raw), Err(INVALID));
+            assert_eq!(file_state(NAME), policy);
+            assert_eq!(file_state("history.json"), history);
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        }
+        assert_eq!(inspect(&dir), Ok(original));
+    }
+
+    #[test]
+    fn restored_posting_can_be_granted_for_retry_even_after_reposting() {
+        let case = Case::create();
+        let dir = case.store();
+        append_steps(&dir, 9);
+        let file = dir.with_file_name("copy.json");
+        let restored = dir.with_file_name("restored");
+        backup::create(&dir, &file).unwrap();
+        let pin = digest(&fs::read(&file).unwrap());
+        backup::restore(&restored, &file, OsStr::new(&pin)).unwrap();
+        assert_eq!(inspect(&restored), Err("NO_ACCESS_POLICY"));
+        let grants = br#"{"warehouse":"SKLAD-01","members":[
+            {"uid":40,"role":"cancel","document":"RN-001","document_revision":1},
+            {"uid":41,"role":"cancel","document":"RN-001","document_revision":3}]}"#;
+        replace(&restored, OsStr::new("0"), grants).unwrap();
+        let lock = Locked::open(&restored).unwrap();
+        assert_eq!(authorize_cancel(&lock, WAREHOUSE, 40, "RN-001", 1), Ok(()));
+        assert_eq!(
+            authorize_cancel(&lock, WAREHOUSE, 40, "RN-001", 3),
+            Err(DENIED)
+        );
+        assert_eq!(authorize_cancel(&lock, WAREHOUSE, 41, "RN-001", 3), Ok(()));
+        assert_eq!(
+            authorize_cancel(&lock, WAREHOUSE, 41, "RN-001", 1),
+            Err(DENIED)
+        );
+    }
+
+    #[test]
+    fn member_fields_are_required_or_forbidden_by_role() {
         let case = Case::create();
         let dir = case.store();
         let original = replace(&dir, OsStr::new("0"), GRANT).unwrap();
         for members in [
             r#"{"uid":1,"role":"read","document":null}"#,
             r#"{"uid":1,"role":"post","document":"RN-001"}"#,
+            r#"{"uid":1,"role":"read","document_revision":null}"#,
+            r#"{"uid":1,"role":"read","document_revision":1}"#,
+            r#"{"uid":1,"role":"post","document_revision":null}"#,
+            r#"{"uid":1,"role":"post","document_revision":1}"#,
+            r#"{"uid":1,"role":"print","document":"RN-001","document_revision":null}"#,
+            r#"{"uid":1,"role":"print","document":"RN-001","document_revision":1}"#,
             r#"{"uid":1,"role":"print"}"#,
             r#"{"uid":1,"role":"print","document":null}"#,
             r#"{"uid":1,"role":"print","document":""}"#,
@@ -401,8 +587,21 @@ mod tests {
             r#"{"uid":1,"role":"print","document":"RN-001"},{"uid":1,"role":"print","document":"RN-002"}"#,
             r#"{"uid":1,"role":"print","document":"RN-001"},{"uid":1,"role":"read"}"#,
             r#"[1,"print","RN-001"]"#,
+            r#"{"uid":1,"role":"cancel","document_revision":1}"#,
+            r#"{"uid":1,"role":"cancel","document":null,"document_revision":1}"#,
+            r#"{"uid":1,"role":"cancel","document":"rn-001","document_revision":1}"#,
+            r#"{"uid":1,"role":"cancel","document":"RN-001"}"#,
+            r#"{"uid":1,"role":"cancel","document":"RN-001","document_revision":null}"#,
+            r#"{"uid":1,"role":"cancel","document":"RN-001","document_revision":0}"#,
+            r#"{"uid":1,"role":"cancel","document":"RN-001","document_revision":-1}"#,
+            r#"{"uid":1,"role":"cancel","document":"RN-001","document_revision":1.0}"#,
+            r#"{"uid":1,"role":"cancel","document":"RN-001","document_revision":"1"}"#,
+            r#"{"uid":1,"role":"cancel","document":"RN-001","document_revision":4294967296}"#,
+            r#"{"uid":1,"role":"cancel","document":"RN-001","document_revision":1,"document_revision":1}"#,
+            r#"[1,"cancel","RN-001",1]"#,
         ] {
             let raw = format!(r#"{{"warehouse":"SKLAD-01","members":[{members}]}}"#);
+            assert!(matches!(parse(raw.as_bytes()), Err(INVALID)), "{members}");
             assert_eq!(
                 replace(&dir, OsStr::new("1"), raw.as_bytes()),
                 Err(INVALID),
@@ -512,6 +711,10 @@ mod tests {
         assert_eq!(authorize(&lock, WAREHOUSE, 20, true), Err(DENIED));
         assert_eq!(authorize_member(&lock, WAREHOUSE, 20), Err(DENIED));
         assert_eq!(authorize_print(&lock, WAREHOUSE, 20, "RN-001"), Err(DENIED));
+        assert_eq!(
+            authorize_cancel(&lock, WAREHOUSE, 20, "RN-001", 1),
+            Err(DENIED)
+        );
     }
 
     #[test]
@@ -538,7 +741,14 @@ mod tests {
         policy.members[0].uid = 10;
         policy.members[0].document = Some("RN-001".into());
         damaged.push(encode(&policy).unwrap());
+        policy.members[0].role = Role::Cancel;
+        damaged.push(encode(&policy).unwrap());
+        policy.members[0].document_revision = Some(0);
+        damaged.push(encode(&policy).unwrap());
         policy.members[0].role = Role::Print;
+        policy.members[0].document_revision = Some(1);
+        damaged.push(encode(&policy).unwrap());
+        policy.members[0].document_revision = None;
         policy.members[0].document = Some("rn-001".into());
         damaged.push(encode(&policy).unwrap());
         policy.members[0].document = None;

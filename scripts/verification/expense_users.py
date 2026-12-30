@@ -148,10 +148,93 @@ def receipt(request_id, position, step):
     return dict(schema="rentgen.expense.receipt/1", request_id=request_id, position=position, step=step)
 
 
+def contend(container, owner, stock, corrected, requests):
+    """Both peers must finish sending before either permits dispatch."""
+    together = Barrier(2)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = {uid: pool.submit(contender, container, uid, together) for uid in requests}
+        replies = {uid: job.result() for uid, job in jobs.items()}
+    ordered = sorted(replies, key=lambda uid: success(replies[uid])["position"])
+    commands = [requests[uid]["operation"]["command"] for uid in ordered]
+    closing = [dict(sku="CABLE", milli=0), *corrected["trace"]["steps"][2]["balances"][1:]]
+    tail = [
+        dict(document=commands[0]["document"], op="post", revision=1, posted=True, status="OK",
+             movements=[dict(sku="CABLE", delta_milli=-5000)], balances=closing),
+        dict(document=commands[1]["document"], op="post", revision=0, posted=False,
+             status="INSUFFICIENT_STOCK", movements=[], balances=closing),
+    ]
+    for index, uid in enumerate(ordered):
+        exact_reply(replies[uid], receipt(f"U{uid}:LAST", index + 4, tail[index]))
+    scenario, trace = corrected["scenario"], corrected["trace"]
+    final = owner("report", stock=stock)
+    assert final == dict(scenario=dict(scenario, commands=scenario["commands"] + commands),
+                         trace=dict(trace, steps=trace["steps"] + tail))
+    return final, {uid: replies[uid] for uid in ordered}
+
+
+def resume_contention(container, owner, call, access, requests, corrected, base_copy, source_copy):
+    """Restore three entries, post twice, then restore the resulting five entries."""
+    stock, restored = f"{PRIVATE}/resumed", f"{PRIVATE}/resumed-restored"
+    base_file, base = base_copy
+    source_file, source = source_copy
+
+    def restore(path, saved, backup, expected):
+        assert owner("restore", saved, backup["sha256"], stock=path) == expected
+        refused(invoke(container, OWNER, "permissions", path), "NO_ACCESS_POLICY")
+        refused(invoke(container, OWNER, "serve", path, LINK, "1"), "NO_ACCESS_POLICY")
+        policy = access(0, {ALICE: "post", BOB: "post"}, stock=path)
+        assert owner("permissions", stock=path) == policy
+
+    def retry(path):
+        with serve(container, 2, stock=path):
+            for uid in replies:
+                assert call(uid, requests[uid]) == replies[uid]
+        assert owner("backup", f"{path}-retried.json", stock=path) == backup
+
+    def checksums(*paths):
+        return subprocess.check_output(command(container, OWNER, "sha256sum", *paths),
+                                       stdin=subprocess.DEVNULL, timeout=TIMEOUT, text=True).splitlines()
+
+    original = (f"{STOCK}/history.json", f"{STOCK}/access.json")
+    frozen = checksums(*original)
+    restore(stock, base_file, base, corrected)
+    with serve(container, 2, stock=stock):
+        # LAST is new for both UIDs here. The earlier race may have had a different winner.
+        final, replies = contend(container, owner, stock, corrected, requests)
+    saved = f"{PRIVATE}/resumed.json"
+    backup = owner("backup", saved, stock=stock)
+    assert backup["entries"] == 5 and backup["warehouse"] == base["warehouse"]
+    retry(stock)
+    restore(restored, saved, backup, final)
+    retry(restored)
+    copies = {base_file: base, source_file: source, saved: backup}
+    modes = subprocess.check_output(command(container, OWNER, "stat", "-c", "%u:%g:%a:%h:%s", *copies),
+                                    stdin=subprocess.DEVNULL, timeout=TIMEOUT, text=True)
+    assert modes.splitlines() == [f"{OWNER}:{GROUP}:600:1:{summary['bytes']}" for summary in copies.values()]
+    assert checksums(*original, *copies) == frozen + [
+        f"{summary['sha256']}  {path}" for path, summary in copies.items()]
+    tail = final["trace"]["steps"][3:]
+    return dict(base_entries=base["entries"], entries=backup["entries"], connected_before_eof=len(replies),
+                posted=sum(s["posted"] for s in tail), refused=sum(s["status"] == "INSUFFICIENT_STOCK" for s in tail),
+                closing_milli=tail[-1]["balances"][0]["milli"], policy_absent=True, restart_retries_identical=True,
+                restored_retries_identical=True, backup_unchanged=True, source_unchanged=True)
+
+
 def turnover(columns):
     request = dict(schema="rentgen.expense.query/1", after=0, through=1,
                    text=f"ВЫБРАТЬ {columns} ИЗ Обороты ГДЕ Товар = &Товар", parameters={"Товар": "CABLE"})
     return dict(action="query", request=json.dumps(request, ensure_ascii=False))
+
+
+def warehouse_actions(warehouse, document, base, change):
+    # Each request is valid for this snapshot. Even an ordinary apply that
+    # cancels the very same document requires unrestricted posting rights.
+    return [
+        dict(action="report"), dict(action="attest"), turnover("Расход"),
+        dict(action="apply", operation=dict(warehouse=warehouse, request_id="UNDO",
+             command=dict(op="cancel", document=document, expected_revision=1, lines=[]))),
+        dict(action="correct", request_id="EDIT", base_sha256=base, change=change),
+    ]
 
 
 def document_access(container, owner, call, access, opening, issue, change):
@@ -197,12 +280,7 @@ def document_access(container, owner, call, access, opening, issue, change):
         active = owner("backup", f"{PRIVATE}/documents-before.json", stock=stock)
         assert active["entries"] == 2
         base = owner("attest", stock=stock)["scenario_sha256"]
-        denied = [
-            dict(action="report"), dict(action="attest"), turnover("Расход"),
-            dict(action="apply", operation=dict(warehouse=warehouse, request_id="UNDO",
-                 command=dict(op="cancel", document=first, expected_revision=1, lines=[]))),
-            dict(action="correct", request_id="EDIT", base_sha256=base, change=change),
-        ]
+        denied = warehouse_actions(warehouse, first, base, change)
         exact_reply(call(BOB, one), first_form)
         refused(call(BOB, two))
         for request in denied:
@@ -243,6 +321,101 @@ def document_access(container, owner, call, access, opening, issue, change):
                 other_denied=True, denied_actions=[request["action"] for request in denied],
                 live_switch=True, not_posted=["absent", "cancelled"], current_revision=current["revision"],
                 live_revocation=True, history_unchanged=True, restored_regrant=True)
+
+
+def cancellation(container, owner, call, access, opening, issue, change):
+    stock, restored = f"{PRIVATE}/cancel", f"{PRIVATE}/cancel-restored"
+    warehouse, document = opening["warehouse"], "RN-001"
+    grant = dict(role="cancel", document=document, document_revision=1)
+    undo = dict(action="cancel", request_id="UNDO-1", document=document, expected_revision=1)
+    expected = dict(schema="rentgen.expense.cancellation/1", document=document, revision=2, posted=False)
+    first = issue["command"]
+    other = dict(first, document="RN-002", lines=[dict(sku="DUCT", milli=1000)])
+    again = dict(first, expected_revision=2, lines=[dict(sku="CABLE", milli=1000)])
+
+    def post(position, command):
+        op = dict(warehouse=warehouse, request_id=f"POST-{position}", command=command)
+        result = owner("apply", "-", body=op, stock=stock)
+        step = result["step"]
+        assert result == receipt(op["request_id"], position, step)
+        assert (step["document"], step["status"], step["revision"], step["posted"]) == (
+            command["document"], "OK", command["expected_revision"] + 1, True)
+        return step
+
+    def history_stamp(path):
+        # Even replacing the history with identical bytes would change its inode.
+        return subprocess.check_output(command(container, OWNER, "stat", "-c", "%d:%i:%z", f"{path}/history.json"),
+                                       stdin=subprocess.DEVNULL, timeout=TIMEOUT)
+
+    assert owner("init", "-", body=opening, stock=stock)["scenario"] == opening
+    access(0, {BOB: grant}, stock=stock, error="INVALID_ACCESS")
+    issued, foreign = post(1, first), post(2, other)
+    access(0, {BOB: dict(grant, document_revision=3)}, stock=stock, error="INVALID_ACCESS")
+    access(0, {ALICE: grant}, stock=stock)
+    base = owner("attest", stock=stock)["scenario_sha256"]
+    denied = warehouse_actions(warehouse, document, base, change)
+    denied.insert(3, dict(action="print", document=document))
+    active = owner("backup", f"{PRIVATE}/cancel-active.json", stock=stock)
+    with serve(container, 11 + len(denied), stock=stock):
+        refused(call(BOB, undo))
+        policy = access(1, {BOB: grant, ALICE: grant}, stock=stock)
+        assert owner("permissions", stock=stock) == policy
+        for code in (other["document"], "RN-404"):
+            refused(call(BOB, dict(undo, document=code)))
+        for request in denied:
+            refused(call(BOB, request))
+        assert owner("backup", f"{PRIVATE}/cancel-denied.json", stock=stock) == active
+
+        done = call(BOB, undo)
+        exact_reply(done, expected)
+        cancelled = history_stamp(stock)
+        assert call(BOB, undo) == done
+        # A different UID cannot retrieve Bob's receipt using the same local ID.
+        refused(call(ALICE, undo), "STALE_REVISION")
+        refused(call(BOB, dict(undo, request_id="UNDO-2")), "STALE_REVISION")
+        assert history_stamp(stock) == cancelled
+        renewed = post(4, again)
+        reposted = history_stamp(stock)
+        saved = f"{PRIVATE}/cancel.json"
+        backup = owner("backup", saved, stock=stock)
+        assert backup["entries"] == 4
+        refused(call(BOB, dict(undo, request_id="UNDO-3", expected_revision=3)))
+        refused(call(BOB, dict(undo, request_id="UNDO-2")), "STALE_REVISION")
+        access(2, {ALICE: grant}, stock=stock)
+        refused(call(BOB, undo))
+        access(3, {BOB: grant}, stock=stock)
+        assert call(BOB, undo) == done
+    assert history_stamp(stock) == reposted
+
+    final = owner("report", stock=stock)
+    cancel = dict(op="cancel", document=document, expected_revision=1, lines=[])
+    assert final["scenario"] == dict(opening, commands=[first, other, cancel, again])
+    moves = [dict(sku="CABLE", delta_milli=12500), dict(sku="SOCKET", delta_milli=4000)]
+    balances = [*opening["opening"][:3], dict(sku="DUCT", milli=74000)]
+    returned = dict(document=document, op="cancel", revision=2, posted=False, status="OK",
+                    movements=moves, balances=balances)
+    assert final["trace"]["steps"] == [issued, foreign, returned, renewed]
+    assert renewed["balances"] == [dict(sku="CABLE", milli=119000), *balances[1:]]
+    register = owner("register", "0", "4", stock=stock)
+    assert (register["posted"], register["cancelled"], register["rejected"]) == (3, 1, 0)
+    assert [m for m in register["movements"] if m["reverses_step"] is not None] == [
+        dict(step=3, document=document, revision=2, op="cancel", **move, reverses_step=1) for move in moves]
+    assert owner("backup", f"{PRIVATE}/cancel-retried.json", stock=stock) == backup
+    assert owner("restore", saved, backup["sha256"], stock=restored) == final
+    refused(invoke(container, OWNER, "permissions", restored), "NO_ACCESS_POLICY")
+    refused(invoke(container, OWNER, "serve", restored, LINK, "1"), "NO_ACCESS_POLICY")
+    access(0, {BOB: grant}, stock=restored)
+    recovered = history_stamp(restored)
+    with serve(container, 1, stock=restored):
+        assert call(BOB, undo) == done
+    assert history_stamp(restored) == recovered
+    assert owner("backup", f"{PRIVATE}/cancel-recovered.json", stock=restored) == backup
+    return dict(document=document, granted_revision=grant["document_revision"], cancelled_revision=returned["revision"],
+                reposted_revision=renewed["revision"], entries=backup["entries"], returns=register["cancelled"],
+                pregrant_denied=True, future_grant_refused=True, other_denied=True,
+                denied_actions=[request["action"] for request in denied], exact_receipt=True, retry_identical=True,
+                stale_refused=True, revoked_retry_denied=True, repost_protected=True, regrant_retry_identical=True,
+                policy_absent=True, restored_retry_identical=True, backup_unchanged=True)
 
 
 def exercise(container, peer_digest):
@@ -349,6 +522,10 @@ def exercise(container, peer_digest):
         post=receipt("U22102:FIX-P", 3, steps[2]),
     )
 
+    base_file = f"{PRIVATE}/corrected.json"
+    base_backup = owner("backup", base_file)
+    assert base_backup["entries"] == 3 and base_backup["warehouse"] == warehouse
+
     # Release both connected clients together. Either UID may win the last five metres.
     requests = {}
     for uid, document in ((ALICE, "RN-002"), (BOB, "RN-003")):
@@ -357,24 +534,8 @@ def exercise(container, peer_digest):
     with serve(container, 18):
         assert success(call(BOB, report)) == corrected
         access(1, {BOB: "post", ALICE: "post"})
-        together = Barrier(2)
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            jobs = {uid: pool.submit(contender, container, uid, together) for uid in requests}
-            replies = {uid: job.result() for uid, job in jobs.items()}
-        results = {uid: success(reply) for uid, reply in replies.items()}
-        ordered = sorted(results, key=lambda uid: results[uid]["position"])
-        final = owner("report")
-        tail = final["trace"]["steps"][3:]
-        assert final["trace"]["steps"] == steps + [results[uid]["step"] for uid in ordered]
-        commands = prefix + [requests[uid]["operation"]["command"] for uid in ordered]
-        assert final["scenario"] == dict(opening, commands=commands)
-        assert [(s["status"], s["revision"], s["posted"]) for s in tail] == [
-            ("OK", 1, True), ("INSUFFICIENT_STOCK", 0, False)]
-        assert tail[0]["movements"] == [dict(sku="CABLE", delta_milli=-5000)] and not tail[1]["movements"]
-        closing = [dict(sku="CABLE", milli=0), *steps[2]["balances"][1:]]
-        assert tail[0]["balances"] == tail[1]["balances"] == closing
-        for i, uid in enumerate(ordered):
-            assert results[uid] == receipt(f"U{uid}:LAST", i + 4, tail[i])
+        final, replies = contend(container, owner, STOCK, corrected, requests)
+        for uid in replies:
             assert call(uid, requests[uid]) == replies[uid]
         assert call(ALICE, order) == original and call(ALICE, fix) == fixed
 
@@ -494,21 +655,25 @@ def exercise(container, peer_digest):
         access(1, {BOB: "post"}, stock=replica)
         assert call(BOB, requests[BOB]) == replies[BOB]
     assert owner("backup", f"{PRIVATE}/replica.json", stock=replica) == backup
+    documents = document_access(container, owner, call, access, opening, issue, change)
+    cancelled = cancellation(container, owner, call, access, opening, issue, change)
+    resumed = resume_contention(container, owner, call, access, requests, corrected,
+                                (base_file, base_backup), (saved, backup))
     assert owner("backup", f"{PRIVATE}/source.json") == backup
     assert owner("permissions") == original_policy
-    documents = document_access(container, owner, call, access, opening, issue, change)
     return dict(
         access_revisions=revisions, stale_access_refused=True, direct_access_refused=True,
         forged_uid_refused=True, read_only_enforced=True, live_revocation=True, read_regrant=True,
         query=dict(read_and_post_match=True, projection_only=True, syntax_refused=True,
                    history_unchanged=True, revoked_before_parse=True, read_regrant=True),
-        document_access=documents,
+        document_access=documents, cancellation=cancelled,
         correction=dict(rejected_milli=121000, posted_milli=115000, revision=steps[2]["revision"]),
         contention_connected_before_eof=len(replies),
-        contention=[dict(request_id=results[uid]["request_id"], position=results[uid]["position"],
-                         status=results[uid]["step"]["status"]) for uid in ordered],
-        closing_cable_milli=tail[-1]["balances"][0]["milli"], retries_identical=True,
+        contention=[dict(request_id=result["request_id"], position=result["position"],
+                         status=result["step"]["status"]) for result in map(success, replies.values())],
+        closing_cable_milli=final["trace"]["steps"][-1]["balances"][0]["milli"], retries_identical=True,
         reopened=True, owner_steps=len(final["trace"]["steps"]),
+        resumed=resumed,
         disconnect=dict(peer_cut_sha256=peer_digest, truncated_unchanged=True, listener_survived=True,
                         committed_before_retry=committed["entries"], restarted_retry_identical=True,
                         revoked_read_refused=True, revoked_retry_refused=True, revoked_write_refused=True,

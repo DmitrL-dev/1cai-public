@@ -3,6 +3,7 @@ use super::*;
 use rentgen_posting_core::model::Report;
 use std::os::unix::fs::PermissionsExt;
 
+pub(super) mod compare;
 pub(super) mod delta;
 
 const SCHEMA: &str = "rentgen.expense.backup/1";

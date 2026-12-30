@@ -45,7 +45,7 @@ impl Delta {
 // History::report has already validated request keys, revisions and the wire
 // schema. Only peer IDs reserve -C/-P for an atomic correction. Owner IDs
 // with those suffixes can also be independent, ordinary operations.
-fn check_pairs(history: &History, report: &Report, split: usize) -> Result<()> {
+pub(super) fn check_pairs(history: &History, report: &Report, split: usize) -> Result<()> {
     let mut rows = history.entries.iter().zip(&report.trace.steps).enumerate();
     while let Some((_, (entry, step))) = rows.next() {
         let Some((_, local)) = entry.request_id.split_once(':') else {

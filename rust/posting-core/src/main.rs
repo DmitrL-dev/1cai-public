@@ -198,6 +198,8 @@ fn execute() -> Result<bool, &'static str> {
             #[cfg(target_os = "linux")]
             println!("rentgen-expense journal query DIR <query.json|->\nrentgen-expense journal print-form DIR STEP");
             #[cfg(target_os = "linux")]
+            println!("rentgen-expense journal compare-backups BASE_FILE BASE_SHA256 CURRENT_FILE CURRENT_SHA256");
+            #[cfg(target_os = "linux")]
             println!("rentgen-expense journal backup-delta DIR BASE_FILE BASE_SHA256 DELTA_FILE\nrentgen-expense journal restore-delta NEW_DIR BASE_FILE BASE_SHA256 DELTA_FILE DELTA_SHA256");
             #[cfg(target_os = "linux")]
             println!("rentgen-expense journal access DIR EXPECTED_REVISION <policy.json|->\nrentgen-expense journal permissions DIR\nrentgen-expense journal serve DIR CHANNEL CONNECTIONS\nrentgen-expense journal call CHANNEL OWNER_UID <request.json|->");

@@ -9,8 +9,9 @@
 на Linux проверили перенос и восстановление двух полных копий.
 В [проверке `3fefeef`](../../docs/product/evidence/expense-3fefeef.json) повторили
 этот маршрут и [сверили дополнение и печатную форму](../../scripts/verification/expense_transfer.py).
-[Шаг 12 и возврат к шагу 11](#продолжить-работу-и-вернуться-к-шагу-11)
-добавлены в сценарий проверки и ещё ждут CI.
+В [проверке `9fff05a`](../../docs/product/evidence/expense-9fff05a.json)
+после восстановления [провели RN-003 и отдельно вернулись к шагу 11](#продолжить-работу-и-вернуться-к-шагу-11).
+Новая команда [сравнения копий](#оценить-потери-перед-возвратом) ещё ждёт CI.
 
 ## Сверить расчёт до переноса
 
@@ -264,7 +265,10 @@ cmp "$work/11.backup" "$work/from-delta.backup"
 
 ## Продолжить работу и вернуться к шагу 11
 
-Это новая часть [сценария проверки](../../scripts/verification/expense_transfer.py).
+В `9fff05a` [этот опыт](../../scripts/verification/expense_transfer.py) прошёл
+на Linux. После перезапуска повтор вернул ту же квитанцию без второго
+списания. Исходный журнал остался на шаге 11.
+
 Продолжайте в том же сеансе. Оставьте исходный `$live` на шаге 11.
 Выдачу по `RN-003` проведите только в `$recovered`, который получили
 из полной копии и дополнения. Сохраните исходные строки вместе с ID.
@@ -293,15 +297,57 @@ jq '{document,revision,lines,totals}' "$work/print-12.json"
 Если в повторе с тем же ID заменить строки их итогами, получится
 `REQUEST_CONFLICT`. Несмотря на равенство сумм, тело команды изменилось.
 
-**Остановите ввод и сохраните копию с шагом 12.** Для отката оставьте
-свободным имя `rollback-11`. Команда сама создаёт новый каталог. Уже
-существующий, даже пустой, даст `ALREADY_EXISTS`. Возьмите `$final_sha`
-от `11.backup`. Хеш копии с шагом 12 здесь даст `BACKUP_MISMATCH`.
+### Оценить потери перед возвратом
+
+[Сравнение двух полных копий](README.md#сравнение-двух-полных-копий)
+реализовано и ещё ждёт проверки в CI. Команда `compare-backups` только
+читает файлы и показывает, что останется за пределами старой копии.
+Она не восстанавливает журнал и не проверяет, были ли записи после
+создания файлов.
+
+**Остановите ввод и сохраните копию с шагом 12.** Первой укажите
+`11.backup` и её `$final_sha` из квитанции `11.json`. Второй — `12.backup`
+и её собственный `$sha12` из `12.json`. Храните квитанции отдельно.
+Не подставляйте вместо них хеши, заново вычисленные по проверяемым файлам.
 
 ```sh
 "$bin" journal backup "$recovered" "$work/12.backup" > "$work/12.json"
 sha12=$(jq -er 'select(.entries == 12) | .sha256' "$work/12.json")
 test "$(sha256sum < "$work/12.backup" | cut -d ' ' -f 1)" = "$sha12"
+preview=$("$bin" journal compare-backups "$work/11.backup" "$final_sha" \
+  "$work/12.backup" "$sha12")
+interval=$("$bin" journal register "$recovered" 11 12)
+jq -e --arg old "$final_sha" --arg new "$sha12" --argjson interval "$interval" '
+  select(.schema == "rentgen.expense.backup-comparison/1" and .warehouse == "SKLAD-01" and
+         .base_sha256 == $old and .current_sha256 == $new and
+         .base_entries == 11 and .current_entries == 12 and
+         .status == "extended" and .register == $interval) | .missing
+' <<< "$preview"
+```
+
+В `missing` ожидается одна запись.
+
+```json
+[{"step":12,"document":"RN-003","op":"post","revision":1,"status":"OK","posted":true}]
+```
+
+В копии на шаге 11 нет выдачи трёх розеток и 3,75 м кабеля. В `register`
+должны быть те же два движения, что в журнале за шаг 12. UID и ID запросов
+в сравнении отсутствуют. Для повторного ввода сохраните `$request`.
+При `BACKUP_DIVERGED` истории расходятся. Не переносите операции между
+ними автоматически. Обратный порядок этих двух копий даст `BACKUP_REVERSED`,
+а чужой хеш у любого файла — `BACKUP_MISMATCH`.
+
+**Если нужна только оценка, остановитесь здесь.**
+
+### Восстановить шаг 11 отдельно
+
+Следующие команды относятся только к учебному примеру. Оставьте свободным
+имя `rollback-11`. Команда `restore` сама создаст каталог. Уже существующий,
+даже пустой, даст `ALREADY_EXISTS`. Сохраните оба журнала `$live`
+и `$recovered`. Переключения пользователей и отката рабочей базы здесь нет.
+
+```sh
 rollback="$work/rollback-11"
 "$bin" journal restore "$rollback" "$work/11.backup" "$final_sha" | cmp - "$work/report-11.json"
 "$bin" journal apply "$rollback" "$work/extra.json" | cmp - "$work/receipt.json"
@@ -319,16 +365,23 @@ rollback="$work/rollback-11"
 "$bin" journal print-form "$rollback" 12 | cmp - "$work/print-12.json"
 "$bin" journal backup "$rollback" "$work/replayed-12.backup" > "$work/replayed-12.json"
 cmp "$work/12.backup" "$work/replayed-12.backup"
+replayed_sha=$(jq -er 'select(.entries == 12) | .sha256' "$work/replayed-12.json")
+"$bin" journal compare-backups "$work/12.backup" "$sha12" \
+  "$work/replayed-12.backup" "$replayed_sha" |
+  jq -e '.status == "identical" and .missing == [] and .register == null'
 "$bin" journal report "$live" | cmp - "$work/report-11.json"
 ```
 
-Квитанции, формы и полные копии с шагом 12 должны совпасть побайтно.
+В `9fff05a` после повтора в отдельном каталоге квитанции, формы и полные
+копии с шагом 12 совпали побайтно. Журнал с новой выдачей остался цел.
+
 Восстановление не переносит последующие документы автоматически и не
 отменяет уже выполненную выдачу. Не ведите запись параллельно в двух
 копиях. Перед продолжением сверьте все новые операции и выберите один
 журнал. В нём [выдайте права заново](README.md#два-пользователя-одного-склада)
-после проверки UID. Права на [отдельную накладную](README.md#печать-одной-накладной-через-канал)
-тоже не восстанавливаются.
+после проверки UID. Права на [печать накладной](README.md#печать-одной-накладной-через-канал)
+и [отмену одной ревизии](README.md#отмена-одной-ревизии-через-канал)
+в резервную копию не входят.
 
 ## Если ответ не пришёл
 

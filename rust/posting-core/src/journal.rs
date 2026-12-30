@@ -445,6 +445,9 @@ pub(super) fn execute(args: &[OsString]) -> Result<()> {
         [cmd, dir, step] if cmd == "print-form" => {
             super::show_form(&snapshot(Path::new(dir))?, step)
         }
+        [cmd, base, base_pin, current, current_pin] if cmd == "compare-backups" => {
+            super::print(backup::compare::inspect(Path::new(base), base_pin, Path::new(current), current_pin)?)
+        }
         [cmd, dir, base, pin, out] if cmd == "backup-delta" => {
             super::print(backup::delta::create(Path::new(dir), Path::new(base), pin, Path::new(out))?)
         }
@@ -457,7 +460,7 @@ pub(super) fn execute(args: &[OsString]) -> Result<()> {
         [cmd, dir, file, sha256] if cmd == "restore" => {
             super::print(backup::restore(Path::new(dir), Path::new(file), sha256)?)
         }
-        _ => Err("USAGE: journal init DIR INPUT | apply DIR OPERATION | attest DIR | correct DIR REQUEST_ID SCENARIO_SHA256 INPUT | report DIR | export DIR | register DIR AFTER THROUGH | query DIR INPUT | transfer NEW_DIR SCENARIO REPORT RUN_ID TRUSTED_PLAN_SHA256 THROUGH | print-form DIR STEP | backup DIR FILE | restore NEW_DIR FILE TRUSTED_SHA256 | backup-delta DIR BASE_FILE BASE_SHA256 DELTA_FILE | restore-delta NEW_DIR BASE_FILE BASE_SHA256 DELTA_FILE DELTA_SHA256 | access DIR EXPECTED_REVISION INPUT | permissions DIR | serve DIR CHANNEL CONNECTIONS | call CHANNEL OWNER_UID INPUT"),
+        _ => Err("USAGE: journal init DIR INPUT | apply DIR OPERATION | attest DIR | correct DIR REQUEST_ID SCENARIO_SHA256 INPUT | report DIR | export DIR | register DIR AFTER THROUGH | query DIR INPUT | transfer NEW_DIR SCENARIO REPORT RUN_ID TRUSTED_PLAN_SHA256 THROUGH | print-form DIR STEP | backup DIR FILE | restore NEW_DIR FILE TRUSTED_SHA256 | compare-backups BASE_FILE BASE_SHA256 CURRENT_FILE CURRENT_SHA256 | backup-delta DIR BASE_FILE BASE_SHA256 DELTA_FILE | restore-delta NEW_DIR BASE_FILE BASE_SHA256 DELTA_FILE DELTA_SHA256 | access DIR EXPECTED_REVISION INPUT | permissions DIR | serve DIR CHANNEL CONNECTIONS | call CHANNEL OWNER_UID INPUT"),
     }
 }
 

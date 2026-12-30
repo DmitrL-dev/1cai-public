@@ -6,7 +6,11 @@ use super::{
     RequestScope, Result, CORRUPT, MAX_OPERATION, UNSAFE,
 };
 use rentgen_posting_core::{
-    application, correction::Correction, ledger::valid_code, model::Line, print_form, query,
+    application,
+    correction::Correction,
+    ledger::valid_code,
+    model::{Command, Line},
+    print_form, query,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -22,6 +26,11 @@ enum Request {
     Attest {},
     Print {
         document: String,
+    },
+    Cancel {
+        request_id: String,
+        document: String,
+        expected_revision: u32,
     },
     Query {
         // Give the query decoder the original JSON, including duplicate
@@ -120,12 +129,77 @@ fn print_document(history: &History, document: &str) -> Result<Document> {
     })
 }
 
+#[derive(Serialize)]
+struct Cancellation {
+    schema: &'static str,
+    document: String,
+    revision: u32,
+    posted: bool,
+}
+
+fn cancel_document(
+    lock: &Locked,
+    mut history: History,
+    scope: RequestScope,
+    request_id: String,
+    document: String,
+    expected_revision: u32,
+) -> Result<Cancellation> {
+    check_id(&history, scope, &request_id, false)?;
+    let operation = Operation {
+        warehouse: history.initial.warehouse.clone(),
+        request_id,
+        command: Command {
+            op: "cancel".into(),
+            document: document.clone(),
+            expected_revision,
+            lines: Vec::new(),
+        },
+    };
+    // apply_scoped also stages business rejections in memory. Drop those
+    // with this private copy so they consume neither a slot nor a request ID.
+    let (receipt, appended) = history
+        .apply_scoped(scope, operation)
+        .map_err(|e| match e {
+            "HISTORY_FULL" => "SERVICE_UNAVAILABLE",
+            _ => e,
+        })?;
+    let step = receipt.step;
+    if step.status != "OK" {
+        return Err("STALE_REVISION");
+    }
+    if step.document != document
+        || step.op != "cancel"
+        || step.posted
+        || expected_revision.checked_add(1) != Some(step.revision)
+    {
+        return Err(CORRUPT);
+    }
+    if appended {
+        lock.write(&history)?;
+    } else {
+        // An earlier successful rename may have lost its acknowledgement.
+        lock.durable()?;
+    }
+    Ok(Cancellation {
+        schema: "rentgen.expense.cancellation/1",
+        document,
+        revision: step.revision,
+        posted: false,
+    })
+}
+
 fn serve_locked(lock: &Locked, history: History, uid: u32, raw: &[u8]) -> Result<Value> {
     let warehouse = &history.initial.warehouse;
     access::authorize_member(lock, warehouse, uid)?;
     let request = parse(raw)?;
     match &request {
         Request::Print { document } => access::authorize_print(lock, warehouse, uid, document)?,
+        Request::Cancel {
+            document,
+            expected_revision,
+            ..
+        } => access::authorize_cancel(lock, warehouse, uid, document, *expected_revision)?,
         Request::Report {} | Request::Attest {} | Request::Query { .. } => {
             access::authorize(lock, warehouse, uid, false)?
         }
@@ -137,6 +211,18 @@ fn serve_locked(lock: &Locked, history: History, uid: u32, raw: &[u8]) -> Result
     let output = match request {
         Request::Report {} => serde_json::to_value(history.report()?),
         Request::Print { document } => serde_json::to_value(print_document(&history, &document)?),
+        Request::Cancel {
+            request_id,
+            document,
+            expected_revision,
+        } => serde_json::to_value(cancel_document(
+            lock,
+            history,
+            scope,
+            request_id,
+            document,
+            expected_revision,
+        )?),
         Request::Attest {} => {
             let bytes = scenario_bytes(&history)?;
             serde_json::to_value(application::attest(&bytes)?)
@@ -197,6 +283,9 @@ pub(super) fn serve(dir: &Path, path: &Path, count: &OsStr) -> Result<()> {
     }
     channel::serve(&anchor, path, count)
 }
+
+#[cfg(test)]
+mod cancel_tests;
 
 #[cfg(test)]
 mod tests {
