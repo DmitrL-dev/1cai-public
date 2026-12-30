@@ -281,6 +281,8 @@ def test_other_authorized_windows_project_gets_its_own_identity(handoff):
     ("metadata", dict(project_id="11111111-1111-4111-8111-111111111111"), "PROJECT"),
     ("metadata", dict(project_id=PROJECT.upper()), "PROJECT"),
     ("metadata", dict(revision=1), "PROJECT"),
+    ("metadata", dict(revision=2.0), "PROJECT"),
+    ("metadata", dict(source_revision=True), "PROJECT"),
     ("metadata", dict(source_revision=2), "PROJECT"),
     ("metadata.old", dict(project_id="other"), "ARCHIVE"),
     ("metadata.new", dict(analyzer_started=True), "ARCHIVE"),
@@ -347,12 +349,26 @@ def test_public_result_allows_only_checked_window_observations(handoff):
                   linux_lines_matched=True, restored=True, revoked=bridge.DENIED, engine_started_on_windows=False,
                   runtime_observed=False, call_to_export_confirmed=False, native_session=False, release_authority=False)
 
-    def verify(candidate):
-        bridge.public_result(candidate, stamp, review, binding, chain, pins, desktop)
+    def verify(candidate, reading=handoff.reading):
+        bridge.public_result(candidate, stamp, review, binding, chain, pins, desktop, reading=reading)
 
     verify(result)
+    with refused("READBACK"):
+        verify(result, bridge.DENIED)
+    changed = deepcopy(handoff.reading)
+    for side in ("old", "new"):
+        changed["metadata"][side]["callsite"]["method"] = "Other"
+    with refused("IDENTITY"):
+        verify(result, changed)
     for keys, change, code in (
         ((), dict(extra=True), "RECEIPT"), ((), dict(schema=True), "RECEIPT"),
+        ((), dict(bootstrap_authorizations=["read"]), "RECEIPT"),
+        ((), dict(local_snapshots=result["local_snapshots"][::-1]), "IDENTITY"),
+        ((), dict(local_snapshots=tuple(result["local_snapshots"])), "IDENTITY"),
+        ((), dict(local_snapshots=[digest("other"), result["local_snapshots"][1]]), "IDENTITY"),
+        ((), dict(local_review_id=digest("other")), "IDENTITY"),
+        ((), dict(report_sha256=digest("other")), "IDENTITY"),
+        ((), dict(report_sha256=True), "IDENTITY"),
         (("context",), dict(source="c" * 40), "RECEIPT"),
         (("binding",), dict(editor_launched=0), "RECEIPT"),
         (("binding",), dict(archive_bytes=float(binding["archive_bytes"])), "RECEIPT"),
@@ -381,3 +397,39 @@ def test_public_result_allows_only_checked_window_observations(handoff):
     linux["observation"]["review_lines_sha256"][0] = digest("different Linux line")
     with refused("LINES"):
         verify(result)
+
+
+def test_workspace_removed_before_publication_and_on_failure(tmp_path):
+    other = tmp_path / "owned-fixture"
+    other.mkdir()
+    with bridge._workspace(tmp_path) as (work, _):
+        (work / "profile").mkdir()
+        (work / "profile/private").write_bytes(b"private")
+    assert not work.exists() and other.is_dir()
+    with pytest.raises(RuntimeError, match="window failed"):
+        with bridge._workspace(tmp_path) as (work, _):
+            (work / "evidence").mkdir()
+            raise RuntimeError("window failed")
+    assert not work.exists() and other.is_dir()
+
+
+def test_cleanup_refuses_replaced_directory_even_with_the_expected_layout(tmp_path):
+    moved = tmp_path / "original"
+    with refused("WORKSPACE_CHANGED"):
+        with bridge._workspace(tmp_path) as (work, _):
+            work.rename(moved)
+            (work / "profile").mkdir(parents=True)
+            (work / "profile/unrelated").write_bytes(b"keep")
+    assert moved.is_dir() and (work / "profile/unrelated").read_bytes() == b"keep"
+
+
+def test_cleanup_rejects_an_alias_before_removing_any_files(tmp_path):
+    other = tmp_path / "unrelated"
+    other.write_bytes(b"keep")
+    with refused("WORKSPACE_CHANGED"):
+        with bridge._workspace(tmp_path) as (work, _):
+            (work / "profile").mkdir()
+            (work / "profile/private").write_bytes(b"private")
+            (work / "profile/alias").hardlink_to(other)
+    assert (work / "profile/private").read_bytes() == b"private"
+    assert (work / "profile/alias").samefile(other) and other.read_bytes() == b"keep"

@@ -351,6 +351,7 @@ jobs:
     runs-on: windows-latest
     outputs:
       owned_editor: ${{ steps.owned_editor.outputs.pin }}
+      owned_archive_outcome: ${{ steps.owned_archive.outcome }}
       owned_archive_id: ${{ steps.owned_archive.outputs.artifact-id }}
       owned_archive_digest: ${{ steps.owned_archive.outputs.artifact-digest }}
       semantic_id: ${{ steps.verified_semantic.outputs.artifact-id }}
@@ -405,8 +406,21 @@ jobs:
         with:
           name: verified-core-development
           path: output/editor-input
+      - name: Check the kit ID and producer before fetching the owned editor input
+        id: owned_kit_input
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[owned-editor]')
+        env:
+          OWNED_KIT: ${{ needs.windows-artifacts.outputs.owned_kit }}
+          KIT_ID: ${{ needs.windows-artifacts.outputs.verified_kit_id }}
+          KIT_DIGEST: ${{ needs.windows-artifacts.outputs.verified_kit_digest }}
+        shell: python -I -B {0}
+        run: |
+          import os, runpy
+          wire = runpy.run_path("scripts/verification/owned_editor_binding.py")
+          pin = wire["decoded"](os.environ["OWNED_KIT"])
+          wire["require"](pin["context"] == wire["context"]() and int(wire["producer"]("KIT")["id"]) < 2**53)
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        if: needs.windows-artifacts.outputs.owned_kit != '' && needs.windows-artifacts.outputs.verified_kit_id != ''
+        if: steps.owned_kit_input.outcome == 'success'
         with:
           artifact-ids: ${{ needs.windows-artifacts.outputs.verified_kit_id }}
           merge-multiple: true
@@ -533,11 +547,11 @@ jobs:
           retention-days: 14
       # Two empty-profile series, then an independent Theia series with a
       # visible file and one interrupted restore. Keep the controls on failure.
-      - name: Check out the exact Companion before grouping independent editor context writes
+      - name: Check out the last Companion before the private Windows review channel
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[editor-pairs]')
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: 988653d99493df2cf33523b47570ea46c7649707
+          ref: 3fefeef8809b02e8a34654c4d8e2d6af9be6dcc8
           path: output/reload-control
           sparse-checkout: |
             integrations/open-editor
@@ -553,7 +567,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $control = git -C output/reload-control rev-parse HEAD
-          if ($control -cne '988653d99493df2cf33523b47570ea46c7649707') { throw 'Unexpected reload control' }
+          if ($control -cne '3fefeef8809b02e8a34654c4d8e2d6af9be6dcc8') { throw 'Unexpected reload control' }
           python -I -B output/reload-control/integrations/vscode-rentgen/build.py --output (Join-Path $env:EDITOR_WORKDIR 'control.vsix')
           $supervisor = (Resolve-Path scripts/verification/editor_workbench/supervisor.py).Path
           cargo +1.92.0 run --locked --offline --manifest-path rust/workbench-runtime/Cargo.toml --example window_trial -- $env:EDITOR_WORKDIR pairs $supervisor $env:GITHUB_SHA
@@ -567,7 +581,13 @@ jobs:
           retention-days: 14
 
   owned-editor:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[owned-editor]')
+    # Comparisons run after the archive upload in the same private workspace.
+    # A later failure stays visible on the producer without discarding its accepted inputs.
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      contains(github.event.head_commit.message, '[owned-editor]') && !cancelled() &&
+      (needs.native-editor-workbench.result == 'success' ||
+      (needs.native-editor-workbench.result == 'failure' && needs.native-editor-workbench.outputs.owned_archive_outcome == 'success'))
     needs: native-editor-workbench
     uses: ./.github/workflows/owned-component.yml
     with:

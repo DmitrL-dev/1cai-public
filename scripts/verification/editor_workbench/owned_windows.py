@@ -4,6 +4,7 @@ The bridge never trusts a Linux review ID as authority for a local read. Every
 visible action reopens both archives and both callers through the installed
 Windows Core. No analyzer, executable entry points or external inputs here.
 """
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import re
 import runpy
 import secrets
 import shutil
+import stat
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -114,7 +116,8 @@ def projection(review, stamp, reading):
     project = details["project_id"]
     require(re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", project)
             and project != "11111111-1111-4111-8111-111111111111"
-            and details["revision"] == 2 and details["source_revision"] == 1, "PROJECT")
+            and type(details["revision"]) is int and details["revision"] == 2
+            and type(details["source_revision"]) is int and details["source_revision"] == 1, "PROJECT")
     old, new = (details[k] for k in SIDES)
     require(old["template_declaration"] == new["template_declaration"]
             and old["callsite"] == new["callsite"]
@@ -194,6 +197,14 @@ def private_call(command, cwd, stdin, env, timeout, prefix):
     return wire.decoded(result.stdout)
 
 
+def local_call(root, module, installed, stamp, desktop, mode, timeout=45):
+    args = dict(inputs=str(root.parent / "owned-fixture"), scanner=str(root / "kit" / kit_name(root) / "bsl-scan.exe"),
+                scanner_sha256=installed["scanner_sha256"], semantic=str(module),
+                semantic_sha256=installed["semantic_module_sha256"], review_sha256=stamp["files"]["owned-review.json"])
+    return private_call([root / "python/python.exe", "-I", "-B", "-X", "utf8", HERE / "owned_local.py", mode],
+                        root, args, desktop.workbench.clean_env(), timeout, "OWNED_LOCAL_")
+
+
 def window(temp, root, desktop):
     """Run in the private interpreter, never inside the extension host."""
     pipe_api = desktop.inputs.load(HERE / "owned_pipe.py", "owned_pipe_bridge")
@@ -201,15 +212,11 @@ def window(temp, root, desktop):
     python = root / "python/python.exe"
     require(Path(sys.executable).resolve(strict=True) == python and Path(sys.prefix).resolve() == python.parent,
             "INTERPRETER")
-    args = dict(inputs=str(temp / "owned-fixture"), scanner=str(root / "kit" / kit_name(root) / "bsl-scan.exe"),
-                scanner_sha256=installed["scanner_sha256"], semantic=str(module),
-                semantic_sha256=installed["semantic_module_sha256"], review_sha256=stamp["files"]["owned-review.json"])
     operations = []
 
     def local(mode, timeout=45):
         operations.append(mode)
-        return private_call([python, "-I", "-B", "-X", "utf8", HERE / "owned_local.py", mode], root, args,
-                            desktop.workbench.clean_env(), timeout, "OWNED_LOCAL_")
+        return local_call(root, module, installed, stamp, desktop, mode, timeout)
 
     issued = local("init")
     report, pins = projection(review, stamp, issued)
@@ -264,7 +271,7 @@ def kit_name(root):
     return kit.name
 
 
-def public_result(result, stamp, review, binding, chain, pins, desktop):
+def public_result(result, stamp, review, binding, chain, pins, desktop, *, reading):
     # This is the only boundary between the isolated child and the published
     # observation. Reject unexpected peer fields rather than redacting by name.
     required = {"schema", "scope", "context", "files", "artifacts", "binding", "window", "linux_review_id",
@@ -282,9 +289,13 @@ def public_result(result, stamp, review, binding, chain, pins, desktop):
                                                  "call_to_export_confirmed", "native_session", "release_authority"))
             and result["authorizations"] == ["init", "read", "read", "read", "revoke", "read", "restore", "read"],
             "RECEIPT")
+    require(type(reading) is dict and set(reading) == {"metadata", "source"}, "READBACK")
+    report, expected = projection(review, stamp, reading)
     pair = result["local_snapshots"]
-    require(type(pair) is list and len(pair) == 2 and result["local_review_id"] != result["linux_review_id"]
-            and all(re.fullmatch("[a-f0-9]{64}", value)
+    require(type(pair) is list and pair == [report[k]["snapshot"] for k in SIDES]
+            and result["local_review_id"] == expected["review_id"]
+            and result["report_sha256"] == expected["report_sha256"]
+            and all(type(value) is str and re.fullmatch("[a-f0-9]{64}", value)
                     for value in [*pair, result["local_review_id"], result["report_sha256"]])
             and len({*pair, *(review["sides"][k]["snapshot"] for k in SIDES)}) == 4, "IDENTITY")
     window = result["window"]
@@ -318,15 +329,55 @@ def public_result(result, stamp, review, binding, chain, pins, desktop):
             "LINES")
 
 
-def bootstrap(temp, desktop):
-    """Install the verified kit offline and run the checked-out verifier with its interpreter."""
-    require(sys.platform == "win32" and sys.flags.isolated and sys.version_info[:2] == (3, 11)
-            and shutil.disk_usage(temp).free >= 4 * 1024**3, "HOST")
+def _directory(path):
+    info = path.lstat()
+    require(stat.S_ISDIR(info.st_mode) and not getattr(info, "st_file_attributes", 0) & 0x400, "WORKSPACE_CHANGED")
+    return info
+
+
+def _check_root(work, identity):
+    for parent in reversed(work.parents):
+        _directory(parent)
+    require(identity.st_ino and os.path.samestat(identity, _directory(work)), "WORKSPACE_CHANGED")
+
+
+@contextmanager
+def _workspace(temp):
+    # Check the entire private tree before deleting anything. Leave an
+    # ambiguous workspace untouched for the ephemeral runner to discard.
+    require(temp.is_absolute() and ".." not in temp.parts, "WORKSPACE")
     work = temp / ("rg-editor-" + secrets.token_hex(6))
-    work.mkdir()
+    for parent in reversed(work.parents):
+        _directory(parent)
+    work.mkdir(mode=0o700)
+    identity = _directory(work)
+    try:
+        yield work, identity
+    finally:
+        _check_root(work, identity)
+        allowed = {"evidence", "kit", "python", "wasm", "profile", "desktop"}
+        pending = [work]
+        while pending:
+            directory = pending.pop()
+            _directory(directory)
+            for path in directory.iterdir():
+                info = path.lstat()
+                require(not getattr(info, "st_file_attributes", 0) & 0x400
+                        and info.st_dev == identity.st_dev, "WORKSPACE_CHANGED")
+                if stat.S_ISDIR(info.st_mode):
+                    require(directory != work or path.name in allowed, "WORKSPACE_CHANGED")
+                    pending.append(path)
+                else:
+                    require(directory != work and stat.S_ISREG(info.st_mode) and info.st_nlink == 1,
+                            "WORKSPACE_CHANGED")
+        _check_root(work, identity)
+        shutil.rmtree(work)
+
+
+def _attempt(temp, work, identity, desktop):
     private = work / "evidence"
     private.mkdir()
-    stamp, review, binding, chain, (kit_zip, vsix, wasm, _, pins) = attest(temp)
+    stamp, review, binding, chain, (kit_zip, vsix, wasm, module, pins) = attest(temp)
     src = stamp["context"]["source"]
     installed, tooling = desktop.workbench, desktop.inputs
     checkout = tooling.bind_checkout(ROOT, src, src, vsix)
@@ -363,18 +414,38 @@ def bootstrap(temp, desktop):
     env = installed.clean_env() | {k: os.environ[k] for k in keys if k in os.environ}
     result = private_call([python, "-I", "-B", "-X", "utf8", Path(__file__).resolve(), "window"], work, {}, env,
                           850, r"OWNED_(?:BRIDGE|LOCAL|PIPE|WINDOW)_")
-    public_result(result, stamp, review, binding, chain, pins, desktop)
     recheck = {wheel: "wheel_sha256", kit / "bsl-scan.exe": "scanner_sha256",
                work / "profile/_rentgen_semantic.pyd": "semantic_module_sha256",
                profile / "workbench.wasm": "workbench_wasm_sha256"}
-    require(all(wire.digest(wire.read(path, 64 * wire.MIB)) == pins[k] for path, k in recheck.items()), "PRODUCT")
-    require(installed.installed_files(wheel, runtime, checkout) == inventory_before
-            and tooling.bind_checkout(ROOT, src, src, vsix)["files"] == checkout["files"]
-            and all(tooling.digest(runtime / name) == h for name, h in copied.items())
-            and attest(temp)[0] == stamp, "RECHECK")
+
+    def verify_installation():
+        _check_root(work, identity)
+        require(all(wire.digest(wire.read(path, 64 * wire.MIB)) == pins[k] for path, k in recheck.items()), "PRODUCT")
+        require(installed.installed_files(wheel, runtime, checkout) == inventory_before
+                and tooling.bind_checkout(ROOT, src, src, vsix)["files"] == checkout["files"]
+                and all(tooling.digest(runtime / name) == h for name, h in copied.items())
+                and attest(temp)[0] == stamp, "RECHECK")
+
+    # Reopen the restored project from the parent, independently of the
+    # window's eight authorizations. Never include the source frame in output.
+    verify_installation()
+    reading = local_call(work, module, pins, stamp, desktop, "read")
+    public_result(result, stamp, review, binding, chain, pins, desktop, reading=reading)
+    verify_installation()
     hashes = {k: pins[k] for k in ("kit_sha256", "wheel_sha256", "scanner_sha256", "semantic_module_sha256",
                                   "workbench_wasm_sha256", "vsix_sha256")}
-    result.update(installed=hashes, installed_files=len(inventory_before), installed_unchanged=True)
+    result.update(installed=hashes, installed_files=len(inventory_before), installed_unchanged=True,
+                  bootstrap_authorizations=["read"])
+    return result
+
+
+def bootstrap(temp, desktop):
+    """Install the verified kit offline and run the checked-out verifier with its interpreter."""
+    require(sys.platform == "win32" and sys.flags.isolated and sys.version_info[:2] == (3, 11)
+            and temp == Path(os.environ["RUNNER_TEMP"]) and shutil.disk_usage(temp).free >= 4 * 1024**3, "HOST")
+    with _workspace(temp) as (work, identity):
+        desktop._host(work)
+        result = _attempt(temp, work, identity, desktop)
     with (temp / "owned-windows.json").open("xb") as stream:
         stream.write(canonical(result) + b"\n")
 

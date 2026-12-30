@@ -11,8 +11,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const SOURCE: &str = "988653d99493df2cf33523b47570ea46c7649707";
-const VSIX: &str = "2728f60d82456c5522f18251067c10ce19fc65bb524c60fd7a7644f724c8ceac";
+const SOURCE: &str = "3fefeef8809b02e8a34654c4d8e2d6af9be6dcc8";
+const VSIX: &str = "b0076d9f419efe12246f1d49eb098652f0284ef3017d4d50b0c8921fea21be23";
+const CANDIDATE_VSIX: &str = "f469c60bd31cebd1d55482bbb0282fa0ae6535cd94b966275e97c8e3015fe828";
 const SAMPLES: usize = 12;
 
 // Six adjacent pairs alternate which installed version runs first.
@@ -137,8 +138,73 @@ fn copy(source: &Path, to: &Path, files: &BTreeMap<String, String>) {
     assert_eq!(file_hashes(to), *files);
 }
 
+const ENTRY_FILES: [&str; 4] = [
+    "extension.cjs",
+    "lib/views.cjs",
+    "lib/rust-index.cjs",
+    "lib/owned-review.cjs",
+];
+
 fn entries(files: &BTreeMap<String, String>) -> Value {
-    json!(["extension.cjs", "lib/views.cjs", "lib/rust-index.cjs"].map(|key| &files[key]))
+    json!(ENTRY_FILES.map(|key| &files[key]))
+}
+
+const REVIEW_CHANGES: [&str; 5] = [
+    "extension.cjs",
+    "lib/rust-index.cjs",
+    "lib/owned-review.cjs",
+    "test/owned-review.test.cjs",
+    "test/workbench-activation.test.cjs",
+];
+
+// Both installers have already verified the exact VSIX payload, allowing
+// only their own __metadata in package.json. The two archives have the same
+// manifest. Each installed package is frozen separately throughout the run.
+fn review_only_delta(old: &BTreeMap<String, String>, new: &BTreeMap<String, String>) -> bool {
+    old.keys().eq(new.keys())
+        && old.contains_key("lib/views.cjs")
+        && old.contains_key("package.json")
+        && REVIEW_CHANGES.iter().all(|key| old.contains_key(*key))
+        && old.iter().all(|(name, hash)| {
+            name == "package.json"
+                || (hash != &new[name]) == REVIEW_CHANGES.contains(&name.as_str())
+        })
+}
+
+#[test]
+fn comparison_rejects_an_extra_or_missing_change_and_a_different_layout() {
+    let mut old = BTreeMap::new();
+    for name in REVIEW_CHANGES
+        .into_iter()
+        .chain(["package.json", "lib/views.cjs", "lib/other.cjs"])
+    {
+        old.insert(name.to_owned(), "before".to_owned());
+    }
+    let mut new = old.clone();
+    for name in REVIEW_CHANGES {
+        new.insert(name.to_owned(), "after".to_owned());
+    }
+    assert!(review_only_delta(&old, &new));
+    new.insert("package.json".to_owned(), "metadata".to_owned());
+    assert!(review_only_delta(&old, &new));
+    for name in REVIEW_CHANGES
+        .into_iter()
+        .chain(["lib/views.cjs", "lib/other.cjs"])
+    {
+        let mut bad = new.clone();
+        let different = if old[name] == new[name] {
+            "after"
+        } else {
+            "before"
+        };
+        bad.insert(name.to_owned(), different.to_owned());
+        assert!(!review_only_delta(&old, &bad));
+        bad.remove(name);
+        assert!(!review_only_delta(&old, &bad));
+    }
+    new.insert("extra.cjs".to_owned(), "extra".to_owned());
+    assert!(!review_only_delta(&old, &new));
+    assert!(!review_only_delta(&BTreeMap::new(), &BTreeMap::new()));
 }
 
 struct Runner<'a> {
@@ -468,11 +534,8 @@ pub(super) fn run(root: &Path, supervisor: &Path, commit: &str) {
     let old = inventory(&prior);
     let new = inventory(current);
     let probe = probe_files(supervisor.parent().unwrap());
-    // Context writes changed in activation. The layout and WASM adapters
-    // must be identical in the two installed extensions.
-    assert_ne!(old["extension.cjs"], new["extension.cjs"]);
-    assert_eq!(old["lib/views.cjs"], new["lib/views.cjs"]);
-    assert_eq!(old["lib/rust-index.cjs"], new["lib/rust-index.cjs"]);
+    assert_eq!(bindings["vsix_sha256"], CANDIDATE_VSIX);
+    assert!(review_only_delta(&old, &new));
     for shell in ["codium", "theia"] {
         let base = root.join(format!("{shell}-durable"));
         let profile = base.join("profile");

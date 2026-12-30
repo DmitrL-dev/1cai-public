@@ -302,9 +302,15 @@ jobs:
           OWNED_EDITOR_PIN: ${{ inputs.editor_pin }}
           ARCHIVE_ID: ${{ inputs.archive_id }}
           ARCHIVE_DIGEST: ${{ inputs.archive_digest }}
-        run: python -I -B scripts/verification/owned_editor_binding.py expect
+        shell: python -I -B {0}
+        run: |
+          import runpy
+          wire = runpy.run_path("scripts/verification/owned_editor_binding.py")
+          # download-artifact converts each ID to a JavaScript number.
+          wire["require"](int(wire["producer"]("ARCHIVE")["id"]) < 2**53)
+          wire["main"]("expect")
       - name: Fetch the pinned Windows payload from this run
-        if: inputs.require_editor
+        if: inputs.require_editor && steps.editor_input.outputs.archive_id != ''
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           artifact-ids: ${{ steps.editor_input.outputs.archive_id }}
@@ -490,13 +496,26 @@ jobs:
           OWNED_EDITOR_PIN: ${{ inputs.editor_pin }}
           ARCHIVE_ID: ${{ inputs.archive_id }}
           ARCHIVE_DIGEST: ${{ inputs.archive_digest }}
-        run: python -I -B scripts/verification/owned_editor_binding.py expect
+          SEMANTIC_ID: ${{ inputs.semantic_id }}
+          SEMANTIC_DIGEST: ${{ inputs.semantic_digest }}
+          FIXTURE_ID: ${{ needs.linux.outputs.fixture_id }}
+          FIXTURE_DIGEST: ${{ needs.linux.outputs.fixture_digest }}
+        shell: python -I -B {0}
+        run: |
+          import os, runpy
+          wire = runpy.run_path("scripts/verification/owned_editor_binding.py")
+          wire["main"]("expect")
+          origin = wire["decoded"](os.environ["OWNED_EDITOR_PIN"])["origin"]
+          ids = [origin[name]["id"] for name in ("kit", "module", "evidence")]
+          ids += [wire["producer"](name)["id"] for name in ("ARCHIVE", "SEMANTIC", "FIXTURE")]
+          wire["require"](len(set(ids)) == len(ids) and all(int(value) < 2**53 for value in ids))
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           artifact-ids: ${{ fromJSON(inputs.editor_pin).origin.kit.id }}
           merge-multiple: true
           path: ${{ runner.temp }}/owned-kit
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        if: steps.editor_input.outputs.archive_id != ''
         with:
           artifact-ids: ${{ steps.editor_input.outputs.archive_id }}
           merge-multiple: true

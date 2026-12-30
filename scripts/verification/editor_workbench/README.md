@@ -406,11 +406,16 @@ On a push to `main` with `[editor-pairs]`, the Windows job runs
 Each of three series runs six pairs with fresh editor profiles. VSCodium
 and Theia start normally, then Theia starts with a visible file. Each
 pair alternates which version runs first. The installed control from
-`988653d` sets context flags sequentially. The candidate groups independent
-`setContext` writes. Both use the same Core, WASM, editor, durable selection
-and workspace. Check the pinned control VSIX digest, distinct installed
-`extension.cjs` files and identical `lib/views.cjs` and `lib/rust-index.cjs`.
-The packages also differ in Linux review support and command declarations.
+`3fefeef` predates the private Windows review channel. The comparison measures
+ordinary startup with that feature inactive. Both sides use the same Core,
+WASM, editor, durable selection and workspace. Verify both VSIX digests and
+both installed inventories. Only `extension.cjs`, `lib/rust-index.cjs` and
+`lib/owned-review.cjs` plus the two packaged tests `owned-review.test.cjs`
+and `workbench-activation.test.cjs` may change. All five must change. The installer
+may add its usual metadata to `package.json`. Its payload is verified against
+each archive before this comparison. The observer rechecks the four entry
+hashes in this order: activation, views, Rust adapter, review. Previous runs
+against `988653d` used three hashes and measured a different package change.
 
 Both sides report `source_overlap_ms` and `source_remaining_ms`. VSCodium
 requires zero for both. Only the ordinary Theia series records the full
