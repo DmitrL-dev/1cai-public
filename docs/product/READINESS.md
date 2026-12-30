@@ -12,10 +12,12 @@
 На [`a3a0226`](evidence/expense-a3a0226.json) в двух сборках совпал HTML учебной
 накладной. В трёх процессах Chromium без сети и в CLI повторены десять
 команд. В опубликованную пару накладная не входит. Доступа к базе
-и испытания в исходной среде не было. [Журнал и встраиваемая форма](INDEPENDENT-RUNTIME.md#первый-документ)
-проходят отдельную проверку.
+и испытания в исходной среде не было. На [`69bdfd0`](https://github.com/DmitrL-dev/1cai-public/actions/runs/52713729411)
+прошли 24 теста Rust и две сборки, проверка синтаксиса прервалась при
+загрузке ANTLR. Для [журнала, встроенного исполнителя BSL и форм](INDEPENDENT-RUNTIME.md#первый-документ)
+ждём отдельные результаты новой сборки.
 
-На том же SHA [Companion через WASM под Node](evidence/zword-review-a3a0226.json)
+На `a3a0226` [Companion через WASM под Node](evidence/zword-review-a3a0226.json)
 вернул выделение к вызову BSL и отказал после отзыва доступа.
 В [контрольных замерах](INDEX-MEASUREMENTS.md#один-сеанс-при-прямом-запросе)
 сверили число сеансов, байты ответов, время и память на Linux и двух Mac.
@@ -431,7 +433,7 @@ PR #101 объединён в main одним squash-коммитом
 - Настоящий установленный Windows editor API workbench: обе фазы complete,
   разные Extension Host PID, cleanup завершён, inventory 54 файлов и runtime/license
   bindings проверены. Сохранение, conflict/revocation, Problems точной revision,
-  restart и recovery durable intent выполнены без модели и live 1С.
+  restart и recovery durable intent выполнены без модели и работающего клиента платформы.
 - Linux Python 3.11/3.12: по **4061 passed / 968 skipped**, failures/errors 0;
   известный Windows-oriented baseline не расширен. Полный собранный unit suite
   прошёл с указанными OS/runtime skips; это не приёмка всего Linux-продукта.
@@ -442,7 +444,7 @@ PR #101 объединён в main одним squash-коммитом
 - Diagnostic pilot: **38 framework controls / 42 synthetic episodes**;
   source hashes и evaluation перепроверены. Actual model runs — 0.
 
-Автоматическая приёмка редактора не закрывает human GUI/accessibility, native 1С,
+Автоматическая приёмка редактора не закрывает human GUI/accessibility, проверку на платформе,
 все 24 IDE-сценария или качество AI. Эти CI не являются новым выпуском.
 Исторические [Product failure `3cc29c2`](evidence/development-ci-3cc29c2-20261015.json)
 и [inventory failure `553e1fa`](evidence/development-ci-553e1fa-20261015.json)
@@ -521,14 +523,14 @@ capture, Windows 4652 passed / 1160 skipped без failures. Original artifacts 
 
 Следующий source-блок — [TEST-RUN-QUAL-01](TEST-RUN-QUALIFICATION.md): `test-run-qualify`
 и команда Companion повторно сверяют retained JUnit/exit/settings/журналы/inventory/
-roundtrip с отчётом без запуска 1С. Досье `local_unattested`; native-приёмка открыта.
+roundtrip с отчётом без запуска платформы. Досье `local_unattested`; native-приёмка открыта.
 Опубликованные dev19 / Companion 0.1.20, 127 требований и 24 IDE-сценария
 сохраняют прежний статус; full-product/native/model/human acceptance не объявлена.
 
 [Локальный аудит плана выпуска](../../scripts/release/RELEASE-PLAN-CONTRACT.md)
 проверяет source/tree, bytes и typed claims; полные criterion/topology adapters
 ещё отсутствуют, поэтому это не qualification receipt и не разрешение stable.
-Лицензированный стенд 1С/EDT пока недоступен;
+Лицензированный стенд с платформой и EDT пока недоступен;
 реализация и обычный CI продолжаются, native-приёмка остаётся открытой.
 
 ## Текущая опубликованная пара — Core dev19 / Companion 0.1.20
@@ -567,7 +569,7 @@ Core source commit: [`5eee97ea050c9f4c06eaceb4d191f16868fb0141`](https://github.
 Успешная Linux baseline-проверка не означает полностью зелёный Linux suite
 или поддержку всего продукта на этой ОС. Для опубликованного dev19 новая
 активация настоящего редактора не квалифицирована: более поздний main CI выше
-относится к своим development bytes. Windows/macOS GUI, native 1С business
+относится к своим development bytes. Windows/macOS GUI, native platform business
 workflow, качество AI и cold OwnerIPC остаются открытыми. Полная IDE остаётся планом.
 Номера dev18 / 0.1.19 сохраняются у отдельного draft #84; его source-facts,
 полный176/whole-process gate и независимая квалификация не входят в выпуск.
@@ -585,7 +587,7 @@ workflow, качество AI и cold OwnerIPC остаются открытым
 prerelease от 5 октября 2026. Основной комплект: Windows x64 / CPython 3.11.
 Отдельно опубликовано экспериментальное дополнение Linux x86_64 для локального
 состояния/истории, планировщиков и ограниченного Rust ZIP import. Полный продукт
-на Linux/macOS и новая native 1С/редакторная/AI-приёмка не заявлены.
+на Linux/macOS и новая приёмка на платформе, в редакторе и с ИИ не заявлены.
 
 Все десять публичных файлов двух выпусков скачаны без авторизации и сверены
 по размеру и SHA256. Точные теги, хэши и успешный Companion tag workflow
@@ -598,7 +600,7 @@ source-экспериментом и не входит в опубликован
 узкая диагностика и native adapters остаются следующими этапами.
 
 Переносимость принимается по операциям. Linux ZIP import не создаёт снимок,
-граф или диагностику корректности; capture, live apply, native 1С и Companion
+граф или диагностику корректности; capture, live apply, проверку на платформе и Companion
 этим дополнением не приняты. Полная Rust-перепись и универсальное ускорение
 не заявлены. [Поддержка платформ](PLATFORM-SUPPORT.md) ·
 [Актуальная дорожная карта](../../ROADMAP.md).
@@ -651,7 +653,7 @@ Linux имеет успешные целевые portable-проверки и с
 допубликационный этап; факт публикации добавляет отдельная
 [квитанция](evidence/release-dev17-publication-20261005.json).
 
-Новая установка/активация в настоящем редакторе, native 1С business workflow,
+Новая установка/активация в настоящем редакторе, бизнес-сценарий на платформе,
 реальное задание модели и cold OwnerIPC этой парой не квалифицированы.
 Исторические native результаты остаются привязаны к своим версиям.
 
@@ -695,7 +697,7 @@ Markdown-команд, snapshot pagination и observer выполнены зан
 ревизия 1 при latest 2, baseline failure/candidate pass и восстановление
 завершённого результата новым процессом. 909 файлов запуска и шесть
 исходников сохранены. Совпадение CI wheel/VSIX и установленных файлов
-связывает доказательства; нового запуска редактора/1С после слияния
+связывает доказательства; нового запуска редактора и платформы после слияния
 SCM main не заявляется. Типовые конфигурации и editor live apply не приняты.
 
 Каждое native-scm задание подтвердило пять настоящих запусков LocalService,
@@ -750,7 +752,7 @@ Companion и генераторы профилей добавляют явную
 `277b28cce455d4e21fc5d647fd43f02c96d63b1dfb7e171ef64ef25bcf72851f`.
 
 [Свежий опыт редактора с dev14](EDITOR-NATIVE-DEV14-20260927.md) выполнил
-23 нативных шага на 1С 8.3.27.2342/YAxUnit 25.12: выбранная ревизия 1 при
+23 нативных шага на платформе 8.3.27.2342 с YAxUnit 25.12: выбранная ревизия 1 при
 актуальной 2, ожидаемый baseline failure и candidate pass, чтение результата
 из нового процесса и отказ новой операции после отключения профиля.
 Все 909 файлов завершённого запуска, шесть исходных файлов и head сохранены;
@@ -884,7 +886,7 @@ VSIX Companion размером 208753 байта имеет SHA256
 
 После подготовки релиза установленный **принятый CI ZIP** прошёл
 [ограниченный нативный сценарий BSL apply/Undo](PROPOSAL-LIVE-APPLY.md#installed-dev11-follow-up-on-native-1c)
-в отдельной собственной файловой базе 1С 8.3.27.2342. Все 11 нативных шагов
+в отдельной собственной файловой базе на платформе 8.3.27.2342. Все 11 нативных шагов
 завершились с кодом 0; приложение вернуло 43 после применения и 42 после Undo.
 Полный inventory шести исходных файлов восстановлен по хэшам, UUID сохранены,
 модель не вызывалась. [Машинная квитанция](evidence/proposal-live-native-dev11-20260924.json)
@@ -895,7 +897,7 @@ dump платформы побайтно не совпадает из-за `Conf
 После публикации этой пары [Companion 0.1.11 с установленным core dev11](EDITOR-TESTS.md#опубликованные-companion-0111-и-core-dev11--24-сентября-2026)
 прошли отдельный сценарий в extension host: выбрана ревизия 1 при актуальной
 ревизии 2, baseline дал один ожидаемый failure, candidate — один passed в
-отдельной файловой базе 1С/YAxUnit. Второй процесс редактора после отключения
+отдельной файловой базе с YAxUnit. Второй процесс редактора после отключения
 профиля прочитал прежний отчёт без нового запуска. Исходный модуль и head
 сохранились, модель не вызывалась. [Квитанция](evidence/tests-editor-dev11-20260924.json)
 связывает публичный VSIX, установленный core, платформу и локальные отчёты;
@@ -1021,7 +1023,7 @@ production deployment и не квалифицирует типовые конф
 
 После публикации установленный core dev10 из принятого ZIP также прошёл
 [нативную проверку BSL apply/Undo](PROPOSAL-LIVE-APPLY.md#installed-dev10-follow-up-on-native-1c)
-на новой собственной файловой базе 1С 8.3.27.2342. Применённый модуль вернул
+на новой собственной файловой базе на платформе 8.3.27.2342. Применённый модуль вернул
 43, после Undo и повторной загрузки — 42; 11 шагов завершились без ошибки,
 исходный inventory и UUID сохранились. [Машинная квитанция](evidence/proposal-live-native-dev10-20260923.json)
 связывает артефакт релиза, установленную версию, платформу и результаты. Это
@@ -1029,7 +1031,7 @@ production deployment и не квалифицирует типовые конф
 Один синтетический модуль не квалифицирует типовые конфигурации или живую ИБ.
 
 Установленный Core dev10 после выпуска прошёл ещё одну сквозную проверку:
-[свежий EDT/MCP preview → live Designer XML writer → 1С/YAxUnit → CAS undo](EDT-LIVE-NATIVE-DEV10.md).
+[свежий EDT/MCP preview → live Designer XML writer → платформа с YAxUnit → CAS undo](EDT-LIVE-NATIVE-DEV10.md).
 EDT 2026.1.3 действительно создал новый preview в собственном тестовом
 профиле; пять native шагов завершились с кодом 0, пять положительных
 бизнес-фаз прошли, а чужой UUID вызвал ожидаемый failure. Полный inventory
@@ -1038,7 +1040,7 @@ EDT 2026.1.3 действительно создал новый preview в со�
 отдельно; опубликованный ZIP и манифест не менялись.
 
 Опубликованный Companion 0.1.10 также прошёл отдельный
-[сценарий редактор → установленный core dev10 → 1С/YAxUnit](EDITOR-TESTS.md):
+[сценарий редактор → установленный core dev10 → платформа с YAxUnit](EDITOR-TESTS.md):
 редактор выбрал сохранённую ревизию 1 при актуальной ревизии 2, baseline дал
 один ожидаемый failure, candidate — один passed в отдельных файловых базах.
 Новый процесс редактора после отключения профиля прочитал тот же результат без
@@ -1069,7 +1071,7 @@ Companion 0.1.9 добавляет профиль dev9; новая
 
 После публикации dev9 установленный core из принятого офлайн-ZIP прошёл
 [связанную нативную проверку прямого BSL writer](PROPOSAL-LIVE-APPLY.md#installed-dev9-and-native-1c-check)
-на новой собственной файловой базе 1С 8.3.27.2342. Применённый исходник дал
+на новой собственной файловой базе на платформе 8.3.27.2342. Применённый исходник дал
 результат приложения 43, после Undo и повторной загрузки — 42; обе проверки
 конфигурации и UUID прошли, полный исходный inventory восстановлен. Точная
 [машинная квитанция](evidence/proposal-live-native-dev9-20260923.json) связывает
@@ -1118,7 +1120,7 @@ lock, проверяет CAS по байтам, публикует измене�
 контракт; неизвестные пути, независимая или неподтверждённая нормализация,
 расширения, формы/СКД и типовые
 конфигурации остаются fail-closed. Это первая принятая файловая live-граница,
-но не native writer для EDT/Конфигуратора или базы 1С.
+но не native writer для EDT/Конфигуратора или информационной базы.
 
 Для текущей development-ветки schema 3 добавляет bounded
 автономную подготовку snapshot доверенным локальным scanner перед Git-аудитом:
@@ -1128,7 +1130,7 @@ matching owner receipt переиспользуется после рестар�
 commit отклоняется до capture; schema 1/2 и прежние scheduler defaults сохранены.
 Проверены race, отзыв прав, restart, recovery, scheduler stop и forwarding
 политики уведомлений. Это по-прежнему bounded/read-only режим: live SCM,
-запись в рабочую конфигурацию 1С и exactly-once доставка не приняты.
+запись в рабочую конфигурацию и exactly-once доставка не приняты.
 
 Для принятого commit `4cb07f29111c75e883ec17682b1395dfa9f9a84e`
 (tree `01c6b0888e6de7a423144cef918d4f0c5f002fff`) локальный
@@ -1176,7 +1178,7 @@ snapshot, только `project:read`, ограниченные входы и JS
 read-only child-owner evidence: UUID реквизита, непосредственный owner, XML
 location и детерминированные structural hashes; смена владельца или типа
 отклоняется до классификации. Эти возможности собраны в wheel и
-sdist и не меняют live source или базу 1С. Owner report теперь можно собрать
+sdist и не меняют live source или информационную базу. Owner report теперь можно собрать
 из durable observer findings командой `owner-report-build`, без ручного JSON;
 оба runtime loader-а читают
 retained-файл по исходному no-follow локатору без предварительного
@@ -1193,7 +1195,7 @@ UUID справочника, реквизита и формы; [сводка и 
 findings/outbox → owner-report аудита и frozen retained-register producer для
 одного offline runtime export. Schema 3 также подготавливает принадлежащий
 snapshot локальным scanner перед аудитом. Оба режима по умолчанию fail-closed и
-не включают live 1С, сеть или произвольный процесс.
+не включают запуск платформы, сеть или произвольный процесс.
 
 Native EDT adapter теперь принят для повторения выбранного preview и apply/undo
 в новой принадлежащей файловой копии: admission выполняется до его журналов,
@@ -1226,7 +1228,7 @@ mocked adapter proof, но это не live service acceptance. До таких 
 через EDT](EDT-METADATA-EXPERIMENT.md): реквизит и поле формы, каскадное
 переименование, проверка экспорта платформой и восстановление тестового проекта.
 Отдельно [проверена сохранность трёх записей](METADATA-MIGRATION.md) при импорте,
-переименовании и возврате схемы на собственной фикстуре 1С/YAxUnit.
+переименовании и возврате схемы на собственном примере в клиенте с YAxUnit.
 Продуктовый preview уже связывается с бизнес-доказательством; [журнал подготовки
 apply](METADATA-APPLY.md) проверяет точный preview, head, права и живые байты.
 [Workspace writer](METADATA-WORKSPACE.md) применяет candidate и выполняет undo
@@ -1235,7 +1237,7 @@ apply](METADATA-APPLY.md) проверяет точный preview, head, пра�
 Отдельный OS lock сериализует apply/undo/recovery вызовы самого workspace API.
 Внешняя конкурентная запись между проверкой и заменой файлов пока не защищена;
 новый writer защищает только явно поддержанный `designer_xml` source tree и не
-меняет native EDT/Конфигуратор или базу 1С.
+меняет native EDT/Конфигуратор или информационную базу.
 Выпуски dev8/0.1.8 этой возможностью не дополняются задним числом.
 
 В core `0.1.0.dev8` доступны сравнение снимков и
@@ -1253,18 +1255,18 @@ wheel/sdist/scanner совпали побайтно, комплект с 30 whee
 [Инструкция](CORE-OFFLINE-KIT.md) и [хэши проверки](evidence/core-kit-dev8-windows-py311.json)
 относятся к конкретному commit; это не проверка на чистой машине и не полный выпуск.
 Для dev8 собран companion 0.1.5 разработки с проверкой сохранённой версии
-черновика установленной 1С и чтением результата по UUID. Проверены настоящий
+черновика установленной платформой и чтением результата по UUID. Проверены настоящий
 клиент 8.3.27.2342 и открытие отчётов в новом процессе VSCodium;
 [границы проверки](EDITOR-PLATFORM-CHECK.md) сохраняются.
 Companion 0.1.7 разработки добавляет BSL-проверку сохранённой версии и чтение
 отчёта после перезапуска. Реальный редактор подтвердил замечание в старой версии
 и чистую диагностику исправленной версии; [условия и границы](EDITOR-BSL-CHECK.md).
 YAxUnit 25.12 подтвердил fail/pass одного синтетического теста на новой базе
-8.3.27.2342. Клиент 1С возвращает 0 даже при провале теста, поэтому проверяется
+8.3.27.2342. Клиент платформы возвращает 0 даже при провале теста, поэтому проверяется
 точный JUnit и отдельный exitCode. [Профиль и ограничения](YAXUNIT-PLATFORM-PROFILE.md):
 В dev8 подтверждены [регистрация профиля и запуск предложения через установленный CLI](TEST-PROFILES.md): две отдельные базы, fail/pass, восстановление результата и запрет нового запуска отключённого профиля. В [companion 0.1.8](EDITOR-TESTS.md) реальный редактор проверил историческую версию при наличии более новой и восстановил отчёт после отключения профиля без нового запуска. Приёмка на типовых конфигурациях пока не выполнена.
 
-Нативные проверки используют [владение деревом процессов, общий слот проекта и контроль диска](NATIVE-RESOURCES.md). На установленной 1С подтверждены отказ конкурентному запуску и очистка служебных журналов ibcmd: вместо 1,12 ГБ осталось около 44 МБ. Для retained-run добавлены явные admin-only CLI/API архивирование и audit с сохранением баз и отчётов; архив освобождает только логический слот, физический reclaim и изоляция BSL от ОС остаются открытыми задачами.
+Нативные проверки используют [владение деревом процессов, общий слот проекта и контроль диска](NATIVE-RESOURCES.md). На установленной платформе подтверждены отказ конкурентному запуску и очистка служебных журналов ibcmd: вместо 1,12 ГБ осталось около 44 МБ. Для retained-run добавлены явные admin-only CLI/API архивирование и audit с сохранением баз и отчётов; архив освобождает только логический слот, физический reclaim и изоляция BSL от ОС остаются открытыми задачами.
 
 | Компонент | Подтверждено | Ограничение |
 | --- | --- | --- |
@@ -1274,12 +1276,12 @@ YAxUnit 25.12 подтвердил fail/pass одного синтетическ
 | Companion 0.1.9 | Сборка VSIX с фиксированным SHA256, просмотр и сравнение, локальная правка, чтение квитанций | Требует доверенного отдельного профиля |
 | Локальная модель | Один искусственный сценарий Qwen3.5:9b с независимой проверкой BSL | Не доказывает качество на произвольных задачах |
 | Ежедневная разработка dev8 | AI-правка, ручное исправление новой ревизией, конфликт версий, нативная проверка и восстановление проверены в редакторе | [AI-ошибка сохраняется](DAILY-DEVELOPMENT-ACCEPTANCE.md); [исправление человеком проверено](MANUAL-DRAFT-EDIT.md). Синтетический YAxUnit принят отдельно; бизнес-покрытие и применение не приняты |
-| Реальная платформа 1С | 8.3.27.2342: нативный общий модуль, проверка ошибочного BSL, исполнение 42 → отказ/42 → исправление/43, сохранение UUID; отдельная запись/чтение/переименование/удаление данных в синтетическом каталоге ([evidence](NATIVE-BUSINESS-ROUNDTRIP-20260913.md)) | Собственные синтетические сценарии; [полная приёмка не завершена](PLATFORM-ACCEPTANCE.md) |
-| Прямое изменение метаданных | EDT preview Article → SKU, два diff, проверка UUID/формы, сохранность трёх записей при миграции/возврате; owned `ibcmd` create/import/export round-trip с structural evidence; preflight и workspace writer с проверкой inventory, backup, re-read, undo conflict, привязанными receipts, legacy policy и явным recovery; native business roundtrip и product apply/undo receipt подтверждены для отдельной принадлежащей копии; bounded live Designer XML apply/undo на зарегистрированном дереве прошёл [сквозную проверку установленного dev10 и 1С/YAxUnit](METADATA-LIVE-NATIVE-DEV10.md) на синтетическом owned source; direct BSL proposal writer добавлен для одного существующего файла с journal/CAS/recovery и тестами | Обновление живой ИБ через EDT/1С, внешний concurrent CAS, произвольные `.cf/.cfe`, расширения, формы/СКД и матрица типовых конфигураций не приняты |
+| Установленная платформа | 8.3.27.2342: нативный общий модуль, проверка ошибочного BSL, исполнение 42 → отказ/42 → исправление/43, сохранение UUID; отдельная запись/чтение/переименование/удаление данных в синтетическом каталоге ([evidence](NATIVE-BUSINESS-ROUNDTRIP-20260913.md)) | Собственные синтетические сценарии; [полная приёмка не завершена](PLATFORM-ACCEPTANCE.md) |
+| Прямое изменение метаданных | EDT preview Article → SKU, два diff, проверка UUID/формы, сохранность трёх записей при миграции/возврате; owned `ibcmd` create/import/export round-trip с structural evidence; preflight и workspace writer с проверкой inventory, backup, re-read, undo conflict, привязанными receipts, legacy policy и явным recovery; native business roundtrip и product apply/undo receipt подтверждены для отдельной принадлежащей копии; bounded live Designer XML apply/undo на зарегистрированном дереве прошёл [сквозную проверку установленного dev10 и платформы с YAxUnit](METADATA-LIVE-NATIVE-DEV10.md) на синтетическом owned source; direct BSL proposal writer добавлен для одного существующего файла с journal/CAS/recovery и тестами | Обновление живой ИБ через EDT или клиент платформы, внешний concurrent CAS, произвольные `.cf/.cfe`, расширения, формы/СКД и матрица типовых конфигураций не приняты |
 | Обновления конфигураций | Path-bytes и UUID-aware Designer XML three-way plan с bounded хэшами, явными конфликтами и evidence по прямым свойствам (`same_change`/`disjoint_changes`/`overlap_conflict`); для квалифицированного `disjoint_changes` прямых `Properties` доступен in-memory candidate с сохранением namespace/QName и digest; для BSL есть bounded composite merge с owner/path binding; для выбранных EDT Catalog `.mdo` есть read-only child-owner evidence и fail-closed transfer/type checks, а EDT identity plan сравнивает partial UUID/owner/layer evidence | Расширения, полный BSL/формы/СКД round-trip, полноценная схема Designer, типовые конфигурации, тестовая база, backup/rollback, native validity и запись three-way candidate не приняты |
 | Проверка предложения платформой | В dev8: установленный CLI проверил корректное/ошибочное BSL-предложение на сохранённой конфигурации; в исходной ветке после dev8 compile/YAxUnit API используют bounded native admission/retention ([границы](NATIVE-RESOURCES.md)) | Один Designer XML слой; компиляция без бизнес-тестов и применения |
 | Observer | Опрос выгрузки, journal/recovery и durable findings; [установленный Core dev10 выполнил console mode](SERVICE-CONSOLE-NATIVE-DEV10.md) в отдельном процессе с первым report, повторным запуском и bounded отказом; schema 2/3 composition root связывает GitWatcherScheduler, read-only BSL Git adapter, owner-report store и atomic local outbox с bounded cooperative stop; schema 3 добавляет trusted snapshot capture, ancestry/race/revocation gates и receipt reuse; per-commit snapshot binding, bounded Git/snapshot source evidence, read-only BSL-LS adapter, bounded SARIF subset, native ServiceMain/SCM boundary proof, явный SCM installer plan и receiver-side SQLite idempotency/conflict contract | Нет live SCM deployment/daemon acceptance, public HTTPS/DNS host acceptance (local TLS receiver dev10 checked separately), полного Git tree/temporal evidence, producer-specific Sonar/Vanessa/YAxUnit execution и общей приёмки O1 |
-| Бизнес-отчёты | Bounded owner-report schema с quality/runtime provenance, durable immutable receipts и fail-closed incomplete/not_available статусами; quality не публикуется без явной binding; `owner-report-build` собирает отчёт из durable observer findings; runtime loader проверяет период и freshness; onec-register-export-v1 adapter и frozen retained-register producer связывают rows↔metrics, canonical source digest, период и expected metric set | Live 1С producer, независимая методика O2 и commit↔snapshot/runtime evidence не приняты; числовые бизнес-метрики не объявляются достоверными только по offline fixture |
+| Бизнес-отчёты | Bounded owner-report schema с quality/runtime provenance, durable immutable receipts и fail-closed incomplete/not_available статусами; quality не публикуется без явной binding; `owner-report-build` собирает отчёт из durable observer findings; runtime loader проверяет период и freshness; onec-register-export-v1 adapter и frozen retained-register producer связывают rows↔metrics, canonical source digest, период и expected metric set | Сбор данных из работающей платформы, независимая методика O2 и commit↔snapshot/runtime evidence не приняты; числовые бизнес-метрики не объявляются достоверными только по offline fixture |
 | Spectorn в адаптере | Не подключён | Защита трафика этого сценария не подтверждена |
 
 Первоначально в публичное дерево перенесён source distribution core dev7;
@@ -1309,12 +1311,12 @@ Designer XML/BSL сценарий и YAxUnit 25.12 fail/pass завершили�
 матрицу версии 8.3.27.2342, но не расширяет её до типовых конфигураций, форм,
 поставщика или rollback.
 
-Связанный запуск `metadata_native_apply` и 1С/YAxUnit теперь сохранён в
+Связанный запуск `metadata_native_apply` и платформы с YAxUnit теперь сохранён в
 [METADATA-NATIVE-BUSINESS.md](METADATA-NATIVE-BUSINESS.md) и его
 [машинной квитанции](evidence/metadata-native-apply-business-20260915.json).
 Apply выполнен в новой принадлежащей рабочей копии, после чего CAS undo и
 recovery вернули исходный inventory; рабочее дерево не изменялось. На тех же
-байтах 1С 8.3.27.2342/YAxUnit 25.12 подтвердили три записи и положительные
+байтах платформы 8.3.27.2342 и YAxUnit 25.12 подтвердили три записи и положительные
 переходы схемы, а намеренно изменённый UUID дал ожидаемую ошибку данных.
 
 Это закрывает только доказательство owned-copy apply/undo и привязку receipt к
@@ -1327,7 +1329,7 @@ recovery вернули исходный inventory; рабочее дерево 
 ## Прямая запись Designer XML установленным dev10 — 23 сентября 2026
 
 На фиксированном локальном томе проверена цепочка retained preview → live
-writer → загрузка изменённого источника в новую файловую базу 1С → native
+writer → загрузка изменённого источника в новую файловую базу → native
 check/round-trip → CAS undo. Пять native шагов завершились с кодом 0;
 бизнес-фазы на идентичных original/candidate inventory прошли, кроме
 ожидаемого отказа при чужом UUID. Подробности и границы опыта — в
