@@ -154,12 +154,22 @@
       <figcaption><span>СНИМОК РАБОТАЮЩЕЙ ФОРМЫ · ШАГ 6</span>Нужно 110 м кабеля, а доступно 107,5 м. Отладчик показывает тысячные доли метра. До отказа движений по RN-002 нет. Снимок сборки ada1959.</figcaption>
     </figure>
   </details>
+  <details class="expense-detail">
+    <summary>Какую накладную можно напечатать?</summary>
+    <p class="nextgen-disclosure">В учебной истории выберите шаг 9 и нажмите «Печатная форма». Откроется действующая ревизия 3. Выдачу на шаге 1 отменили на шаге 8, поэтому для неё печать недоступна. В форму попадают только проведённые строки. Черновик остаётся в окне.</p>
+    <figure class="expense-shot">
+      <a href="assets/expense-print-3fefeef.png" aria-label="Открыть печатную форму RN-001 в полном размере">
+        <img src="assets/expense-print-3fefeef.png" width="840" height="772" loading="lazy" alt="Печатная форма RN-001. Шесть розеток и 2,5 метра кабеля. Под строками документа указаны итоги по каждому товару.">
+      </a>
+      <figcaption><span>ПЕЧАТНАЯ ФОРМА · RN-001</span>В Chromium на Linux этот пример занял одну страницу A4 в PDF. Снимок сборки 3fefeef.</figcaption>
+    </figure>
+  </details>
   <p class="nextgen-disclosure"><strong>Откуда взялись 112,5 м кабеля?</strong> В <a href="https://github.com/DmitrL-dev/1cai-public/blob/main/rust/posting-core/fixtures/expense.json">примере из десяти шагов</a> откройте «Обороты склада». Задайте период после шага 6 по шаг 8 включительно. Выберите CABLE и нажмите «Запрос к регистру». Было 107,5 м, на шаге 7 выдали 7,5 м, а на шаге 8 вернули 12,5 м. Нажмите «По документам», затем «Проведение · шаг 1» в строке возврата. Откроется исходная выдача по RN-001 до начала периода.</p>
-  <p class="nextgen-disclosure">Снимки получены в Chromium на Linux. В сборке 5a35f79 <a href="https://github.com/DmitrL-dev/1cai-public/actions/runs/52769213631">прошли 9 из 12 заданий</a>. Запрос проверили в Chromium под Linux и Windows, а также в Firefox и WebKit под Linux. Проверку на macOS отменили. В окнах отладки под Linux и Windows открытие исходника не подтвердилось. Клиент исходной платформы не запускали.</p>
+  <p class="nextgen-disclosure">Снимки получены в Chromium на Linux. В сборке 3fefeef <a href="https://github.com/DmitrL-dev/1cai-public/actions/runs/52778661792">прошли 10 из 13 заданий</a>. Форму проверили в Chromium под Linux и Windows, на Mac с процессором Intel, а также в Firefox и WebKit под Linux. Проверку на Mac с процессором Apple отменили. В окнах отладчика под Linux и Windows на строке 67 не поступил запрос исходника. Клиент исходной платформы не запускали.</p>
   <div class="expense-links">
     <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/rust/posting-core/README.md">Как открыть накладную и повторить пример</a>
     <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/INDEPENDENT-RUNTIME.md">План замены платформы</a>
-    <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/evidence/expense-5a35f79.json">Проверки и ограничения 5a35f79</a>
+    <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/evidence/expense-3fefeef.json">Проверки и ограничения 3fefeef</a>
   </div>
 </section>
 <section class="nextgen-section shell section" id="nextgen" aria-labelledby="nextgen-title">

@@ -31,6 +31,7 @@
 · [Как открыть и исправить накладную](../rust/posting-core/README.md)
 · [Как отобрать движения по документу](../rust/posting-core/README.md#запрос-к-регистру)
 · [Печать накладной](../rust/posting-core/README.md#печатная-форма)
+· [Форма RN-001 на шаге 9](../site/assets/expense-print-3fefeef.png)
 · [Как перенести учебный склад на Linux](../rust/posting-core/TRANSFER.md)
 · [Восстановление с дополнением](../rust/posting-core/TRANSFER.md#восстановить-журнал-из-полной-копии-и-дополнения)
 · [Как разобрать отказ в отладчике](../integrations/expense-debug/README.md)

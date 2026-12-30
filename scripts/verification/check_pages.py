@@ -11,11 +11,12 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / 'site'
 # Unmodified captures from expense-offline (52706264798) and
-# expense-debug-linux (52750176887), independently pinned per scene.
+# expense-debug-linux (52750176887, 52778661792), independently pinned per scene.
 CAPTURES = {
     'assets/expense-a3a0226.png': ((1440, 950), 'a571d1940ed35087fad97d580f46d0d7613827b517b09e5150ce31da5e34e26e'),
     'assets/expense-correction-ada1959.png': ((1280, 1024), 'ceb631ba56093e7f3f18331f6cb52d78ad98522ef20fb2e897029eda4ad989d6'),
     'assets/expense-debug-ada1959.png': ((1120, 774), 'df2ef30f1693384cd50827aae047b935ddc86922b04968789ec0873b7b6b554b'),
+    'assets/expense-print-3fefeef.png': ((840, 772), 'ed05d43547c4f814a529567a0af137ad21f703b9176acadb4f7aca1c4961593c'),
 }
 PNG_SIZES = {
     **{name: size for name, (size, _) in CAPTURES.items()},
@@ -108,16 +109,17 @@ def validate() -> None:
             assert 'Новая среда ещё не входит' in markup
             assert 'id="expense"' in markup and 'СНИМОК РАБОТАЮЩЕЙ ФОРМЫ' in markup
             expense = markup.split('id="expense"', 1)[1].split('</section>', 1)[0].replace('\xa0', ' ')
-            assert re.findall(r'Снимок сборки ([a-f0-9]{7})\.', expense) == ['a3a0226', 'ada1959', 'ada1959']
+            assert re.findall(r'Снимок сборки ([a-f0-9]{7})\.', expense) == ['a3a0226', 'ada1959', 'ada1959', '3fefeef']
             for expected in (
                 'Форма не входит в опубликованные пакеты', 'Снимки получены в Chromium на Linux',
                 'rust/posting-core/fixtures/expense.json', 'после шага 6 по шаг 8 включительно',
                 'CABLE', 'Запрос к регистру', 'Было 107,5 м', 'выдали 7,5 м', 'вернули 12,5 м',
                 '112,5 м кабеля', 'По документам', 'Проведение · шаг 1', 'до начала периода',
-                'runs/52769213631', 'прошли 9 из 12 заданий', 'Chromium под Linux и Windows',
-                'Firefox и WebKit под Linux', 'Проверку на macOS отменили',
-                'открытие исходника не подтвердилось', 'Клиент исходной платформы не запускали',
-                'docs/product/evidence/expense-5a35f79.json', 'Проверки и ограничения 5a35f79',
+                'нажмите «Печатная форма»', 'действующая ревизия 3', 'одну страницу A4',
+                'runs/52778661792', 'прошли 10 из 13 заданий', 'Chromium под Linux и Windows',
+                'на Mac с процессором Intel', 'Firefox и WebKit под Linux', 'на Mac с процессором Apple отменили',
+                'на строке 67 не поступил запрос исходника', 'Клиент исходной платформы не запускали',
+                'docs/product/evidence/expense-3fefeef.json', 'Проверки и ограничения 3fefeef',
                 'INDEPENDENT-RUNTIME.md', 'rust/posting-core/README.md',
             ):
                 assert expected in expense, f'Missing expense example or qualification: {expected}'
