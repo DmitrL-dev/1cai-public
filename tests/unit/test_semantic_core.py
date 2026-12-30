@@ -995,6 +995,72 @@ def test_batch_bytes_cli_and_sdk_share_the_contract_without_a_cache(installed, m
 
 
 @native
+@pytest.mark.parametrize("event,code", [
+    pytest.param("ok", None, id="ok"),
+    pytest.param("last_byte", "SEMANTIC_INVALID_SOURCE", id="last_byte"),
+    pytest.param("close", "STATE_UNAVAILABLE", id="close"),
+    pytest.param("cancel", "OPERATION_INTERRUPTED", id="cancel"),
+    pytest.param("revoke", "PROJECT_FORBIDDEN", id="revoke"),
+])
+def test_native_batch_cli_publishes_only_after_verified_exit(installed, monkeypatch, event, code):
+    g, runtime, (lib, digest, _) = installed
+    ctx = runtime.state_context(g.principal, PROJECT)
+    refs = batch_refs(g)
+    paths = [r["relative_path"] for r in refs]
+    assert len(paths) > 1 and g.contents[paths[-1]]
+    request_id = "00000000-0000-4000-8000-000000000001"
+    reads, exits = [], []
+    read = posix._PosixSnapshotSession.read_source
+    close = posix._PosixSnapshotSession.__exit__
+
+    def observed(session, ref):
+        data = read(session, ref)
+        reads.append((session, ref.relative_path))
+        # Damage only the last transport byte, after the POSIX reader verified it.
+        if event == "last_byte" and ref.relative_path == paths[-1]:
+            return data[:-1] + bytes([data[-1] ^ 1])
+        return data
+
+    def after_exit(session, *exc):
+        result = close(session, *exc)
+        exits.append(session)
+        if event == "close":
+            raise CoreError("STATE_UNAVAILABLE", "Close failed after releasing the session")
+        if event == "revoke":
+            with g.state.transaction(g.owner, write=True) as tx:
+                revoke_membership(tx, g.principal)
+        return result
+
+    monkeypatch.setattr(posix._PosixSnapshotSession, "read_source", observed)
+    monkeypatch.setattr(posix._PosixSnapshotSession, "__exit__", after_exit)
+
+    def request():
+        return runtime.source_batch(ctx, g.snapshot.snapshot_id, (lib, digest, None), json.dumps(refs),
+                                    cli_id=request_id, cancelled=lambda: event == "cancel" and bool(exits))
+
+    if code:
+        with pytest.raises(CoreError) as failure:
+            request()
+        assert failure.value.code == code
+    else:
+        frame = request()
+        scope = hashlib.sha256(f"semantic-v1\0{runtime.registry_path}\0{PROJECT}".encode()).hexdigest()
+        rows = []
+        for ref in refs:
+            data = g.contents[ref["relative_path"]]
+            rows.append(dict(ref=ref, raw_sha256=ref["raw_sha256"], size_bytes=len(data),
+                             encoding="base64", data=base64.b64encode(data).decode()))
+        page = dict(scope=scope, snapshot=g.snapshot.snapshot_id,
+                    total_bytes=sum(row["size_bytes"] for row in rows), sources=rows)
+        expected = dict(result=dict(source_batch=page), request_id=request_id)
+        wire = json.dumps(expected, ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
+        assert type(frame) is bytes and frame == wire
+    session, = exits
+    assert [path for _, path in reads] == paths and all(s is session for s, _ in reads)
+    assert session._phase == "closed" and not session._buffers and not session._directories
+
+
+@native
 @pytest.mark.parametrize("action", ["revoke", "extra_frame", "wrong_id", "wrong_family"])
 @pytest.mark.parametrize("installed,command", [({}, "source-batch"), (BOUND_FORM, "module-source")],
                          indirect=["installed"])

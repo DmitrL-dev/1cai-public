@@ -13,8 +13,8 @@ use pyo3::{prelude::*, types::PyBytes};
 use rentgen_workbench_runtime::{
     path_key,
     semantic::{
-        hash, identity::Request as IdentityRequest, read_batch, scope, text, BatchOutput, Capture,
-        Entry, Failure, Query, Request, Result,
+        hash, identity::Request as IdentityRequest, scope, text, BatchOutput, Capture, Entry,
+        Failure, Query, Request, Result,
     },
 };
 use std::{
@@ -401,10 +401,18 @@ fn sources(
 ) -> PyResult<Py<PyBytes>> {
     let mut batch = Batch::new(pin.clone(), session, hooks);
     let output = output(route.0, route.1.as_deref()).map_err(|e| invalid(py, e))?;
-    let bytes = py
-        .detach(|| read_batch(&mut batch, &registry, &pin.0, &pin.1, &refs, output))
-        .map_err(|e| batch.error.unwrap_or_else(|| invalid(py, e)))?;
-    Ok(PyBytes::new(py, &bytes).unbind())
+    let source = &mut batch;
+    let plan = match py.detach(move || output.prepare(source, &registry, &pin.0, &pin.1, &refs)) {
+        Ok(plan) => plan,
+        Err(e) => return Err(batch.error.take().unwrap_or_else(|| invalid(py, e))),
+    };
+    // Python owns the only full frame. new_with discards it if the callback
+    // fails. Neither partial data nor the writable buffer enters Python code.
+    PyBytes::new_with(py, plan.frame_len(), |dst| {
+        let (owner, result) = py.detach(move || plan.write_into(dst));
+        result.map_err(|e| owner.error.take().unwrap_or_else(|| invalid(py, e)))
+    })
+    .map(Bound::unbind)
 }
 
 /// Keep retained paths and log bytes inside Core. Only the small Rust

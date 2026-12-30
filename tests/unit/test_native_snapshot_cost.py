@@ -521,6 +521,22 @@ def test_same_cli_read_and_saved_bytes_on_a_full_snapshot(tmp_path, monkeypatch,
                   limit_snapshot=large_snapshot, batch_bytes={k: outputs[k]["total_bytes"]
                                                                for k in ("batch", "limit") if k in outputs},
                   outputs={key: stable_hash(value) for key, value in outputs.items()}, samples=samples)
+    if os.getenv("RENTGEN_FRAME_MODULE"):
+        from native_frame_pairs import frame_pairs
+
+        assert previous_digest and large_snapshot
+        baseline = Path(os.environ["RENTGEN_FRAME_MODULE"]).resolve(strict=True)
+        before = (baseline, sha256(baseline.read_bytes()).hexdigest())
+        middle = Path(os.environ["RENTGEN_BUFFERED_MODULE"]).resolve(strict=True)
+        buffered = (middle, sha256(middle.read_bytes()).hexdigest())
+        after = (lib, digest)
+        assert len({before[1], buffered[1], digest, previous_digest}) == 4
+        builds = dict(before=before, buffered=buffered, after=after)
+        result["frame_pairs"] = dict(
+            control=os.environ["FRAME_CONTROL"], before=before[1], buffered=buffered[1], after=digest,
+            batch=frame_pairs(tmp_path, g, runtime, paths, outputs["batch"], **builds),
+            limit=frame_pairs(large_dir, large, other, paths, outputs["limit"], **builds),
+        )
     (tmp_path / "snapshot-facade-pairs.json").write_text(json.dumps(result), encoding="utf-8")
     for operation in ["startup", "read", "save"]:
         for name in apps:

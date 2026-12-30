@@ -7,6 +7,8 @@ on:
     paths:
       - .github/workflows/snapshot-cost.yml
       - tests/unit/test_native_snapshot_cost.py
+      - tests/unit/native_frame_pairs.py
+      - scripts/verification/verify_linux_capture_delivery.py
       - tests/unit/test_native_snapshot_facade.py
       - tests/unit/test_native_owned_component.py
       - rust/platform-research/fixtures/**
@@ -160,6 +162,9 @@ jobs:
       CONTROL: f73f274d98509ef25e152fe04df1ec26f4736d3a
       # Verified unified inventory, two sessions per direct read and no bound review.
       PREVIOUS: 17f03453d1a0377a05d0363876e4beb51ecc3634
+      # The byte-for-byte experiment is separate from the two-session baseline.
+      FRAME_CONTROL: fb8fb4132b10bf5d191af803559473aed2564e1b
+      MEASURE_FRAMES: ${{ contains(github.event.head_commit.message, '[batch-frame]') }}
       # Last reader with archive support but no two-snapshot review. Never timed.
       LEGACY: 8b8015288ad246685d3255c616c3f07899d0c1ea
       PYTHONUTF8: '1'
@@ -178,6 +183,12 @@ jobs:
         with:
           path: previous
           ref: ${{ env.PREVIOUS }}
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: env.MEASURE_FRAMES == 'true'
+        with:
+          path: frame-control
+          ref: ${{ env.FRAME_CONTROL }}
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         if: runner.os == 'Linux'
@@ -239,6 +250,66 @@ jobs:
           echo "RENTGEN_CHECKPOINT_PREVIOUS_ROOT=$GITHUB_WORKSPACE/previous" >> "$GITHUB_ENV"
           echo "RENTGEN_SEMANTIC_MODULE=$RUNNER_TEMP/_rentgen_semantic.so" >> "$GITHUB_ENV"
           echo "RENTGEN_CHECKPOINT_CONTROL_ROOT=$GITHUB_WORKSPACE/control" >> "$GITHUB_ENV"
+      - name: Build the last source-batch transport against matching dependencies
+        if: env.MEASURE_FRAMES == 'true'
+        working-directory: current
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C ../frame-control rev-parse HEAD)" = "$FRAME_CONTROL"
+          cmp ../frame-control/rust/semantic-core/ci/linux_build.rs rust/semantic-core/ci/linux_build.rs
+          python -I -B - <<'PY'
+          import subprocess
+
+          def inputs(root):
+              crates = ("semantic-core", "input-core", "platform-research", "workbench-index", "workbench-runtime")
+              paths = [f"rust/{c}/{name}" for c in crates for name in ("src", "Cargo.toml")]
+              paths.extend(["rust/semantic-core/Cargo.lock", "rust/semantic-core/build.rs"])
+              git = ["git", "-C", root]
+              subprocess.run([*git, "diff", "--quiet", "HEAD", "--", *paths], check=True)
+              assert not subprocess.check_output([*git, "ls-files", "-oz", "--", *paths])
+              raw = subprocess.check_output([*git, "ls-tree", "-r", "-z", "HEAD", "--", *paths])
+              return {key: value for line in raw.split(b"\0") if line for value, key in [line.split(b"\t", 1)]}
+
+          a, b = inputs("../frame-control"), inputs(".")
+          assert a.keys() == b.keys()
+          assert {f for f in a if a[f] != b[f]} == {
+              b"rust/semantic-core/src/lib.rs", b"rust/workbench-runtime/src/semantic/batch.rs"}
+          PY
+          export PYO3_PYTHON="$(command -v python)"
+          # Middle build uses the new encoder with the old PyO3 copy. Keep both
+          # checkouts intact and compare the complete source tree before building.
+          middle="$RUNNER_TEMP/frame-buffered"
+          intermediate="$RUNNER_TEMP/buffered-target"
+          mkdir -m 700 "$middle"
+          git archive "$GITHUB_SHA" rust/{semantic-core,workbench-runtime,workbench-index,platform-research,input-core}/{Cargo.toml,src} \
+            rust/semantic-core/{build.rs,Cargo.lock} | tar -x -C "$middle"
+          git -C ../frame-control show "$FRAME_CONTROL:rust/semantic-core/src/lib.rs" > "$middle/rust/semantic-core/src/lib.rs"
+          for crate in semantic-core workbench-runtime workbench-index platform-research input-core; do
+            cmp "$middle/rust/$crate/Cargo.toml" "rust/$crate/Cargo.toml"
+            if [[ "$crate" != semantic-core ]]; then
+              diff -rq "$middle/rust/$crate/src" "rust/$crate/src"
+            fi
+          done
+          diff -rq "$middle/rust/semantic-core/src" ../frame-control/rust/semantic-core/src
+          cmp "$middle/rust/semantic-core/Cargo.lock" rust/semantic-core/Cargo.lock
+          cmp "$middle/rust/semantic-core/build.rs" rust/semantic-core/build.rs
+          target="$RUNNER_TEMP/frame-target"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            (cd ../frame-control && "$RUNNER_TEMP/linux_build" "$target")
+            (cd "$middle" && "$RUNNER_TEMP/linux_build" "$intermediate")
+            install -m 700 "$intermediate/release/lib_rentgen_semantic.so" "$intermediate/_rentgen_semantic.so"
+            module="$target/release/lib_rentgen_semantic.so"
+            echo "c05143e8ad736dadda62c6522c19ecfb13d5b24af7ad23939dac8abd49042018  $module" | sha256sum --check -
+          else
+            cargo +1.92.0 build --release --locked --manifest-path ../frame-control/rust/semantic-core/Cargo.toml --target-dir "$target"
+            cargo +1.92.0 build --release --locked --manifest-path "$middle/rust/semantic-core/Cargo.toml" --target-dir "$intermediate"
+            install -m 700 "$intermediate/release/lib_rentgen_semantic.dylib" "$intermediate/_rentgen_semantic.so"
+            module="$target/release/lib_rentgen_semantic.dylib"
+          fi
+          install -m 700 "$module" "$target/_rentgen_semantic.so"
+          echo "RENTGEN_FRAME_MODULE=$target/_rentgen_semantic.so" >> "$GITHUB_ENV"
+          echo "RENTGEN_BUFFERED_MODULE=$intermediate/_rentgen_semantic.so" >> "$GITHUB_ENV"
       - name: Build the pre-review module for Linux compatibility checks only
         if: runner.os == 'Linux'
         working-directory: legacy
@@ -284,6 +355,27 @@ jobs:
           report="$(find "$RUNNER_TEMP/pairs" -type f -name snapshot-facade-pairs.json)"
           test -f "$report"
           digest="$(shasum -a 256 "$RENTGEN_SEMANTIC_MODULE" | cut -d ' ' -f 1)"
+          if [[ "$MEASURE_FRAMES" == true ]]; then
+            baseline="$(shasum -a 256 "$RENTGEN_FRAME_MODULE" | cut -d ' ' -f 1)"
+            middle="$(shasum -a 256 "$RENTGEN_BUFFERED_MODULE" | cut -d ' ' -f 1)"
+            jq -e --arg ctrl "$FRAME_CONTROL" --arg a "$baseline" --arg m "$middle" --arg b "$digest" '
+              def positive: type=="number" and .>0 and floor==.;
+              def frame($raw):
+                .request_id=="00000000-0000-4000-8000-000000000001" and
+                (.frame_sha256|test("^[0-9a-f]{64}$")) and
+                (.frame_bytes|positive) and .frame_bytes>($raw*4/3) and .frame_bytes<=2097152 and
+                ([.samples[].trial]==[range(1;7)|.,.,.]) and
+                ([.samples|group_by(.trial)[]|map(.name)]|unique|length==6) and
+                all(.samples|group_by(.trial)[];map(.name)|sort==["after","before","buffered"]) and
+                all(.samples[];(.ns|positive) and (.rss_bytes|positive));
+              .batch_bytes as $sizes | .frame_pairs |
+              .control==$ctrl and .before==$a and .buffered==$m and .after==$b and
+              ([.before,.buffered,.after]|unique|length==3) and
+              all((.before,.buffered,.after);test("^[0-9a-f]{64}$")) and
+              (.batch|frame($sizes.batch)) and (.limit|frame($sizes.limit)) and
+              .batch.frame_sha256!=.limit.frame_sha256 and .batch.frame_bytes<.limit.frame_bytes
+            ' "$report"
+          fi
           previous_digest="$(shasum -a 256 "$RENTGEN_CHECKPOINT_PREVIOUS_MODULE" | cut -d ' ' -f 1)"
           jq -e --argjson current_size "$(wc -c < "$RENTGEN_SEMANTIC_MODULE")" \
             --argjson prior_size "$(wc -c < "$RENTGEN_CHECKPOINT_PREVIOUS_MODULE")" \
