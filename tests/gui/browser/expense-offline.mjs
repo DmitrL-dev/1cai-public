@@ -31,6 +31,24 @@ assert.equal(hash(moduleBytes), hash(readFileSync(resolve(output, "module.wasm")
 assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(moduleBytes)), []);
 const saved = resolve(output, "saved.json");
 const workbook = readFileSync(resolve(output, "Workbook.bsl"), "utf8");
+const explanation = JSON.parse(readFileSync(resolve(output, "explanation.json"), "utf8"));
+const clientModule = readFileSync(resolve("integrations/expense-bsl/ExpenseDemo/Forms/Check/Ext/Form/Module.bsl"));
+const moduleLines = clientModule.toString("utf8").split(/\r?\n/);
+const start = moduleLines.indexOf("// rentgen.expense.logic.begin") + 1;
+const end = moduleLines.indexOf("// rentgen.expense.logic.end");
+assert.ok(start > 0 && end > start);
+assert.deepEqual(explanation.source, {
+  first_line: start + 1, text: moduleLines.slice(start, end).join("\n"), sha256: hash(clientModule),
+});
+assert.deepEqual(explanation.report, expected);
+assert.equal(explanation.matched, true);
+assert.equal(explanation.path, null);
+assert.equal(explanation.decisions.length, expected.trace.steps.length);
+for (const [i, step] of expected.trace.steps.entries()) {
+  const line = explanation.decisions[i];
+  assert.ok(line > start && line <= end);
+  assert.equal(moduleLines[line - 1].trim(), 'Возврат "' + step.status + '";');
+}
 
 // Parse a deliberately tiny, closed set of generated statements. This test
 // neither evaluates arbitrary BSL nor claims that a host can execute the form.
@@ -138,7 +156,39 @@ async function assertStep(page, step) {
   }
 }
 
+async function inspectStep(page, index, status, expectedLine) {
+  const button = page.locator("#inspect-open");
+  await button.focus();
+  await button.press("Enter");
+  const dialog = page.locator("#inspect-dialog");
+  await expect(dialog).toBeVisible();
+  await expect(page.locator("#inspect-title")).toHaveText("Разбор шага " + (index + 1));
+  await expect(page.locator("#inspect-status")).toHaveAttribute("data-status", status);
+  await expect(page.locator("#inspect-match")).toHaveAttribute("data-matched", "true");
+  await expect(page.locator("#inspect-sha256")).toHaveText(hash(clientModule));
+  await expect(page.locator("#inspect-line")).toHaveText(String(expectedLine));
+  const selected = page.locator("#inspect-source mark[aria-current='true']");
+  await expect(selected).toHaveAttribute("data-line", String(expectedLine));
+  assert.equal(await selected.textContent(), moduleLines[expectedLine - 1]);
+  assert.ok(await page.locator("#inspect-source [data-line]").count() <= 7);
+  assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+  const toggle = page.locator("#source-toggle");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  if (index === 5) {
+    await dialog.screenshot({path: resolve(output, "decision.png")});
+    await toggle.press("Enter");
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    assert.equal(await page.locator("#inspect-source").textContent(), explanation.source.text);
+    assert.equal(await selected.textContent(), moduleLines[expectedLine - 1]);
+  }
+  if (index % 2) await page.keyboard.press("Escape");
+  else await page.click("#inspect-close");
+  await expect(dialog).toBeHidden();
+  await expect(button).toBeFocused();
+}
+
 await openOffline("desktop", 1440, 950, async (page, fits) => {
+  await expect(page.locator("#inspect-open")).toBeHidden();
   const quantity = page.locator("#lines input").first();
   await page.click("#add-line");
   await expect(page.locator("#lines tr")).toHaveCount(3);
@@ -170,6 +220,7 @@ await openOffline("desktop", 1440, 950, async (page, fits) => {
   await page.click("#latest");
   await page.click("#replay");
   await assertStep(page, denied);
+  await inspectStep(page, 2, denied.status, explanation.decisions[5]);
   await page.click("#copy-open");
   const raw = await page.inputValue("#scenario-json");
   await page.click("#copy-close");
@@ -219,6 +270,7 @@ await openOffline("phone", 390, 844, async (page, fits) => {
   await expect(page.locator("#revision")).toHaveText("3");
   await expect(page.locator("#balances [data-sku='CABLE'] [data-milli='119999']")).toHaveCount(1);
   await page.screenshot({path: resolve(output, "phone.png"), fullPage: true});
+  await inspectStep(page, 3, "OK", explanation.decisions[0]);
   await page.click("#cancel");
   await expect(page.locator("#revision")).toHaveText("4");
   return {reopened: hash(readFileSync(saved)), steps: 5, exact_milli: 119999};
@@ -230,14 +282,19 @@ await openOffline("fixture", 1024, 820, async page => {
   for (let i = 0; i < expected.trace.steps.length; i++) {
     await page.click("#history button[data-step='" + (i + 1) + "']");
     await assertStep(page, expected.trace.steps[i]);
+    await inspectStep(page, i, expected.trace.steps[i].status, explanation.decisions[i]);
+    await assertStep(page, expected.trace.steps[i]);
   }
   assert.deepEqual(await page.evaluate(raw => window.expenseRunText(raw), scenario), {ok: true, report: expected});
+  assert.deepEqual(await page.evaluate(data => window.expenseInspect(data), expected.scenario), {ok: true, ...explanation});
+  assert.deepEqual(await page.evaluate(data => window.expenseInspect(data), expected),
+    {ok: false, error: "INVALID_SCENARIO"});
   await page.click("#compare-open");
   await page.fill("#bsl", JSON.stringify(expected));
   await page.click("#compare");
   await expect(page.locator("#comparison")).toHaveAttribute("data-matched", "true");
   await page.click("#compare-close");
-  return {steps: 10, cli_matched: true, manual_report_matched: true};
+  return {steps: 10, cli_matched: true, manual_report_matched: true, decisions: explanation.decisions};
 });
 
 // Exercise the exact HTML extracted from the BSL module in a new page with
@@ -299,6 +356,7 @@ await openOffline("narrow", 360, 800, async (page, fits) => {
   await expect(page.locator("#history button")).toHaveCount(1);
   await expect(page.locator("#balances [data-milli='0']")).toHaveCount(1);
   await expect(page.locator("#document-full")).toHaveText(input.commands[0].document);
+  await inspectStep(page, 0, "OK", explanation.decisions[0]);
   await fits();
   await page.click("#cancel");
   await expect(page.locator("#balances [data-milli='999999999999']")).toHaveCount(1);
@@ -321,7 +379,9 @@ const receipt = {
   schema: 1, source, run: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT,
   scope: "expense-local-replay", native_session: false,
   html: hash(html), wasm: hash(moduleBytes), cli: hash(readFileSync(cli)),
-  workbook: hash(workbook),
+  workbook: hash(workbook), client_module: hash(clientModule),
+  notices: hash(readFileSync(resolve(output, "NOTICES.txt"))),
+  explanation: hash(readFileSync(resolve(output, "explanation.json"))),
   scenario: hash(scenario), expected: hash(readFileSync(resolve(fixtures, "expected.json"))),
   reports,
 };

@@ -231,6 +231,8 @@
     const movements = step?.movements || [];
     byId("movements").replaceChildren(...movements.map(item => stockRow(item.sku, item.delta_milli)));
     byId("movements").closest("table").hidden = !movements.length;
+    byId("step-tools").hidden = !step;
+    byId("inspect-open").hidden = !step;
     byId("command").hidden = !step;
     if (step) {
       const command = report.scenario.commands[index];
@@ -277,6 +279,84 @@
   }
 
   byId("latest").addEventListener("click", () => inspect(report.trace.steps.length - 1));
+
+  const inspection = byId("inspect-dialog");
+  const sourceArea = byId("inspect-source");
+  const sourceToggle = byId("source-toggle");
+  let fragment;
+
+  function displaySource(expanded) {
+    const { parts, first, count, index } = fragment;
+    const start = expanded ? 0 : Math.max(0, index - 3);
+    const end = expanded ? count : Math.min(count, index + 4);
+    sourceArea.replaceChildren();
+    for (let i = start; i < end; i++) {
+      const line = element(i === index ? "mark" : "span", parts[i * 2]);
+      line.dataset.line = first + i;
+      if (i === index) line.setAttribute("aria-current", "true");
+      sourceArea.append(line, parts[i * 2 + 1] || "");
+    }
+    sourceToggle.setAttribute("aria-expanded", String(expanded));
+    sourceToggle.textContent = expanded ? "Только контекст" : "Весь фрагмент";
+    const selected = sourceArea.querySelector("mark");
+    sourceArea.scrollTop = selected.offsetTop - (sourceArea.clientHeight - selected.offsetHeight) / 2;
+  }
+
+  sourceToggle.addEventListener("click", () => {
+    if (fragment) displaySource(sourceToggle.getAttribute("aria-expanded") !== "true");
+  });
+  inspection.addEventListener("close", () => {
+    if (inspection.open) return;
+    fragment = null;
+    sourceArea.replaceChildren();
+  });
+
+  byId("inspect-open").addEventListener("click", () => {
+    const selected = report.trace.steps[inspected];
+    if (!selected) return;
+    byId("inspect-title").textContent = "Разбор шага " + (inspected + 1);
+    byId("inspect-context").textContent = selected.document +
+      (selected.op === "post" ? " · Проведение" : " · Отмена проведения");
+    byId("inspect-result").hidden = true;
+    const error = byId("inspect-error");
+    error.hidden = true;
+    error.textContent = "";
+    function fail(message) {
+      error.hidden = false;
+      error.textContent = message;
+    }
+    inspection.showModal();
+    let result;
+    try {
+      result = window.expenseInspect(report.scenario);
+    } catch {
+      return fail("Встроенный исполнитель BSL недоступен.");
+    }
+    if (!result.ok) return fail("Не удалось выполнить разбор. " + result.error);
+    const step = result.report.trace.steps[inspected];
+    const decision = result.decisions[inspected];
+    const first = result.source.first_line;
+    // Preserve line endings for copying. Only the interpreter chooses the return line.
+    const parts = result.source.text.split(/(\r\n?|\n)/);
+    const count = Math.ceil(parts.length / 2) - Number(parts.at(-1) === "");
+    const index = decision - first;
+    if (!step || !Number.isInteger(decision) || !Number.isInteger(first) || first < 1 || index < 0 || index >= count) {
+      return fail("В результате BSL нет строки возврата для выбранного шага.");
+    }
+    const status = byId("inspect-status");
+    status.dataset.status = step.status;
+    status.textContent = "Статус BSL · " + step.status;
+    if (reasons[step.status]) status.append(" · " + reasons[step.status]);
+    const match = byId("inspect-match");
+    match.dataset.matched = result.matched;
+    match.textContent = result.matched ? "Весь сценарий совпадает с эталонным расчётом." :
+      "Первое расхождение с эталоном — " + result.path + ". Эталонный статус этого шага — " + selected.status + ".";
+    byId("inspect-line").textContent = decision;
+    byId("inspect-sha256").textContent = result.source.sha256;
+    byId("inspect-result").hidden = false;
+    fragment = { parts, first, count, index };
+    displaySource(false);
+  });
 
   function applyCommand(op) {
     notice();

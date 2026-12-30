@@ -8,7 +8,7 @@ use rentgen_posting_core::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::ffi::{CString, OsString};
+use std::ffi::{CString, OsStr, OsString};
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::AsRawFd;
@@ -16,6 +16,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+mod backup;
 
 type Result<T> = std::result::Result<T, &'static str>;
 const CORRUPT: &str = "CORRUPT_HISTORY";
@@ -27,15 +29,23 @@ const WAIT: Duration = Duration::from_secs(5);
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Envelope {
+    // The live journal has no outer schema field. A backup must have one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    schema: Option<String>,
     history: History,
     sha256: String,
 }
 
-fn encode(history: &History) -> Result<Vec<u8>> {
+fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn encode(history: &History, schema: Option<&str>) -> Result<Vec<u8>> {
     let canonical = serde_json::to_vec(history).map_err(|_| CORRUPT)?;
     let record = Envelope {
+        schema: schema.map(str::to_owned),
         history: history.clone(),
-        sha256: format!("{:x}", Sha256::digest(canonical)),
+        sha256: digest(&canonical),
     };
     let mut bytes = serde_json::to_vec(&record).map_err(|_| CORRUPT)?;
     bytes.push(b'\n');
@@ -45,9 +55,58 @@ fn encode(history: &History) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+fn decode(bytes: &[u8], schema: Option<&str>) -> Result<History> {
+    let record: Envelope = serde_json::from_slice(bytes).map_err(|_| CORRUPT)?;
+    if record.schema.as_deref() != schema || encode(&record.history, schema)? != bytes {
+        return Err(CORRUPT);
+    }
+    Ok(record.history)
+}
+
 fn owner_only(meta: &fs::Metadata) -> bool {
     // SAFETY: geteuid takes no arguments and has no failure return.
     meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o077 == 0
+}
+
+fn read_private(path: &Path, unsafe_file: &'static str, damaged: &'static str) -> Result<Vec<u8>> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(path)
+        .map_err(|_| unsafe_file)?;
+    let meta = file.metadata().map_err(|_| unsafe_file)?;
+    if !meta.is_file() || !owner_only(&meta) || meta.nlink() != 1 {
+        return Err(unsafe_file);
+    }
+    if meta.len() > MAX_BYTES {
+        return Err(damaged);
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| damaged)?;
+    if bytes.len() as u64 != meta.len() {
+        return Err(damaged);
+    }
+    Ok(bytes)
+}
+
+fn temporary(root: &Path, prefix: &str) -> Result<(PathBuf, File)> {
+    // Ignore private staging files left by an interrupted writer.
+    for suffix in 0..128 {
+        let tmp = root.join(format!("{prefix}{}-{suffix}", std::process::id()));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+        {
+            Ok(file) => return Ok((tmp, file)),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(_) => return Err(STORAGE),
+        }
+    }
+    Err(STORAGE)
 }
 
 fn directory(path: &Path) -> Result<File> {
@@ -94,63 +153,27 @@ impl Locked {
 
     fn load(&self) -> Result<History> {
         let path = pinned(&self.dir).join("history.json");
-        let file = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
-            .open(&path)
-            .map_err(|_| CORRUPT)?;
-        let meta = file.metadata().map_err(|_| CORRUPT)?;
-        if !meta.is_file() || !owner_only(&meta) || meta.nlink() != 1 || meta.len() > MAX_BYTES {
-            return Err(CORRUPT);
-        }
-        let mut bytes = Vec::new();
-        file.take(MAX_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| CORRUPT)?;
-        if bytes.len() as u64 != meta.len() {
-            return Err(CORRUPT);
-        }
-        let record: Envelope = serde_json::from_slice(&bytes).map_err(|_| CORRUPT)?;
-        if encode(&record.history)? != bytes {
-            return Err(CORRUPT);
-        }
-        Ok(record.history)
+        decode(&read_private(&path, CORRUPT, CORRUPT)?, None)
     }
 
     fn write(&self, history: &History) -> Result<()> {
-        let bytes = encode(history)?;
+        let bytes = encode(history, None)?;
         let root = pinned(&self.dir);
-        let target = root.join("history.json");
-        // A dead writer can leave a private, unpublished file behind. Never
-        // follow, delete, promote or reuse such a file on a later operation.
-        for suffix in 0..128 {
-            let tmp = root.join(format!(".pending-{}-{suffix}", std::process::id()));
-            let mut file = match OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&tmp)
-            {
-                Ok(file) => file,
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-                Err(_) => return Err(STORAGE),
-            };
-            #[cfg(test)]
-            tests::interrupt("created");
-            file.write_all(&bytes)
-                .and_then(|_| file.sync_all())
-                .map_err(|_| STORAGE)?;
-            #[cfg(test)]
-            tests::interrupt("prepared");
-            fs::rename(&tmp, &target).map_err(|_| STORAGE)?;
-            #[cfg(test)]
-            tests::interrupt("renamed");
-            self.durable()?;
-            #[cfg(test)]
-            tests::interrupt("synced");
-            return Ok(());
-        }
-        Err(STORAGE)
+        let (tmp, mut file) = temporary(&root, ".pending-")?;
+        #[cfg(test)]
+        tests::interrupt("created");
+        file.write_all(&bytes)
+            .and_then(|_| file.sync_all())
+            .map_err(|_| STORAGE)?;
+        #[cfg(test)]
+        tests::interrupt("prepared");
+        fs::rename(&tmp, root.join("history.json")).map_err(|_| STORAGE)?;
+        #[cfg(test)]
+        tests::interrupt("renamed");
+        self.durable()?;
+        #[cfg(test)]
+        tests::interrupt("synced");
+        Ok(())
     }
 
     fn durable(&self) -> Result<()> {
@@ -158,21 +181,54 @@ impl Locked {
     }
 }
 
-fn init(dir: &Path, initial: History) -> Result<()> {
-    let parent = dir.parent().ok_or(UNSAFE)?;
+fn parent_and_name(path: &Path) -> Result<(File, &OsStr)> {
+    let parent = path.parent().ok_or(UNSAFE)?;
     let parent = directory(if parent.as_os_str().is_empty() {
         Path::new(".")
     } else {
         parent
     })?;
-    let name = dir.file_name().ok_or(UNSAFE)?;
-    let root = pinned(&parent);
+    Ok((parent, path.file_name().ok_or(UNSAFE)?))
+}
+
+fn ensure_absent(root: &Path, name: &OsStr) -> Result<()> {
     match fs::symlink_metadata(root.join(name)) {
-        Ok(_) => return Err("ALREADY_EXISTS"),
-        Err(e) if e.kind() == ErrorKind::NotFound => (),
-        Err(_) => return Err(STORAGE),
+        Ok(_) => Err("ALREADY_EXISTS"),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(STORAGE),
     }
-    let to = CString::new(name.as_bytes()).map_err(|_| UNSAFE)?;
+}
+
+fn publish_new(parent: &File, from: &OsStr, to: &OsStr) -> Result<()> {
+    let from = CString::new(from.as_bytes()).map_err(|_| UNSAFE)?;
+    let to = CString::new(to.as_bytes()).map_err(|_| UNSAFE)?;
+    let fd = parent.as_raw_fd();
+    // SAFETY: both names are single NUL-terminated components, the directory
+    // remains open, and no pointer outlives the call. Never fall back to a
+    // replacing rename if the destination appeared after the initial check.
+    let renamed = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            fd,
+            from.as_ptr(),
+            fd,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if renamed == 0 {
+        Ok(())
+    } else if std::io::Error::last_os_error().kind() == ErrorKind::AlreadyExists {
+        Err("ALREADY_EXISTS")
+    } else {
+        Err(STORAGE)
+    }
+}
+
+fn init(dir: &Path, initial: History) -> Result<()> {
+    let (parent, name) = parent_and_name(dir)?;
+    let root = pinned(&parent);
+    ensure_absent(&root, name)?;
     for suffix in 0..128 {
         let tmp = format!(".expense-init-{}-{suffix}", std::process::id());
         if name.as_bytes() == tmp.as_bytes() {
@@ -186,23 +242,7 @@ fn init(dir: &Path, initial: History) -> Result<()> {
         }
         let lock = Locked::open(&path)?;
         lock.write(&initial)?;
-        let from = CString::new(tmp).map_err(|_| UNSAFE)?;
-        let fd = parent.as_raw_fd();
-        // SAFETY: both names are single NUL-terminated components, both fds
-        // remain open, and no pointer outlives the call. Refuse to fall back
-        // to a replacing rename even for an empty competing directory.
-        let renamed = unsafe {
-            libc::syscall(
-                libc::SYS_renameat2,
-                fd,
-                from.as_ptr(),
-                fd,
-                to.as_ptr(),
-                libc::RENAME_NOREPLACE,
-            )
-        };
-        if renamed != 0 {
-            let conflict = std::io::Error::last_os_error().kind() == ErrorKind::AlreadyExists;
+        if let Err(error) = publish_new(&parent, OsStr::new(&tmp), name) {
             // Only this newly created, unpublished copy can be discarded.
             let meta = lock.dir.metadata().map_err(|_| STORAGE)?;
             if fs::symlink_metadata(&path).is_ok_and(|check| {
@@ -211,7 +251,7 @@ fn init(dir: &Path, initial: History) -> Result<()> {
                 let _ = fs::remove_file(pinned(&lock.dir).join("history.json"));
                 let _ = fs::remove_dir(path);
             }
-            return Err(if conflict { "ALREADY_EXISTS" } else { STORAGE });
+            return Err(error);
         }
         #[cfg(test)]
         tests::interrupt("published");
@@ -255,7 +295,13 @@ pub(super) fn execute(args: &[OsString]) -> Result<()> {
                 super::print(report)
             }
         }
-        _ => Err("USAGE: journal init DIR INPUT | apply DIR OPERATION | report DIR | export DIR"),
+        [cmd, dir, file] if cmd == "backup" => {
+            super::print(backup::create(Path::new(dir), Path::new(file))?)
+        }
+        [cmd, dir, file, sha256] if cmd == "restore" => {
+            super::print(backup::restore(Path::new(dir), Path::new(file), sha256)?)
+        }
+        _ => Err("USAGE: journal init DIR INPUT | apply DIR OPERATION | report DIR | export DIR | backup DIR FILE | restore NEW_DIR FILE TRUSTED_SHA256"),
     }
 }
 

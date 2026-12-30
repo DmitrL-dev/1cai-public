@@ -2,6 +2,7 @@
 #![cfg(target_os = "linux")]
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
@@ -253,6 +254,118 @@ fn concurrent_retries_append_once_and_return_identical_bytes() {
     let retry = success(ws.call(&["journal", "apply", DIR, "operation.json"], b""));
     assert_eq!(retry, replies[0]);
     ws.verify(&[(&op, &retry)]);
+}
+
+fn checksum(raw: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(raw))
+}
+
+#[test]
+fn restored_copy_replays_old_success_and_rejection_before_accepting_new_work() {
+    let ws = Workspace::new();
+    ws.init();
+    let commands = [
+        post("REQ-1", "DOC"),
+        post("REQ-2", "OTHER"),
+        cancel("REQ-3", "DOC"),
+    ];
+    let replies = commands.each_ref().map(|op| ws.apply(op));
+    assert_eq!(parse(&replies[1])["step"]["status"], "INSUFFICIENT_STOCK");
+    let snapshot = success(ws.call(&["journal", "report", DIR], b""));
+    let file = "safe.json";
+    let create = ["journal", "backup", DIR, file];
+    let backup = parse(&success(ws.call(&create, b"")));
+    let path = ws.0.join(file);
+    let raw = fs::read(&path).unwrap();
+    let pin = checksum(&raw);
+    assert_eq!(
+        backup,
+        json!({"warehouse":"W-1","entries":3,"bytes":raw.len(),"sha256":pin})
+    );
+    let metadata = fs::symlink_metadata(&path).unwrap();
+    assert_eq!(metadata.mode() & 0o777, 0o600);
+    assert_eq!(metadata.nlink(), 1);
+    assert_eq!(parse(&raw)["schema"], "rentgen.expense.backup/1");
+    // Further changes on either side never update the other copy.
+    ws.apply(&post("REQ-4", "NEW"));
+    let current = fs::read(ws.history()).unwrap();
+    ws.reject(&create, b"", "ALREADY_EXISTS");
+    assert_eq!(fs::read(&path).unwrap(), raw);
+    ws.reject(
+        &["journal", "restore", DIR, file, &pin],
+        b"",
+        "ALREADY_EXISTS",
+    );
+    let restore = ["journal", "restore", "copy", file, &pin];
+    assert_eq!(success(ws.call(&restore, b"")), snapshot);
+    ws.reject(&restore, b"", "ALREADY_EXISTS");
+    let command = ["journal", "apply", "copy", "-"];
+    for (op, reply) in commands.iter().zip(&replies).rev() {
+        assert_eq!(
+            &success(ws.call(&command, op.to_string().as_bytes())),
+            reply
+        );
+    }
+    assert_eq!(
+        success(ws.call(&["journal", "report", "copy"], b"")),
+        snapshot
+    );
+    let extra = post("REQ-5", "EXTRA");
+    let accepted = parse(&success(ws.call(&command, extra.to_string().as_bytes())));
+    assert_eq!(accepted["position"], 4);
+    assert_eq!(accepted["step"]["status"], "OK");
+    assert_eq!(fs::read(ws.history()).unwrap(), current);
+    assert_eq!(fs::read(&path).unwrap(), raw);
+}
+
+#[test]
+fn restore_rejects_wrong_pin_broken_inputs_and_links_before_publication() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let ws = Workspace::new();
+    ws.init();
+    ws.apply(&post("REQ-1", "DOC"));
+    let file = "safe.json";
+    success(ws.call(&["journal", "backup", DIR, file], b""));
+    let path = ws.0.join(file);
+    let raw = fs::read(&path).unwrap();
+    let pin = checksum(&raw);
+    let original = fs::read(ws.history()).unwrap();
+    let reject = |name: &str, hash: &str, code: &str| {
+        ws.reject(&["journal", "restore", "copy", name, hash], b"", code);
+        assert!(!ws.0.join("copy").exists());
+        assert_eq!(fs::read(ws.history()).unwrap(), original);
+    };
+    reject(file, &"A".repeat(64), "INVALID_SHA256");
+    reject(file, &pin[..63], "INVALID_SHA256");
+    reject(file, &"0".repeat(64), "BACKUP_MISMATCH");
+    symlink(file, ws.0.join("alias")).unwrap();
+    reject("alias", &pin, "UNSAFE_BACKUP");
+    fs::hard_link(&path, ws.0.join("link")).unwrap();
+    reject(file, &pin, "UNSAFE_BACKUP");
+    fs::remove_file(ws.0.join("link")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    reject(file, &pin, "UNSAFE_BACKUP");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    for forbidden in ["history.json", "-", ".pending-1", ".expense-backup-1"] {
+        ws.reject(&["journal", "backup", DIR, forbidden], b"", "UNSAFE_BACKUP");
+        assert!(!ws.0.join(forbidden).exists());
+    }
+    let changed = String::from_utf8(raw.clone())
+        .unwrap()
+        .replace("REQ-1", "REQ-2");
+    assert_ne!(changed.as_bytes(), raw);
+    for bad in [
+        changed.as_bytes(),
+        &raw[..raw.len() - 1],
+        original.as_slice(),
+        &vec![b'x'; 512 * 1024 + 1],
+    ] {
+        fs::write(&path, bad).unwrap();
+        reject(file, &checksum(bad), "CORRUPT_BACKUP");
+    }
+    // A structurally valid backup is still an invalid live journal.
+    fs::write(ws.history(), &raw).unwrap();
+    ws.reject(&["journal", "report", DIR], b"", "CORRUPT_HISTORY");
 }
 
 #[test]

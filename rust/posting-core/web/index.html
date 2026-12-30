@@ -82,11 +82,14 @@
         <table class="ledger" aria-label="Движения выбранного шага" hidden>
           <tbody id="movements"></tbody>
         </table>
-        <details id="command" hidden>
-          <summary>Параметры шага</summary>
-          <p id="command-info"></p>
-          <ol id="command-lines"></ol>
-        </details>
+        <div id="step-tools" hidden>
+          <details id="command" hidden>
+            <summary>Параметры шага</summary>
+            <p id="command-info"></p>
+            <ol id="command-lines"></ol>
+          </details>
+          <button id="inspect-open" class="link" aria-haspopup="dialog" hidden>Разобрать шаг</button>
+        </div>
         <div class="section-head">
           <h2 id="balance-title">Остатки</h2>
           <span class="count" id="balance-step"></span>
@@ -162,6 +165,23 @@
       <button id="replace-cancel" data-close autofocus>Отмена</button>
       <button id="replace-confirm" class="primary">Заменить</button>
     </div>
+  </dialog>
+  <dialog id="inspect-dialog" aria-labelledby="inspect-title" aria-describedby="inspect-context inspect-info">
+    <h2 id="inspect-title" tabindex="-1" autofocus>Разбор шага</h2>
+    <p id="inspect-context"></p>
+    <p id="inspect-info">Встроенный исполнитель «Рентгена» выполняет две функции BSL без запуска платформы. Для внешнего отчёта есть отдельная кнопка «Сверка с BSL».</p>
+    <p id="inspect-error" role="alert" data-tone="error" hidden></p>
+    <div id="inspect-result" hidden>
+      <p id="inspect-status"></p>
+      <p id="inspect-match"></p>
+      <div class="source-head">
+        <h3 id="source-caption">Возврат в строке <span id="inspect-line"></span></h3>
+        <button id="source-toggle" class="link" aria-controls="inspect-source" aria-expanded="false">Весь фрагмент</button>
+      </div>
+      <pre id="inspect-source" role="region" aria-labelledby="source-caption" tabindex="0"></pre>
+      <p class="module-hash">SHA-256 полного модуля <code>Module.bsl</code><code id="inspect-sha256"></code></p>
+    </div>
+    <div class="actions"><button id="inspect-close" data-close>Закрыть</button></div>
   </dialog>
   <dialog id="compare-dialog" aria-labelledby="compare-title">
     <h2 id="compare-title">Сверка с BSL</h2>

@@ -1,6 +1,7 @@
 //! Deterministic, local replay of one warehouse's expense documents.
 //! The supplied trace is only compared. It never supplies a starting balance.
 
+pub mod bsl;
 pub mod history;
 pub mod ledger;
 pub mod model;
@@ -73,6 +74,10 @@ fn first_difference(expected: &Value, actual: &Value, path: &str) -> Option<Stri
 pub fn compare(input: &[u8], observed: &[u8]) -> Result<Comparison, &'static str> {
     let expected = replay(input)?;
     let actual: Report = decode(observed, MAX_REPORT).ok_or("INVALID_REPORT")?;
+    compare_reports(&expected, &actual)
+}
+
+fn compare_reports(expected: &Report, actual: &Report) -> Result<Comparison, &'static str> {
     if actual == expected {
         return Ok(Comparison {
             matched: true,

@@ -161,3 +161,42 @@ fn interrupted_initialization() {
         );
     }
 }
+
+#[test]
+fn interrupted_backup() {
+    if std::env::var_os("RENTGEN_EXPENSE_TEST_STAGE").is_some() {
+        backup::create(Path::new("journal"), Path::new("copy.json")).unwrap();
+        panic!("Missing backup interruption");
+    }
+    for (stage, visible) in [
+        ("backup-created", false),
+        ("backup-prepared", false),
+        ("backup-published", true),
+        ("backup-synced", true),
+    ] {
+        let case = Case::create();
+        apply(&case.store(), issue()).unwrap();
+        let original = case.history();
+        let expected = encode(&original, Some("rentgen.expense.backup/1")).unwrap();
+        let path = case.0.join("copy.json");
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "journal::tests::interrupted_backup"])
+            .current_dir(&case.0)
+            .env("RENTGEN_EXPENSE_TEST_STAGE", stage)
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(71), "{stage}");
+        assert_eq!(case.history(), original, "{stage}");
+        if !visible {
+            assert_eq!(
+                fs::symlink_metadata(&path).unwrap_err().kind(),
+                ErrorKind::NotFound
+            );
+            backup::create(&case.store(), &path).unwrap();
+        }
+        let meta = fs::symlink_metadata(&path).unwrap();
+        assert!(meta.is_file() && meta.nlink() == 1);
+        assert_eq!(meta.mode() & 0o777, 0o600);
+        assert_eq!(fs::read(path).unwrap(), expected, "{stage}");
+    }
+}

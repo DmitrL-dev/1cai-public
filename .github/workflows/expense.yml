@@ -9,6 +9,7 @@ on:
       - rust/posting-core/**
       - integrations/expense-bsl/**
       - tests/gui/browser/expense-offline.mjs
+      - tests/gui/browser/expense-portable.mjs
       - scripts/verification/expense_journal.py
       - tests/gui/browser/package*.json
   pull_request:
@@ -17,6 +18,7 @@ on:
       - rust/posting-core/**
       - integrations/expense-bsl/**
       - tests/gui/browser/expense-offline.mjs
+      - tests/gui/browser/expense-portable.mjs
       - scripts/verification/expense_journal.py
       - tests/gui/browser/package*.json
 
@@ -27,6 +29,8 @@ jobs:
   replay:
     runs-on: ubuntu-22.04
     timeout-minutes: 20
+    outputs:
+      artifact_id: ${{ steps.offline.outputs.artifact-id }}
     env:
       MANIFEST: rust/posting-core/Cargo.toml
       CARGO_BUILD_JOBS: '2'
@@ -55,15 +59,25 @@ jobs:
         run: |
           set -euo pipefail
           cargo +1.92.0 test --locked --offline --manifest-path "$MANIFEST" --all-targets
-          cargo +1.92.0 build --locked --offline --manifest-path "$MANIFEST" --release --bin rentgen-expense --example offline
+          cargo +1.92.0 build --locked --offline --manifest-path "$MANIFEST" --release --bin rentgen-expense --example offline --example notices
+          "$CARGO_TARGET_DIR/release/examples/notices" output/expense/NOTICES.txt
           install -m 755 "$CARGO_TARGET_DIR/release/rentgen-expense" output/expense/rentgen-expense
           output/expense/rentgen-expense run rust/posting-core/fixtures/expense.json > output/expense/actual.json
+          output/expense/rentgen-expense run-bsl rust/posting-core/fixtures/expense.json > "$RUNNER_TEMP/from-bsl.json"
+          cmp output/expense/actual.json "$RUNNER_TEMP/from-bsl.json"
+          output/expense/rentgen-expense explain-bsl rust/posting-core/fixtures/expense.json > output/expense/explanation.json
+          check=integrations/expense-bsl/ExpenseDemo/Forms/Check/Ext/Form/Module.bsl
+          jq -e --slurpfile expected rust/posting-core/fixtures/expected.json \
+            --arg digest "$(sha256sum "$check" | cut -d' ' -f1)" \
+            '.matched == true and .path == null and .report == $expected[0] and
+              (.decisions | length) == 10 and .source.sha256 == $digest' output/expense/explanation.json
           output/expense/rentgen-expense compare rust/posting-core/fixtures/expense.json rust/posting-core/fixtures/expected.json
           mkfifo "$RUNNER_TEMP/expense-fifo"
           status=0
           timeout 3s output/expense/rentgen-expense run "$RUNNER_TEMP/expense-fifo" > "$RUNNER_TEMP/out" 2> "$RUNNER_TEMP/err" || status=$?
           test "$status" -eq 2 && test ! -s "$RUNNER_TEMP/out" && grep -Fxq READ_FAILED "$RUNNER_TEMP/err" || exit 1
       - name: Build two independent copies of the standalone form
+        id: bundle
         run: |
           set -euo pipefail
           for copy in a b; do
@@ -78,6 +92,7 @@ jobs:
           install -m 644 "$RUNNER_TEMP/expense-a/Workbook.bsl" output/expense/Workbook.bsl
           install -m 644 "$RUNNER_TEMP/expense-a/wasm32-unknown-unknown/release/rentgen_posting_core.wasm" output/expense/module.wasm
       - name: Parse Check and the generated Workbook with the pinned BSL parser
+        if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
         shell: bash
         timeout-minutes: 6
         run: |
@@ -90,7 +105,29 @@ jobs:
           # Use the parser library only. Never start the language server or execute BSL.
           unzip -q "$work/bsl.jar" 'BOOT-INF/lib/*.jar' -d "$work"
           test -s "$work/BOOT-INF/lib/bsl-parser-0.37.2.jar"
-          libs="$work/BOOT-INF/lib/*"
+          # The executable jar also ships another provider of the same ANTLR
+          # classes. A wildcard lets filesystem ordering choose the ATN format.
+          libs="$(python3 - "$work/BOOT-INF/lib" <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          import os, sys
+
+          runtime = 'org/antlr/v4/runtime/'
+          required = {runtime + name + '.class' for name in ('Tokenizer', 'IncrementalParser')}
+          providers, other = [], []
+          for jar in sorted(Path(sys.argv[1]).glob('*.jar')):
+              with ZipFile(jar) as archive:
+                  classes = set(archive.namelist())
+              if runtime + 'atn/ATNDeserializer.class' not in classes:
+                  other.append(jar)
+              elif required <= classes:
+                  providers.append(jar)
+          if len(providers) != 1:
+              raise SystemExit('Expected one incremental BSL parser runtime')
+          print('BSL runtime:', providers[0].name, file=sys.stderr)
+          print(os.pathsep.join(map(str, providers + other)))
+          PY
+          )"
           "$JAVA_HOME_21_X64/bin/javac" --release 21 -proc:none -encoding UTF-8 \
             -cp "$libs" -d "$work/classes" integrations/expense-bsl/CheckFormSyntax.java
           check=integrations/expense-bsl/ExpenseDemo/Forms/Check/Ext/Form/Module.bsl
@@ -102,9 +139,11 @@ jobs:
             '(.modules | map(.sha256)) == [$check, $workbook] and all(.modules[]; .errors == 0)' "$work/syntax.json"
           install -m 644 "$work/syntax.json" output/expense/syntax.json
       - name: Verify persistent CLI sessions and save replayable evidence
+        if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
         run: |
           python3 -B scripts/verification/expense_journal.py
       - name: Open without a network and replay in fresh sandboxed browser processes
+        if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
         run: |
           node tests/gui/browser/expense-offline.mjs
           git diff --exit-code HEAD
@@ -115,7 +154,113 @@ jobs:
           path: output/expense/*failure.png
           if-no-files-found: ignore
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        id: offline
         with:
           name: expense-offline
           path: output/expense/
+          if-no-files-found: error
+
+  portable:
+    needs: replay
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            engine: chromium
+          - os: ubuntu-22.04
+            engine: firefox
+          - os: ubuntu-22.04
+            engine: webkit
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.15.0'
+      - name: Fetch the exact Linux page from this run
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          artifact-ids: ${{ needs.replay.outputs.artifact_id }}
+          merge-multiple: true
+          path: output/expense
+      - name: Install only the selected browser
+        shell: bash
+        env:
+          ENGINE: ${{ matrix.engine }}
+        run: |
+          set -euo pipefail
+          cd tests/gui/browser
+          npm ci --ignore-scripts
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            npx --no-install playwright install --with-deps "$ENGINE"
+          else
+            npx --no-install playwright install "$ENGINE"
+          fi
+      - name: Exercise the unchanged HTML offline
+        run: node tests/gui/browser/expense-portable.mjs ${{ matrix.engine }}
+      - if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: expense-${{ runner.os }}-${{ matrix.engine }}-diagnostics
+          path: output/portable-failure.png
+          if-no-files-found: ignore
+      - name: Retain the browser observation
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: expense-${{ runner.os }}-${{ matrix.engine }}
+          path: output/portable.json
+          if-no-files-found: error
+      - name: Reproduce the ledger and each BSL decision in the Windows CLI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: rust/posting-core
+        run: |
+          rustup toolchain install 1.92.0 --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo +1.92.0 fetch --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo +1.92.0 test --locked --offline --all-targets
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo +1.92.0 build --release --locked --offline --bin rentgen-expense --example notices
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./target/release/examples/notices.exe ../../output/NOTICES.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          @'
+          from pathlib import Path
+          import hashlib, json, os, subprocess
+          out = Path("../../output")
+          golden = out / "expense"
+          exe = Path("target/release/rentgen-expense.exe").resolve(strict=True)
+          def run(action):
+              proc = subprocess.run([exe, action, "fixtures/expense.json"], capture_output=True,
+                                    check=True, timeout=20)
+              assert not proc.stderr
+              return proc.stdout
+          def sha(path):
+              return hashlib.sha256(path.read_bytes()).hexdigest()
+          assert run("run-bsl") == run("run") == (golden / "actual.json").read_bytes()
+          assert run("explain-bsl") == (golden / "explanation.json").read_bytes()
+          assert (out / "NOTICES.txt").read_bytes() == (golden / "NOTICES.txt").read_bytes()
+          result = subprocess.run([exe, "journal", "report", "unused"], capture_output=True, timeout=10)
+          assert result.returncode == 2 and result.stdout == b"" and result.stderr == b"LINUX_JOURNAL_REQUIRED\n"
+          assert not Path("unused").exists()
+          doc = dict(schema=1, source=os.environ["GITHUB_SHA"], run=os.environ["GITHUB_RUN_ID"],
+                     attempt=os.environ["GITHUB_RUN_ATTEMPT"], platform="windows-x64",
+                     cli=sha(exe), report=sha(golden/"actual.json"), explanation=sha(golden/"explanation.json"),
+                     notices=sha(out/"NOTICES.txt"), identical=True, journal_refused=True, native_session=False)
+          with (out/"windows-cli.json").open("x", encoding="utf-8") as stream:
+              json.dump(doc, stream)
+          '@ | python -I -B -
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: expense-cli-windows
+          path: |
+            rust/posting-core/target/release/rentgen-expense.exe
+            output/windows-cli.json
+            output/NOTICES.txt
           if-no-files-found: error

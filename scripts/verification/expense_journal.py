@@ -83,6 +83,29 @@ def main():
         assert digest(path / "history.json") == frozen
         assert success(invoke(["journal", "report", path])) == expected
         assert success(invoke(["journal", "export", path])) == scenario
+
+        # Unlike a scenario export, an offline recovery must retain every
+        # request identity, including the old business rejections.
+        backup = Path(tmp) / "snapshot.json"
+        backup_command = ["journal", "backup", path, backup]
+        receipt = success(invoke(backup_command))
+        pin = digest(backup)
+        assert receipt == {"sha256": pin, "warehouse": initial["warehouse"],
+                           "bytes": backup.stat().st_size, "entries": len(history)}
+        restored = Path(tmp) / "restored"
+        assert invoke(["journal", "restore", restored, backup, "0" * 64]) == (2, b"", b"BACKUP_MISMATCH\n")
+        assert not restored.exists()
+        restore = ["journal", "restore", restored, backup, pin]
+        assert success(invoke(restore)) == expected
+        assert invoke(restore) == invoke(backup_command) == (2, b"", b"ALREADY_EXISTS\n")
+        for op, original in reversed(history):
+            assert invoke(["journal", "apply", restored, "-"], op) == original
+        assert digest(restored / "history.json") == digest(path / "history.json") == frozen
+        recovered = success(invoke(["journal", "export", restored]))
+        assert recovered == scenario
+        assert success(invoke(["run-bsl", "-"], recovered)) == expected
+        assert digest(backup) == pin
+
         demo = Path(tmp) / "documented"
         for action, name in [("init", "opening"), ("apply", "issue"), ("apply", "issue"),
                              ("apply", "cancel"), ("apply", "issue")]:
@@ -124,6 +147,8 @@ def main():
             "scope": "synthetic-local-linux", "native_session": False,
             "initializations": len(created), "created": len(winners),
             "steps": len(history), "retried": len(history),
+            "recovery": dict(backup=receipt, restored_history=frozen, identical_retries=len(history),
+                             wrong_pin_refused=True, no_replacement=True, embedded_bsl_matched=True),
             "unchanged_history": frozen, "contention": contention,
         }, stream, indent=2)
         stream.write("\n")

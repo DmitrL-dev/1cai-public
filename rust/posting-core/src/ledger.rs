@@ -15,7 +15,7 @@ pub(crate) fn valid_code(code: &str) -> bool {
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
 }
 
-fn validate(scenario: &Scenario) -> Result<Positions<'_>, &'static str> {
+pub(crate) fn validate(scenario: &Scenario) -> Result<Positions<'_>, &'static str> {
     if scenario.schema != "rentgen.expense/1"
         || !valid_code(&scenario.warehouse)
         || !(1..=MAX_ITEMS).contains(&scenario.opening.len())

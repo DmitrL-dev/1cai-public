@@ -1,4 +1,4 @@
-use rentgen_posting_core::{compare, replay, MAX_REPORT, MAX_SCENARIO};
+use rentgen_posting_core::{bsl, compare, replay, MAX_REPORT, MAX_SCENARIO};
 use std::ffi::OsStr;
 use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
@@ -62,6 +62,16 @@ fn execute() -> Result<bool, &'static str> {
             print(replay(&read(path, MAX_SCENARIO, "INVALID_SCENARIO")?)?)?;
             Ok(true)
         }
+        [action, path] if action == "run-bsl" || action == "explain-bsl" => {
+            let inspected = bsl::inspect(&read(path, MAX_SCENARIO, "INVALID_SCENARIO")?)?;
+            if action == "run-bsl" {
+                print(inspected.report)?;
+                return Ok(true);
+            }
+            let explanation = inspected.explain()?;
+            print(&explanation)?;
+            Ok(explanation.comparison.matched)
+        }
         [action, path, report] if action == "compare" && !(path == "-" && report == "-") => {
             let result = compare(
                 &read(path, MAX_SCENARIO, "INVALID_SCENARIO")?,
@@ -71,12 +81,12 @@ fn execute() -> Result<bool, &'static str> {
             Ok(result.matched)
         }
         [arg] if arg == "--help" || arg == "-h" => {
-            println!("rentgen-expense run <scenario.json|->\nrentgen-expense compare <scenario.json|-> <report.json|->");
+            println!("rentgen-expense run <scenario.json|->\nrentgen-expense run-bsl <scenario.json|->\nrentgen-expense explain-bsl <scenario.json|->\nrentgen-expense compare <scenario.json|-> <report.json|->");
             #[cfg(target_os = "linux")]
-            println!("rentgen-expense journal init DIR <opening.json|->\nrentgen-expense journal apply DIR <operation.json|->\nrentgen-expense journal report DIR\nrentgen-expense journal export DIR");
+            println!("rentgen-expense journal init DIR <opening.json|->\nrentgen-expense journal apply DIR <operation.json|->\nrentgen-expense journal report DIR\nrentgen-expense journal export DIR\nrentgen-expense journal backup DIR FILE\nrentgen-expense journal restore NEW_DIR FILE TRUSTED_SHA256");
             Ok(true)
         }
-        _ => Err("USAGE: rentgen-expense run SCENARIO | compare SCENARIO REPORT"),
+        _ => Err("USAGE: rentgen-expense --help"),
     }
 }
 

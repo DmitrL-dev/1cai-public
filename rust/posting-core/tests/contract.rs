@@ -46,6 +46,25 @@ fn parse(bytes: &[u8]) -> Value {
 }
 
 #[test]
+fn cli_executes_the_client_source_and_exposes_only_the_embedded_fragment() {
+    let bsl = cli(&["run-bsl", INPUT_FILE], b"", 0, "");
+    assert_eq!(bsl, cli(&["run-bsl", "-"], INPUT, 0, ""));
+    assert_eq!(bsl, cli(&["run", "-"], INPUT, 0, ""));
+    let detail = parse(&cli(&["explain-bsl", "-"], INPUT, 0, ""));
+    assert_eq!(detail["report"], parse(REPORT));
+    assert_eq!(detail["matched"], true);
+    assert!(detail["path"].is_null());
+    assert_eq!(detail["decisions"].as_array().unwrap().len(), 10);
+    let text = detail["source"]["text"].as_str().unwrap();
+    assert!(text.contains("Функция ПрименитьКоманду"));
+    assert!(!text.contains("РазобратьСценарий"));
+    for action in ["run-bsl", "explain-bsl"] {
+        rejected(&[action, "-"], REPORT, "INVALID_SCENARIO");
+        rejected(&[action, "fixtures"], b"", "READ_FAILED");
+    }
+}
+
+#[test]
 fn files_and_stdin_reproduce_the_manual_report_and_compare_in_both_directions() {
     let output = cli(&["run", INPUT_FILE], b"", 0, "");
     assert_eq!(output, cli(&["run", "-"], INPUT, 0, ""));
@@ -236,7 +255,7 @@ fn size_limits_are_inclusive_even_for_insignificant_json_whitespace() {
 
 #[test]
 fn invocation_errors_disclose_neither_arguments_nor_partial_json() {
-    let usage = "USAGE: rentgen-expense run SCENARIO | compare SCENARIO REPORT";
+    let usage = "USAGE: rentgen-expense --help";
     rejected(&["compare", "-", "-"], b"", usage);
     rejected(&["run", INPUT_FILE, "PRIVATE_ARGUMENT"], b"", usage);
     rejected(&["run", "fixtures"], b"", "READ_FAILED");

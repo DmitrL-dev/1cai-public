@@ -12,6 +12,7 @@ import java.util.HexFormat;
 import java.util.Locale;
 import org.antlr.v4.runtime.ParserRuleContext;
 import org.antlr.v4.runtime.Token;
+import org.antlr.v4.runtime.atn.ATNDeserializer;
 import org.antlr.v4.runtime.tree.ErrorNode;
 import org.antlr.v4.runtime.tree.ParseTree;
 
@@ -116,6 +117,9 @@ public final class CheckFormSyntax {
         }
         Source check = Source.read("Check", args[0]);
         Source workbook = Source.read("Workbook", args[1]);
+        if (ATNDeserializer.SERIALIZED_VERSION != 3) {
+            throw new IllegalStateException("Wrong grammar runtime for this BSL parser");
+        }
         String modules = report(check) + "," + report(workbook);
 
         // Only a specific syntax finding counts as rejection. A parser crash fails CI.
@@ -125,7 +129,7 @@ public final class CheckFormSyntax {
 
         String json = """
             {"schema":"rentgen.expense.syntax/1","server":"bsl-language-server-1.0.5",
-            "jar_sha256":"%s","parser":"bsl-parser-0.37.2","modules":[%s],
+            "jar_sha256":"%s","parser":"bsl-parser-0.37.2","atn_version":3,"modules":[%s],
             "rejected":["missing_paren","unknown_token","incomplete_access"],"native_session":false}
             """.formatted(args[2], modules);
         Files.writeString(Path.of(args[3]), json, StandardOpenOption.CREATE_NEW);

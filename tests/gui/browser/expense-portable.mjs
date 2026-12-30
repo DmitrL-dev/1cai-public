@@ -1,0 +1,193 @@
+// Reopen the exact Linux artifact on a separate runner. No server or native CLI.
+import {chromium, expect, firefox, webkit} from "@playwright/test";
+import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
+import {readFileSync, writeFileSync} from "node:fs";
+import {resolve} from "node:path";
+import {pathToFileURL} from "node:url";
+
+const engine = process.argv[2];
+const engines = new Map([["chromium", chromium], ["firefox", firefox], ["webkit", webkit]]);
+assert.ok(process.argv.length === 3 && engines.has(engine), "Expected chromium, firefox or webkit");
+const output = resolve("output");
+const artifact = name => resolve(output, "expense", name);
+const fixture = name => resolve("rust/posting-core/fixtures", name);
+const hash = bytes => createHash("sha256").update(bytes).digest("hex");
+const receipt = JSON.parse(readFileSync(artifact("verification.json"), "utf8"));
+const {source, run, attempt} = receipt;
+assert.equal(receipt.schema, 1);
+assert.equal(receipt.scope, "expense-local-replay");
+assert.match(source, /^[a-f0-9]{40}$/);
+assert.match(run, /^[1-9][0-9]*$/);
+assert.match(attempt, /^[1-9][0-9]*$/);
+assert.equal(source, process.env.GITHUB_SHA);
+assert.equal(run, process.env.GITHUB_RUN_ID);
+assert.equal(attempt, process.env.GITHUB_RUN_ATTEMPT);
+
+function verified(path, digest) {
+  const bytes = readFileSync(path);
+  assert.equal(hash(bytes), digest, "Artifact digest mismatch: " + digest);
+  return bytes.toString("utf8");
+}
+
+const file = artifact("rentgen-expense.html");
+const html = verified(file, receipt.html);
+const embedded = html.match(/atob\("([a-zA-Z0-9+/=]+)"\)/);
+assert.ok(embedded);
+assert.equal(hash(Buffer.from(embedded[1], "base64")), receipt.wasm);
+const explanation = JSON.parse(verified(artifact("explanation.json"), receipt.explanation));
+const scenario = verified(fixture("expense.json"), receipt.scenario);
+const expected = JSON.parse(verified(fixture("expected.json"), receipt.expected));
+const actual = readFileSync(artifact("actual.json"), "utf8");
+const savedPath = artifact("saved.json");
+const savedHash = receipt.reports.find(item => item.name === "desktop").saved;
+const saved = JSON.parse(verified(savedPath, savedHash));
+assert.equal(saved.commands.length, 3);
+assert.deepEqual(expected.scenario, JSON.parse(scenario));
+assert.deepEqual(JSON.parse(actual), expected);
+assert.deepEqual(explanation.report, expected);
+assert.equal(explanation.matched, true);
+assert.equal(explanation.path, null);
+const steps = expected.trace.steps;
+assert.equal(steps.length, 10);
+assert.equal(explanation.decisions.length, steps.length);
+
+const client = verified("integrations/expense-bsl/ExpenseDemo/Forms/Check/Ext/Form/Module.bsl", receipt.client_module);
+const lines = client.split(/\r?\n/);
+const start = lines.indexOf("// rentgen.expense.logic.begin") + 1;
+const end = lines.indexOf("// rentgen.expense.logic.end");
+assert.ok(start > 0 && end > start);
+assert.deepEqual(explanation.source, {
+  first_line: start + 1, text: lines.slice(start, end).join("\n"), sha256: receipt.client_module,
+});
+const rejection = 6;
+const denied = steps[rejection - 1];
+const decision = explanation.decisions[rejection - 1];
+assert.equal(denied.status, "INSUFFICIENT_STOCK");
+assert.ok(Number.isInteger(decision) && decision > start && decision <= end);
+assert.equal(lines[decision - 1].trim(), 'Возврат "INSUFFICIENT_STOCK";');
+
+async function checkLedger(page, step) {
+  await expect(page.locator("#status")).toHaveAttribute("data-status", step.status);
+  for (const table of ["movements", "balances"]) {
+    const rows = await page.locator("#" + table + " tr").evaluateAll(elements => elements.map(row =>
+      [row.dataset.sku, Number(row.querySelector("[data-milli]").dataset.milli)]));
+    assert.deepEqual(rows, step[table].map(item => [item.sku, item.delta_milli ?? item.milli]));
+  }
+}
+
+async function exercise(page) {
+  const history = page.locator("#history button");
+  const entry = n => page.locator("#history button[data-step='" + n + "']");
+  await expect(page.locator("#notice")).toHaveText("");
+  await expect(page.locator("#lines tr")).toHaveCount(2);
+  await expect(history).toHaveCount(0);
+  await expect(page.locator("#inspect-open")).toBeHidden();
+  await page.click("#copy-open");
+  await page.click("#paste-mode");
+  await page.fill("#paste-json", scenario);
+  await page.click("#paste-open");
+  await expect(page.locator("#copy-dialog")).toBeHidden();
+  await expect(history).toHaveCount(steps.length);
+  for (const [i, step] of steps.entries()) {
+    const row = entry(i + 1);
+    await row.click();
+    await expect(row).toHaveAttribute("aria-current", "step");
+    await expect(row.locator("code")).toHaveText(step.document);
+    await expect(row).toContainText(step.op === "post" ? "Проведение" : "Отмена");
+    await expect(row).toContainText("Рев. " + step.revision);
+    await checkLedger(page, step);
+  }
+
+  await entry(rejection).click();
+  await page.click("#inspect-open");
+  await expect(page.locator("#inspect-dialog")).toBeVisible();
+  await expect(page.locator("#inspect-title")).toHaveText("Разбор шага " + rejection);
+  await expect(page.locator("#inspect-context")).toContainText(denied.document);
+  await expect(page.locator("#inspect-status")).toHaveAttribute("data-status", denied.status);
+  await expect(page.locator("#inspect-match")).toHaveAttribute("data-matched", "true");
+  await expect(page.locator("#inspect-sha256")).toHaveText(receipt.client_module);
+  await expect(page.locator("#inspect-line")).toHaveText(String(decision));
+  const selected = page.locator("#inspect-source mark[aria-current='true']");
+  await expect(selected).toBeVisible();
+  await expect(selected).toHaveAttribute("data-line", String(decision));
+  assert.equal(await selected.textContent(), lines[decision - 1]);
+  const toggle = page.locator("#source-toggle");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  assert.equal(await page.locator("#inspect-source").textContent(), explanation.source.text);
+  assert.equal(await selected.textContent(), lines[decision - 1]);
+  await page.click("#inspect-close");
+  await expect(entry(rejection)).toHaveAttribute("aria-current", "step");
+  await checkLedger(page, denied);
+  await page.click("#latest");
+  await expect(entry(steps.length)).toHaveAttribute("aria-current", "step");
+  await checkLedger(page, steps.at(-1));
+  await page.click("#compare-open");
+  await page.fill("#bsl", actual);
+  await page.click("#compare");
+  await expect(page.locator("#comparison")).toHaveAttribute("data-matched", "true");
+  await page.click("#compare-close");
+
+  await page.setInputFiles("#file", savedPath);
+  await expect(history).toHaveCount(saved.commands.length);
+  await expect(page.locator("#revision")).toHaveText("2");
+  await checkLedger(page, {status: denied.status, movements: [], balances: saved.opening});
+  await page.click("#replay");
+  await expect(page.locator("#notice")).toContainText("Сценарий повторён");
+  await expect(history).toHaveCount(saved.commands.length);
+  await page.locator("#lines input").first().fill("0,001");
+  await page.click("#post");
+  await expect(history).toHaveCount(4);
+  await expect(page.locator("#revision")).toHaveText("3");
+  await expect(page.locator("#status")).toHaveAttribute("data-status", "OK");
+  await expect(page.locator("#balances [data-sku='CABLE'] [data-milli='119999']")).toHaveCount(1);
+  await page.click("#copy-open");
+  const continued = JSON.parse(await page.inputValue("#scenario-json"));
+  assert.deepEqual(continued, {...saved, commands: [...saved.commands, {
+    document: "RN-001", expected_revision: 2, op: "post",
+    lines: [{sku: "CABLE", milli: 1}, {sku: "SOCKET", milli: 4000}],
+  }]});
+  await page.click("#copy-close");
+  return {
+    text_steps: steps.length, rejection_step: rejection, rejection_line: decision, full_fragment: true,
+    latest_step: steps.length, trace_matched: true, reopened_steps: saved.commands.length,
+    replayed: true, posted_revision: 3, cable_milli: 119999,
+  };
+}
+
+const url = pathToFileURL(file).href;
+const browser = await engines.get(engine).launch({
+  headless: true, ...(engine === "chromium" ? {channel: "chromium", chromiumSandbox: true} : {}),
+});
+const requests = [];
+const pageErrors = [];
+let page;
+try {
+  const context = await browser.newContext({offline: true, serviceWorkers: "block", locale: "ru-RU"});
+  context.on("request", request => {
+    if (request.url() !== url) requests.push(request.resourceType());
+  });
+  page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  page.on("pageerror", error => pageErrors.push(error.name));
+  page.on("websocket", () => requests.push("websocket"));
+  await page.goto(url);
+  const checks = await exercise(page);
+  assert.deepEqual(requests, []);
+  assert.deepEqual(pageErrors, []);
+  const report = {
+    schema: 1, scope: "expense-portable", source, run, attempt, platform: process.platform,
+    engine, browser: browser.version(), html: receipt.html, wasm: receipt.wasm,
+    client_module: receipt.client_module, explanation: receipt.explanation, saved: savedHash,
+    native_session: false, offline: true, requests, page_errors: pageErrors, checks,
+  };
+  writeFileSync(resolve(output, "portable.json"), JSON.stringify(report, null, 2) + "\n", {flag: "wx"});
+} catch (error) {
+  console.error({engine, requests, pageErrors});
+  if (page) await page.screenshot({path: resolve(output, "portable-failure.png"), fullPage: true}).catch(() => {});
+  throw error;
+} finally {
+  await browser.close();
+}
