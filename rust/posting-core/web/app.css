@@ -329,7 +329,13 @@ dialog .actions { justify-content: flex-end; padding: 18px 0 0; border: 0; }
   body > :not(#print-page), dialog::backdrop { display: none !important; }
   body { background: white; color: black; --muted: #343434; }
   #print-dialog[open] + #print-page:not(:empty) { display: block; font-size: 10.5pt; }
+  /* Keep column positions across pages. Only the product label needs to wrap. */
+  .print-sheet table { table-layout: fixed; }
+  .print-sheet tr > :nth-last-child(2) { width: 36mm; }
+  .print-sheet tr > :last-child { white-space: nowrap; }
   .print-sheet caption, .print-sheet thead { break-after: avoid; }
+  .print-sheet thead { display: table-header-group; break-inside: avoid; }
+  .print-sheet tbody tr:first-child, .print-hash { break-before: avoid; }
   .print-sheet tr { break-inside: avoid; }
   .print-sheet tr + tr { border-color: #c5c5c5; }
   .print-sheet tr > * { padding-block: .32em; }

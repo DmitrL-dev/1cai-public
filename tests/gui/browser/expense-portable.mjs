@@ -24,6 +24,8 @@ if (macProfile) {
   assert.ok(macHosts.has(process.env.HOST_LABEL));
   assert.equal(process.env.RUNNER_OS, "macOS");
   assert.equal(process.platform, "darwin");
+  assert.match(process.env.MACOS_VERSION, /^\d+\.\d+(?:\.\d+)?$/);
+  assert.equal(process.env.MACOS_VERSION.split(".")[0], process.env.HOST_LABEL.split("-")[1]);
   assert.deepEqual([process.env.RUNNER_ARCH, process.arch, machine()], macHosts.get(process.env.HOST_LABEL));
 }
 const output = resolve("output");
@@ -460,7 +462,8 @@ try {
   assert.deepEqual(pageErrors, []);
   const report = {
     schema: 1, scope: "expense-portable", source, run, attempt, platform: process.platform,
-    ...(macProfile ? {arch: process.arch, runner_label: process.env.HOST_LABEL, sandbox_flags_checked: true} : {}),
+    ...(macProfile ? {arch: process.arch, runner_label: process.env.HOST_LABEL,
+      product_version: process.env.MACOS_VERSION, sandbox_flags_checked: true} : {}),
     isolation: kernelOffline ? "linux-netns" : "browser-offline",
     engine, browser: browser.version(), html: receipt.html, wasm: receipt.wasm,
     client_module: receipt.client_module, explanation: receipt.explanation, debug: receipt.debug,

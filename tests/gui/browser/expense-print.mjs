@@ -84,23 +84,27 @@ async function close(before, escape = true) {
   await expect(open).toBeFocused();
   await expect(paper).toBeHidden();
   await expect(paper.locator("*")).toHaveCount(0);
+  await expect(element("#print-lines tr, #print-totals tr")).toHaveCount(0);
   assert.deepEqual(await snapshot(), before);
 }
 
 async function checkRows(target, expected) {
   const rows = target.locator("tr[data-sku]");
   const items = [...expected.lines, ...expected.totals];
+  await expect(target.locator("tbody").first().locator("tr")).toHaveCount(expected.lines.length);
+  await expect(target.locator(".print-totals tbody tr")).toHaveCount(expected.totals.length);
   await expect(rows).toHaveCount(items.length);
   for (const [i, {sku, milli}] of items.entries()) {
     const row = rows.nth(i);
     await expect(row).toBeVisible();
     await expect(row).toHaveAttribute("data-sku", sku);
-    await expect(row.locator("th code")).toHaveText(sku);
+    const custom = sku.startsWith("LINE-");
+    await expect(row.locator(custom ? "th" : "th code")).toHaveText(sku);
     if (i < expected.lines.length) await expect(row.locator("th, td").first()).toHaveText(String(i + 1));
     const quantity = row.locator("td[data-milli]");
     await expect(quantity).toHaveAttribute("data-milli", String(milli));
     await expect(quantity).toHaveText(String(milli / 1000).replace(".", ","));
-    await expect(row.locator("td.unit")).toHaveText(sku === "CABLE" ? "м" : "шт.");
+    await expect(row.locator("td.unit")).toHaveText(custom ? "ед." : sku === "CABLE" ? "м" : "шт.");
   }
 }
 
@@ -168,7 +172,7 @@ async function refuse(code, tamper = false) {
   await close(before);
 }
 
-async function printPreview(selected) {
+async function printPreview(selected, {multipage = false} = {}) {
   // Observe the command without invoking the host's native print dialog.
   const calls = await page.evaluate(() => {
     const original = window.print;
@@ -191,33 +195,87 @@ async function printPreview(selected) {
   await checkRows(paper, selected);
   const printed = normalize(await element("body").innerText());
   assert.equal(printed, expected);
-  assert.ok(printed.includes("rn-001") && printed.includes(selected.scenario_sha256));
+  assert.ok(printed.includes(selected.document.toLowerCase()) && printed.includes(selected.scenario_sha256));
   assert.doesNotMatch(printed, /rn-002|draft-print|7,333|33,333|insufficient_stock/);
 
-  // Chromium's Skia writer emits plain page dictionaries. Inspect this one
+  // Chromium's Skia writer emits plain page dictionaries. Check each page
   // in memory and let CSS choose the paper size without a PDF path or format.
   const bytes = await page.pdf({preferCSSPageSize: true, printBackground: true, displayHeaderFooter: false});
   const raw = bytes.toString("latin1");
   assert.ok(raw.startsWith("%PDF-") && raw.includes("%%EOF"));
   const pages = raw.match(/\/Type\s*\/Page\b/g)?.length;
-  assert.equal(pages, 1);
+  if (multipage) assert.ok(pages >= 2);
+  else assert.equal(pages, 1);
   assert.ok(/\/Type\s*\/Font\b/.test(raw));
   const boxes = [...raw.matchAll(/\/MediaBox\s*\[([^\]]+)\]/g)];
-  assert.equal(boxes.length, 1);
-  const [left, bottom, right, top] = boxes[0][1].trim().split(/\s+/).map(Number);
+  assert.equal(boxes.length, pages);
   const mm = points => Math.round(points * 25.4 / 72 * 10) / 10;
-  const width_mm = mm(right - left), height_mm = mm(top - bottom);
-  assert.ok(Math.abs(width_mm - 210) <= 1 && Math.abs(height_mm - 297) <= 1);
+  const sizes = boxes.map(([, box]) => {
+    const [left, bottom, right, top] = box.trim().split(/\s+/).map(Number);
+    const width_mm = mm(right - left), height_mm = mm(top - bottom);
+    assert.ok(Math.abs(width_mm - 210) <= 1 && Math.abs(height_mm - 297) <= 1);
+    return {width_mm, height_mm};
+  });
   await page.emulateMedia({media: "screen"});
   await expect(sheet).toBeVisible();
   await expect(paper).toBeHidden();
-  return {pages, paper: "A4", width_mm, height_mm, bytes: bytes.length};
+  return {pdf: {pages, paper: "A4", ...sizes[0], bytes: bytes.length}, bytes};
 }
 
 async function verifyScenario(expected) {
   await page.click("#copy-open");
   assert.deepEqual(JSON.parse(await page.inputValue("#scenario-json")), expected);
   await page.click("#copy-close");
+}
+
+async function longInvoice() {
+  const totals = Array.from({length: 32}, (_, index) => {
+    const n = index + 1;
+    return {sku: "LINE-" + String(n).padStart(2, "0"), milli: n * 1000 + n};
+  });
+  const lines = [...totals].reverse();
+  const input = {
+    schema: "rentgen.expense/1", warehouse: "SKLAD-01",
+    opening: totals.map(({sku}) => ({sku, milli: 100000})),
+    commands: [{op: "post", document: "RN-LONG", expected_revision: 0, lines}],
+  };
+  const buffer = Buffer.from(JSON.stringify(input));
+  const expected = {
+    schema: "rentgen.expense.print-form/1", warehouse: "SKLAD-01", document: "RN-LONG", revision: 1,
+    issued_at: 1, verified_through: 1, scenario_sha256: digest(buffer), lines, totals,
+  };
+  await page.reload();
+  assert.equal(page.viewportSize().width, widths[1]);
+  await page.setInputFiles("#file", {name: "long.json", mimeType: "application/json", buffer});
+  await expect(history).toHaveCount(1);
+  await expect(element("#document")).toHaveValue(expected.document);
+  await expect(element("#state")).toHaveText("Проведена");
+  const reply = await call(input, 1);
+  assert.deepEqual(reply, {ok: true, print_form: expected});
+
+  await element("#document").fill("DRAFT-PRINT");
+  await element("#document").blur();
+  await expect(element("#state")).toHaveText("Черновик");
+  await element("#lines input").first().fill("7,333");
+  await select(1);
+  const before = await preview(expected);
+  const last = element("#print-totals tr").last();
+  await expect(last).not.toBeInViewport();
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport();
+  await expect(submit).toBeInViewport();
+  const {pdf, bytes} = await printPreview(expected, {multipage: true});
+  await close(before);
+  await verifyScenario(input);
+
+  const pdfPath = output("print-long.pdf"), formPath = output("print-long.json");
+  writeFileSync(output("print-long-input.json"), buffer, {flag: "wx"});
+  writeFileSync(pdfPath, bytes, {flag: "wx"});
+  writeFileSync(formPath, JSON.stringify(reply.print_form) + "\n", {flag: "wx"});
+  return {
+    document: expected.document, lines: lines.length, totals: totals.length, pages: pdf.pages,
+    scenario_sha256: expected.scenario_sha256, pdf_sha256: hash(pdfPath), form_sha256: hash(formPath),
+  };
 }
 
 try {
@@ -240,7 +298,7 @@ try {
   const before = await preview(golden);
   await expect(element("#print-totals tr").last()).toBeInViewport();
   await dialog.screenshot({path: output("print.png")});
-  const pdf = await printPreview(golden);
+  const {pdf} = await printPreview(golden);
   await close(before, false);
   await refuse("CALCULATION_FAILED", true);
   for (const step of [...rejected, ...cancelled, ...reversed]) {
@@ -284,6 +342,7 @@ try {
   await select(1);
   await refuse("POSTING_REVERSED");
   await verifyScenario(updated);
+  const long = await longInvoice();
   assert.deepEqual(requests, []);
   assert.deepEqual(errors, []);
   const record = {
@@ -292,7 +351,7 @@ try {
     requests, errors, native_session: false, issued_at: golden.issued_at, verified_through: golden.verified_through,
     revision: golden.revision, rejected, cancelled, reversed, duplicate_lines_preserved: true,
     reissued_revision: reissued.revision, draft_unchanged: true, scenario_unchanged: true,
-    focus_restored: true, print_media_isolated: true, invalid_reply_refused: true, print_command_checked: true, pdf,
+    focus_restored: true, print_media_isolated: true, invalid_reply_refused: true, print_command_checked: true, pdf, long,
   };
   writeFileSync(output("print-browser.json"), JSON.stringify(record, null, 2) + "\n", {flag: "wx"});
 } catch (error) {

@@ -17,6 +17,8 @@ on:
       - tests/gui/browser/expense-register.mjs
       - tests/gui/browser/expense-query.mjs
       - tests/gui/browser/expense-print.mjs
+      - scripts/verification/expense_print_pdf.py
+      - tests/unit/test_expense_print_pdf.py
       - tests/gui/browser/expense-receipt.mjs
       - tests/gui/browser/expense-correction.mjs
       - scripts/verification/expense_journal.py
@@ -55,6 +57,8 @@ on:
       - tests/gui/browser/expense-register.mjs
       - tests/gui/browser/expense-query.mjs
       - tests/gui/browser/expense-print.mjs
+      - scripts/verification/expense_print_pdf.py
+      - tests/unit/test_expense_print_pdf.py
       - tests/gui/browser/expense-receipt.mjs
       - tests/gui/browser/expense-correction.mjs
       - scripts/verification/expense_journal.py
@@ -314,7 +318,20 @@ jobs:
         run: python -I -B scripts/verification/expense_query_cost.py
       - name: Resume the transfer after a reversal, publish once and recover the latest copy
         if: matrix.check == 'transfer'
-        run: python -I -B scripts/verification/expense_transfer.py
+        run: |
+          set -euo pipefail
+          python -I -B scripts/verification/expense_transfer.py
+          jq -e '
+            .continued as $c | .delta.final_sha256 == .recovery.updated_backup_sha256 and
+            $c.rollback_backup_sha256 == .delta.final_sha256 and $c.backup_sha256 != $c.rollback_backup_sha256 and
+            ($c | .from_entries == 11 and .entries == 12 and .document == "RN-003" and .revision == 1 and
+              .movements == 2 and .retries == 12 and .rollback_entries == 11 and
+              .closing_milli == {CABLE:116250, SOCKET:37000, SWITCH:24000, DUCT:75000} and
+              ([.receipt_sha256, .print_form_sha256, .backup_sha256, .rollback_backup_sha256] |
+                all(.[]; type == "string" and test("^[a-f0-9]{64}$")) and (unique | length) == 4) and
+              ([.restart_retry_identical, .request_conflict_refused, .replacement_refused,
+                .rollback_replay_identical, .newer_unchanged, .source_unchanged] | all(.[]; . == true)))
+          ' output/expense-transfer.json
       - name: Drive the Linux adapter through two pipes and reject invalid requests
         if: matrix.check == 'dap'
         run: |
@@ -333,6 +350,14 @@ jobs:
           chmod 755 "$peer"
           docker pull ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
           python -I -B scripts/verification/expense_users.py
+          jq -e '
+            .controls.document_access == {
+              documents:["RN-001","RN-002"], exact_print:true, read_and_post_match:true,
+              other_denied:true, denied_actions:["report","attest","query","apply","correct"],
+              live_switch:true, not_posted:["absent","cancelled"], current_revision:3,
+              live_revocation:true, history_unchanged:true, restored_regrant:true
+            }
+          ' output/expense/warehouse-users.json
       - if: matrix.check == 'window'
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
@@ -427,10 +452,10 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$RUNNER_OS" == macOS ]]; then
-            [[ "$(sw_vers -productVersion)" == 15.* ]]
-            case "$HOST_LABEL" in
-              macos-26)       [[ "$RUNNER_ARCH" == ARM64 && "$(uname -m)" == arm64 ]] ;;
-              macos-15-intel) [[ "$RUNNER_ARCH" == X64 && "$(uname -m)" == x86_64 ]] ;;
+            product_version="$(sw_vers -productVersion)"
+            hardware="$(uname -m)"
+            case "$HOST_LABEL:$RUNNER_ARCH:$hardware:$product_version" in
+              macos-26:ARM64:arm64:26.*|macos-15-intel:X64:x86_64:15.*) export MACOS_VERSION="$product_version" ;;
               *) exit 1 ;;
             esac
           fi
@@ -450,7 +475,43 @@ jobs:
         run: node tests/gui/browser/expense-query.mjs
       - name: Verify the active posting and the isolated A4 page with the same Chromium
         if: ${{ !cancelled() && matrix.engine == 'chromium' && runner.os == 'Linux' }}
+        id: printing
         run: node tests/gui/browser/expense-print.mjs
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        id: pdf_python
+        if: ${{ !cancelled() && steps.printing.outcome == 'success' }}
+        with:
+          python-version: '3.12.10'
+      - name: Verify all rows across A4 page breaks and compare with the pinned CLI
+        if: ${{ !cancelled() && steps.printing.outcome == 'success' && steps.pdf_python.outcome == 'success' }}
+        env:
+          CLI_SHA256: ${{ needs.replay.outputs.cli_sha256 }}
+        run: |
+          set -euo pipefail
+          if [[ ! -x /usr/bin/pdftotext ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends poppler-utils
+          fi
+          /usr/bin/pdftotext -v
+          python -B -m unittest discover -s tests/unit -p test_expense_print_pdf.py
+          verifier=scripts/verification/expense_print_pdf.py
+          git show "$GITHUB_SHA:$verifier" | cmp - "$verifier"
+          dir=output/expense
+          cli="$dir/rentgen-expense"
+          [[ "$CLI_SHA256" =~ ^[0-9a-f]{64}$ && -f "$cli" && ! -L "$cli" ]]
+          printf '%s  %s\n' "$CLI_SHA256" "$cli" | sha256sum -c -
+          chmod 755 "$cli"
+          jq -e --arg cli "$CLI_SHA256" '.cli == $cli' "$dir/print-browser.json"
+          "$cli" print-form "$dir/print-long-input.json" 1 > "$RUNNER_TEMP/long-form.json"
+          jq -e --slurpfile expected "$RUNNER_TEMP/long-form.json" --arg scenario "$(sha256sum "$dir/print-long-input.json" | cut -d' ' -f1)" '
+            ($expected | length) == 1 and . == $expected[0] and .scenario_sha256 == $scenario
+          ' "$dir/print-long.json"
+          python -I -B "$verifier" > "$dir/print-pdf.json"
+          jq -e '
+            .paper == "A4" and .pages >= 2 and (.page_rows | length) == .pages and
+            .repeated_headers >= 1 and ([.page_rows[].lines] | add) == 32 and
+            ([.page_rows[].totals] | add) == 32 and .native_session == false
+          ' "$dir/print-pdf.json"
       - name: Recalculate the typed receipt and reject a changed decision or model
         if: ${{ !cancelled() && matrix.engine == 'chromium' && runner.os == 'Linux' }}
         run: node tests/gui/browser/expense-receipt.mjs
@@ -467,6 +528,9 @@ jobs:
             output/expense/register-failure.png
             output/expense/query-failure.png
             output/expense/print-failure.png
+            output/expense/print-long.pdf
+            output/expense/print-long.json
+            output/expense/print-browser.json
             output/expense/receipt-failure.png
             output/expense/correction-failure.png
           if-no-files-found: ignore
@@ -491,6 +555,10 @@ jobs:
             output/expense/query-browser.json
             output/expense/print.png
             output/expense/print-browser.json
+            output/expense/print-long.pdf
+            output/expense/print-long.json
+            output/expense/print-long-input.json
+            output/expense/print-pdf.json
             output/expense/receipt.png
             output/expense/receipt-browser.json
             output/expense/correction.png
