@@ -27,6 +27,15 @@ fn configure(zero: bool) -> Session {
     s
 }
 
+fn model_launch(s: &Session) -> Value {
+    json!({
+        "rentgenWaitForModel":true,
+        "stopOnEntry":true,
+        "sourceSha256":s.cursor.report().source.sha256,
+        "scenarioSha256":s.scenario,
+    })
+}
+
 #[test]
 fn pin_inputs_before_launch_and_reject_replacement() {
     let mut s = ready(false);
@@ -47,6 +56,136 @@ fn pin_inputs_before_launch_and_reject_replacement() {
     assert_eq!(partial[0]["command"], "launch");
     assert_eq!(partial[0]["success"], false);
     assert_eq!(partial[1]["command"], "disconnect");
+}
+
+#[test]
+fn waiting_for_the_model_requires_entry_and_both_pins() {
+    let mut s = ready(false);
+    for value in [json!(null), json!("true"), json!(1)] {
+        let mut args = model_launch(&s);
+        args["rentgenWaitForModel"] = value;
+        assert_eq!(send(&mut s, "launch", args), Err(INVALID));
+    }
+    for (key, wrong, error) in [
+        ("stopOnEntry", json!(false), INVALID),
+        ("sourceSha256", json!("wrong"), "DAP_INPUT_MISMATCH"),
+        ("scenarioSha256", json!("wrong"), "DAP_INPUT_MISMATCH"),
+    ] {
+        let mut args = model_launch(&s);
+        args[key] = wrong;
+        assert_eq!(send(&mut s, "launch", args.clone()), Err(error));
+        args.as_object_mut().unwrap().remove(key);
+        assert_eq!(send(&mut s, "launch", args), Err(error));
+    }
+    send(&mut s, "launch", json!({"rentgenWaitForModel":false})).unwrap();
+    let replies = send(&mut s, "configurationDone", json!({})).unwrap();
+    assert_eq!(replies[2]["event"], "terminated");
+}
+
+#[test]
+fn entry_waits_for_a_valid_source_after_configuration_then_one_exact_acknowledgement() {
+    let mut s = ready(false);
+    let launch = model_launch(&s);
+    let ack = json!({"sourceSha256":launch["sourceSha256"]});
+    let request = "rentgenModelReady";
+    assert_eq!(send(&mut s, request, ack.clone()), Err(STATE));
+    send(&mut s, "launch", launch).unwrap();
+    send(&mut s, "source", json!({"sourceReference":1})).unwrap();
+    assert_eq!(send(&mut s, request, ack.clone()), Err(STATE));
+    let replies = s
+        .dispatch(&Request {
+            seq: 5,
+            command: "configurationDone".into(),
+            arguments: json!({}),
+        })
+        .unwrap();
+    assert_eq!(
+        replies,
+        vec![
+            response(5, "configurationDone", json!({})),
+            response(2, "launch", json!({})),
+        ]
+    );
+    assert_eq!(send(&mut s, request, ack.clone()), Err(STATE));
+    assert_eq!(
+        send(&mut s, "stackTrace", json!({"threadId":1})),
+        Err("DAP_NOT_STOPPED")
+    );
+    let loaded = send(&mut s, "loadedSources", json!({})).unwrap();
+    let source = &loaded[0]["body"]["sources"][0];
+    send(&mut s, "threads", json!({})).unwrap();
+    send(
+        &mut s,
+        "setBreakpoints",
+        json!({"source":source,"breakpoints":[{"line":93}]}),
+    )
+    .unwrap();
+    for invalid in [
+        json!({"sourceReference":2}),
+        json!({"sourceReference":1,"source":{"path":"/tmp/Module.bsl"}}),
+    ] {
+        assert_eq!(send(&mut s, "source", invalid), Err(STALE));
+        assert_eq!(send(&mut s, request, ack.clone()), Err(STATE));
+    }
+    let module = send(
+        &mut s,
+        "source",
+        json!({"sourceReference":1,"source":source}),
+    )
+    .unwrap();
+    assert_eq!(module.len(), 1);
+    assert_eq!(module[0]["body"]["content"], bsl::embedded_module());
+    for invalid in [
+        json!({}),
+        json!({"sourceSha256":null}),
+        json!({"scenarioSha256":s.scenario}),
+        json!({"sourceSha256":ack["sourceSha256"],"path":"/Module.bsl"}),
+    ] {
+        assert_eq!(send(&mut s, request, invalid), Err(INVALID));
+    }
+    assert_eq!(
+        send(&mut s, request, json!({"sourceSha256":"wrong"})),
+        Err("DAP_INPUT_MISMATCH")
+    );
+    for cmd in ["stackTrace", "continue", "next"] {
+        assert_eq!(
+            send(&mut s, cmd, json!({"threadId":1})),
+            Err("DAP_NOT_STOPPED")
+        );
+    }
+    assert_eq!(
+        send(&mut s, request, ack.clone()).unwrap(),
+        vec![
+            response(2, request, json!({})),
+            event(
+                "stopped",
+                json!({"threadId":1,"allThreadsStopped":true,"reason":"entry"})
+            ),
+        ]
+    );
+    assert_eq!(send(&mut s, request, ack), Err(STATE));
+    let stack = send(&mut s, "stackTrace", json!({"threadId":1})).unwrap();
+    assert_eq!(stack[0]["body"]["stackFrames"][0]["line"], 67);
+    let hit = send(&mut s, "continue", json!({"threadId":1})).unwrap();
+    assert_eq!(hit[1]["body"]["hitBreakpointIds"], json!([93]));
+}
+
+#[test]
+fn disconnect_while_waiting_never_answers_launch_twice() {
+    for fetched in [false, true] {
+        let mut s = ready(false);
+        let launch = model_launch(&s);
+        send(&mut s, "launch", launch).unwrap();
+        send(&mut s, "configurationDone", json!({})).unwrap();
+        if fetched {
+            send(&mut s, "source", json!({"sourceReference":1})).unwrap();
+        }
+        assert_eq!(
+            send(&mut s, "disconnect", json!({})).unwrap(),
+            vec![response(2, "disconnect", json!({}))]
+        );
+        assert!(matches!(s.phase, Phase::Closed));
+    }
 }
 
 #[test]

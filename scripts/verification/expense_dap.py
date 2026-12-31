@@ -138,7 +138,7 @@ class Client:
         locations = self.call("breakpointLocations", source=sources[0], line=89, endLine=93)
         assert [integer(item, "line") for item in locations["breakpoints"]] == [89, 91, 92, 93]
 
-    def launch(self, stop_on_entry, **pins):
+    def launch(self, stop_on_entry, *, wait_for_model=False, **pins):
         capabilities = self.call("initialize", adapterID="rentgen-expense",
                                  linesStartAt1=True, columnsStartAt1=True, pathFormat="path")
         assert capabilities["supportsConfigurationDoneRequest"] is True
@@ -147,8 +147,12 @@ class Client:
             self.call("launch", program="other.bsl", error="DAP_UNSUPPORTED")
             for key in pins:
                 self.call("launch", error="DAP_INPUT_MISMATCH", **{**pins, key: "0" * 64})
-        launch = self.send("launch", stopOnEntry=stop_on_entry, **pins)
+        options = dict(rentgenWaitForModel=True) if wait_for_model else {}
+        launch = self.send("launch", stopOnEntry=stop_on_entry, **pins, **options)
         self.event("initialized")
+        if wait_for_model:
+            # A premature source response must not release the first frame.
+            self.call("source", sourceReference=1)
         if not stop_on_entry:
             points = [{"line": line} for line in LINES]
             points.extend([{"line": 1}, {"line": 82, "condition": "Истина"}])
@@ -170,6 +174,18 @@ class Client:
                     assert self.call(command, source=foreign, error="DAP_STALE_REFERENCE", **args) is None
         self.call("configurationDone")
         self.response("launch", launch)
+
+    def prepare_entry(self, module, source_sha256):
+        ready = "rentgenModelReady"
+        self.call(ready, sourceSha256=source_sha256, error="DAP_INVALID_STATE")
+        self.call("stackTrace", threadId=1, error="DAP_NOT_STOPPED")
+        virtual = self.call("source", sourceReference=1, source=dict(path="/Module.bsl", sourceReference=1))
+        assert virtual["content"].encode("utf-8") == module
+        assert virtual["mimeType"] == "text/x-rentgen-expense-bsl"
+        self.call(ready, sourceSha256="0" * 64, error="DAP_INPUT_MISMATCH")
+        self.call("stackTrace", threadId=1, error="DAP_NOT_STOPPED")
+        # The next message after the acknowledgement must be the entry event.
+        assert self.call(ready, sourceSha256=source_sha256) == {}
 
     def stop(self, expected, reason, command=None):
         if command:
@@ -294,6 +310,15 @@ def exercise(argv, module, events, hits, pins):
         client.stop(events[0], "entry", "reverseContinue")
         client.finish()
 
+    with child(argv) as streams:
+        client = Client(*streams, source_sha256=pins["sourceSha256"])
+        client.launch(True, wait_for_model=True, **pins)
+        client.prepare_entry(module, pins["sourceSha256"])
+        client.stop(events[0], "entry")
+        client.call("rentgenModelReady", sourceSha256=pins["sourceSha256"], error="DAP_INVALID_STATE")
+        client.stop(events[1], "step", "next")
+        client.finish()
+
     duplicate = (b'{"type":"request","seq":1,"seq":1,"command":"initialize",'
                  b'"arguments":{"adapterID":"rentgen-expense"}}')
     for packet, error in (
@@ -325,7 +350,7 @@ def main(exe, scenario, step, output):
         recording=pin, step=6, events=len(events), breakpoint_lines=[event["line"] for event in hits],
         checks=["source_bytes", "input_pins", "program_and_path_refused", "stack", "locals", "paging",
                 "stale_references", "hover", "watch", "read_only", "breakpoints", "stopOnEntry",
-                "next", "stepBack", "reverseContinue",
+                "next", "stepBack", "reverseContinue", "source_before_entry", "one_ready_ack",
                 "terminated", "disconnect", "invalid_frame", "duplicate_field"],
     )
     with Path(output).open("x", encoding="utf-8", newline="\n") as stream:

@@ -10,7 +10,7 @@ const path = require('node:path');
 const {compileFunction} = require('node:vm');
 const filename = path.join(__dirname, 'expense-window.cjs');
 const load = compileFunction(readFileSync(filename, 'utf8') +
-  '\nreturn {layout, privateRoot, installed, wait, request, sameFile, observe, moduleSource, moduleUri, tracker, inspect};',
+  '\nreturn {layout, privateRoot, installed, wait, request, sameFile, observe, moduleSource, moduleUri, tracker, inspect, setBreakpoint};',
   ['exports','require','__dirname','process','Date'], {filename});
 
 function fixture(temp, platform = process.platform, options = {}) {
@@ -39,9 +39,11 @@ function fixture(temp, platform = process.platform, options = {}) {
 
 const content = '\uFEFFМодуль\n';
 const checksum = createHash('sha256').update(content).digest('hex');
+const scenarioHash = createHash('sha256').update('scenario').digest('hex');
 
 function sourceProbe(clock) {
-  const f = fixture('D:\\Runner', 'win32', {env:{RENTGEN_EXPENSE_SOURCE_SHA256:checksum}, clock});
+  const f = fixture('D:\\Runner', 'win32', {env:{
+    RENTGEN_EXPENSE_SOURCE_SHA256:checksum, RENTGEN_EXPENSE_SCENARIO_SHA256:scenarioHash}, clock});
   const state = {stops:[]};
   const probe = f.tracker(state);
   return {f, state, probe,
@@ -53,6 +55,44 @@ function sourceProbe(clock) {
         body:{mimeType:'text/x-rentgen-expense-bsl', content, ...change}});
     }};
 }
+
+test('only a verified source followed by one ready reply permits the first stop', () => {
+  for (const variant of ['ok', 'early', 'pending', 'wrong', 'missing', 'late', 'repeat', 'denied', 'cleanup']) {
+    const {state, probe, send, reply} = sourceProbe();
+    const request = (seq, command, args) => probe.onWillReceiveMessage({type:'request', seq, command, arguments:args});
+    const response = (seq, command, success = true) =>
+      probe.onDidSendMessage({type:'response', command, request_seq:seq, success, body:{}});
+    request(1, 'launch', {type:'rentgen-expense', request:'launch', name:'Расходная накладная · шаг 6',
+      stopOnEntry:true, sourceSha256:checksum, scenarioSha256:scenarioHash, rentgenWaitForModel:true});
+    if (variant !== 'early') response(1, 'launch');
+    send(2);
+    if (variant !== 'pending') reply(2);
+    if (variant === 'early') response(1, 'launch');
+    const ready = seq => request(seq, 'rentgenModelReady', {sourceSha256:variant === 'wrong' ? 'other' : checksum});
+    if (variant === 'cleanup') {
+      request(3, 'disconnect', {});
+      response(3, 'disconnect');
+      assert.equal(state.failure, 'MODEL_CHECK');
+      assert.equal(state.disconnected, undefined);
+      continue;
+    }
+    if (variant !== 'missing') {
+      ready(3);
+      if (variant === 'pending') reply(2);
+      if (variant !== 'late') response(3, 'rentgenModelReady', variant !== 'denied');
+    }
+    if (variant === 'repeat') ready(4);
+    probe.onDidSendMessage({type:'event', event:'stopped', body:{reason:'entry', threadId:1, allThreadsStopped:true}});
+    if (variant === 'late') response(3, 'rentgenModelReady');
+    if (variant === 'ok') {
+      assert.equal(state.failure, undefined);
+      assert.equal(state.modelReady, true);
+      assert.equal(state.stops.length, 1);
+    } else {
+      assert.equal(state.failure, ['missing', 'late'].includes(variant) ? 'DAP_STOPPED' : 'DAP_RENTGENMODELREADY', variant);
+    }
+  }
+});
 
 test('the virtual module uses one exact DAP label and a debug URI', () => {
   const {f} = sourceProbe();
@@ -305,6 +345,113 @@ test('a transient missing editor never requests product diagnostics', async () =
   };
   await assert.rejects(p.inspect(), {message:'OTHER_EDITOR_67'});
   assert.equal(reads, 0);
+});
+
+function breakpointProbe() {
+  const {f, state, top, uri, probe} = entryProbe();
+  const {window, debug} = f.api;
+  const frame = {...top, id:9, line:71};
+  state.stops.push({reason:'step', frames:[frame]});
+  debug.activeStackItem.frameId = frame.id;
+  debug.breakpoints = [];
+  uri.toString = () => 'debug:' + uri.path + '?' + uri.query;
+  state.version = 1;
+  state.doc = {uri, languageId:'rentgen-expense-bsl', version:state.version};
+  f.api.Position = class { constructor(line, character) { Object.assign(this, {line, character}); } };
+  f.api.Selection = class { constructor(anchor, active) { Object.assign(this, {anchor, active}); } };
+  const listeners = new Set(), commands = [];
+  window.onDidChangeTextEditorSelection = fn => {
+    listeners.add(fn);
+    return {dispose() { listeners.delete(fn); }};
+  };
+  const notify = event => { for (const fn of listeners) fn(event); };
+  let selection = {active:new f.api.Position(70, 0)};
+  const editor = {
+    document:state.doc, visibleRanges:[{contains:() => true}], revealRange() {},
+    get selections() { return [selection]; },
+    get selection() { return selection; },
+    set selection(next) {
+      selection = next; // A local read succeeds even before the workbench event.
+      sample.changed({textEditor:this, selections:[next]});
+    }
+  };
+  window.activeTextEditor = editor;
+  window.visibleTextEditors.push(editor);
+  const point = {verified:true, id:93, line:93, source:top.source};
+  const sample = {state, window, debug, editor, commands, listeners, notify, changed:notify,
+    send(seq, args = {breakpoints:[{line:93}]}) {
+      probe.onWillReceiveMessage({type:'request', command:'setBreakpoints', seq, arguments:{source:top.source, ...args}});
+    },
+    reply(seq, breakpoints = [point]) {
+      probe.onDidSendMessage({type:'response', command:'setBreakpoints', request_seq:seq, success:true, body:{breakpoints}});
+    },
+    run(respond) {
+      return f.setBreakpoint(state, command => {
+        commands.push(command);
+        debug.breakpoints.push({enabled:true, location:{uri, range:{start:{line:92}}}});
+        respond();
+      });
+    }
+  };
+  return sample;
+}
+
+test('only the original editor and frame can acknowledge the move to line 93', async () => {
+  for (const kind of ['silent', 'foreign', 'frame', 'editor']) {
+    const p = breakpointProbe();
+    p.changed = event => {
+      if (kind === 'silent') return;
+      if (kind === 'foreign') event.textEditor = {};
+      if (kind === 'frame') p.debug.activeStackItem.frameId++;
+      if (kind === 'editor') {
+        p.window.activeTextEditor = {...p.editor};
+        p.window.visibleTextEditors.push(p.window.activeTextEditor);
+      }
+      p.notify(event);
+    };
+    await assert.rejects(p.run(() => {}), {message:'BREAKPOINT'});
+    assert.deepEqual(p.commands, []);
+    assert.equal(p.listeners.size, 0);
+  }
+});
+
+test('a fresh IDE request verifies line 93 and restores the selection to 71', async () => {
+  const p = breakpointProbe();
+  p.changed = event => queueMicrotask(() => p.notify(event));
+  p.send(1, {}); // A clear without a breakpoints array is valid before the toggle.
+  p.reply(1, []);
+  assert.equal(await p.run(() => {
+    assert.equal(p.editor.selection.active.line, 92);
+    p.send(2);
+    p.reply(2);
+  }), 'ide');
+  assert.deepEqual(p.commands, ['editor.debug.action.toggleBreakpoint']);
+  assert.equal(p.editor.selection.active.line, 70);
+  assert.equal(p.listeners.size, 0);
+});
+
+test('an earlier reply cannot prove a toggle or revive cleared breakpoints', async () => {
+  for (const kind of ['before', 'late', 'clear', 'other line', 'bad reply', 'missing IDE point']) {
+    const p = breakpointProbe();
+    if (kind === 'before' || kind === 'late') p.send(1);
+    if (kind === 'before') p.reply(1);
+    await assert.rejects(p.run(() => {
+      if (kind === 'late') p.reply(1);
+      if (kind === 'clear') { p.send(1); p.send(2, {}); p.reply(2, []); p.reply(1); }
+      if (kind === 'other line') { p.send(2, {breakpoints:[{line:71}]}); p.reply(2); }
+      if (kind === 'bad reply') { p.send(2); p.reply(2, []); }
+      if (kind === 'missing IDE point') { p.send(2); p.reply(2); p.debug.breakpoints = []; }
+    }), {message:'BREAKPOINT'});
+    assert.equal(p.state.failure, undefined);
+    assert.equal(p.listeners.size, 0);
+  }
+  const p = breakpointProbe();
+  p.changed = event => {
+    if (event.selections[0].active.line === 70) p.send(2, {breakpoints:[]});
+    p.notify(event);
+  };
+  await assert.rejects(p.run(() => { p.send(1); p.reply(1); }), {message:'BREAKPOINT_RETURN'});
+  assert.equal(p.listeners.size, 0);
 });
 
 test('only a matching reply completes the first observed source request', () => {

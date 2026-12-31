@@ -16,7 +16,7 @@ const scenario = process.env.RENTGEN_EXPENSE_SCENARIO_SHA256;
 const source = process.env.RENTGEN_EXPENSE_SOURCE_SHA256;
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const config = Object.freeze({type, request:'launch', name:'Расходная накладная · шаг 6',
-  stopOnEntry:true, sourceSha256:source, scenarioSha256:scenario});
+  stopOnEntry:true, rentgenWaitForModel:true, sourceSha256:source, scenarioSha256:scenario});
 let stage = 'PROFILE';
 
 function check(value) {
@@ -139,7 +139,7 @@ function emptyWindow() {
 }
 
 function allowed(value) {
-  return value && Object.keys(config).every(key => value[key] === config[key]) &&
+  return value && Object.keys(config).every(key => Object.hasOwn(value, key) && value[key] === config[key]) &&
     Object.keys(value).every(key => Object.hasOwn(config, key) ||
       ['__sessionId','__configurationTarget','__origin'].includes(key) ||
       (key === 'noDebug' && value[key] === false));
@@ -149,6 +149,12 @@ function moduleSource(value) {
   return value?.name === moduleName && value.path === '/' + moduleName && value.sourceReference === 1 &&
     Array.isArray(value.checksums) && value.checksums.length === 1 && value.checksums[0]?.algorithm === 'SHA256' &&
     value.checksums[0].checksum === source;
+}
+
+function modelStage(state) {
+  if (!state.modelSourceRequest) return 'MODEL_REQUEST';
+  if (!state.modelContent || !state.content) return 'MODEL_REPLY';
+  return state.modelRequest ? 'MODEL_READY' : 'MODEL_CHECK';
 }
 
 // The adapter may answer launch after configurationDone. Attribute replies to
@@ -162,6 +168,7 @@ function tracker(state) {
         const {threadId, reason, hitBreakpointIds} = message.body;
         check(state.stops.length < 4 && movement === ['launch','next','continue','stepBack'][state.stops.length]);
         check(threadId === 1 && message.body.allThreadsStopped === true);
+        check(state.modelReady === true);
         if (reason === 'breakpoint') check(hitBreakpointIds?.length === 1 && hitBreakpointIds[0] === 93);
         state.stops.push({reason, frames:[], scopes:new Map(), variables:new Map()});
         movement = undefined;
@@ -178,15 +185,28 @@ function tracker(state) {
     pending.delete(seq);
     const {args, stop} = request;
     if (cmd === 'setBreakpoints') {
-      if (args.breakpoints.length === 1 && args.breakpoints[0].line === 93) {
+      if (stop?.breakpoint?.seq === seq) {
         const bp = body?.breakpoints?.[0];
-        state.breakpoint = success && body.breakpoints.length === 1 && bp.verified === true &&
+        stop.breakpoint.verified = args?.source?.sourceReference === 1 &&
+          Array.isArray(args.breakpoints) && args.breakpoints.length === 1 && args.breakpoints[0]?.line === 93 &&
+          success === true && Array.isArray(body?.breakpoints) && body.breakpoints.length === 1 && bp?.verified === true &&
           bp.line === 93 && bp.id === 93 && moduleSource(bp.source);
       }
     } else if (['launch','next','continue','stepBack','stepOut'].includes(cmd)) {
       check(success && !movement && (cmd === 'launch' ? allowed(args) : args.threadId === 1));
       movement = cmd;
+    } else if (cmd === 'rentgenModelReady') {
+      check(success === true && state.modelRequest === seq && !state.modelReady &&
+        movement === 'launch' && !state.stops.length && body && typeof body === 'object' &&
+        !Array.isArray(body) && Object.keys(body).length === 0);
+      state.modelReady = true;
     } else if (cmd === 'disconnect') {
+      // A failed startup also stops its own adapter. Keep the stage that
+      // made the command fail if the cleanup beats the command response.
+      if (success && !state.stops.length && movement === 'launch' && !state.modelReady) {
+        state.failure ??= modelStage(state);
+        return;
+      }
       check(success && state.terminated);
       state.disconnected = true;
     } else if (cmd === 'source') {
@@ -195,6 +215,7 @@ function tracker(state) {
         hash(body.content) === source);
       // A second load cannot satisfy the first request's deadline.
       if (seq === state.sourceRequest) state.content = body.content;
+      if (seq === state.modelSourceRequest) state.modelContent = true;
     } else if (cmd === 'stackTrace') {
       check(success && args.threadId === 1 && body.totalFrames === 2);
       body.stackFrames.forEach((frame, i) => {
@@ -230,8 +251,23 @@ function tracker(state) {
           return;
         }
         state.sourceRequest ??= seq;
+        if (movement === 'launch') state.modelSourceRequest ??= seq;
+      }
+      if (cmd === 'rentgenModelReady') {
+        if (movement !== 'launch' || state.modelRequest || state.stops.length || !state.content || !state.modelContent ||
+            args?.sourceSha256 !== source || Object.keys(args).length !== 1) {
+          state.failure ??= 'DAP_RENTGENMODELREADY';
+          return;
+        }
+        state.modelRequest = seq;
       }
       const stop = state.stops.at(-1);
+      // Each replacement, including an empty list, supersedes the previous
+      // request. A late reply cannot verify the new set or a later stop.
+      if (cmd === 'setBreakpoints' && stop?.breakpoint) {
+        stop.breakpoint.seq = seq;
+        stop.breakpoint.verified = undefined;
+      }
       // Observe the first one-frame lookup separately from normal paging.
       // The workbench may also reveal the source without such a lookup.
       if (cmd === 'stackTrace' && state.stops.length === 1 && args?.threadId === 1 &&
@@ -241,7 +277,7 @@ function tracker(state) {
     onDidSendMessage(message) {
       try { receive(message); } catch {
         const key = message.type === 'event' ? message.event : message.command;
-        const known = ['source','stackTrace','launch','stopped','terminated','next','continue',
+        const known = ['source','stackTrace','rentgenModelReady','launch','stopped','terminated','next','continue',
           'stepBack','stepOut','setBreakpoints','scopes','variables','disconnect'];
         state.failure ??= known.includes(key) ? 'DAP_' + key.toUpperCase() : 'DAP_PROTOCOL';
       }
@@ -469,37 +505,46 @@ async function setBreakpoint(state, command) {
   stage = 'BREAKPOINT';
   live(state);
   const editor = window.activeTextEditor;
-  const frame = state.stops[1].frames[0];
-  check(editor?.document === state.doc && state.doc.languageId === 'rentgen-expense-bsl' &&
-    active(state, frame) && visible(state, 71) === state.doc);
+  const stop = state.stops[1], frame = stop.frames[0];
+  const current = () => state.stops.at(-1) === stop && active(state, frame) &&
+    window.activeTextEditor === editor && editor?.document === state.doc &&
+    state.doc.languageId === 'rentgen-expense-bsl' && !state.doc.isClosed && !state.doc.isDirty &&
+    state.doc.version === state.version;
+  check(current() && visible(state, 71) === state.doc);
+  async function select(selection) {
+    const line = selection.active.line;
+    let confirmed = editor.selection.active.line === line;
+    const listener = window.onDidChangeTextEditorSelection(event => {
+      if (event.textEditor === editor && event.selections.length === 1 &&
+          event.selections[0].active.line === line && current()) confirmed = true;
+    });
+    try {
+      if (!confirmed) editor.selection = selection;
+      editor.revealRange(selection);
+      await wait(state, () => confirmed && current() && visible(state, line + 1) === state.doc);
+    } finally {
+      listener.dispose();
+    }
+  }
   const previous = editor.selection;
   const where = new vscode.Position(92, 0);
-  editor.selection = new vscode.Selection(where, where);
-  editor.revealRange(editor.selection);
-  await wait(state, () => visible(state, 93));
+  await select(new vscode.Selection(where, where));
+  check(current() && visible(state, 93) === state.doc);
+  const attempt = stop.breakpoint = {};
   await command('editor.debug.action.toggleBreakpoint');
   // The visible IDE breakpoint must be verified by the installed debugger.
   // A custom setBreakpoints call could hide a broken editor-to-source mapping.
-  await wait(state, () => state.breakpoint !== undefined);
-  check(state.breakpoint);
-  await wait(state, () => debug.breakpoints.some(item => item.enabled && item.location?.range.start.line === 92 &&
-    item.location.uri.toString() === state.doc.uri.toString()));
+  await wait(state, () => attempt.verified !== undefined);
+  check(attempt.verified);
+  const listed = () => debug.breakpoints.some(item => item.enabled && item.location?.range.start.line === 92 &&
+    item.location.uri.toString() === state.doc.uri.toString());
+  await wait(state, listed);
   // Toggle uses the current line. Undo that cursor movement before continue,
   // so only the workbench can bring the selection back to the breakpoint.
   stage = 'BREAKPOINT_RETURN';
-  check(window.activeTextEditor === editor && active(state, frame));
-  let returned = editor.selection.active.line === previous.active.line;
-  const listener = window.onDidChangeTextEditorSelection(event => {
-    if (event.textEditor === editor && event.selections.length === 1 &&
-        event.selections[0].active.line === previous.active.line) returned = true;
-  });
-  try {
-    if (!returned) editor.selection = previous;
-    editor.revealRange(previous);
-    await wait(state, () => returned && visible(state, 71) === state.doc && active(state, frame));
-  } finally {
-    listener.dispose();
-  }
+  check(current() && attempt.verified);
+  await select(previous);
+  check(current() && visible(state, 71) === state.doc && attempt.verified && listed());
   return 'ide';
 }
 
@@ -548,7 +593,9 @@ async function run(state, subscriptions) {
   }));
 
   stage = 'START';
-  check(await command(launchCommand) === true);
+  const started = await command(launchCommand);
+  if (started !== true && state.id) stage = modelStage(state);
+  check(started === true && state.modelReady);
   await wait(state, () => product.isActive && state.session);
   const seen = [await inspect(state, 0, 67, 'entry', product)];
   stage = 'BUSY';
@@ -579,7 +626,7 @@ async function run(state, subscriptions) {
   await wait(state, () => state.cleanExit, 1000);
   check(!debug.activeDebugSession);
   const last = seen[2].locals;
-  return {schema:1, installed:true, command:launchCommand, second_start_refused:true,
+  return {schema:1, installed:true, command:launchCommand, second_start_refused:true, model_before_entry:state.modelReady,
     language:state.doc.languageId, breakpoint_command:'editor.debug.action.toggleBreakpoint',
     disconnect:state.disconnected, adapter_exit_observed:state.cleanExit === true, api_version:vscode.version, cli_sha256:cli, scenario_sha256:scenario,
     source_sha256:hash(state.content), source_reference:state.stops[0].frames[0].source.sourceReference,

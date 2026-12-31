@@ -21,10 +21,19 @@ const THREAD: u32 = 1;
 const MAX_REQUESTS: u32 = 8192;
 
 #[derive(Clone, Copy, PartialEq)]
+enum Start {
+    Run,
+    Entry,
+    WaitForModel,
+}
+
+#[derive(Clone, Copy, PartialEq)]
 enum Phase {
     Initial,
     Ready,
-    Configuring(u32, bool),
+    Configuring(u32, Start),
+    AwaitingSource,
+    AwaitingModel,
     Stopped,
     Terminated,
     Closed,
@@ -132,6 +141,7 @@ impl Session {
                                 | "name"
                                 | "noDebug"
                                 | "stopOnEntry"
+                                | "rentgenWaitForModel"
                                 | "sourceSha256"
                                 | "scenarioSha256"
                                 | "__sessionId"
@@ -142,27 +152,50 @@ impl Session {
                 {
                     return Err(UNSUPPORTED);
                 }
+                let wait = boolean(args, "rentgenWaitForModel", false)?;
                 for (key, expected) in [
                     ("sourceSha256", &self.cursor.report().source.sha256),
                     ("scenarioSha256", &self.scenario),
                 ] {
                     if args
                         .get(key)
-                        .is_some_and(|v| v.as_str() != Some(expected.as_str()))
+                        .map_or(wait, |v| v.as_str() != Some(expected.as_str()))
                     {
                         return Err("DAP_INPUT_MISMATCH");
                     }
                 }
-                self.phase = Phase::Configuring(request.seq, boolean(args, "stopOnEntry", false)?);
+                let start = match (boolean(args, "stopOnEntry", false)?, wait) {
+                    (false, true) => return Err(INVALID),
+                    (true, true) => Start::WaitForModel,
+                    (true, false) => Start::Entry,
+                    (false, false) => Start::Run,
+                };
+                self.phase = Phase::Configuring(request.seq, start);
                 Ok(vec![event("initialized", json!({}))])
             }
-            Phase::Configuring(seq, entry) if cmd == "configurationDone" => {
-                let stop = self.cursor.start(entry)?;
-                Ok(vec![
-                    reply(json!({})),
-                    response(seq, "launch", json!({})),
-                    self.stop(stop),
-                ])
+            Phase::Configuring(seq, start) if cmd == "configurationDone" => {
+                let mut output = vec![reply(json!({})), response(seq, "launch", json!({}))];
+                if start == Start::WaitForModel {
+                    self.phase = Phase::AwaitingSource;
+                } else {
+                    let stop = self.cursor.start(start == Start::Entry)?;
+                    output.push(self.stop(stop));
+                }
+                Ok(output)
+            }
+            _ if cmd == "rentgenModelReady" => {
+                if self.phase != Phase::AwaitingModel {
+                    return Err(STATE);
+                }
+                if args.as_object().ok_or(INVALID)?.len() != 1 {
+                    return Err(INVALID);
+                }
+                let digest = args["sourceSha256"].as_str().ok_or(INVALID)?;
+                if digest != self.cursor.report().source.sha256 {
+                    return Err("DAP_INPUT_MISMATCH");
+                }
+                let stop = self.cursor.start(true)?;
+                Ok(vec![reply(json!({})), self.stop(stop)])
             }
             Phase::Stopped
                 if matches!(
@@ -184,7 +217,16 @@ impl Session {
                 };
                 Ok(vec![reply(body), self.stop(stop)])
             }
-            Phase::Configuring(..) | Phase::Stopped => Ok(vec![reply(self.query(cmd, args)?)]),
+            Phase::Configuring(..)
+            | Phase::AwaitingSource
+            | Phase::AwaitingModel
+            | Phase::Stopped => {
+                let body = self.query(cmd, args)?;
+                if self.phase == Phase::AwaitingSource && cmd == "source" {
+                    self.phase = Phase::AwaitingModel;
+                }
+                Ok(vec![reply(body)])
+            }
             Phase::Terminated if cmd == "threads" => Ok(vec![reply(json!({"threads":[]}))]),
             _ => Err(STATE),
         }

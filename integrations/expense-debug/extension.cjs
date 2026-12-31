@@ -118,7 +118,7 @@ function cancel(start) {
 }
 
 // A positive startDebugging reply and the asynchronous descriptor factory
-// can complete in either order. Only wait for a request already authorized by
+// and the session event may arrive in any order. Only wait for a launch authorized by
 // this command. Losing the window or session immediately revokes the grant.
 function waitForDescriptor(start) {
   return new Promise(resolve => {
@@ -316,6 +316,53 @@ exports.activate = async context => {
     return stage;
   }
 
+  function sourceAddress(session, source) {
+    const uri = debug.asDebugSourceUri(source, session);
+    const same = value => value?.scheme === 'debug' && !value.authority && !value.fragment &&
+      (value.path === source.name || value.path === '/' + source.name) &&
+      value.query === 'session=' + session.id + '&ref=1';
+    check(same(uri));
+    return {uri, same};
+  }
+
+  function verifyModel(doc, same) {
+    check(same(doc.uri) && !doc.isClosed && !doc.isDirty && doc.languageId === 'rentgen-expense-bsl');
+    // The text model can strip the single UTF-8 signature from the wire text.
+    const text = doc.getText();
+    check(sha(text.startsWith('\uFEFF') ? text : '\uFEFF' + text) === pins.source_sha256);
+  }
+
+  // On a cold workbench the native debug: provider can be registered after
+  // launch. A failed first reveal may leave an error tab for that URI. Ask
+  // the provider for the model before the adapter may stop or reveal a frame.
+  async function prepareEntry(start) {
+    const {session} = start;
+    const current = () => pending === start && belongs(start, session) && !blocked(start.id) &&
+      !start.ended && !start.stopping && sessions.has(start.id) &&
+      vscode.window.activeTextEditor === start.previousEditor &&
+      vscode.window.tabGroups?.activeTabGroup.activeTab === start.previousTab;
+    const {uri, same} = sourceAddress(session, {name:'Module.bsl', path:'/Module.bsl', sourceReference:1});
+    const doc = await openEntry(uri, current);
+    check(doc && current());
+    verifyModel(doc, same);
+    const result = await session.customRequest('rentgenModelReady', {sourceSha256:pins.source_sha256});
+    check(result && typeof result === 'object' && !Array.isArray(result) && !Object.keys(result).length);
+  }
+
+  async function waitForModel(start) {
+    let timer;
+    try {
+      await Promise.race([prepareEntry(start), new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          cancel(start);
+          reject(new Error(FAILED));
+        }, 12000);
+      })]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   // Only the first active frame of our launch may open the virtual module.
   // The adapter owns its coordinates. Subsequent navigation belongs to the IDE.
   async function showEntry(start, frameId, current) {
@@ -335,11 +382,7 @@ exports.activate = async context => {
       Number.isSafeInteger(frame.line) && frame.line > 0 &&
       Number.isSafeInteger(frame.column) && frame.column > 0);
     start.entryStage = 'URI';
-    const uri = debug.asDebugSourceUri(source, session);
-    const same = value => value?.scheme === 'debug' && !value.authority && !value.fragment &&
-      (value.path === source.name || value.path === '/' + source.name) &&
-      value.query === 'session=' + session.id + '&ref=1';
-    check(same(uri));
+    const {uri, same} = sourceAddress(session, source);
     const native = await resolveEntry(start, same, current, uri);
     if (!native?.doc || !current()) return;
     const {doc} = native;
@@ -350,10 +393,7 @@ exports.activate = async context => {
       return;
     }
     start.entryStage = 'MODEL';
-    check(same(doc.uri) && !doc.isClosed && !doc.isDirty && doc.languageId === 'rentgen-expense-bsl');
-    // The text model can strip the single UTF-8 signature from the wire text.
-    const text = doc.getText();
-    check(sha(text.startsWith('\uFEFF') ? text : '\uFEFF' + text) === pins.source_sha256);
+    verifyModel(doc, same);
     const line = frame.line - 1, column = frame.column - 1;
     check(line < doc.lineCount && column <= doc.lineAt(line).text.length);
     const editor = vscode.window.activeTextEditor;
@@ -467,8 +507,11 @@ exports.activate = async context => {
   add(debug.onDidStartDebugSession(session => {
     sessions.add(session.id);
     if (pending) {
-      if (pending.resolved && belongs(pending, session)) pending.id = session.id;
-      else cancel(pending);
+      if (pending.resolved && belongs(pending, session)) {
+        pending.id = session.id;
+        pending.started = true;
+        if (pending.session) pending.notify?.();
+      } else cancel(pending);
     }
   }));
   add(debug.onDidTerminateDebugSession(session => {
@@ -515,8 +558,8 @@ exports.activate = async context => {
         start.session = session;
         return adapter;
       } finally {
-        if (start.session) start.notify?.();
-        else cancel(start);
+        if (!start.session) cancel(start);
+        else if (start.started) start.notify?.();
       }
     }
   }));
@@ -528,7 +571,7 @@ exports.activate = async context => {
     if (reason) return refused(reason);
     const start = pending = {ticket:randomUUID(), entryStage:'PENDING', previousEditor:vscode.window.activeTextEditor,
       previousTab:vscode.window.tabGroups?.activeTabGroup.activeTab, config:{
-      type:TYPE, request:'launch', name:'Расходная накладная · шаг 6', stopOnEntry:true,
+      type:TYPE, request:'launch', name:'Расходная накладная · шаг 6', stopOnEntry:true, rentgenWaitForModel:true,
       scenarioSha256:pins.scenario_sha256, sourceSha256:pins.source_sha256
     }};
     try {
@@ -537,10 +580,12 @@ exports.activate = async context => {
       if (start.cancelled || changed) return refused(changed || BUSY);
       start.armed = true;
       const ok = await debug.startDebugging(undefined, {...start.config, rentgenTicket:start.ticket});
-      if (ok && start.resolved && !start.session && !start.cancelled) await waitForDescriptor(start);
-      if (!ok || !start.session || start.cancelled || blocked(start.id)) return refused(FAILED);
+      if (ok && start.resolved && (!start.session || !start.started) && !start.cancelled) await waitForDescriptor(start);
+      if (!ok || !start.session || !start.started || start.cancelled || blocked(start.id)) return refused(FAILED);
+      await waitForModel(start);
+      if (start.cancelled || blocked(start.id)) return refused(FAILED);
       running = start;
-      void revealEntry(); // A stop can reach the host before the launch reply.
+      void revealEntry(); // The stopped event may have reached the host before the ready reply.
       return true;
     } catch {
       return refused(start.resolved || start.armed ? FAILED : INVALID);

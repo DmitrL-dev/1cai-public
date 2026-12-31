@@ -24,6 +24,7 @@ ENTRY_STAGES = (
 )
 STAGES = {
     "PROFILE", "ENV", "EXTENSION", "BUSY", "SESSION",
+    "MODEL_REQUEST", "MODEL_REPLY", "MODEL_CHECK", "MODEL_READY",
     "WORKSPACE", "START", "STEP_OVER", "BREAKPOINT", "BREAKPOINT_RETURN", "CONTINUE", "BACK", "STALE",
     "ENTRY_STACK_REQUEST_67", "ENTRY_STACK_REPLY_67", "ENTRY_COLUMN_67",
     "SOURCE_REQUEST_67", "SOURCE_REPLY_67", "OPEN_67",
@@ -35,7 +36,7 @@ STAGES = {
     "STALE_SCOPES", "STALE_VARIABLES", "END", "ADAPTER_ERROR", "DAP_PROTOCOL",
     *("DAP_" + cmd for cmd in ("SOURCE", "STACKTRACE", "LAUNCH", "STOPPED", "TERMINATED",
                                "NEXT", "CONTINUE", "STEPBACK", "STEPOUT", "SETBREAKPOINTS",
-                               "SCOPES", "VARIABLES", "DISCONNECT")),
+                               "SCOPES", "VARIABLES", "DISCONNECT", "RENTGENMODELREADY")),
     *(f"{kind}_{line}" for kind in ("STACK", "FOCUS", "URI", "URI_QUERY", "SELECTION", "TEXT", "LOCALS",
                                      "DIRTY", "LANGUAGE", "CONTENT", "NO_EDITOR", "OTHER_EDITOR",
                                      "HIDDEN", "ORIGIN", "CARET", "VIEWPORT")
@@ -65,7 +66,7 @@ def verify_observation(doc, api_version, pins):
             all(method in ("ide", "custom") for method in variables) and doc.get("breakpoint") == "ide"
             and type(doc.get("adapter_exit_observed")) is bool, "METHOD")
     expected = dict(schema=1, api_version=api_version, **pins, source_reference=1,
-                    installed=True, command="rentgenExpense.debugDemo", second_start_refused=True,
+                    installed=True, command="rentgenExpense.debugDemo", second_start_refused=True, model_before_entry=True,
                     language="rentgen-expense-bsl", breakpoint_command="editor.debug.action.toggleBreakpoint",
                     disconnect=True, adapter_exit_observed=doc["adapter_exit_observed"],
                     lines=[67, 71, 93, 92], callers=[48] * 4, reasons=["entry", "step", "breakpoint", "step"],

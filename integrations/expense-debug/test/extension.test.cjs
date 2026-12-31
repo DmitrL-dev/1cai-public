@@ -38,7 +38,7 @@ async function fixture(t, options = {}) {
   const input = path.join(root, 'data', 'expense.json');
   const manifest = path.join(root, 'inputs.json');
   const pins = {schema:1, platform:system + '-x64', cli_sha256:sha('test bytes'),
-    scenario_sha256:sha('scenario'), source_sha256:sha('source'), ...options.pins};
+    scenario_sha256:sha('scenario'), source_sha256:sha('\uFEFF' + entryText), ...options.pins};
   await fs.mkdir(path.dirname(cli));
   await fs.mkdir(path.dirname(input));
   await fs.writeFile(cli, 'test bytes', {mode:options.mode ?? 0o755});
@@ -70,6 +70,7 @@ async function fixture(t, options = {}) {
       if (!config) return false;
       const session = {id:'debug-' + f.requests.length, type, configuration:config};
       f.session = session;
+      f.prepare(session);
       if (options.early) f.started(session);
       await f.beforeDescriptor?.(session);
       await f.descriptor(session, options.executable);
@@ -78,6 +79,28 @@ async function fixture(t, options = {}) {
       debug.activeDebugSession = session;
       return true;
     }
+  };
+  f.prepare = session => {
+    const uri = {scheme:'debug',path:'/Module.bsl',query:'session=' + session.id + '&ref=1'};
+    const model = {uri, isClosed:false, isDirty:false, languageId:'rentgen-expense-bsl', getText:() => entryText};
+    f.ready = [];
+    debug.asDebugSourceUri = (value, owner) => {
+      assert.equal(owner, session);
+      assert.deepEqual(value, {name:'Module.bsl', path:'/Module.bsl', sourceReference:1});
+      return uri;
+    };
+    workspace.openTextDocument = async value => {
+      assert.equal(value, uri);
+      await f.duringOpen?.(model);
+      return model;
+    };
+    session.customRequest = async (name, args) => {
+      f.ready.push([name,args]);
+      assert.equal(name, 'rentgenModelReady');
+      assert.deepEqual(args, {sourceSha256:pins.source_sha256});
+      await f.beforeReady?.(session);
+      return {};
+    };
   };
   const api = {
     debug, workspace, env:{uiKind:1}, UIKind:{Desktop:1}, ExtensionMode:{Production:1}, ViewColumn:{One:1},
@@ -151,7 +174,7 @@ for (const early of [false, true]) test('fixed adapter and a single-use launch, 
     assert.equal(await first, true);
     assert.deepEqual(f.adapters, [{file:f.cli, args:['dap', f.input, '6'], opts:{cwd:f.root}}]);
     assert.deepEqual(f.session.configuration, {type, request:'launch', name:'Расходная накладная · шаг 6',
-      stopOnEntry:true, scenarioSha256:f.pins.scenario_sha256, sourceSha256:f.pins.source_sha256,
+      stopOnEntry:true, rentgenWaitForModel:true, scenarioSha256:f.pins.scenario_sha256, sourceSha256:f.pins.source_sha256,
       __configurationTarget:1});
     assert.equal(f.resolve(undefined, f.requests[0]), null);
     await assert.rejects(f.descriptor(f.session));
@@ -175,6 +198,7 @@ for (const delayed of [false, true]) test('the editor accepts launch before desc
     let completed;
     f.debug.startDebugging = async (folder, request) => {
       const session = {id:'accepted', type, configuration:f.resolve(folder, request)};
+      f.prepare(session);
       const issue = async () => {
         if (delayed) await new Promise(resolve => setImmediate(resolve));
         await f.descriptor(session);
@@ -225,12 +249,12 @@ test('no launch.json, caller parameters or substituted adapter', async t => {
     refused.push(f.resolve({}, value));
     for (const extra of [{program:'other'}, {args:[]}, {env:{}}, {cwd:'elsewhere'}, {runtime:'other'},
       {debugServer:1234}, {preLaunchTask:'task'}, {postDebugTask:'task'}, {noDebug:true},
-      {request:'attach'}, {rentgenTicket:'wrong'}, {sourceSha256:sha('wrong')}]) {
+      {request:'attach'}, {rentgenWaitForModel:false}, {rentgenTicket:'wrong'}, {sourceSha256:sha('wrong')}]) {
       refused.push(f.resolve(undefined, {...value, ...extra}));
     }
   };
   assert.equal(await f.run(), true);
-  assert.equal(refused.length, 13);
+  assert.equal(refused.length, 14);
   assert.ok(refused.every(value => value === null));
   const external = await fixture(t, {executable:{command:'other'}});
   assert.equal(await external.run(), false);
@@ -349,7 +373,7 @@ const entryFixture = t => fixture(t, {pins:{source_sha256:sha('\uFEFF' + entryTe
 for (const early of [true,false]) test('reveal the verified debug URI once at the requested coordinates, early = ' + early, async t => {
   const f = await entryFixture(t);
   let state;
-  if (early) f.afterDescriptor = session => {
+  if (early) f.beforeReady = session => {
     state = entry(f, session, true);
     f.frameChanged();
   };
@@ -377,7 +401,61 @@ for (const early of [true,false]) test('reveal the verified debug URI once at th
   assert.deepEqual(f.messages, []);
 });
 
-test('a cold workbench can register debug documents after the first stop', async t => {
+test('cold launch resolves and verifies the debug model before releasing the first frame', async t => {
+  const f = await entryFixture(t);
+  let attempts = 0;
+  f.duringOpen = model => {
+    assert.deepEqual(f.ready, []);
+    assert.equal(f.debug.activeStackItem, undefined);
+    assert.equal(f.product.entryStage, 'PENDING');
+    if (++attempts === 1) throw new Error('debug provider pending');
+    model.getText = () => '\uFEFF' + entryText;
+  };
+  assert.equal(await f.run(), true);
+  assert.equal(attempts, 2);
+  assert.deepEqual(f.ready, [['rentgenModelReady',{sourceSha256:f.pins.source_sha256}]]);
+  assert.deepEqual(f.messages, []);
+});
+
+test('a bad model, a different project or navigation cannot release the first stop', async t => {
+  for (const change of [
+    (_, doc) => { doc.getText = () => 'another module'; },
+    (_, doc) => { doc.isDirty = true; },
+    (_, doc) => { doc.isClosed = true; },
+    (_, doc) => { doc.languageId = 'plaintext'; },
+    (_, doc) => { doc.uri = {...doc.uri, query:'session=another&ref=1'}; },
+    (_, doc) => { doc.uri = {...doc.uri, scheme:'file'}; },
+    f => { f.api.window.activeTextEditor = {}; },
+    f => { f.api.window.tabGroups = {activeTabGroup:{activeTab:{}}}; },
+    f => { f.workspace.workspaceFolders = [{}]; f.changed(); },
+    f => { f.started({id:'other'}); }
+  ]) {
+    const f = await entryFixture(t);
+    let reads = 0;
+    f.duringOpen = doc => { reads++; change(f, doc); };
+    assert.equal(await f.run(), false);
+    assert.equal(reads, 1);
+    assert.deepEqual(f.ready, []);
+    assert.deepEqual(f.stopped, [f.session]);
+    assert.equal(f.product.entryStage, 'IDLE');
+  }
+});
+
+test('ending a session or refusing readiness cannot start another launch', async t => {
+  const f = await entryFixture(t);
+  f.duringOpen = () => { f.ended(f.session); };
+  assert.equal(await f.run(), false);
+  assert.deepEqual(f.ready, []);
+  assert.deepEqual(f.stopped, []);
+  f.debug.activeDebugSession = undefined;
+  delete f.duringOpen;
+  f.beforeReady = () => { throw new Error('not ready'); };
+  assert.equal(await f.run(), false);
+  assert.equal(f.ready.length, 1);
+  assert.deepEqual(f.stopped, [f.session]);
+});
+
+test('a cold workbench can resolve a reopened debug document after the first stop', async t => {
   const f = await entryFixture(t);
   assert.equal(await f.run(), true);
   const state = entry(f, f.session);
