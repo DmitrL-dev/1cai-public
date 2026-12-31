@@ -392,6 +392,20 @@ jobs:
               history_v3_pair:true, stale_refused:true, restart_retry_identical:true,
               revoked_retry_denied:true, policy_absent:true, restored_retry_identical:true,
               backup_unchanged:true
+            } and
+            .controls.quantity_race == {
+              clients:2, connected_before_eof:2, line:3, choices_milli:[102500,107500],
+              shared_request_id:true, entries:3, revision:3, accepted:1, refused:1,
+              error:"STALE_REVISION", history_v3_pair:true, restart_retries_identical:true,
+              policy_absent:true, restored_retries_identical:true, backup_unchanged:true
+            } and
+            .controls.quantity_disconnect == {
+              clients:2, line:3, cut_milli:107500, other_milli:102500,
+              shared_request_id:true, other_error:"STALE_REVISION", entries_before_retry:3, revision:3,
+              closing_milli:{CABLE:5000,SOCKET:36000,SWITCH:24000,DUCT:75000},
+              history_v3_pair:true, listener_survived:true, restart_retry_exact:true,
+              revoked_retry_denied:true, policy_absent:true, restored_retry_identical:true,
+              restored_stale_refused:true, history_unchanged:true, backup_unchanged:true
             }
           ' output/expense/warehouse-users.json
       - if: matrix.check == 'window' || matrix.check == 'upgrade'

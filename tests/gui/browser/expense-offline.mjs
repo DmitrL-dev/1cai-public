@@ -211,6 +211,74 @@ async function assertStep(page, step) {
   }
 }
 
+async function keepWorkOnEnter(page, selector) {
+  await page.click("#new");
+  const field = page.locator(selector);
+  await field.focus();
+  try {
+    // Consecutive downs without a keyup generate actual auto-repeat events.
+    for (let i = 0; i < 6; i++) await page.keyboard.down("Enter");
+  } finally {
+    await page.keyboard.up("Enter");
+  }
+  await expect(page.locator("#new-dialog")).toBeVisible();
+  await expect(field).toBeFocused();
+  await expect(page.locator("#new-dialog p")).toContainText("«Начать заново»");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#new-dialog")).toBeHidden();
+}
+
+async function correctDuringRead(page) {
+  // A freshly opened posting has no other edits. The correction itself must
+  // protect the user's input, even when the scenario came from disk.
+  const file = page.locator("#file");
+  await file.setInputFiles(resolve(output, "before-correction.json"));
+  await expect(page.locator("#history button")).toHaveCount(1);
+  const gate = await file.evaluateHandle(input => {
+    let bytes, release;
+    const delivery = new Promise(resolve => { release = resolve; });
+    input.addEventListener("change", () => {
+      const selected = input.files[0];
+      const read = selected.arrayBuffer.bind(selected);
+      selected.arrayBuffer = () => {
+        delete selected.arrayBuffer;
+        bytes = read();
+        return delivery;
+      };
+    }, {capture: true, once: true});
+    return {
+      text: async () => new TextDecoder().decode(await bytes),
+      finish: async () => { release(await bytes); await delivery; },
+    };
+  });
+  const last = page.locator("#lines input").last();
+  try {
+    await file.setInputFiles(resolve(fixtures, "expense.json"));
+    await expect(page.locator("#open")).toBeDisabled();
+    // The file read succeeds. Delay only the delivery of these exact bytes.
+    assert.equal(await gate.evaluate(read => read.text()), scenario);
+    await page.click("#correction-open");
+    await expect(page.locator("#open")).toBeEnabled();
+    await expect(file).toHaveValue("");
+    await last.fill("107,5");
+    await gate.evaluate(read => read.finish());
+  } finally {
+    await gate.dispose();
+  }
+  await expect(page.locator("#replace-dialog")).toBeHidden();
+  await expect(last).toHaveValue("107,5");
+  await keepWorkOnEnter(page, "#new-warehouse");
+  await expect(page.locator("#correction-apply")).toBeEnabled();
+  await expect(last).toHaveValue("107,5");
+  await expect(page.locator("#history button")).toHaveCount(1);
+  await assertStep(page, expected.trace.steps[0]);
+  await page.click("#copy-open");
+  assert.deepEqual(JSON.parse(await page.inputValue("#scenario-json")), JSON.parse(prefix));
+  await page.click("#copy-close");
+  await page.click("#correction-discard");
+  await expect(last).toHaveValue("5");
+}
+
 async function inspectStep(page, index, status, expectedLine) {
   const button = page.locator("#inspect-open");
   await button.focus();
@@ -249,6 +317,9 @@ await openOffline("desktop", 1440, 950, async (page, fits) => {
   await page.click("#add-line");
   await expect(page.locator("#lines tr")).toHaveCount(3);
   await page.locator("#lines button").last().click();
+  await quantity.fill("17,25");
+  await keepWorkOnEnter(page, '#opening input[data-sku="CABLE"]');
+  await expect(quantity).toHaveValue("17,25");
   await quantity.fill("0,0009");
   await page.click("#post");
   await expect(page.locator("#history button")).toHaveCount(0);
@@ -333,6 +404,7 @@ await openOffline("phone", 390, 844, async (page, fits) => {
 });
 
 await openOffline("fixture", 1024, 820, async page => {
+  await correctDuringRead(page);
   await page.setInputFiles("#file", resolve(fixtures, "expense.json"));
   await expect(page.locator("#history button")).toHaveCount(10);
   for (let i = 0; i < expected.trace.steps.length; i++) {

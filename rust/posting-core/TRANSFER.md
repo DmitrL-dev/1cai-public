@@ -443,9 +443,17 @@ replayed_sha=$(jq -er 'select(.entries == 12) | .sha256' "$work/replayed-12.json
 
 ### Как перейти с истории `/2` на `/3`
 
-[Опыт с двумя CLI](../../scripts/verification/expense_upgrade.py) использует
-`fb8fb41` и сборку разработки. Проверка на Linux в GitHub Actions ещё
-не подтверждена. Ниже приведены ожидаемые результаты для учебного склада.
+В [опыте с двумя CLI](../../scripts/verification/expense_upgrade.py) на Linux
+сверили `fb8fb41` и [`6839a2d`](../../docs/product/evidence/expense-6839a2d.json).
+Повторная сборка прежней версии совпала по SHA-256 с исходным исполняемым
+файлом. Обе копии восстановили в отдельные каталоги без политики доступа.
+После новой выдачи прав повторы вернули прежние ответы.
+
+Для проверки без запуска службы возьмите `upgrade-scenario.json` и
+`upgrade-comparison.json` из артефакта `expense-upgrade-linux`
+[этого запуска](https://github.com/DmitrL-dev/1cai-public/actions/runs/52858081244).
+Откройте их [в форме](#как-сверить-последствия-в-браузере) из
+`expense-offline` того же запуска. В этих файлах только учебные данные.
 
 1. Остановите ввод и дождитесь завершения старого `serve`. Сохраните
    старой версией `journal report`, `journal permissions` и полную копию

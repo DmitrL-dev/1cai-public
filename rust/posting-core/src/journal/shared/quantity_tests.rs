@@ -1,4 +1,7 @@
-use super::super::{access, apply, directory, pinned, tests::Case, Locked, Result};
+use super::super::{
+    access, apply, backup, digest, directory, encode, owner_only, pinned, tests::Case, Locked,
+    Result,
+};
 use super::handle;
 use rentgen_posting_core::history::{History, Operation, MAX_COMMANDS};
 use serde_json::{json, Value};
@@ -6,6 +9,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+use std::process::Command;
 
 const UID: u32 = 23005;
 const AMOUNT: i64 = 107_500;
@@ -41,8 +45,12 @@ fn reply() -> Value {
 }
 
 fn send(dir: &Path, request: &Value) -> Result<Value> {
+    send_as(dir, UID, request)
+}
+
+fn send_as(dir: &Path, uid: u32, request: &Value) -> Result<Value> {
     let anchor = directory(dir).unwrap();
-    handle(&pinned(&anchor), UID, request.to_string().as_bytes())
+    handle(&pinned(&anchor), uid, request.to_string().as_bytes())
 }
 
 fn history(dir: &Path) -> History {
@@ -51,9 +59,17 @@ fn history(dir: &Path) -> History {
 
 fn files(dir: &Path) -> [(u64, Vec<u8>); 2] {
     assert_eq!(fs::read_dir(dir).unwrap().count(), 2);
+    committed_files(dir)
+}
+
+// An interrupted writer may also leave a private .pending-* file.
+fn committed_files(dir: &Path) -> [(u64, Vec<u8>); 2] {
     ["history.json", "access.json"].map(|name| {
         let path = dir.join(name);
-        (fs::metadata(&path).unwrap().ino(), fs::read(path).unwrap())
+        let meta = fs::symlink_metadata(&path).unwrap();
+        assert!(meta.is_file() && meta.nlink() == 1 && owner_only(&meta));
+        assert_eq!(meta.mode() & 0o7777, 0o600);
+        (meta.ino(), fs::read(path).unwrap())
     })
 }
 
@@ -62,6 +78,117 @@ fn unchanged(dir: &Path, request: &Value, expected: Result<Value>) {
     let before = files(dir);
     assert_eq!(send(dir, request), expected);
     assert_eq!(files(dir), before);
+}
+
+// Construct the exact expected generation without invoking the quantity path.
+fn with_first_pair(mut original: History) -> History {
+    let mut cancel: Operation =
+        serde_json::from_str(include_str!("../../../fixtures/cancel.json")).unwrap();
+    cancel.request_id = "Q23005:EDIT-C".into();
+    let mut post = issue();
+    post.request_id = "Q23005:EDIT-P".into();
+    post.command.expected_revision = 2;
+    post.command.lines[2].milli = AMOUNT;
+    original.schema = "rentgen.expense.history/3".into();
+    original.entries.extend([cancel, post]);
+    original
+}
+
+#[test]
+fn interrupted_first_quantity_pair() {
+    const WRITER: u32 = 23001;
+    const STAGE: &str = "RENTGEN_EXPENSE_TEST_STAGE";
+    let request = edit("EDIT", AMOUNT);
+    if std::env::var_os(STAGE).is_some() {
+        send(Path::new("journal"), &request).unwrap();
+        panic!("Missing quantity interruption");
+    }
+    for (stage, published) in [
+        ("created", false),
+        ("prepared", false),
+        ("renamed", true),
+        ("synced", true),
+    ] {
+        let case = Case::create();
+        let dir = case.store();
+        let writer = json!({"uid":WRITER,"role":"post"});
+        policy(&dir, "0", json!([&writer]));
+        let first = json!({"action":"apply","operation":issue()});
+        let mut rejected = first.clone();
+        rejected["operation"]["request_id"] = json!("REFUSED");
+        rejected["operation"]["command"]["expected_revision"] = json!(1);
+        let issued = send_as(&dir, WRITER, &first).unwrap();
+        let refused = send_as(&dir, WRITER, &rejected).unwrap();
+        assert_eq!(issued["request_id"], "U23001:STEP-1");
+        assert_eq!(issued["step"]["status"], "OK");
+        assert_eq!(refused["request_id"], "U23001:REFUSED");
+        assert_eq!(refused["step"]["status"], "ALREADY_POSTED");
+        let mut members = grant(AMOUNT);
+        members.as_array_mut().unwrap().push(writer);
+        policy(&dir, "1", members.clone());
+        let original = history(&dir);
+        assert_eq!(original.schema, "rentgen.expense.history/2");
+        assert_eq!(original.entries.len(), 2);
+        let complete = with_first_pair(original);
+        let encoded = encode(&complete, None).unwrap();
+        let [prior, rights] = files(&dir);
+
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "journal::shared::quantity_tests::interrupted_first_quantity_pair",
+            ])
+            .current_dir(dir.parent().unwrap())
+            .env(STAGE, stage)
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(71), "{stage}");
+        let [visible, surviving_rights] = committed_files(&dir);
+        assert_eq!(surviving_rights, rights, "{stage}");
+        if published {
+            assert_ne!(visible.0, prior.0, "{stage}");
+            assert_eq!(visible.1, encoded, "{stage}");
+        } else {
+            assert_eq!(visible, prior, "{stage}");
+            let pending = fs::read_dir(&dir)
+                .unwrap()
+                .map(|entry| entry.unwrap())
+                .find(|e| e.file_name().as_encoded_bytes().starts_with(b".pending-"))
+                .unwrap();
+            if stage == "prepared" {
+                assert_eq!(fs::read(pending.path()).unwrap(), encoded);
+            } else {
+                assert_eq!(pending.metadata().unwrap().len(), 0);
+            }
+        }
+
+        // Back up before any retry. Only the visible generation may be copied.
+        let saved = dir.with_file_name("interrupted.json");
+        let restored = dir.with_file_name("restored");
+        backup::create(&dir, &saved).unwrap();
+        let pin = digest(&fs::read(&saved).unwrap());
+        backup::restore(&restored, &saved, OsStr::new(&pin)).unwrap();
+        assert_eq!(access::inspect(&restored), Err("NO_ACCESS_POLICY"));
+        assert_eq!(send(&restored, &request), Err("ACCESS_DENIED"));
+        policy(&restored, "0", members);
+
+        for path in [&dir, &restored] {
+            let [before, grants] = committed_files(path);
+            assert_eq!(before.1, visible.1, "{stage}");
+            assert_eq!(send(path, &request), Ok(reply()), "{stage}");
+            let [after, current_rights] = committed_files(path);
+            assert_eq!(after.0 == before.0, published, "{stage}");
+            assert_eq!(after.1, encoded, "{stage}");
+            assert_eq!(current_rights, grants, "{stage}");
+            assert_eq!(send(path, &request), Ok(reply()));
+            assert_eq!(send_as(path, WRITER, &first).unwrap(), issued);
+            assert_eq!(send_as(path, WRITER, &rejected).unwrap(), refused);
+            assert_eq!(send_as(path, WRITER, &request), Err("ACCESS_DENIED"));
+            assert_eq!(send(path, &first), Err("ACCESS_DENIED"));
+            assert_eq!(committed_files(path), [after, grants], "{stage}");
+        }
+        assert_eq!(committed_files(&dir)[1], rights, "{stage}");
+    }
 }
 
 #[test]

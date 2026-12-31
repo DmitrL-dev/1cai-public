@@ -12,8 +12,11 @@ mod linux {
     use std::os::unix::net::UnixStream;
     use std::time::Duration;
 
-    fn connect() -> Result<UnixStream, &'static str> {
-        let stream = UnixStream::connect("/box/link/expense.sock").map_err(|_| "CONNECT_FAILED")?;
+    const PRIMARY: &str = "/box/link/expense.sock";
+    const SECOND: &str = "/box/race/expense.sock";
+
+    fn connect(endpoint: &'static str) -> Result<UnixStream, &'static str> {
+        let stream = UnixStream::connect(endpoint).map_err(|_| "CONNECT_FAILED")?;
         let mut cred = libc::ucred {
             pid: 0,
             uid: 0,
@@ -90,16 +93,55 @@ mod linux {
             .map_err(|_| "OUTPUT_FAILED")
     }
 
+    // Keep both identities and operations fixed. Only the peer credentials
+    // from the socket select the real grant in the warehouse service.
+    fn quantity(uid: u32, cut_reply: bool) -> Result<(&'static str, Vec<u8>), &'static str> {
+        let (endpoint, amount, id) = match (uid, cut_reply) {
+            (22102, false) => (PRIMARY, 102500, "RACE"),
+            (22103, false) => (SECOND, 107500, "RACE"),
+            (22102, true) => (PRIMARY, 107500, "CUT-3"),
+            _ => return Err("UNEXPECTED_CLIENT"),
+        };
+        let raw = serde_json::to_vec(&serde_json::json!({
+            "action":"quantity", "document":"RN-001", "request_id":id,
+            "expected_revision":1, "line":3, "new_milli":amount
+        }))
+        .map_err(|_| "BAD_FIXTURE")?;
+        Ok((endpoint, raw))
+    }
+
+    fn cut_and_wait(mut stream: UnixStream, request: &[u8]) -> Result<(), &'static str> {
+        cut(&mut stream, request).map_err(|_| "CUT_FAILED")?;
+        // Keep the descriptor alive until a second UID's response proves
+        // that the server has processed this connection and accepted another.
+        synchronize(b"CUT\n")?;
+        drop(stream);
+        Ok(())
+    }
+
     pub(super) fn run() -> Result<(), &'static str> {
         let mut args = std::env::args_os().skip(1);
         let mode = args.next().ok_or("BAD_MODE")?;
-        if args.next().is_some() || (mode != "complete" && mode != "truncated" && mode != "race") {
+        let competition = mode == "race" || mode == "quantity";
+        if args.next().is_some()
+            || (!competition && mode != "complete" && mode != "truncated" && mode != "quantity-cut")
+        {
             return Err("BAD_MODE");
         }
         // SAFETY: geteuid and getegid take no arguments and cannot fail.
         let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
-        if gid != 22200 || !(uid == 22102 || (uid == 22103 && mode == "race")) {
+        if gid != 22200 || !(uid == 22102 || (uid == 22103 && competition)) {
             return Err("UNEXPECTED_CLIENT");
+        }
+        if mode == "quantity" || mode == "quantity-cut" {
+            let lost = mode == "quantity-cut";
+            let (endpoint, request) = quantity(uid, lost)?;
+            let stream = connect(endpoint)?;
+            return if lost {
+                cut_and_wait(stream, &request)
+            } else {
+                race(stream, &request)
+            };
         }
         let mut op: Operation = serde_json::from_slice(include_bytes!("../fixtures/issue.json"))
             .map_err(|_| "BAD_FIXTURE")?;
@@ -118,16 +160,31 @@ mod linux {
         if mode == "truncated" && request.pop() != Some(b'}') {
             return Err("BAD_FIXTURE");
         }
-        let mut stream = connect()?;
+        let stream = connect(PRIMARY)?;
         if mode == "race" {
             return race(stream, &request);
         }
-        cut(&mut stream, &request).map_err(|_| "CUT_FAILED")?;
-        // Keep the descriptor alive until a second UID's response proves
-        // that the server has processed this connection and accepted another.
-        synchronize(b"CUT\n")?;
-        drop(stream);
-        Ok(())
+        cut_and_wait(stream, &request)
+    }
+
+    #[test]
+    fn two_quantity_requests_share_only_the_revision_target_and_local_id() {
+        for (uid, loss, channel, milli, id) in [
+            (22102, false, PRIMARY, 102500, "RACE"),
+            (22103, false, SECOND, 107500, "RACE"),
+            (22102, true, PRIMARY, 107500, "CUT-3"),
+        ] {
+            let (endpoint, raw) = quantity(uid, loss).unwrap();
+            assert_eq!(endpoint, channel);
+            assert!(raw.len() < MAX_OPERATION);
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&raw).unwrap(),
+                serde_json::json!({"action":"quantity","request_id":id,"document":"RN-001",
+                    "expected_revision":1,"line":3,"new_milli":milli})
+            );
+        }
+        assert!(quantity(22103, true).is_err());
+        assert!(quantity(22101, false).is_err());
     }
 
     #[test]

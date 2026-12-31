@@ -1430,15 +1430,16 @@
   // A sandbox can block form submission before a submit event is dispatched.
   // These actions are entirely local. Keep Enter in the document picker for
   // choosing a number without posting the newly selected invoice.
-  function localAction(container, button, action) {
+  function localAction(container, button, action, allowEnter = () => true) {
     const target = byId(button);
     target.addEventListener("click", action);
     byId(container).addEventListener("keydown", event => {
-      if (target.disabled || event.key !== "Enter" || event.repeat || event.isComposing || event.defaultPrevented ||
+      if (target.disabled || event.key !== "Enter" || event.isComposing || event.defaultPrevented ||
           event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
           !event.target.matches("input:not([list])")) return;
       event.preventDefault();
-      target.click();
+      // Keep focus in the input. A held key must not activate a reset button.
+      if (!event.repeat && allowEnter()) target.click();
     });
   }
   localAction("invoice", "post", () => applyCommand("post"));
@@ -1482,7 +1483,13 @@
   document.querySelectorAll("[data-close]").forEach(button => {
     button.addEventListener("click", () => button.closest("dialog").close());
   });
+  const canReplaceDirectly = () => !changed && !correction;
+  const newWarning = byId("new-dialog").querySelector("p");
+  const defaultWarning = newWarning.textContent;
   byId("new").addEventListener("click", () => {
+    newWarning.textContent = canReplaceDirectly() ? defaultWarning :
+      "Сохраните историю в JSON. Черновики и незавершённые исправления в файл не входят. " +
+      "Чтобы удалить текущую историю и правки, нажмите «Начать заново».";
     const warehouse = byId("new-warehouse");
     warehouse.value = sample.warehouse;
     warehouse.setCustomValidity("");
@@ -1513,7 +1520,7 @@
     if (result.ok) {
       changed = warehouse.value !== sample.warehouse || opening.some((item, i) => item.milli !== sample.opening[i].milli);
     }
-  });
+  }, canReplaceDirectly);
 
   const exchange = byId("copy-dialog");
   const replaceDialog = byId("replace-dialog");
@@ -1535,7 +1542,7 @@
       else notice(error, true);
       return;
     }
-    if (!changed && !correction) return openValidated(result);
+    if (canReplaceDirectly()) return openValidated(result);
     replacement = result;
     openDialog(replaceDialog, "replace-cancel");
   }
