@@ -401,12 +401,18 @@ bounded delays and booleans. Never copy a path, tab title or document text.
 
 ### Two archived components in one Windows window
 
-On `c57655e` the installed [Windows editor](../../../docs/product/evidence/editor-windows-c57655e.json)
-displayed the same eight comparison lines as the [Linux editor](../../../docs/product/evidence/editor-review-c57655e.json).
+On `6839a2d` the installed [Windows editor](../../../docs/product/evidence/editor-windows-6839a2d.json)
+displayed the same eight comparison lines as the [Linux editor](../../../docs/product/evidence/editor-review-6839a2d.json).
 Windows used a fresh local project and two independently authorized snapshots.
 Both windows returned to the original selection, hid both views on revocation,
 and refused the next request. A separate Windows read succeeded after access
 was restored. The analyzer ran on Linux only.
+
+The next Linux check registers a second project in the same registry.
+The same reader can still read identical bytes in that project while
+both models of the first project remain concealed. Core checks the
+project scope and snapshot separately. The editor stays on the first
+project for this check.
 
 On `9fff05a` the Linux editor displayed the source and eight comparison lines,
 then concealed both after revocation. The [Windows run](https://github.com/DmitrL-dev/1cai-public/actions/runs/52798264177/job/163454887763)
@@ -422,6 +428,13 @@ prints raw streams. Require both local snapshots, independent access checks,
 selection restoration and two concealed views before accepting a Windows run.
 
 ### Paired Companion startup and Theia's visible file
+
+On [`6839a2d`](../../../docs/product/evidence/workbench-6839a2d.json)
+the candidate VSIX digest changed. Only the packaged
+`test/owned-review.test.cjs` changed among the 75 entries compared
+with `c57655e`. The paired run stopped before the first measurement.
+The new digest comes from the verified archive for that commit.
+The control and allowed inventory differences stay fixed.
 
 On a push to `main` with `[editor-pairs]`, the Windows job runs
 `window_trial` in `pairs` mode after the installed navigation checks.

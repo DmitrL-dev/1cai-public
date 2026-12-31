@@ -13,7 +13,9 @@ use std::process::{Command, Stdio};
 
 const SOURCE: &str = "3fefeef8809b02e8a34654c4d8e2d6af9be6dcc8";
 const VSIX: &str = "b0076d9f419efe12246f1d49eb098652f0284ef3017d4d50b0c8921fea21be23";
-const CANDIDATE_VSIX: &str = "f469c60bd31cebd1d55482bbb0282fa0ae6535cd94b966275e97c8e3015fe828";
+// The archive includes the regression tests. Against c57655e only
+// test/owned-review.test.cjs changed (see the 6839a2d workbench receipt).
+const CANDIDATE_VSIX: &str = "1040b41e215d04cc876401f1a73a0ea6dff13aed53736f877a83f92945b4a778";
 const SAMPLES: usize = 12;
 
 // Six adjacent pairs alternate which installed version runs first.
