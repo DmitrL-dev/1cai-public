@@ -1,6 +1,8 @@
 //! Only the pinned public corpus, with no editor profile or user project.
 use super::protocol::Result;
-use rentgen_workbench_index::{DispatchKind, Limits, Receiver, Target};
+use rentgen_workbench_index::{
+    DispatchKind, Index, Limits, Module, Receiver, Revision, Target, Unresolved,
+};
 use rentgen_workbench_runtime::{digest, key, path_key, semantic::hex, Edit, Runtime};
 use serde_json::Value;
 use std::{
@@ -16,6 +18,7 @@ pub const JAR: &str = "de97f571e6474c5c151cf859294f589ee01152de3b4826b43e1a80b69
 pub struct Callback {
     pub position: (u32, u32),
     pub idle: bool,
+    pub candidate: bool,
 }
 
 pub struct Case {
@@ -95,6 +98,50 @@ fn cases(document: &Value) -> Result<BTreeMap<&str, (&str, Vec<String>)>> {
     Ok(groups)
 }
 
+// Keep the literal sample independent of navigation policy. A local name
+// without Export still belongs in the LSP comparison even if Core refuses it.
+fn callbacks(
+    index: &Index,
+    revision: Revision,
+    path: &str,
+    module: &Module,
+) -> Result<BTreeMap<String, Vec<Callback>>> {
+    let mut result = BTreeMap::<String, Vec<Callback>>::new();
+    for (ordinal, dispatch) in module.dynamic.iter().enumerate() {
+        let idle = match (dispatch.kind, &dispatch.receiver) {
+            (DispatchKind::Notification, Receiver::ThisObject) => false,
+            (DispatchKind::IdleHandler, Receiver::Local) => true,
+            _ => continue,
+        };
+        let Some(name) = &dispatch.name else { continue };
+        let Some(entry) = module.definitions.get(name) else {
+            continue;
+        };
+        let declaration = entry.as_ref().ok_or("AMBIGUOUS")?;
+        let binding = index
+            .candidate(revision, path, ordinal)
+            .map_err(|_| "CORE_CALLBACK_REVISION")?;
+        let candidate = match binding {
+            Ok(symbol)
+                if (idle || declaration.exported)
+                    && symbol.module.as_ref() == path
+                    && symbol.digest == module.digest
+                    && symbol.line == declaration.line =>
+            {
+                true
+            }
+            Err(Unresolved::NotExported) if !idle && !declaration.exported => false,
+            _ => return Err("CORE_CALLBACK_BINDING"),
+        };
+        result.entry(name.to_string()).or_default().push(Callback {
+            position: (dispatch.line, dispatch.column),
+            idle,
+            candidate,
+        });
+    }
+    Ok(result)
+}
+
 pub fn load(root: &Path, report: &Path) -> Result<Vec<Case>> {
     let document: Value =
         serde_json::from_slice(&read(report, 1024 * 1024)?).map_err(|_| "REPORT")?;
@@ -171,24 +218,7 @@ pub fn load(root: &Path, report: &Path) -> Result<Vec<Case>> {
                     .push((call.line, call.column));
             }
         }
-        for dispatch in &module.dynamic {
-            let idle = match (dispatch.kind, &dispatch.receiver) {
-                (DispatchKind::Notification, Receiver::ThisObject) => false,
-                (DispatchKind::IdleHandler, Receiver::Local) => true,
-                _ => continue,
-            };
-            if let Some(name) = &dispatch.name {
-                if case.declarations.contains_key(name.as_ref()) {
-                    case.callbacks
-                        .entry(name.to_string())
-                        .or_default()
-                        .push(Callback {
-                            position: (dispatch.line, dispatch.column),
-                            idle,
-                        });
-                }
-            }
-        }
+        case.callbacks = callbacks(runtime.index(), batch.update.revision, &id, module)?;
         if case
             .events
             .iter()
@@ -199,6 +229,72 @@ pub fn load(root: &Path, report: &Path) -> Result<Vec<Case>> {
         batch_data.push(case);
     }
     Ok(batch_data)
+}
+
+#[test]
+fn export_changes_notification_candidates_without_changing_the_literal_sample() {
+    use super::positions::{lines, literal, CallbackKind::*};
+    let path = "base/form.bsl";
+    let mut runtime = Runtime::new(
+        [1; 32],
+        Limits {
+            modules: 1,
+            facts: 32,
+        },
+    );
+    for exported in [true, false] {
+        // The first dispatch is not a callback. Filtered ordinals would point
+        // at the wrong expression even though all three literals are identical.
+        let source = format!(
+            r#"Процедура Старт()
+Выполнить(Команда);
+Готово();
+А = Новый ОписаниеОповещения("Готово", ЭтотОбъект);
+Б = Новый ОписаниеОповещения("Готово", ЭтаФорма);
+ПодключитьОбработчикОжидания("Готово", 1);
+КонецПроцедуры
+Процедура Готово(){}
+КонецПроцедуры"#,
+            if exported { " Экспорт" } else { "" }
+        );
+        let revision = runtime
+            .apply(
+                runtime.index().revision(),
+                [Edit {
+                    path,
+                    content: Some((digest(source.as_bytes()), Some(&source))),
+                }],
+                || true,
+            )
+            .unwrap()
+            .update
+            .revision;
+        let index = runtime.index();
+        let (module, direct) = index.lookup(revision, path).unwrap().unwrap();
+        let [Ok(target)] = direct else {
+            panic!("expected one direct call");
+        };
+        assert_eq!(target.line, 8);
+        let found = callbacks(index, revision, path, module).unwrap();
+        assert_eq!(found.len(), 1);
+        let rows = lines(&source);
+        let observed: Vec<_> = found["готово"]
+            .iter()
+            .map(|callback| {
+                let (span, kind) =
+                    literal(&rows, callback.position, "готово", callback.idle).unwrap();
+                (span.line + 1, kind, callback.candidate)
+            })
+            .collect();
+        assert_eq!(
+            observed,
+            [
+                (4, ThisObject, exported),
+                (5, ThisForm, exported),
+                (6, Idle, true)
+            ]
+        );
+    }
 }
 
 #[test]

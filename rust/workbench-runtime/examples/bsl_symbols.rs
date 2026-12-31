@@ -48,6 +48,13 @@ struct CallbackCounts {
     neither: usize,
     one_way: usize,
 }
+// Diagnostic counts only. Keep the versioned LSP control and digest unchanged.
+#[derive(Default, Serialize)]
+struct CallbackBindings {
+    candidate: usize,
+    not_exported: usize,
+    candidate_without_lsp: usize,
+}
 #[derive(Default, Serialize)]
 struct Counts {
     receivers: BTreeMap<CallbackKind, CallbackCounts>,
@@ -71,6 +78,7 @@ struct Counts {
 }
 struct Audit {
     counts: Counts,
+    callback_bindings: BTreeMap<CallbackKind, CallbackBindings>,
     receipts: Vec<Value>,
     symbol_requests: usize,
     symbol_us: u128,
@@ -193,13 +201,21 @@ impl Audit {
             if expected.len() != sites.len() || actual.len() != found.len() {
                 return Err("DUPLICATE_POSITION");
             }
-            for (site, kind, definition) in &evidence {
+            for ((site, kind, definition), callback) in evidence.iter().zip(callbacks) {
                 let detail = count.receivers.entry(*kind).or_default();
                 detail.literals += 1;
-                match (*definition, actual.contains(site)) {
+                let reference = actual.contains(site);
+                match (*definition, reference) {
                     (true, true) => detail.both += 1,
                     (false, false) => detail.neither += 1,
                     _ => detail.one_way += 1,
+                }
+                let core = self.callback_bindings.entry(*kind).or_default();
+                if callback.candidate {
+                    core.candidate += 1;
+                    core.candidate_without_lsp += usize::from(!*definition && !reference);
+                } else {
+                    core.not_exported += 1;
                 }
             }
             count.matched_references += expected.intersection(&actual).count();
@@ -247,6 +263,7 @@ fn measure(
     client.notify("initialized", json!({}))?;
     let mut audit = Audit {
         counts: Counts::default(),
+        callback_bindings: BTreeMap::new(),
         receipts: vec![],
         symbol_requests: 0,
         symbol_us: 0,
@@ -335,6 +352,10 @@ fn main() -> Result<()> {
         report["edit_revert"] = json!({"index_us":prepare_us,"change_us":audit.edit_us,
             "rechecked_modules":audit.counts.modules,"added":audit.counts.distinct_names_by_module,
             "restored_events":audit.counts.events,"all_events":5104,"in_memory":true});
+        eprintln!(
+            "bsl_symbols callback_bindings {}",
+            json!(audit.callback_bindings)
+        );
     }
     println!("{report}");
     Ok(())
