@@ -1681,6 +1681,9 @@ h1>span {
 .expense-detail summary { cursor:pointer; font-weight:700; padding:14px 0; color:var(--blue); }
 .expense-detail summary:focus-visible { outline:3px solid currentColor; outline-offset:4px; }
 .expense-detail figure { margin-top:16px; }
+.expense-return { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr)); align-items:start; gap:24px; }
+.expense-return a { width:100%; max-width:362px; justify-self:center; }
+.expense-return figcaption p { margin:0 0 1.4em; }
 .expense-pair figure { display:grid; grid-template-rows:1fr auto; }
 .expense-pair figure a { align-self:center; }
 .expense-pair, .concept-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px; }

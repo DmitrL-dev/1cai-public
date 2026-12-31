@@ -18,6 +18,7 @@ CAPTURES = {
     'assets/expense-correction-ada1959.png': ((1280, 1024), 'ceb631ba56093e7f3f18331f6cb52d78ad98522ef20fb2e897029eda4ad989d6'),
     'assets/expense-debug-ada1959.png': ((1120, 774), 'df2ef30f1693384cd50827aae047b935ddc86922b04968789ec0873b7b6b554b'),
     'assets/expense-print-3fefeef.png': ((840, 772), 'ed05d43547c4f814a529567a0af137ad21f703b9176acadb4f7aca1c4961593c'),
+    'assets/expense-impact-6839a2d.png': ((360, 800), '63b99cea45139e3975fd6a3ed2f12db13da71bd3dac7e417e5ec25c8554c835e'),
 }
 PNG_SIZES = {
     **{name: size for name, (size, _) in CAPTURES.items()},
@@ -110,17 +111,17 @@ def validate() -> None:
             assert 'Новая среда ещё не входит' in markup
             assert 'id="expense"' in markup and 'СНИМОК РАБОТАЮЩЕЙ ФОРМЫ' in markup
             expense = markup.split('id="expense"', 1)[1].split('</section>', 1)[0].replace('\xa0', ' ')
-            assert re.findall(r'Снимок сборки ([a-f0-9]{7})\.', expense) == ['a3a0226', 'ada1959', 'ada1959', '3fefeef']
-            evidence = 'docs/product/evidence/expense-c57655e.json'
+            assert re.findall(r'Снимок сборки ([a-f0-9]{7})\.', expense) == ['a3a0226', 'ada1959', 'ada1959', '3fefeef', '6839a2d']
+            evidence = 'docs/product/evidence/expense-6839a2d.json'
             receipt = json.loads((ROOT / evidence).read_text(encoding='utf-8'))
-            assert receipt['source'] == 'c57655ef9cf52f2bcd96b84159988e5c1849696b'
-            assert receipt['tree'] == '1eedce2a25b8b27249a1e5505998c9497ad2f9fc'
-            assert (receipt['schema'], receipt['run'], receipt['attempt']) == (2, 52816280871, 1)
+            assert receipt['source'] == '6839a2d553023cee64d8a38dbc5b035fd9fbfd14'
+            assert receipt['tree'] == '0bf118daaf4f8d72c461b60d135c31b3669f2b5a'
+            assert (receipt['schema'], receipt['run'], receipt['attempt']) == (2, 52858081244, 1)
             assert receipt['workflow_passed'] is False and receipt['release_authority'] is False
             assert receipt['native_session'] is False
             replay = receipt['local']
-            assert replay['html'] == 'c599ef7d3156b3846206cf4f22be8f8fd38a7c724e0247d3ae51031e4964d9e6'
-            assert replay['wasm'] == '024d7e31695ec0800ce2868987b4cf55ad91634776134a74b75ed305ce238b19'
+            assert replay['html'] == '12fbe725ce2e2993530d5c97578a753d3d46a361e412015d07a1a715da12cb2d'
+            assert replay['wasm'] == '1d07e1d51e023e7ada208afc94e0b04ebd8272c67c20f3ee929c83a16e5f8da3'
             preview = receipt['browser_details']['print']
             pdf, transfer, warehouse = receipt['print_pdf'], receipt['transfer'], receipt['warehouse']
             portable = receipt['portable']
@@ -184,9 +185,37 @@ def validate() -> None:
                 assert profile['offline'] is True and profile['requests'] == profile['page_errors'] == []
                 assert all(profile[key] == replay[key] for key in ('html', 'wasm', 'query', 'print_form'))
                 assert profile['checks']['print_preview_matched'] is True and profile['checks']['query_matched'] is True
+            upgrade = receipt['upgrade']
+            old, form = upgrade['warehouse'], upgrade['browser']
+            for stamp in (old, form):
+                assert stamp['source'] == receipt['source'] and stamp['native_session'] is False
+                assert (stamp['run'], stamp['attempt']) == (str(receipt['run']), str(receipt['attempt']))
+                assert stamp['cli'] == replay['cli']
+                assert stamp['previous_source'] == 'fb8fb4132b10bf5d191af803559473aed2564e1b'
+                assert stamp['previous_cli'] == 'd8de766d6e9f956455d253550769bedfbe5b9a9f8b0bb1f86ab114db1f84922b'
+            assert form['html'] == replay['html'] and form['wasm'] == replay['wasm']
+            narrow, = [item for item in replay['reports'] if item['name'] == 'impact-narrow']
+            assert narrow['screenshot'] == CAPTURES['assets/expense-impact-6839a2d.png'][1]
+            assert (narrow['steps'], narrow['after'], narrow['missing'], narrow['movements']) == (10, 6, 4, 10)
+            assert all(narrow[key] is True for key in ('offline', 'comparison_matched', 'draft_unchanged'))
+            closing = {row['sku']: row['closing_milli'] for row in receipt['register']['balances']}
+            assert closing['CABLE'] == 117500 and closing['SOCKET'] == 34000
+            assert form['offline'] is True and form['requests'] == [] and form['backup_bytes_in_browser'] is False
+            assert all(form[key] is True for key in ('draft_preserved', 'focus_restored', 'scenario_unchanged',
+                                                     'previous_matches_recorded_cli', 'report_matched'))
+            assert form['balances'] == [['CABLE', 5000, 107500], ['SOCKET', 36000, 36000],
+                                        ['SWITCH', 24000, 24000], ['DUCT', 75000, 75000]]
+            assert (old['base_entries'], old['current_entries'], old['missing_steps']) == (1, 3, [2, 3])
+            assert old['reversals'] == [[2, 1], [2, 1]]
+            assert len(old['controls']) == 21 and all(flag is True for flag in old['controls'].values())
+            assert all(old['controls'][key] for key in ('old_restore_identical', 'new_restore_identical',
+                                                        'restored_retries_identical', 'policy_absent'))
+            assert len(upgrade['comparison']['register']['movements']) == 4
             assert receipt['unresolved'] == [
-                {'job': 163491698308, 'error': 'EXPENSE_WINDOW_TAB_EXACT_G1T1_SHOW_REJECTED_67'},
-                {'job': 163491698569, 'error': 'EXPENSE_WINDOWS_TAB_EXACT_G1T1_SHOW_REJECTED_67'},
+                {'job': 163633107242, 'error': 'EXPENSE_WINDOW_TAB_EXACT_G1T1_NO_PANE_67',
+                 'renderer_hints': ['UNAVAILABLE']},
+                {'job': 163633107278, 'error': 'EXPENSE_WINDOWS_TAB_EXACT_G1T1_NO_PANE_67',
+                 'renderer_hints': ['RESOLVE_MODEL', 'MODULE']},
             ]
             for expected in (
                 'Наша цель — полностью заменить исходную платформу в работе предприятия',
@@ -213,14 +242,19 @@ def validate() -> None:
                 'В проверке на Linux сотруднику разрешили изменить количество в третьей строке RN-001 с 5 до 107,5 м',
                 'Попытку изменить вторую строку отклонили', 'В ней осталось 7,5 м того же кабеля',
                 'Всего выдали 115 м, на складе осталось 5 м',
-                'В сборке c57655e', 'actions/runs/52816280871">прошли 11 из 13 заданий</a>',
+                'Что изменится при возврате?', 'Сам журнал при просмотре не меняется',
+                'Уйдут четыре команды и десять движений', 'Кабеля останется 107,5 м вместо 117,5 м',
+                'Розеток будет 36 вместо 34', 'Сверить отчёт JSON',
+                'первая копия вернула бы остаток с 5 до 107,5 м', 'Исчезли бы четыре движения',
+                'обе копии восстановили в разные каталоги', 'Подлинность самих копий браузер не проверяет',
+                'В сборке 6839a2d', 'actions/runs/52858081244">прошли 12 из 14 заданий</a>',
                 'Автономную накладную проверили без сети в Chromium на macOS 26 (Apple Silicon), macOS 15 (Intel)',
                 'Linux и Windows, а также в Firefox и WebKit под Linux',
-                'Обе проверки отладки в VSCodium на', 'runs/52816280871/job/163491698308">Linux</a>',
-                'runs/52816280871/job/163491698569">Windows</a> завершились ошибкой',
+                'Обе проверки отладки в VSCodium на', 'runs/52858081244/job/163633107242">Linux</a>',
+                'runs/52858081244/job/163633107278">Windows</a> завершились ошибкой',
                 'В обоих окнах вкладка модуля была активна', 'Показ строки 67 не подтверждён',
                 'Клиент исходной платформы не запускали',
-                f'blob/main/{evidence}">Проверки и ограничения c57655e</a>',
+                f'blob/main/{evidence}">Проверки и ограничения 6839a2d</a>',
                 'INDEPENDENT-RUNTIME.md', 'rust/posting-core/README.md',
             ):
                 assert expected in expense, f'Missing expense example or qualification: {expected}'

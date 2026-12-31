@@ -1,0 +1,309 @@
+{
+  "source": "6839a2d553023cee64d8a38dbc5b035fd9fbfd14",
+  "tree": "0bf118daaf4f8d72c461b60d135c31b3669f2b5a",
+  "run": 52858081241,
+  "artifacts": [
+    {
+      "id": 18288246526,
+      "name": "experimental-linux-python-3.11",
+      "bytes": 7358106,
+      "sha256": "860e87675bf7e75d27756037fdbd7e3ea6d4747eb5cc00cba7e2cdcb62b599eb"
+    },
+    {
+      "id": 18288436372,
+      "name": "semantic-development-linux-py311-x86_64",
+      "bytes": 1525642,
+      "sha256": "1589be689a288160a0397d969c824ce89cbf74e7ce836fce000b3633f6da4c5c"
+    }
+  ],
+  "result": {
+    "abi": 1,
+    "after_sha256": "e9ddf59ed626b39ec51d37a5917d937ffe64f4b284d595a5a5faa50bacc68dc7",
+    "before_sha256": "8c235c29db7fbe7e8bf7d9918d257af2b30aab1a8ddb22762ccbbeb9eb773a4c",
+    "columns": [
+      "before_wall_ns",
+      "after_wall_ns",
+      "before_peak_rss_kib",
+      "after_peak_rss_kib",
+      "before_prequery_peak_rss_kib",
+      "after_prequery_peak_rss_kib"
+    ],
+    "control_mod_commit": "5a35f797542fef35c39c2b302093683c837be1d9",
+    "order": [
+      "AB",
+      "BA",
+      "AB",
+      "BA",
+      "AB",
+      "BA"
+    ],
+    "pairs": 6,
+    "phases": {
+      "cold": {
+        "index_sha256": "301b9b5c54b7ecb8ae4a3b609fcdac43ea999b07372ad16a9dbd7c9e75255e20",
+        "median": {
+          "after_peak_rss_kib": 44582.0,
+          "after_prequery_peak_rss_kib": 42982.0,
+          "after_wall_ns": 52649477.0,
+          "before_peak_rss_kib": 48554.0,
+          "before_prequery_peak_rss_kib": 42962.0,
+          "before_wall_ns": 54520784.5
+        },
+        "read_bytes": 6291568,
+        "reply_sha256": "2c071236787b076e829ec592aad2a112d6df0b1c8241f0b6cc064b3f2b813f03",
+        "reused": 0,
+        "samples": [
+          [
+            54760388,
+            52556326,
+            48556,
+            44584,
+            42964,
+            42984
+          ],
+          [
+            58623058,
+            54811466,
+            48600,
+            44580,
+            43008,
+            42980
+          ],
+          [
+            54281181,
+            53279525,
+            48600,
+            44448,
+            43008,
+            42848
+          ],
+          [
+            54161083,
+            52742628,
+            48552,
+            44540,
+            42960,
+            42940
+          ],
+          [
+            56198334,
+            51583960,
+            48512,
+            44744,
+            42920,
+            43144
+          ],
+          [
+            54148475,
+            52168346,
+            48432,
+            44584,
+            42840,
+            42984
+          ]
+        ],
+        "scanned": 2,
+        "snapshot_sha256": "3f28c4b358cc478daa7ec0cd7146c7d60723f4206f75baee222b448e0c706fd7"
+      },
+      "update": {
+        "index_sha256": "9ce441028c28741db0f3d643e20c44711eec90d80f12be46e4d62edd7d96e646",
+        "median": {
+          "after_peak_rss_kib": 44544.0,
+          "after_prequery_peak_rss_kib": 43008.0,
+          "after_wall_ns": 8627280.0,
+          "before_peak_rss_kib": 48704.0,
+          "before_prequery_peak_rss_kib": 43072.0,
+          "before_wall_ns": 10924095.5
+        },
+        "read_bytes": 4194368,
+        "reopened": true,
+        "reply_sha256": "e29a6e37e9f3d10ed7d8833e4c7d37177770301f8aeace6398420766c576fbbd",
+        "reused": 1,
+        "samples": [
+          [
+            10845031,
+            8632610,
+            48744,
+            44596,
+            43112,
+            43060
+          ],
+          [
+            11006441,
+            8555106,
+            48648,
+            44528,
+            43016,
+            42992
+          ],
+          [
+            11944419,
+            8615595,
+            48572,
+            44604,
+            42940,
+            43068
+          ],
+          [
+            11003160,
+            8715310,
+            48708,
+            44540,
+            43076,
+            43004
+          ],
+          [
+            10672780,
+            8621950,
+            48700,
+            44548,
+            43068,
+            43012
+          ],
+          [
+            10777975,
+            8921235,
+            48720,
+            44508,
+            43088,
+            42972
+          ]
+        ],
+        "scanned": 1,
+        "snapshot_sha256": "763a1c4dade6d52b3b2a7980a23fcd2b8a0523ae56ae50d2806354a4726bd27b"
+      },
+      "warm": {
+        "index_sha256": "301b9b5c54b7ecb8ae4a3b609fcdac43ea999b07372ad16a9dbd7c9e75255e20",
+        "median": {
+          "after_peak_rss_kib": 44198.0,
+          "after_prequery_peak_rss_kib": 43046.0,
+          "after_wall_ns": 168047.5,
+          "before_peak_rss_kib": 44098.0,
+          "before_prequery_peak_rss_kib": 42946.0,
+          "before_wall_ns": 168994.5
+        },
+        "read_bytes": 0,
+        "reply_sha256": "8484fb991eef9d3c9c01d2b166b4da5c57cf748cbddb03442bd2d580893cde16",
+        "reused": 2,
+        "samples": [
+          [
+            169225,
+            162251,
+            44072,
+            44220,
+            42920,
+            43068
+          ],
+          [
+            168764,
+            201395,
+            44172,
+            44264,
+            43020,
+            43112
+          ],
+          [
+            175707,
+            177610,
+            44072,
+            44176,
+            42920,
+            43024
+          ],
+          [
+            158054,
+            161189,
+            44232,
+            44132,
+            43080,
+            42980
+          ],
+          [
+            147784,
+            170928,
+            44112,
+            44320,
+            42960,
+            43168
+          ],
+          [
+            178080,
+            165167,
+            44084,
+            44148,
+            42932,
+            42996
+          ]
+        ],
+        "scanned": 0,
+        "snapshot_sha256": "3f28c4b358cc478daa7ec0cd7146c7d60723f4206f75baee222b448e0c706fd7"
+      }
+    },
+    "platform": "linux-x86_64",
+    "python": "3.11.15",
+    "schema": "semantic-bytes-cost-v1",
+    "scope": "installed-pyo3-handlers-synthetic-memory",
+    "source_commit": "6839a2d553023cee64d8a38dbc5b035fd9fbfd14",
+    "tree": "0bf118daaf4f8d72c461b60d135c31b3669f2b5a",
+    "run": "52858081241",
+    "attempt": "1",
+    "manifest_sha256": "015f07d597bb99818d7da991cd5df23e078299a4c088dee66d7b08108ee29d18",
+    "verifier_sha256": "3759d8de6bcea7867e7f67fb4403657b906bde4d94726e6df70a5c76cf8b6b24",
+    "changed_file": "rust/workbench-runtime/src/semantic/mod.rs",
+    "old_source_sha256": "6790bc355c76ab814832c7c36079474935ac0cd87f64a21a61f8c07d57be15ca",
+    "new_source_sha256": "1ee6b5942ee5004c08ecfa9b47d959d39a123dc8d998c128838b62c36ecafbf7"
+  },
+  "paired_after_minus_before": {
+    "cold": {
+      "wall_ns": {
+        "delta_median": -2092095.5,
+        "lower": 6,
+        "higher": 0
+      },
+      "peak_rss_kib": {
+        "delta_median": -3992.0,
+        "lower": 6,
+        "higher": 0
+      },
+      "prequery_peak_rss_kib": {
+        "delta_median": 0.0,
+        "lower": 3,
+        "higher": 3
+      }
+    },
+    "warm": {
+      "wall_ns": {
+        "delta_median": 2519.0,
+        "lower": 2,
+        "higher": 4
+      },
+      "peak_rss_kib": {
+        "delta_median": 98.0,
+        "lower": 1,
+        "higher": 5
+      },
+      "prequery_peak_rss_kib": {
+        "delta_median": 98.0,
+        "lower": 1,
+        "higher": 5
+      }
+    },
+    "update": {
+      "wall_ns": {
+        "delta_median": -2250135.5,
+        "lower": 6,
+        "higher": 0
+      },
+      "peak_rss_kib": {
+        "delta_median": -4150.0,
+        "lower": 6,
+        "higher": 0
+      },
+      "prequery_peak_rss_kib": {
+        "delta_median": -54.0,
+        "lower": 5,
+        "higher": 1
+      }
+    }
+  }
+}
