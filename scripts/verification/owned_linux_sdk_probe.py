@@ -310,7 +310,7 @@ def parent_lifetime_guard(parent):
 
 
 @asynccontextmanager
-async def server(config,fixture,*,scanner=True,observe=None,native_sources=None):
+async def server(config,fixture,*,scanner=True,observe=None,native_sources=None,shared_sources=False):
     import anyio
     from mcp import ClientSession,StdioServerParameters
     import mcp.client.stdio as transport
@@ -341,7 +341,11 @@ async def server(config,fixture,*,scanner=True,observe=None,native_sources=None)
         "sys.argv=['rentgen_core.stdio_mcp',*sys.argv[1:]];"
         "runpy.run_module('rentgen_core.stdio_mcp',run_name='__main__')")
     args=["-I","-B","-X","pycache_prefix="+config["bytecode_prefix"],"-c",launch,
-          "--registry",str(fixture["registry"]),"--identity-profile",str(fixture["profile"]),"--project",fixture["project_id"]]
+          "--registry",str(fixture["registry"]),"--identity-profile",str(fixture["profile"])]
+    if shared_sources:
+        require(not scanner and observe is None and native_sources is None,"Only plain source reads may share a server")
+        args += ["--allow-tool","rentgen_source_list","--allow-tool","rentgen_source_read"]
+    else:args += ["--project",fixture["project_id"]]
     if scanner:args += ["--scanner",config["scanner"],"--scanner-sha256",config["scanner_sha256"]]
     if native_sources is not None:
         # Separate development probe, after the ordinary offline candidate

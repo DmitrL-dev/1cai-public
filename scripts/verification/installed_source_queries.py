@@ -324,6 +324,181 @@ async def source_cycles(probe, config, fixture, selected, native, images, answer
                 plain_by_snapshot=dict(snapshots=[old, new], allowed=allowed, denied=forbidden, regranted=regranted))
 
 
+async def project_isolation(probe, config, module, digest):
+    """Keep the one-project registry used for later cost measurements untouched."""
+    from rentgen_core.access import principal_value
+    from rentgen_core.local_identity import current_local_principal
+    from rentgen_core.state import ProjectState
+
+    a = probe.project(config, "source-isolation")
+    work = a["registry"].parent
+    reader, _, set_access = probe.diff_admin(config, a)
+    # The administrator created by diff_admin owns B and grants read-only access.
+    profile = work / "administrator/identity.json"
+    admin = current_local_principal(identity_profile=profile)
+    source, state = work / "source-b", work / "state-b"
+    source.mkdir(mode=0o700)
+    images = {"a": probe.IMAGES[probe.CALLEE], "b": b"Function Target() Export\nReturn 2;\nEndFunction\n"}
+    require(images["a"] != images["b"], "Expected distinct modules at the same path")
+    for relative, raw in {**probe.IMAGES, probe.CALLEE: images["b"]}.items():
+        path = source / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(raw)
+    other = probe.command(config, "project-register", "--registry", a["registry"], "--identity-profile", profile,
+                          "--source-root", source, "--state-root", state, "--name", "Second SDK fixture")["project_id"]
+    require(other != a["project_id"], "Expected separate registered projects")
+    b = dict(registry=a["registry"], profile=profile, project_id=other, source=source, state=state / "state.sqlite3")
+    projects = {"a": a, "b": b}
+    heads, pins, selected, expected, references = {}, {}, {}, {}, {}
+    for key, fixture in projects.items():
+        base = dict(project_id=fixture["project_id"])
+        async with probe.server(config, fixture) as (session, _):
+            head = await probe.call(session, "rentgen_project_head", base)
+            receipt = await probe.call(session, "rentgen_capture",
+                                       dict(base, operation_id=str(uuid4()), expected_head=head))
+        heads[key] = receipt["head"]
+        snapshot = receipt["snapshot"]["snapshot_id"]
+        pins[key] = dict(base, snapshot_id=snapshot)
+        fixture["source"].rename(work / ("relocated-" + key))
+        selected[key] = ["--registry", a["registry"], "--identity-profile", a["profile"],
+                         "--project", fixture["project_id"]]
+        raw = images[key]
+        ref = dict(snapshot=dict(pins[key], manifest_hash=snapshot), layer_id="base",
+                   relative_path=probe.CALLEE, raw_sha256=probe.sha(raw))
+        expected[key] = dict(ref=ref, size_bytes=len(raw), raw_sha256=probe.sha(raw),
+                             encoding="base64", data=base64.b64encode(raw).decode("ascii"))
+        references[key] = work / (key + ".json")
+    require(pins["a"]["snapshot_id"] != pins["b"]["snapshot_id"], "Expected different retained snapshots")
+    b["profile"] = a["profile"]
+    b_state = ProjectState(b["state"], other)
+    with b_state.transaction(admin, write=True) as tx:
+        tx.set_membership(reader, {"project:read"}, operation_id=str(uuid4()), expected_revision=tx.membership_revision())
+
+    def membership():
+        with b_state.transaction(admin) as tx:
+            return tx.list_memberships()
+
+    rights = membership()
+    require([row["permissions"] for row in rights["memberships"] if row["principal"] == principal_value(reader)]
+            == [["project:read"]], "Expected read-only access to the second project")
+    cache = work / "cache"
+    cache.mkdir(mode=0o700)
+    listing = dict(kind="module", limit=1)
+    list_args = ["--kind", "module", "--limit", "1"]
+    location = dict(layer_id="base", relative_path=probe.CALLEE)
+    cursors = {}
+    foreign = expected["a"]["ref"]
+    rebound = dict(foreign, snapshot=expected["b"]["ref"]["snapshot"])
+    with (work / "rebound.json").open("xb") as stream:
+        stream.write(probe.canonical(rebound))
+
+    async def observe(native):
+        flags = ["--semantic-module", module, "--semantic-sha256", digest] if native else []
+
+        def cli(key, command, *args, refused=None):
+            reply = probe.command(config, command, *selected[key], *flags, "--snapshot", pins[key]["snapshot_id"],
+                                  *args, expected_error=refused)
+            if refused is None:
+                return reply
+            require(set(reply) == {"error"} and not reply["error"]["details"], "Unexpected project refusal")
+            return reply["error"]["code"]
+
+        async def incompatible(session):
+            # B is still readable. None of A's selectors can stand in for B's.
+            target = pins["b"]
+            cursor = await request(session, LIST, dict(target, **listing, cursor=cursors["a"]),
+                                   refused="INVALID_SOURCE_CURSOR")
+            cli("b", "source-list", *list_args, "--cursor", cursors["a"], refused=cursor)
+            snapshot = await request(session, READ, dict(pins["a"], project_id=other, **location),
+                                     refused="SNAPSHOT_NOT_FOUND")
+            ref = cli("b", "source-read", "--source-ref-json", references["a"], "--base64",
+                      refused="SOURCE_REF_MISMATCH")
+            cli("b", "source-read", "--source-ref-json", work / "rebound.json", "--base64", refused=ref)
+            controls = dict(cursor=cursor, mcp_snapshot=snapshot, cli_ref=ref)
+            if native:
+                controls["mcp_project"] = await request(session, READ, dict(pins["a"], **location),
+                                                        refused="MCP_PROJECT_FORBIDDEN")
+                controls["mcp_ref"] = await request(session, BATCH, dict(target, refs=[foreign]),
+                                                    refused="MCP_PROJECT_FORBIDDEN")
+                # Only B's selectors pass the MCP startup guard. The engine must
+                # independently reject A's hash for the very same relative path.
+                controls["batch_hash"] = await request(session, BATCH, dict(target, refs=[rebound]),
+                                                       refused="SOURCE_REF_MISMATCH")
+                cli("b", "source-batch", "--refs", json.dumps([rebound]), refused=controls["batch_hash"])
+            return controls
+
+        # Plain MCP changes selection per request. Native MCP is always pinned
+        # to one project. Keep that session open while both CLIs cross the revocation.
+        scopes = (("a",), ("b",)) if native else (("a", "b"),)
+        result = dict(sessions=len(scopes), mcp={})
+        last = {}
+        for keys in scopes:
+            settings = (module, digest, cache) if native else None
+            async with probe.server(config, projects[keys[0]], scanner=False, native_sources=settings,
+                                    shared_sources=not native) as (session, _):
+                tools = TOOLS if native else (LIST, READ)
+                require(sorted(t.name for t in (await session.list_tools()).tools) == sorted(tools),
+                        "Unexpected project isolation tool inventory")
+                for key in keys:
+                    page = await request(session, LIST, dict(pins[key], **listing))
+                    require(page == cli(key, "source-list", *list_args) and page["next_cursor"]
+                            and len(page["entries"]) == 1 and page["entries"][0]["ref"] == expected[key]["ref"],
+                            "Source page differs from the selected project")
+                    require(cursors.setdefault(key, page["next_cursor"]) == page["next_cursor"],
+                            "Project cursor changed across readers")
+                    last[key] = cli(key, "source-list", *list_args, "--cursor", cursors[key])
+                    caller = dict(expected[key]["ref"], relative_path=probe.CALLER,
+                                  raw_sha256=probe.sha(probe.IMAGES[probe.CALLER]))
+                    require(last[key]["next_cursor"] is None and len(last[key]["entries"]) == 1
+                            and last[key]["entries"][0]["ref"] == caller, "Wrong final source page")
+                    if native:
+                        refs = [page["entries"][0]["ref"]]
+                        batch = await request(session, BATCH, dict(pins[key], refs=refs))
+                        require(batch == cli(key, "source-batch", "--refs", json.dumps(refs))
+                                and batch["source_batch"]["sources"] == [expected[key]],
+                                "Source batch differs from the selected project")
+                    else:
+                        with references[key].open("xb") as stream:
+                            stream.write(probe.canonical(page["entries"][0]["ref"]))
+                    result["mcp"][key] = []
+                calls = dict(a=[], b=[])
+                for revoked in (False, True, False):
+                    if revoked:
+                        set_access(False)
+                    try:
+                        for key in projects:
+                            deny = "PROJECT_FORBIDDEN" if revoked and key == "a" else None
+                            wanted = deny or expected[key]
+                            if key in keys:
+                                page = await request(session, LIST, dict(pins[key], **listing, cursor=cursors[key]),
+                                                     refused=deny)
+                                require(page == (deny or last[key]), "Source cursor crossed project boundaries")
+                                read = await request(session, READ, dict(pins[key], **location), refused=deny)
+                                require(read == wanted, "MCP returned the wrong project source")
+                                result["mcp"][key].append(deny or "OK")
+                            read = cli(key, "source-read", "--source-ref-json", references[key], "--base64", refused=deny)
+                            require(read == wanted, "CLI returned the wrong project source")
+                            calls[key].append(deny or "OK")
+                        if revoked and "b" in keys:
+                            result.update(await incompatible(session))
+                    finally:
+                        if revoked:
+                            set_access(True)
+                require(result.setdefault("cli", calls) == calls and membership() == rights,
+                        "Project permissions or CLI responses changed across sessions")
+        return result
+
+    plain = await observe(False)
+    native = await observe(True)
+    require(not any(cache.iterdir()), "Source reads populated the semantic cache")
+    for key, fixture in projects.items():
+        require(not os.path.lexists(fixture["source"])
+                and probe.command(config, "project-head", *selected[key]) == heads[key],
+                "Project isolation changed a publication")
+    return dict(plain=plain, native=native, same_path_distinct_bytes=True, read_only_b=True,
+                heads_unchanged=True, sources_absent=True)
+
+
 async def exercise(probe, config, install, digest, cache):
     fixture = probe.project(config, "native-source-queries")
     project = fixture["project_id"]
@@ -461,7 +636,9 @@ async def exercise(probe, config, install, digest, cache):
     cycles = await source_cycles(probe, config, fixture, selected, native, images, answers, query, set_access)
     require(not fixture["source"].exists() and probe.command(config, "project-head", *selected) == second["head"],
             "Retained reads altered the publication")
-    return dict(observations=observed, source_cycles=cycles, unrequested_source=corruption, reauthorized=list(TOOLS),
+    isolation = await project_isolation(probe, config, restored, digest)
+    return dict(observations=observed, source_cycles=cycles, unrequested_source=corruption, project_isolation=isolation,
+                reauthorized=list(TOOLS),
                 refused_cursor="INVALID_SOURCE_CURSOR", refused_pair="SOURCE_REF_MISMATCH",
                 source_absent=True, head_unchanged=True,
                 recovery=dict(cli_refused=cli_refused, sdk_refused=sdk_refused, cache_unchanged=True,

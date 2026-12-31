@@ -539,6 +539,14 @@ jobs:
             .archive_sha256 == $archive and .module_sha256 == $module_hash and .wheel_sha256 == $semantic[0].wheel_sha256 and
             .source_absent == true and .head_unchanged == true and .scanner_enabled_during_reads == false and
             .output_scope_private == true and
+            (.project_isolation |
+              {a:["OK","PROJECT_FORBIDDEN","OK"],b:["OK","OK","OK"]} as $reads |
+              {cli:$reads,mcp:$reads,cursor:"INVALID_SOURCE_CURSOR",cli_ref:"SOURCE_REF_MISMATCH",
+               mcp_snapshot:"SNAPSHOT_NOT_FOUND"} as $common |
+              . == {same_path_distinct_bytes:true,read_only_b:true,heads_unchanged:true,sources_absent:true,
+                    plain:($common + {sessions:1}),
+                    native:($common + {sessions:2,mcp_project:"MCP_PROJECT_FORBIDDEN",
+                      mcp_ref:"MCP_PROJECT_FORBIDDEN",batch_hash:"SOURCE_REF_MISMATCH"})}) and
             (.unrequested_source |
               {cli:"SNAPSHOT_CORRUPT",mcp:"SNAPSHOT_CORRUPT"} as $corrupt |
               . == {changed_bytes:1,restored:true,plain:$corrupt,native:$corrupt}) and
