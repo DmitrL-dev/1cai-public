@@ -1,5 +1,6 @@
 'use strict';
-// Run in the local Extension Host. Only the installed Companion opens documents.
+// Only the installed Companion obtains the source and review. The observer
+// rechecks their already open models by URI after access is withdrawn.
 const vscode = require('vscode');
 const {createHash} = require('node:crypto');
 const fs = require('node:fs/promises');
@@ -170,6 +171,7 @@ async function run() {
 
   stage = 'REOPEN';
   const docs = [source.document,review.document];
+  const uris = docs.map(doc => doc.uri);
   const pending = new Set(docs);
   const revoked = await observe(workspace.onDidChangeTextDocument, ({document}) => {
     if (pending.has(document) && document.getText() === hidden) pending.delete(document);
@@ -187,6 +189,11 @@ async function run() {
   stage = 'RETRY';
   const retry = await command('rentgen.openOwnedSource').then(() => undefined, error => error?.message);
   check(retry === denied);
+  for (const [i, uri] of uris.entries()) {
+    check(clean(docs[i]));
+    const cached = await workspace.openTextDocument(uri);
+    check(cached === docs[i] && cached.version === versions[i] && cached.getText() === hidden);
+  }
   focus(source, source, review);
   check(docs.every((doc,i) => doc.version === versions[i] && doc.getText() === hidden));
   if (windows) check(same(identity, await installedWindows(extension, root, companion_version)));

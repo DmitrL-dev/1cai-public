@@ -36,16 +36,23 @@ MODULE = "CommonModules/Caller/Ext/Module.bsl"
 
 @pytest.fixture
 def make_generation(tmp_path):
-    def build(*, graph_damage=None, extra=None, source_format="unknown"):
+    def build(*, graph_damage=None, extra=None, source_format="unknown", registry=None):
         root = tmp_path.resolve() / str(uuid4())
-        root.mkdir(mode=0o700)
         owner, principal = Principal("owner", "local_os"), Principal("reader", "local_os")
-        state = ProjectState.create(root / "state.sqlite3", PROJECT, owner)
+        if registry is not None or source_format != "unknown":
+            live = root.parent / ("live-" + root.name)
+            live.mkdir(mode=0o700)
+        if registry is None:
+            root.mkdir(mode=0o700)
+            state = ProjectState.create(root / "state.sqlite3", PROJECT, owner)
+        else:
+            record = registry.register(owner, source_root=live, state_root=root,
+                                       display_name="Independent fixture", source_format=source_format)
+            state = ProjectState(record.state_root / "state.sqlite3", record.project_id)
         with state.transaction(owner, write=True) as tx:
             grant_membership(tx, principal, {"project:read"})
         revision = 1
-        if source_format != "unknown":
-            live = root.parent / ("live-" + root.name); live.mkdir(mode=0o700)
+        if registry is None and source_format != "unknown":
             with state.transaction(owner, write=True) as tx:
                 revision = tx.configure_source_layers(
                     (SourceLayerSpec("base", 0, "base", ".", source_format),),
@@ -57,7 +64,8 @@ def make_generation(tmp_path):
                     "data.xml": "<data>fixture</data>\n".encode(), **(extra or {})}
         entries = tuple(CapturedInput("base", name, sha256(raw), len(raw), "utf-8")
                         for name, raw in sorted(contents.items()))
-        source = build_source_document(PROJECT, SourceConfiguration(revision, (SourceLayerSpec("base", 0, "base", ".", source_format),)), (), entries)
+        config = SourceConfiguration(revision, (SourceLayerSpec("base", 0, "base", ".", source_format),))
+        source = build_source_document(state.project_id, config, (), entries)
         bindings = sorted([dict(asdict(entry), graph_source_path="base/" + entry.relative_path)
                            for entry in entries if entry.relative_path.lower().endswith((".bsl", ".os", ".bsp"))],
                           key=lambda row: row["graph_source_path"])
@@ -87,7 +95,7 @@ def make_generation(tmp_path):
         (path / "manifest.json").write_bytes(manifest)
         # Owned fixture construction sets the private contract; production never repairs it.
         for child in path.rglob("*"): child.chmod(0o700 if child.is_dir() else 0o600)
-        snapshot = SnapshotRef(PROJECT, sha256(manifest), sha256(manifest))
+        snapshot = SnapshotRef(state.project_id, sha256(manifest), sha256(manifest))
         catalog = SnapshotCatalogEntry(snapshot, sha256(source), sha256(raw_graph), "generations/" + path.name,
                                        1, datetime.now(timezone.utc).isoformat())
         with state.transaction(owner, write=True) as tx:

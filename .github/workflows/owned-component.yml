@@ -381,7 +381,11 @@ jobs:
                 old_snapshot:.sides.old.snapshot,new_snapshot:.sides.new.snapshot,call_line:9,attachment_line:2,
                 candidates:2,limitations:2,partial:true,selection_restored:true,
                 revoked:{review:"PROJECT_FORBIDDEN",source:"PROJECT_FORBIDDEN"}} and
-              (if $editor == null then (has("editor")|not) else
+              (if $editor == null then (has("editor")|not) and (has("project_isolation")|not) else
+                .project_isolation=={schema:1,same_reader:true,distinct_projects:true,distinct_snapshots:true,distinct_scopes:true,
+                  source_sha256:.editor.window.observation.source_sha256,other_reads:2,
+                  original_ref_in_other:"SOURCE_REF_MISMATCH",project_only_in_other:"SOURCE_REF_MISMATCH",
+                  withdrawn:{source:"PROJECT_FORBIDDEN",review:"PROJECT_FORBIDDEN"}} and
                 .editor.binding==$editor and $editor.context.source==$b.source and
                 $editor.context.tree==$b.tree and $editor.context.run==$b.run and
                 $editor.linux_wasm_sha256==$wasm and
@@ -426,7 +430,7 @@ jobs:
              explanation:(.explanation|{schema,partial,location,changed,identical,limitations,unconfirmed}),
              samples:[.samples[]|{trial,mode,ns,rss_bytes}]} +
              (if $editor == null then {} else
-                {editor:{binding:$editor,linux_projection_sha256:.editor.linux_projection_sha256,
+                {project_isolation,editor:{binding:$editor,linux_projection_sha256:.editor.linux_projection_sha256,
                   windows_projection_sha256:.editor.windows_projection_sha256,companion:.editor.companion,
                   window:.editor.window}}
               end)
@@ -439,7 +443,7 @@ jobs:
               (.limitations[] | "- " + .), "", .unconfirmed' owned-review.json
             printf '\nCompanion под Node и WASM сверили вызов и восстановили выделение. После отзыва прав Core закрыл оба чтения.\n'
             if [[ "$REQUIRE_EDITOR" == 1 ]]; then
-              printf '\nНа Linux совпали результаты двух модулей WASM. В установленном VSCodium под Xvfb проверены обе вкладки, обратное выделение и скрытие текста после отзыва доступа. VSIX и модуль совпадают с проверенными в Windows.\n'
+              printf '\nНа Linux совпали результаты двух модулей WASM. В установленном VSCodium под Xvfb проверены обе вкладки, обратное выделение и скрытие текста после отзыва доступа. В Core тот же читатель сохранил доступ ко второму проекту. VSIX и модуль совпадают с проверенными в Windows.\n'
             else
               printf '\nГрафический редактор не запускался.\n'
             fi

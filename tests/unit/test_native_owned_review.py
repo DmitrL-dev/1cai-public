@@ -1,4 +1,6 @@
-"""The two versions belong to one synthetic project. No live platform access."""
+"""Two versions in one synthetic project and the same reader in a second project."""
+import base64
+from dataclasses import asdict
 from itertools import permutations
 import json
 import os
@@ -297,11 +299,56 @@ print(json.dumps({"result": data}))
 """
 
 
-async def _companion_readback(source, runtime, ctx, config, pins, bound, reopen):
+def _batch_scope(runtime, project):
+    return own.digest(f"semantic-v1\0{runtime.registry_path}\0{project}".encode())
+
+
+def _project_isolation(runtime, ctx, config, original, other, withdrawn):
+    """While A's two models are open, exercise B only in Core under the same reader."""
+    assert other.principal == ctx.principal
+    head = other.snapshot
+    first = original["ref"]["snapshot"]
+    assert head.project_id != ctx.project_id == first["project_id"]
+    assert head.snapshot_id != first["snapshot_id"]
+    second = runtime.state_context(ctx.principal, head.project_id, permissions=("project:read",))
+    assert second.state.path == other.state.path and second.state.path != ctx.state.path
+    assert runtime.head(second.principal, second.project_id).snapshot == head
+    ref = dict(original["ref"], snapshot=asdict(head))
+
+    def batch(candidate):
+        return runtime.source_batch(second, head.snapshot_id, config, json.dumps([candidate]))["source_batch"]
+
+    def read_other():
+        page = batch(ref)
+        row, = page["sources"]
+        assert page["scope"] == _batch_scope(runtime, head.project_id)
+        assert page["scope"] != _batch_scope(runtime, ctx.project_id)
+        assert page["snapshot"] == head.snapshot_id and row == dict(original, ref=ref)
+        assert base64.b64decode(row["data"], validate=True) == own.BSL
+        return row["raw_sha256"]
+
+    def refused(candidate):
+        with pytest.raises(CoreError) as failure:
+            batch(candidate)
+        assert failure.value.code == "SOURCE_REF_MISMATCH"
+        return failure.value.code
+
+    reads = [read_other()]
+    stale = refused(original["ref"])
+    # Keep B's valid snapshot and content so the project check alone must reject this request.
+    foreign = refused(dict(ref, snapshot=dict(ref["snapshot"], project_id=ctx.project_id)))
+    denied = withdrawn()
+    reads.append(read_other())
+    assert reads == [own.digest(own.BSL)] * 2
+    return dict(schema=1, same_reader=True, distinct_projects=True, distinct_snapshots=True, distinct_scopes=True,
+                source_sha256=reads[0], other_reads=len(reads), original_ref_in_other=stale,
+                project_only_in_other=foreign, withdrawn=denied)
+
+
+async def _companion_readback(source, runtime, ctx, config, pins, bound, reopen, make_generation):
     """Withdraw once for the Node hosts and, when requested, the installed editor."""
     import asyncio
     from contextlib import nullcontext
-    from dataclasses import asdict
 
     root = Path(os.environ["RENTGEN_OWNED_PAIR"]).parent / "owned-wasm"
     wasm = os.environ["RENTGEN_REVIEW_WASM_SHA256"]
@@ -312,6 +359,8 @@ async def _companion_readback(source, runtime, ctx, config, pins, bound, reopen)
     if binding is not None:
         assert binding["editor_launched"] is False and binding["linux_wasm_sha256"] == wasm
         modules.append((root.parent / "owned-editor-wasm", binding["windows_wasm_sha256"]))
+        other = make_generation(registry=runtime.registry, source_format="designer_xml",
+                                extra={own.CALLER: own.BSL})
     head = runtime.head(ctx.principal, PROJECT).snapshot
     assert head.snapshot_id == pins[1][0]
     ref = dict(snapshot=asdict(head), layer_id="base", relative_path=own.CALLER, raw_sha256=own.digest(own.BSL))
@@ -321,6 +370,7 @@ async def _companion_readback(source, runtime, ctx, config, pins, bound, reopen)
     def read():
         page = runtime.source_batch(ctx, head.snapshot_id, config, json.dumps([ref]))["source_batch"]
         row, = page["sources"]
+        assert page["scope"] == _batch_scope(runtime, ctx.project_id)
         assert page["snapshot"] == head.snapshot_id and row["ref"] == ref
         return row
 
@@ -372,7 +422,8 @@ async def _companion_readback(source, runtime, ctx, config, pins, bound, reopen)
             async with window_session as window:
                 if window is not None:
                     await window.receive("source")
-                    await window.answer(dict(ref=ref, source=read(), pins=expected))
+                    original = read()
+                    await window.answer(dict(ref=ref, source=original, pins=expected))
                     await window.receive("compare")
                     await window.answer(dict(source=read(), report=compare()))
                     await window.receive("return")
@@ -381,7 +432,8 @@ async def _companion_readback(source, runtime, ctx, config, pins, bound, reopen)
                 with ctx.state.transaction(Principal("owner", "local_os"), write=True) as tx:
                     revoke_membership(tx, ctx.principal)
                 if window is not None:
-                    await window.answer(withdrawn())
+                    isolation = _project_isolation(runtime, ctx, config, original, other, withdrawn)
+                    await window.answer(isolation["withdrawn"])
                 for host, (_, sha) in zip(hosts, modules, strict=True):
                     await send(host, withdrawn())
                     host.stdin.close()
@@ -396,7 +448,7 @@ async def _companion_readback(source, runtime, ctx, config, pins, bound, reopen)
                 return dict(companion=replies[0])
             assert replies[1] == {**replies[0], "wasm_sha256": binding["windows_wasm_sha256"]}
             assert projections[0] == projections[1]
-            return dict(companion=replies[0], editor=dict(
+            return dict(companion=replies[0], project_isolation=isolation, editor=dict(
                 binding=binding, companion=replies[1], linux_projection_sha256=projections[0],
                 windows_projection_sha256=projections[1], window=window.receipt))
     finally:
@@ -407,7 +459,7 @@ async def _companion_readback(source, runtime, ctx, config, pins, bound, reopen)
 
 
 @pytest.mark.skipif(not os.getenv("RENTGEN_OWNED_PAIR"), reason="Private isolated Zword replies required")
-def test_readback_from_isolated_comparison(tmp_path):
+def test_readback_from_isolated_comparison(tmp_path, make_generation):
     import asyncio
     import inspect
     import subprocess
@@ -494,7 +546,8 @@ def test_readback_from_isolated_comparison(tmp_path):
             runtime.owned_review(ctx, config, *pins, **options, cancelled=lambda: True, **extra)
         assert cancelled.value.code == "OPERATION_INTERRUPTED"
     # Keep the host, fresh reads and withdrawal outside every measured pair.
-    readback = asyncio.run(_companion_readback(source, runtime, ctx, config, pins, bound, {**options, **reopen}))
+    readback = asyncio.run(_companion_readback(source, runtime, ctx, config, pins, bound,
+                                             {**options, **reopen}, make_generation))
     for extra in variants:
         with pytest.raises(CoreError) as revoked:
             runtime.owned_review(ctx, config, *pins, **options, **extra)
