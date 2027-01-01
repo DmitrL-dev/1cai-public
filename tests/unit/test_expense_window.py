@@ -21,7 +21,7 @@ def observed():
                 variables=["ide", "custom", "ide", "ide"], breakpoint="ide", document="RN-002",
                 installed=True, command="rentgenExpense.debugDemo", second_start_refused=True, model_before_entry=True,
                 language="rentgen-expense-bsl", breakpoint_command="editor.debug.action.toggleBreakpoint",
-                disconnect=True, adapter_exit_observed=True,
+                disconnect=True, adapter_exit_observed=True, stdout_close_observed=True,
                 expected_revision=0, revision=0, sku="CABLE", requested=110000, available=107500,
                 movements=0, stale_frame=True, stale_variables=True, terminated=True)
 
@@ -81,7 +81,8 @@ def test_preserve_dap_request_provenance():
     dict(source_sha256=PINS["cli_sha256"]), dict(movements=1), dict(terminated=False),
     dict(installed=False), dict(command="fake"), dict(second_start_refused=False),
     dict(model_before_entry=False), dict(model_before_entry=1),
-    dict(disconnect=False), dict(adapter_exit_observed=0), dict(breakpoint="custom"),
+    dict(disconnect=False), dict(adapter_exit_observed=0), dict(adapter_exit_observed=False),
+    dict(adapter_exit_observed=1), dict(stdout_close_observed=1), dict(breakpoint="custom"),
     dict(breakpoint="skipped"), dict(variables=["ide"] * 3), dict(variables=["unknown"] * 4),
     dict(path="local"), dict(api_version="1.134.0"), dict(cli_sha256="d" * 64),
     dict(reasons=["step"] * 4), dict(scenario_sha256="d" * 64), dict(entryStage="REVEALED"),
@@ -92,6 +93,9 @@ def test_reject_false_or_unbound_dap_receipt(change):
 
 
 @pytest.mark.parametrize("label, code", [
+    ("ADAPTER_NO_EXIT", "ADAPTER_NO_EXIT"), ("ADAPTER_CLOSE_ENTRY", "ADAPTER_CLOSE_ENTRY"),
+    ("ADAPTER_EXIT2_MODEL_CHECK", "ADAPTER_EXIT2_MODEL_CHECK"), ("ADAPTER_EXIT_0", "OBSERVER"),
+    ("ADAPTER_SIGNAL_END", "ADAPTER_SIGNAL_END"), ("ADAPTER_ERROR_/tmp", "OBSERVER"),
     ("TIMEOUT_FOCUS_71", "TIMEOUT_FOCUS_71"), ("STACK_93", "STACK_93"),
     ("BREAKPOINT_RETURN", "BREAKPOINT_RETURN"), ("TIMEOUT_BREAKPOINT_RETURN", "TIMEOUT_BREAKPOINT_RETURN"),
     ("ENTRY_STACK_REQUEST_67", "ENTRY_STACK_REQUEST_67"), ("ENTRY_STACK_REPLY_67", "ENTRY_STACK_REPLY_67"),

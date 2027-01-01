@@ -162,6 +162,12 @@ function modelStage(state) {
 function tracker(state) {
   const pending = new Map();
   let movement;
+  function adapterFailure(kind) {
+    const phase = state.disconnected ? 'END' : state.terminated ? 'TERM' :
+      state.stops.length ? ['ENTRY', 'STEP', 'BREAK', 'BACK'][state.stops.length - 1] :
+      state.modelReady ? 'READY' : movement === 'launch' ? modelStage(state) : 'START';
+    state.failure ??= 'ADAPTER_' + kind + '_' + phase;
+  }
   function receive(message) {
     if (message.type === 'event') {
       if (message.event === 'stopped') {
@@ -207,7 +213,7 @@ function tracker(state) {
         state.failure ??= modelStage(state);
         return;
       }
-      check(success && state.terminated);
+      check(success === true && state.terminated && !state.disconnected);
       state.disconnected = true;
     } else if (cmd === 'source') {
       check(success === true && args.sourceReference === 1 && body.mimeType === 'text/x-rentgen-expense-bsl' &&
@@ -244,6 +250,10 @@ function tracker(state) {
       if (!Number.isSafeInteger(seq) || seq < 1 || pending.has(seq)) {
         state.failure ??= 'DAP_PROTOCOL';
         return;
+      }
+      if (cmd === 'disconnect' && movement === 'launch' && !state.modelReady && !state.stops.length) {
+        // Preserve the failed load even if cleanup closes stdout before a reply.
+        state.failure ??= modelStage(state);
       }
       if (cmd === 'source') {
         if (args?.sourceReference !== 1) {
@@ -282,10 +292,23 @@ function tracker(state) {
         state.failure ??= known.includes(key) ? 'DAP_' + key.toUpperCase() : 'DAP_PROTOCOL';
       }
     },
-    onError() { state.failure ??= 'ADAPTER_ERROR'; },
-    onExit(code) {
-      if (code !== undefined && code !== 0) state.failure ??= 'ADAPTER_ERROR';
-      if (code === 0) state.cleanExit = true;
+    onError(error) {
+      // In VSCodium 1.135 the executable adapter reports every stdout close
+      // as Error('read error') (debug/node/debugAdapter.ts). Only the first
+      // such event AFTER both DAP acknowledgments can be normal. It never
+      // substitutes for the process exit or for any workbench observation.
+      const close = error?.message === 'read error';
+      if (close && state.terminated && state.disconnected && !state.stdoutClosed) {
+        state.stdoutClosed = true;
+        return;
+      }
+      adapterFailure(close ? 'CLOSE' : 'ERROR');
+    },
+    onExit(code, signal) {
+      if (signal != null || code == null) adapterFailure('SIGNAL');
+      else if (code !== 0) adapterFailure(code === 2 ? 'EXIT2' : 'EXIT');
+      else if (!state.disconnected || state.cleanExit) adapterFailure('ORDER');
+      else state.cleanExit = true;
     }
   };
 }
@@ -623,12 +646,15 @@ async function run(state, subscriptions) {
   stage = 'END';
   await command('workbench.action.debug.stepOut');
   await wait(state, () => state.terminated && state.disconnected && state.ended && !debug.activeDebugSession);
-  await wait(state, () => state.cleanExit, 1000);
+  stage = 'ADAPTER_NO_EXIT';
+  await wait(state, () => state.cleanExit === true);
+  stage = 'END';
   check(!debug.activeDebugSession);
   const last = seen[2].locals;
   return {schema:1, installed:true, command:launchCommand, second_start_refused:true, model_before_entry:state.modelReady,
     language:state.doc.languageId, breakpoint_command:'editor.debug.action.toggleBreakpoint',
-    disconnect:state.disconnected, adapter_exit_observed:state.cleanExit === true, api_version:vscode.version, cli_sha256:cli, scenario_sha256:scenario,
+    disconnect:state.disconnected, adapter_exit_observed:state.cleanExit === true,
+    stdout_close_observed:state.stdoutClosed === true, api_version:vscode.version, cli_sha256:cli, scenario_sha256:scenario,
     source_sha256:hash(state.content), source_reference:state.stops[0].frames[0].source.sourceReference,
     lines:seen.map(s => s.line), callers:seen.map(s => s.caller), reasons:seen.map(s => s.reason),
     variables:seen.map(s => s.method), breakpoint, document:last.get('Действие.document'),

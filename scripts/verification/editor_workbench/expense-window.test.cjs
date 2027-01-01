@@ -71,6 +71,9 @@ test('only a verified source followed by one ready reply permits the first stop'
     const ready = seq => request(seq, 'rentgenModelReady', {sourceSha256:variant === 'wrong' ? 'other' : checksum});
     if (variant === 'cleanup') {
       request(3, 'disconnect', {});
+      assert.equal(state.failure, 'MODEL_CHECK');
+      probe.onError(new Error('read error'));
+      probe.onExit(2);
       response(3, 'disconnect');
       assert.equal(state.failure, 'MODEL_CHECK');
       assert.equal(state.disconnected, undefined);
@@ -92,6 +95,53 @@ test('only a verified source followed by one ready reply permits the first stop'
       assert.equal(state.failure, ['missing', 'late'].includes(variant) ? 'DAP_STOPPED' : 'DAP_RENTGENMODELREADY', variant);
     }
   }
+});
+
+test('the host closes stdout on both sides of exit, only after a confirmed disconnect', () => {
+  function finish() {
+    const {probe, state} = sourceProbe();
+    state.stops = [{}, {}, {}, {}];
+    probe.onWillReceiveMessage({type:'request', seq:1, command:'stepOut', arguments:{threadId:1}});
+    probe.onDidSendMessage({type:'response', request_seq:1, command:'stepOut', success:true, body:{}});
+    probe.onDidSendMessage({type:'event', event:'terminated', body:{}});
+    probe.onWillReceiveMessage({type:'request', seq:2, command:'disconnect'});
+    const reply = () => probe.onDidSendMessage({type:'response', request_seq:2, command:'disconnect', success:true});
+    assert.equal(state.terminated, true);
+    return {state, probe, reply, close:() => probe.onError(new Error('read error'))};
+  }
+  for (const order of ['close-first','exit-first','exit-only']) {
+    const {state, probe, reply, close} = finish();
+    reply();
+    if (order === 'close-first') {
+      close();
+      assert.equal(state.cleanExit, undefined);
+    }
+    probe.onExit(0);
+    if (order === 'exit-first') close();
+    assert.equal(state.disconnected, true);
+    assert.equal(state.cleanExit, true);
+    assert.equal(state.stdoutClosed, order === 'exit-only' ? undefined : true);
+    assert.equal(state.failure, undefined);
+  }
+  for (const [expected, fail] of [
+    ['CLOSE_TERM', ({close, reply}) => { close(); reply(); }],
+    ['ORDER_TERM', ({probe, reply}) => { probe.onExit(0); reply(); }],
+    ['CLOSE_END', ({reply, close}) => { reply(); close(); close(); }],
+    ['ERROR_END', ({probe, reply}) => { reply(); probe.onError(new Error('read error: private')); }],
+    ['EXIT2_END', ({probe, reply, close}) => { reply(); close(); probe.onExit(2); }],
+    ['EXIT_END', ({probe, reply}) => { reply(); probe.onExit(1); }],
+    ['SIGNAL_END', ({probe, reply}) => { reply(); probe.onExit(undefined); }],
+    ['SIGNAL_END', ({probe, reply}) => { reply(); probe.onExit(0, 'SIGTERM'); }],
+    ['ORDER_END', ({probe, reply}) => { reply(); probe.onExit(0); probe.onExit(0); }],
+  ]) {
+    const t = finish();
+    fail(t);
+    t.probe.onError(new Error('private'));
+    assert.equal(t.state.failure, 'ADAPTER_' + expected);
+  }
+  const t = sourceProbe();
+  t.probe.onError(new Error('read error'));
+  assert.equal(t.state.failure, 'ADAPTER_CLOSE_START');
 });
 
 test('the virtual module uses one exact DAP label and a debug URI', () => {
@@ -613,7 +663,7 @@ test('a junction or symbolic link cannot redirect the profile, install tree or r
 
 test('a final optional poll cannot suppress a failure or issue a late request', async () => {
   const f = fixture('C:\\Runner', 'win32');
-  for (const failure of [{failure:'ADAPTER_ERROR'}, {closed:true}]) {
+  for (const failure of [{failure:'ADAPTER_ERROR_ENTRY'}, {closed:true}]) {
     const state = {};
     const pending = f.wait(state, () => false, 0);
     Object.assign(state, failure);

@@ -33,7 +33,10 @@ STAGES = {
     *(f"TAB_{path}_{active}_{value}_67" for path in ("EXACT", "SLASH")
       for active in ("G0T0", "G0T1", "G1T0", "G1T1") for value in ENTRY_STAGES),
     "CLOSED_71", "CLOSED_93", "CLOSED_92",
-    "STALE_SCOPES", "STALE_VARIABLES", "END", "ADAPTER_ERROR", "DAP_PROTOCOL",
+    "STALE_SCOPES", "STALE_VARIABLES", "END", "ADAPTER_NO_EXIT", "DAP_PROTOCOL",
+    *(f"ADAPTER_{kind}_{phase}" for kind in ("CLOSE", "ERROR", "SIGNAL", "EXIT2", "EXIT", "ORDER")
+      for phase in ("START", "MODEL_REQUEST", "MODEL_REPLY", "MODEL_CHECK", "MODEL_READY", "READY",
+                    "ENTRY", "STEP", "BREAK", "BACK", "TERM", "END")),
     *("DAP_" + cmd for cmd in ("SOURCE", "STACKTRACE", "LAUNCH", "STOPPED", "TERMINATED",
                                "NEXT", "CONTINUE", "STEPBACK", "STEPOUT", "SETBREAKPOINTS",
                                "SCOPES", "VARIABLES", "DISCONNECT", "RENTGENMODELREADY")),
@@ -64,11 +67,11 @@ def verify_observation(doc, api_version, pins):
     variables = doc.get("variables")
     require(type(variables) is list and len(variables) == 4 and
             all(method in ("ide", "custom") for method in variables) and doc.get("breakpoint") == "ide"
-            and type(doc.get("adapter_exit_observed")) is bool, "METHOD")
+            and doc.get("adapter_exit_observed") is True and type(doc.get("stdout_close_observed")) is bool, "METHOD")
     expected = dict(schema=1, api_version=api_version, **pins, source_reference=1,
                     installed=True, command="rentgenExpense.debugDemo", second_start_refused=True, model_before_entry=True,
                     language="rentgen-expense-bsl", breakpoint_command="editor.debug.action.toggleBreakpoint",
-                    disconnect=True, adapter_exit_observed=doc["adapter_exit_observed"],
+                    disconnect=True, adapter_exit_observed=True, stdout_close_observed=doc["stdout_close_observed"],
                     lines=[67, 71, 93, 92], callers=[48] * 4, reasons=["entry", "step", "breakpoint", "step"],
                     variables=variables, breakpoint="ide", document="RN-002", expected_revision=0,
                     revision=0, sku="CABLE", requested=110000, available=107500, movements=0,
@@ -142,7 +145,7 @@ def verify_closed_window(doc, api_version, pins, user_data):
     try:
         return verify_observation(doc, api_version, pins)
     except Rejected as error:
-        if str(error).removeprefix("TIMEOUT_").startswith(("TAB_", "NO_EDITOR_")):
+        if str(error).removeprefix("TIMEOUT_").startswith(("TAB_", "NO_EDITOR_", "MODEL_", "ADAPTER_")):
             print("EXPENSE_RENDERER_HINTS=" + renderer_hints(user_data), flush=True)
         raise
 
