@@ -17,6 +17,7 @@ on:
       - tests/gui/browser/expense-offline.mjs
       - tests/gui/browser/expense-impact.mjs
       - tests/gui/browser/expense-trial.mjs
+      - tests/gui/browser/expense-workspace.mjs
       - tests/gui/browser/expense-upgrade.mjs
       - tests/gui/browser/expense-portable.mjs
       - tests/gui/browser/expense-debug.mjs
@@ -64,6 +65,7 @@ on:
       - tests/gui/browser/expense-offline.mjs
       - tests/gui/browser/expense-impact.mjs
       - tests/gui/browser/expense-trial.mjs
+      - tests/gui/browser/expense-workspace.mjs
       - tests/gui/browser/expense-upgrade.mjs
       - tests/gui/browser/expense-portable.mjs
       - tests/gui/browser/expense-debug.mjs
@@ -163,6 +165,17 @@ jobs:
           jq -e --slurpfile expected rust/posting-core/fixtures/trial-expected.json '. == $expected[0]' output/expense/trial.json
           cli=output/expense/rentgen-expense
           sample=rust/posting-core/fixtures/expense.json
+          work=output/expense/workspace.json
+          "$cli" workspace rust/posting-core/fixtures/workspace.json > "$work"
+          jq -e --slurpfile base "$sample" '
+            .schema == "rentgen.expense.workspace/1" and .scenario == $base[0] and
+            .active == "RN-001" and .inspected == 6 and .correction.expected_revision == 3 and
+            [.drafts[].document] == ["RN-002","RN-003"] and .drafts[0].rows[1].value == ""
+          ' "$work" >/dev/null
+          jq '.correction.expected_revision = 2' "$work" > "$RUNNER_TEMP/stale-workspace.json"
+          code=0
+          "$cli" workspace "$RUNNER_TEMP/stale-workspace.json" > "$RUNNER_TEMP/no-workspace" 2> "$RUNNER_TEMP/refusal" || code=$?
+          test "$code" -eq 2 && test ! -s "$RUNNER_TEMP/no-workspace" && grep -Fxq INVALID_WORKSPACE "$RUNNER_TEMP/refusal" || exit 1
           copy=output/expense/trial-copy.json
           "$cli" trial-copy "$sample" output/expense/trial.json > "$copy"
           test "$(sha256sum "$copy" | cut -d' ' -f1)" = "$(jq -er .trial_sha256 output/expense/trial.json)"
@@ -791,6 +804,14 @@ jobs:
           trial_copy = golden / "trial-copy.json"
           assert run("trial-copy", trial_path) == trial_copy.read_bytes()
           assert sha(trial_copy) == json.loads(trial_path.read_bytes())["trial_sha256"]
+          workspace_input = Path("fixtures/workspace.json")
+          workspace = golden / "workspace.json"
+          result = subprocess.run([exe, "workspace", workspace_input], capture_output=True, check=True, timeout=20)
+          assert not result.stderr and result.stdout == workspace.read_bytes()
+          stale = json.loads(result.stdout)
+          stale["correction"]["expected_revision"] = 2
+          refused = subprocess.run([exe, "workspace", "-"], input=json.dumps(stale).encode(), capture_output=True, timeout=20)
+          assert refused.returncode == 2 and not refused.stdout and refused.stderr == b"INVALID_WORKSPACE\n"
           query_input = Path("fixtures/query.json")
           assert run("query", query_input) == (golden / "query.json").read_bytes()
           assert run("transfer-plan", "fixtures/expected.json", "SYNTH") == (golden / "transfer-plan.json").read_bytes()
@@ -818,6 +839,7 @@ jobs:
                      notices=sha(out/"NOTICES.txt"), debug=sha(golden/"debug.json"), register=sha(golden/"register.json"),
                      query_input=sha(query_input), query=sha(golden/"query.json"),
                      trial_input=sha(trial_input), trial=sha(trial_path), trial_copy=sha(trial_copy),
+                     workspace_input=sha(workspace_input), workspace=sha(workspace),
                      transfer_plan=sha(golden/"transfer-plan.json"), print_form=sha(golden/"print-form.json"),
                      replay_receipt=sha(golden/"replay-receipt.json"), application=sha(golden/"application.json"),
                      change_sha256=sha(change), prefix_sha256=sha(before),

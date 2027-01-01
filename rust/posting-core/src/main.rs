@@ -108,6 +108,15 @@ fn execute() -> Result<bool, &'static str> {
                 Err("LINUX_JOURNAL_REQUIRED")
             }
         }
+        [action, path] if action == "workspace" => {
+            let bytes = read(path, MAX_SCENARIO, "INVALID_WORKSPACE")?;
+            let (text, _) = rentgen_posting_core::workspace::restore(&bytes)?;
+            io::stdout()
+                .lock()
+                .write_all(text.as_bytes())
+                .map_err(|_| "WRITE_FAILED")?;
+            Ok(true)
+        }
         [action, path, change] if action == "trial" && !(path == "-" && change == "-") => {
             print(rentgen_posting_core::trial::preview(
                 &read(path, MAX_SCENARIO, "INVALID_SCENARIO")?,
@@ -212,6 +221,7 @@ fn execute() -> Result<bool, &'static str> {
             #[cfg(target_os = "linux")]
             println!("rentgen-expense journal transfer NEW_DIR SCENARIO REPORT RUN_ID TRUSTED_PLAN_SHA256 THROUGH");
             println!("rentgen-expense trial <scenario.json|-> <change.json|->");
+            println!("rentgen-expense workspace <workspace.json|->");
             println!("rentgen-expense trial-copy <scenario.json|-> <trial.json|->");
             println!("rentgen-expense correct <scenario.json|-> <change.json|->");
             println!("rentgen-expense describe\nrentgen-expense attest <scenario.json|->\nrentgen-expense verify-receipt <scenario.json|-> <receipt.json|->");

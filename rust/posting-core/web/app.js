@@ -212,6 +212,7 @@
     const renaming = !lastStep(active) && !lastStep(number.value) && !drafts.has(number.value);
     active = number.value;
     showRows(renaming ? previous : rowsFor(active));
+    showDocumentList();
     showHistoryNote();
   }
 
@@ -319,8 +320,14 @@
       history.append(item);
     }
     history.scrollTop = 0;
-    byId("documents").replaceChildren(...Array.from(new Set(steps.map(step => step.document)), code => new Option(code, code)));
+    showDocumentList();
     inspect(steps.length - 1);
+  }
+
+  function showDocumentList() {
+    const codes = new Set(report.trace.steps.map(step => step.document));
+    for (const key of drafts.keys()) codes.add(key);
+    byId("documents").replaceChildren(...Array.from(codes, code => new Option(code, code)));
   }
 
   byId("latest").addEventListener("click", () => inspect(report.trace.steps.length - 1));
@@ -1711,8 +1718,16 @@
     drafts.clear();
     correction = null;
     clearCorrectionError();
-    changed = false;
-    active = report.trace.steps.at(-1)?.document || "RN-001";
+    const restored = result.workspace;
+    changed = Boolean(restored);
+    active = restored?.active || report.trace.steps.at(-1)?.document || "RN-001";
+    if (restored) {
+      for (const draft of restored.drafts) drafts.set(draft.document, draft.rows);
+      if (restored.correction) {
+        const { warehouse, document, expected_revision } = restored.correction;
+        correction = { warehouse, document, expected_revision };
+      }
+    }
     number.value = active;
     showDocumentCode();
     number.setCustomValidity("");
@@ -1723,8 +1738,10 @@
     byId("scenario-json").value = "";
     byId("paste-json").value = "";
     byId("paste-result").textContent = "";
-    showRows(example ? [{ sku: "CABLE", value: "12,5" }, { sku: "SOCKET", value: "4" }] : rowsFor(active));
+    showRows(example ? [{ sku: "CABLE", value: "12,5" }, { sku: "SOCKET", value: "4" }] :
+      restored?.correction?.rows || rowsFor(active));
     showHistory();
+    if (restored && inspected !== restored.inspected - 1) inspect(restored.inspected - 1);
     notice();
   }
 
@@ -1736,7 +1753,7 @@
   const defaultWarning = newWarning.textContent;
   byId("new").addEventListener("click", () => {
     newWarning.textContent = canReplaceDirectly() ? defaultWarning :
-      "Сохраните историю в JSON. Черновики и незавершённые исправления в файл не входят. " +
+      "Чтобы сохранить историю, черновики и незавершённое исправление, выберите «Черновики». " +
       "Чтобы удалить текущую историю и правки, нажмите «Начать заново».";
     const warehouse = byId("new-warehouse");
     warehouse.value = sample.warehouse;
@@ -1778,20 +1795,34 @@
   function openValidated(result) {
     if (exchange.open) exchange.close();
     load(result);
-    notice("Сценарий открыт. Шагов в истории — " + report.trace.steps.length + ".");
+    if (result.workspace) {
+      notice("Рабочая копия открыта. Черновиков — " + drafts.size +
+        (correction ? ". Исправление не применено." : ".") + " Новых движений нет.");
+    } else notice("Сценарий открыт. Шагов в истории — " + report.trace.steps.length + ".");
   }
 
   function importScenario(raw) {
-    // Both entry points leave duplicate keys and validation to Rust.
-    const result = window.expenseRunText(raw);
+    // Pass the original text to both strict readers. Parsing the outer object
+    // in JS first would discard duplicate fields before Rust could reject them.
+    let result = window.expenseRunText(raw);
     if (!result.ok) {
-      const error = "Проверьте формат сценария rentgen.expense/1 и размер до 256 КиБ. " + result.error;
-      if (exchange.open) pasteResult.textContent = error;
-      else notice(error, true);
-      return;
+      const checked = window.expenseWorkspace(raw);
+      if (checked.ok === true) {
+        const copy = JSON.parse(checked.workspace_json);
+        result = { ok: true, workspace: copy, report: { scenario: copy.scenario, trace: checked.trace } };
+      } else {
+        const error = "Проверьте формат сценария rentgen.expense/1 или рабочей копии и размер до 256 КиБ. " +
+          result.error + " · " + checked.error;
+        if (exchange.open) pasteResult.textContent = error;
+        else notice(error, true);
+        return;
+      }
     }
     if (canReplaceDirectly()) return openValidated(result);
     replacement = result;
+    byId("replace-info").textContent = result.workspace ?
+      "Текущая история и черновики будут заменены данными из рабочей копии. Незавершённые строки останутся без проведения." :
+      "При открытии сценария текущая история и черновики будут потеряны.";
     openDialog(replaceDialog, "replace-cancel");
   }
 
@@ -1832,7 +1863,7 @@
     }
     if (file.size > 256 * 1024) {
       event.target.value = "";
-      return notice("Сценарий должен быть не больше 256 КиБ.", true);
+      return notice("Сценарий или рабочая копия должны быть не больше 256 КиБ.", true);
     }
     const request = { file };
     pendingRead = request;
@@ -1880,7 +1911,185 @@
   byId("save").addEventListener("click", () => {
     if (!canDownloadJson()) return showExchange(false);
     downloadJson(JSON.stringify(report.scenario), "rentgen-" + report.scenario.warehouse + ".json");
-    notice("В JSON включены начальные остатки и история операций. Черновики строк в файл не входят.");
+    notice("В JSON включены начальные остатки и история операций. Для сохранения строк без проведения выберите «Черновики».");
+  });
+
+  // A workspace is an explicit file, separate from the scenario sent to BSL.
+  // Keep pending input as text. No parse, normalization or post is implied.
+  const workspace = byId("workspace-dialog");
+  const workspaceShow = byId("workspace-show");
+  const workspaceSave = byId("workspace-save");
+  const workspaceText = byId("workspace-json");
+  const workspaceStatus = byId("workspace-status");
+  const workspaceError = byId("workspace-error");
+
+  function pendingCopy() {
+    const pending = new Map(drafts);
+    if (!lastStep(active)?.posted) pending.set(active, currentRows());
+    return {
+      schema: "rentgen.expense.workspace/1", scenario: report.scenario,
+      active, inspected: inspected + 1,
+      drafts: Array.from(pending, ([document, rows]) => ({ document, rows })),
+      correction: correction ? { ...correction, rows: currentRows() } : null,
+    };
+  }
+
+  // The WASM response can reorder object keys. Retain array order and
+  // compare every field rather than comparing the two encodings as strings.
+  function sameCopy(a, b) {
+    if (a === b) return true;
+    if (a === null || b === null || typeof a !== "object" || typeof b !== "object" ||
+        Array.isArray(a) !== Array.isArray(b)) return false;
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length &&
+      keys.every(key => Object.hasOwn(b, key) && sameCopy(a[key], b[key]));
+  }
+
+  function validatedWorkspace(copy) {
+    if (!copy || copy.drafts.length > draftLimit) return null;
+    for (const draft of [...copy.drafts, copy.correction]) {
+      if (!draft) continue;
+      const at = draft.rows.findIndex(row => !/^[0-9., ]{0,32}$/.test(row.value));
+      if (at === -1) continue;
+      workspaceError.textContent = draft.document + ", строка " + (at + 1) +
+        ". В поле количества можно сохранить до 32 цифр, пробелов, точек и запятых. Строки не изменены.";
+      return null;
+    }
+    const raw = JSON.stringify(copy);
+    try {
+      const checked = window.expenseWorkspace(raw);
+      if (checked?.ok === true && typeof checked.workspace_json === "string" &&
+          sameCopy(JSON.parse(checked.workspace_json), copy) && sameCopy(checked.trace, report.trace)) return checked.workspace_json;
+    } catch {
+      // The original history and all edits stay in the active form.
+    }
+    workspaceError.textContent = "Не удалось проверить рабочую копию. История и черновики остались в форме.";
+    return null;
+  }
+
+  function hideWorkspaceJson() {
+    workspaceText.hidden = true;
+    workspaceText.value = "";
+    workspaceShow.setAttribute("aria-expanded", "false");
+    workspaceShow.textContent = "Показать JSON";
+  }
+
+  function describeWorkspace(copy, total) {
+    byId("workspace-warehouse").textContent = copy.scenario.warehouse;
+    byId("workspace-active").textContent = copy.active;
+    byId("workspace-step").textContent = copy.inspected ? copy.inspected + " из " + copy.scenario.commands.length : "На начало";
+    const count = copy.drafts.length;
+    byId("workspace-drafts").textContent = (count === total ?
+      "Черновиков — " + count : "В этой части — " + count + " из " + total + " черновиков") +
+      (copy.correction ? " · Есть исправление" : "");
+    const list = byId("workspace-list");
+    list.replaceChildren();
+    for (const draft of [copy.correction, ...copy.drafts]) {
+      if (!draft) continue;
+      const row = element("li", "");
+      const code = element("code", draft.document);
+      const label = (draft === copy.correction ? "Исправление" : "Черновик") + " · Строк — " + draft.rows.length;
+      if (!copy.correction && draft.document !== copy.active) {
+        const open = element("button", "", "link");
+        open.type = "button";
+        open.append(code);
+        open.setAttribute("aria-label", "Вернуться к черновику " + draft.document);
+        open.addEventListener("click", () => {
+          workspace.close();
+          number.value = draft.document;
+          number.setCustomValidity("");
+          showDocumentCode();
+          switchDocument();
+          lines.querySelector("input").focus();
+        });
+        row.append(open);
+      } else row.append(code);
+      row.append(element("span", label));
+      list.append(row);
+    }
+  }
+
+  // Each file is independently readable. Keep the active document and
+  // correction in every part so reopening never changes what is in the form.
+  const workspacePart = byId("workspace-part");
+  const draftLimit = 32;
+
+  function workspaceParts(copy) {
+    const fixed = copy.drafts.filter(draft => draft.document === copy.active);
+    const others = copy.drafts.filter(draft => draft.document !== copy.active);
+    return { fixed, others, size: draftLimit - fixed.length };
+  }
+
+  function selectedWorkspace(copy) {
+    if (copy.drafts.length <= draftLimit) return copy;
+    const { fixed, others, size } = workspaceParts(copy);
+    const start = (Number(workspacePart.value) - 1) * size;
+    if (start < 0 || start >= others.length) return null;
+    return { ...copy, drafts: [...fixed, ...others.slice(start, start + size)] };
+  }
+
+  function refreshWorkspace() {
+    hideWorkspaceJson();
+    workspaceError.textContent = workspaceStatus.textContent = "";
+    const all = pendingCopy();
+    const copy = selectedWorkspace(all);
+    describeWorkspace(copy || all, all.drafts.length);
+    const unavailable = !copy || validatedWorkspace(copy) === null;
+    workspaceShow.disabled = workspaceSave.disabled = unavailable;
+  }
+
+  workspacePart.addEventListener("change", refreshWorkspace);
+
+  byId("workspace-open").addEventListener("click", () => {
+    if (!validCode(number)) return;
+    switchDocument();
+    const copy = pendingCopy();
+    const split = copy.drafts.length > draftLimit;
+    byId("workspace-split").hidden = !split;
+    workspacePart.replaceChildren();
+    if (split) {
+      const { others, size } = workspaceParts(copy);
+      const count = Math.ceil(others.length / size);
+      workspacePart.add(new Option("Выберите часть", ""));
+      for (let i = 1; i <= count; i++) workspacePart.add(new Option("Часть " + i + " из " + count, String(i)));
+    }
+    workspaceSave.hidden = window.self !== window.top || !canDownloadJson();
+    refreshWorkspace();
+    const first = workspaceShow.disabled ? "workspace-close" : workspaceSave.hidden ? "workspace-show" : "workspace-save";
+    openDialog(workspace, split ? "workspace-part" : first);
+  });
+
+  workspace.addEventListener("close", () => {
+    if (workspace.open) return;
+    hideWorkspaceJson();
+    byId("workspace-list").replaceChildren();
+  });
+
+  workspaceShow.addEventListener("click", () => {
+    if (!workspace.open) return;
+    if (!workspaceText.hidden) return hideWorkspaceJson();
+    const raw = validatedWorkspace(selectedWorkspace(pendingCopy()));
+    if (raw === null) return;
+    workspaceStatus.textContent = "";
+    workspaceText.value = raw;
+    workspaceText.hidden = false;
+    workspaceShow.setAttribute("aria-expanded", "true");
+    workspaceShow.textContent = "Скрыть JSON";
+    workspaceText.focus();
+    workspaceText.select();
+  });
+
+  workspaceSave.addEventListener("click", () => {
+    if (!workspace.open || workspaceSave.hidden) return;
+    const raw = validatedWorkspace(selectedWorkspace(pendingCopy()));
+    if (raw === null) return;
+    try {
+      const suffix = workspacePart.value ? "-" + workspacePart.value + "-of-" + (workspacePart.length - 1) : "";
+      downloadJson(raw, "rentgen-" + report.scenario.warehouse + "-workspace" + suffix + ".json");
+      workspaceStatus.textContent = "Если загрузка не началась, выберите «Показать JSON» и скопируйте текст.";
+    } catch {
+      workspaceStatus.textContent = "Не удалось начать загрузку. Откройте JSON и скопируйте текст.";
+    }
   });
 
   function exchangeMode(paste) {

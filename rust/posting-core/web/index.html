@@ -32,8 +32,9 @@
       <div class="tools">
         <button id="new"><svg aria-hidden="true"><use href="#plus"></use></svg>Новый сценарий</button>
         <button id="open"><svg aria-hidden="true"><use href="#folder"></use></svg>Открыть</button>
-        <input id="file" type="file" hidden accept=".json,application/json" aria-label="Сценарий JSON">
-        <button id="save"><svg aria-hidden="true"><use href="#download"></use></svg>Сохранить JSON</button>
+        <input id="file" type="file" hidden accept=".json,application/json" aria-label="Сценарий или рабочая копия JSON">
+        <button id="save" title="Только начальные остатки и команды"><svg aria-hidden="true"><use href="#download"></use></svg>Сохранить JSON</button>
+        <button id="workspace-open" aria-haspopup="dialog" title="Сохранить историю вместе с черновиками"><svg aria-hidden="true"><use href="#edit"></use></svg>Черновики</button>
       </div>
     </div>
   </header>
@@ -122,7 +123,7 @@
         <ol id="history" reversed></ol>
       </section>
     </div>
-    <footer>Только учебные данные. Сценарий JSON хранит начальные остатки и историю операций. Черновики строк остаются на странице до её закрытия.</footer>
+    <footer>Только учебные данные. Автосохранения нет. Чтобы вернуться к незавершённой накладной, выберите «Черновики» и сохраните рабочую копию. Для BSL используйте обычный сценарий.</footer>
   </main>
 
   <template id="line">
@@ -135,9 +136,34 @@
     </tr></tbody></table>
   </template>
 
+  <dialog id="workspace-dialog" aria-labelledby="workspace-title" aria-describedby="workspace-about">
+    <h2 id="workspace-title">Рабочая копия</h2>
+    <p id="workspace-about">Вернитесь к выбранному шагу и незавершённым строкам. Сохранённый файл можно открыть кнопкой «Открыть», а текст вставить через «JSON для BSL».</p>
+    <dl id="workspace-details">
+      <div><dt>Склад</dt><dd id="workspace-warehouse"></dd></div>
+      <div><dt>Накладная</dt><dd id="workspace-active"></dd></div>
+      <div><dt>Шаг</dt><dd id="workspace-step"></dd></div>
+    </dl>
+    <div id="workspace-split" hidden>
+      <label for="workspace-part">В один файл помещается 32 черновика</label>
+      <select id="workspace-part" aria-describedby="workspace-split-note"></select>
+      <p id="workspace-split-note">Сохраните каждую часть отдельно. История и активная накладная входят в каждую часть. Для просмотра откройте файлы в разных окнах. При открытии они не объединяются.</p>
+    </div>
+    <h3 id="workspace-drafts"></h3>
+    <ul id="workspace-list" aria-labelledby="workspace-drafts"></ul>
+    <p id="workspace-note">Открытие копии пересчитает только историю. Чтобы изменить остатки, нужно отдельно провести накладную или применить исправление.</p>
+    <p id="workspace-error" role="alert" data-tone="error"></p>
+    <textarea id="workspace-json" aria-label="Рабочая копия в JSON" aria-describedby="workspace-note" hidden readonly spellcheck="false"></textarea>
+    <p id="workspace-status" role="status"></p>
+    <div class="actions">
+      <button type="button" data-close id="workspace-close">Закрыть</button>
+      <button type="button" id="workspace-show" aria-controls="workspace-json" aria-expanded="false">Показать JSON</button>
+      <button type="button" class="primary" id="workspace-save"><svg aria-hidden="true"><use href="#download"></use></svg>Сохранить копию</button>
+    </div>
+  </dialog>
   <dialog id="new-dialog" aria-labelledby="new-title">
     <h2 id="new-title">Новый сценарий</h2>
-    <p>Текущая история и черновики будут заменены. Сохраните нужный сценарий в JSON перед началом работы.</p>
+    <p>Текущая история и черновики будут заменены. Перед началом работы сохраните нужные строки через «Черновики».</p>
     <div id="opening-form" role="form" aria-labelledby="new-title">
       <label for="new-warehouse">Код склада</label>
       <input id="new-warehouse" required autocomplete="off" spellcheck="false" autocapitalize="characters">
@@ -150,10 +176,10 @@
     </div>
   </dialog>
   <dialog id="copy-dialog" aria-labelledby="copy-title">
-    <h2 id="copy-title">Сценарий JSON</h2>
+    <h2 id="copy-title">Обмен через JSON</h2>
     <div class="modes" role="group" aria-label="Обмен сценарием">
       <button id="export-mode" aria-controls="export-panel" aria-pressed="true">Текущий сценарий</button>
-      <button id="paste-mode" aria-controls="paste-panel" aria-pressed="false">Вставить сценарий</button>
+      <button id="paste-mode" aria-controls="paste-panel" aria-pressed="false">Вставить JSON</button>
     </div>
     <div id="export-panel">
       <p id="copy-info">Передайте этот сценарий в BSL. Он включает начальные остатки и все шаги из истории, в том числе отказы.</p>
@@ -161,7 +187,7 @@
       <p id="copy-result" role="status"></p>
     </div>
     <div id="paste-panel" hidden>
-      <p id="paste-info">Вставьте текст учебного сценария <code>rentgen.expense/1</code> до 256 КиБ. При открытии форма заново рассчитает все шаги.</p>
+      <p id="paste-info">Вставьте учебный сценарий или рабочую копию до 256 КиБ. Форма пересчитает историю. Черновики останутся без проведения.</p>
       <textarea id="paste-json" aria-label="Сценарий для открытия" aria-describedby="paste-info" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
       <p id="paste-result" role="alert" data-tone="error"></p>
     </div>

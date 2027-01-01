@@ -1,5 +1,6 @@
 // Reopen the exact Linux artifact on a separate runner. No server or native CLI.
 import {chromium, expect, firefox, webkit} from "@playwright/test";
+import {pasteWorkspace} from "./expense-workspace.mjs";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {readFileSync, writeFileSync} from "node:fs";
@@ -69,6 +70,8 @@ const trialInput = JSON.parse(verified(fixture("trial.json"), receipt.trial_inpu
 const trial = JSON.parse(verified(artifact("trial.json"), receipt.trial));
 const trialCopy = verified(artifact("trial-copy.json"), receipt.trial_copy);
 assert.equal(receipt.trial_copy, trial.trial_sha256);
+const workspace = verified(artifact("workspace.json"), receipt.workspace);
+assert.equal(workspace, JSON.stringify(JSON.parse(verified(fixture("workspace.json"), receipt.workspace_input))));
 assert.deepEqual(trialInput, {step: 6, line: 3, new_milli: 47500});
 assert.deepEqual(trial, JSON.parse(readFileSync(fixture("trial-expected.json"), "utf8")));
 assert.equal(trial.scenario_sha256, proof.scenario_sha256);
@@ -89,6 +92,7 @@ assert.deepEqual(corrected.trace.steps.slice(1),
   [correctionJournal.receipt.cancel.step, correctionJournal.receipt.post.step]);
 const scenario = verified(fixture("expense.json"), receipt.scenario);
 const expected = JSON.parse(verified(fixture("expected.json"), receipt.expected));
+assert.deepEqual(JSON.parse(workspace).scenario, expected.scenario);
 const actual = readFileSync(artifact("actual.json"), "utf8");
 const savedPath = artifact("saved.json");
 const savedHash = receipt.reports.find(item => item.name === "desktop").saved;
@@ -459,7 +463,9 @@ async function exercise(page) {
     lines: [{sku: "CABLE", milli: 1}, {sku: "SOCKET", milli: 4000}],
   }]});
   await page.click("#copy-close");
+  const work = await pasteWorkspace(page, workspace);
   return {
+    ...work,
     text_steps: steps.length, rejection_step: rejection, rejection_line: decision, full_fragment: true,
     latest_step: steps.length, trace_matched: true, reopened_steps: saved.commands.length,
     receipt_verified: true, changed_decision_refused: true,
@@ -536,6 +542,7 @@ try {
     register: receipt.register, saved: savedHash,
     query_input: receipt.query_input, query: receipt.query, print_form: receipt.print_form,
     trial_input: receipt.trial_input, trial: receipt.trial, trial_copy: receipt.trial_copy,
+    workspace_input: receipt.workspace_input, workspace: receipt.workspace,
     application: receipt.application, replay_receipt: receipt.replay_receipt,
     corrected: receipt.corrected, correction_journal: receipt.correction_journal,
     native_session: false, offline: true, requests, page_errors: pageErrors, checks,

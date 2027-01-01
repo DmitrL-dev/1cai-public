@@ -64,6 +64,7 @@
   }
 
   window.expenseRunText = raw => call(raw, null, 0);
+  window.expenseWorkspace = raw => call(raw, null, 14);
   window.expenseRun = scenario => call(JSON.stringify(scenario), null, 0);
   window.expenseInspect = scenario => call(JSON.stringify(scenario), null, 2);
   window.expenseDebug = (scenario, step) => call(JSON.stringify(scenario), step, 3);

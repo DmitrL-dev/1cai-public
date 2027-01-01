@@ -253,6 +253,29 @@ dialog .actions { justify-content: flex-end; padding: 18px 0 0; border: 0; }
 .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 14px; padding: 4px; background: var(--bg); border-radius: 9px; }
 .modes button { background: none; border-color: transparent; padding-inline: 5px; }
 .modes button[aria-pressed="true"] { color: var(--blue); background: white; border-color: var(--line); box-shadow: 0 1px 3px #14261d0d; }
+#workspace-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 22px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+}
+#workspace-details div { min-width: 0; flex: auto; }
+#workspace-details dt { color: var(--muted); font-size: 13px; }
+#workspace-details dd { margin: 4px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+#workspace-split { margin-top: 16px; }
+#workspace-split label { font-weight: 600; }
+#workspace-part { margin-top: 6px; }
+#workspace-list { list-style: none; padding: 0; margin: 6px 0 0; }
+#workspace-list li { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+#workspace-list button.link { min-width: 0; margin: 0; padding-inline: 0; }
+#workspace-list code { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+#workspace-list span { text-align: right; color: var(--muted); font-size: 14px; }
+#workspace-error:not(:empty) { padding: 12px; border-radius: 8px; }
+#workspace-status { margin: 10px 0 0; }
+#workspace-error:empty, #workspace-status:empty { display: none; }
 #new-warehouse { margin-top: 5px; }
 #opening label { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 10px; }
 #opening input { width: 145px; flex-shrink: 0; }
@@ -736,12 +759,14 @@ dialog .actions { justify-content: flex-end; padding: 18px 0 0; border: 0; }
   .mode { padding-left: 12px; }
   #status { scroll-margin-top: 65px; }
 }
-@media (max-width: 760px) {
-  .shell { padding-inline: 14px; }
+@media (max-width: 980px) {
   .bar { padding-block: 12px 6px; flex-wrap: wrap; gap: 6px; }
   .mode { margin-left: auto; border-left: 0; }
+  .bar .tools { width: 100%; margin-inline: 0; justify-content: space-between; }
+}
+@media (max-width: 760px) {
+  .shell { padding-inline: 14px; }
   .tools { margin-inline: 0; }
-  .bar .tools { width: 100%; margin-right: 0; justify-content: space-between; }
   .title .tools { width: 100%; }
   .fields { gap: 12px; }
   button { min-height: 42px; }
@@ -754,6 +779,8 @@ dialog .actions { justify-content: flex-end; padding: 18px 0 0; border: 0; }
   .title { gap: 10px; }
   .tools button, button.link { gap: 5px; font-size: 13px; padding-inline: 6px; }
   .tools { gap: 6px; }
+  .bar .tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bar .tools button { white-space: normal; }
   .title .tools button { flex: 1; }
   .section-head { gap: 7px; min-height: 56px; padding-block: 7px; }
   .section-head h2 { font-size: 17px; }

@@ -15,6 +15,7 @@ pub mod transfer;
 pub mod trial;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
+pub mod workspace;
 
 use model::{Report, Scenario};
 use serde::{de::DeserializeOwned, Serialize};

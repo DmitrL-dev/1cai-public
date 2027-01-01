@@ -3,6 +3,7 @@
 import {chromium, expect} from "@playwright/test";
 import {exerciseImpact} from "./expense-impact.mjs";
 import {checkTrial} from "./expense-trial.mjs";
+import {pasteWorkspace, reopenWorkspace, saveEditedWorkspace} from "./expense-workspace.mjs";
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
@@ -40,6 +41,11 @@ const trialInput = readFileSync(resolve(fixtures, "trial.json"));
 const trialBytes = readFileSync(resolve(output, "trial.json"));
 const trialExpected = JSON.parse(trialBytes);
 const trialCopy = readFileSync(resolve(output, "trial-copy.json"));
+const workspaceInput = readFileSync(resolve(fixtures, "workspace.json"));
+const workspace = readFileSync(resolve(output, "workspace.json"), "utf8");
+assert.equal(workspace, JSON.stringify(JSON.parse(workspaceInput)));
+assert.deepEqual(JSON.parse(workspace).scenario, expected.scenario);
+assert.deepEqual(execFileSync(cli, ["workspace", "-"], {input: workspaceInput, timeout:10000}), Buffer.from(workspace));
 assert.equal(hash(trialCopy), trialExpected.trial_sha256);
 const adjusted = structuredClone(expected.scenario);
 adjusted.commands[5].lines[2].milli = 47500;
@@ -565,7 +571,10 @@ await openOffline("workbook-html", 1280, 970, async page => {
   await frame.locator("#bsl").fill(JSON.stringify(expected));
   await frame.locator("#compare").click();
   await expect(frame.locator("#comparison")).toHaveAttribute("data-matched", "true");
-  return {steps: 10, text_transfer: true, native_session: false, html: hash(unpacked),
+  await frame.locator("#compare-close").click();
+  await frame.locator("#lines input").first().fill("2,125");
+  const work = await pasteWorkspace(frame, workspace, true);
+  return {...work, workspace: hash(workspace), steps: 10, text_transfer: true, native_session: false, html: hash(unpacked),
     sandbox: "allow-scripts", focus_checked: ["replace", "inspect", "register", "impact", "trial", "compare"],
     trial_history_intact: true, trial_copy: hash(trialCopy), local_actions: ["new-key", "post-key", "new-click", "post-click"]};
 });
@@ -595,7 +604,7 @@ for (const name of ["no-js", "no-wasm"]) {
   await openOffline(name, 390, 844, async page => {
     await expect(page.locator("#notice")).toBeVisible();
     await expect(page.locator("#notice")).toContainText("Расчёт недоступен");
-    for (const selector of ["#post", "#open", "#save", "#cancel"]) {
+    for (const selector of ["#post", "#open", "#save", "#workspace-open", "#cancel"]) {
       await expect(page.locator(selector)).toBeHidden();
     }
     return {steps: 0, warning_visible: true, actions_hidden: true};
@@ -648,6 +657,24 @@ await openOffline("trial-reopened", 1024, 820, async page => {
     reverses: last.map(item => item.reverses_step)};
 });
 
+let downloadedWorkspace;
+for (const [name, width, height] of [["workspace", 1280, 940], ["workspace-narrow", 360, 800]]) {
+  await openOffline(name, width, height, async (page, fits) => {
+    let screenshot;
+    const capture = async () => {
+      screenshot = hash(await page.screenshot({path:resolve(output, name + ".png"), animations:"disabled"}));
+    };
+    downloadedWorkspace = await saveEditedWorkspace(page, {raw:workspace, sample:expected.scenario, fits, capture});
+    return {steps:10, drafts:2, inspected:6, correction_revision:3, invalid_input_preserved:true,
+      history_intact:true, workspace:hash(downloadedWorkspace), screenshot};
+  });
+}
+
+await openOffline("workspace-reopened", 1024, 820, async page => {
+  assert.deepEqual(downloadedWorkspace, Buffer.from(workspace));
+  return {...await reopenWorkspace(page, downloadedWorkspace), workspace:hash(downloadedWorkspace)};
+});
+
 const receipt = {
   schema: 1, source, run: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT,
   scope: "expense-local-replay", native_session: false,
@@ -659,6 +686,7 @@ const receipt = {
   register: hash(readFileSync(resolve(output, "register.json"))),
   query_input: hash(queryInput), query: hash(queryBytes), print_form: hash(printBytes),
   trial_input: hash(trialInput), trial: hash(trialBytes), trial_copy: hash(trialCopy),
+  workspace_input: hash(workspaceInput), workspace: hash(workspace),
   application: hash(appBytes), replay_receipt: hash(replayBytes),
   correction_journal: hash(correctionBytes), prefix: hash(prefix), change: hash(change), corrected: hash(corrected),
   scenario: hash(scenario), expected: hash(readFileSync(resolve(fixtures, "expected.json"))),
