@@ -403,6 +403,15 @@ jobs:
               error:"STALE_REVISION", history_v3_pair:true, restart_retries_identical:true,
               policy_absent:true, restored_retries_identical:true, backup_unchanged:true
             } and
+            (.controls.quantity_transfer | .original_sha256 != .final_sha256 and
+              all((.original_sha256, .final_sha256); test("^[0-9a-f]{64}$")) and
+              del(.original_sha256,.final_sha256) == {
+                containers:3, moves:2, original_entries:3, final_entries:4, final_revision:4,
+                closing_milli:{CABLE:120000,SOCKET:40000,SWITCH:24000,DUCT:75000},
+                preserved_uids:true, policy_absent:true, wrong_pin_refused:true, overwrite_refused:true,
+                original_reply_exact:true, stale_refused:true, changed_retry_refused:true,
+                denied_before_regrant:true, single_return:true, final_backup_identical:true
+              }) and
             .controls.quantity_disconnect == {
               clients:2, line:3, cut_milli:107500, other_milli:102500,
               shared_request_id:true, other_error:"STALE_REVISION", entries_before_retry:3, revision:3,

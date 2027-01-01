@@ -610,11 +610,118 @@ def quantity_race(container, owner, call, access, opening, issue):
     refused(invoke(container, OWNER, "serve", restored, LINK, "1"), "NO_ACCESS_POLICY")
     assert access(0, grants, stock=restored) == owner("permissions", stock=restored) == policy
     retry(restored)
-    return dict(clients=len(requests), connected_before_eof=len(replies), line=expected["line"],
+    handoff = (transfer_bytes(container, saved, backup), backup, final, grants, requests, winner, expected)
+    return handoff, dict(clients=len(requests), connected_before_eof=len(replies), line=expected["line"],
                 choices_milli=sorted(choices.values()), shared_request_id=True, entries=backup["entries"],
                 revision=expected["revision"], accepted=len(replies) - len(stale), refused=len(stale),
                 error="STALE_REVISION", history_v3_pair=True, restart_retries_identical=True,
                 policy_absent=True, restored_retries_identical=True, backup_unchanged=True)
+
+
+def transfer_bytes(container, path, receipt):
+    # A bounded, pinned synthetic backup is the only data file copied between
+    # containers. Do not mount a state directory or export access.json.
+    size = receipt["bytes"]
+    assert type(size) is int and 0 < size <= 8192
+    raw = subprocess.check_output(command(container, OWNER, "head", "-c", str(size + 1), path),
+                                  stdin=subprocess.DEVNULL, timeout=TIMEOUT)
+    assert len(raw) == size and hashlib.sha256(raw).hexdigest() == receipt["sha256"]
+    return raw
+
+
+def transfer_race(origin, handoff):
+    """Recover the disputed line, cancel on the new node, recover that result again."""
+    raw, backup, report, grants, requests, winner, expected = handoff
+    loser, = [uid for uid in requests if uid != winner]
+    original_entries = backup["entries"]
+    source_sha = backup["sha256"]
+    warehouse = backup["warehouse"]
+    cancel = dict(warehouse=warehouse, request_id="AFTER-RACE",
+                  command=dict(op="cancel", document=expected["document"], expected_revision=3, lines=[]))
+    previous = {origin}
+    for move in range(2):
+        with sandbox() as container:
+            assert container not in previous
+            previous.add(container)
+            incoming, exported = f"{PRIVATE}/incoming.json", f"{PRIVATE}/exported.json"
+            def guest(*args, data=b""):
+                return subprocess.check_output(command(container, OWNER, *args), input=data, timeout=TIMEOUT)
+            def owner(action, *args, body=b""):
+                return success(invoke(container, OWNER, action, STOCK, *args, body=body))
+            def call(uid, request):
+                return invoke(container, uid, "call", LINK, str(OWNER), "-", body=request)
+            def grant(revision, policy):
+                members = [dict(uid=uid, **role) for uid, role in sorted(policy.items())]
+                installed = owner("access", str(revision), "-", body=dict(warehouse=warehouse, members=members))
+                assert installed == owner("permissions") == dict(schema="rentgen.expense.access/1",
+                    warehouse=warehouse, revision=revision + 1, members=members)
+
+            assert guest("chmod", "0700", PRIVATE) == b""
+            assert guest("ls", "-A", PRIVATE) == b""
+            assert guest("sh", "-ecu", 'umask 077; set -C; cat > "$1"', "receive", incoming, data=raw) == b""
+            assert guest("stat", "-c", "%u:%g:%a:%h", incoming) == f"{OWNER}:{GROUP}:600:1\n".encode()
+            pin = backup["sha256"]
+            wrong = ("1" if pin[0] == "0" else "0") + pin[1:]
+            refused(invoke(container, OWNER, "restore", STOCK, incoming, wrong), "BACKUP_MISMATCH")
+            assert guest("ls", "-A", PRIVATE) == b"incoming.json\n"
+            assert owner("restore", incoming, pin) == owner("report") == report
+            check_directories(container, OWNER, "700")
+            refused(invoke(container, OWNER, "permissions", STOCK), "NO_ACCESS_POLICY")
+            refused(invoke(container, OWNER, "serve", STOCK, LINK, "1"), "NO_ACCESS_POLICY")
+            frozen = history_stamp(container, STOCK)
+            refused(invoke(container, OWNER, "restore", STOCK, incoming, pin), "ALREADY_EXISTS")
+            grant(0, grants)
+            altered = dict(requests[winner], new_milli=requests[winner]["new_milli"] - 1)
+            with serve(container, 4):
+                exact_reply(call(winner, requests[winner]), expected)
+                refused(call(loser, requests[loser]), "STALE_REVISION")
+                # Even after reauthorizing the different amount, the same ID
+                # cannot stand for two distinct operations by the same UID.
+                grant(1, {**grants, winner: dict(grants[winner], new_milli=altered["new_milli"])})
+                refused(call(winner, requests[winner]))
+                refused(call(winner, altered), "REQUEST_CONFLICT")
+            grant(2, grants)
+            assert history_stamp(container, STOCK) == frozen
+            assert owner("backup", f"{PRIVATE}/unchanged.json") == backup
+            assert transfer_bytes(container, incoming, backup) == raw
+
+            # The second node writes once. Its successor must replay exactly
+            # that cancellation, with no duplicate return or replacement.
+            result = owner("apply", "-", body=cancel)
+            current = owner("report")
+            saved = history_stamp(container, STOCK)
+            assert result == receipt(cancel["request_id"], 4, current["trace"]["steps"][-1])
+            if move == 0:
+                assert current["scenario"] == dict(report["scenario"], commands=[
+                    *report["scenario"]["commands"], cancel["command"]])
+                assert current["trace"]["steps"][:-1] == report["trace"]["steps"]
+                assert result["step"] == dict(document=expected["document"], op="cancel", revision=4,
+                    posted=False, status="OK", balances=report["scenario"]["opening"],
+                    movements=[dict(sku="CABLE", delta_milli=7500 + expected["new_milli"]),
+                               dict(sku="SOCKET", delta_milli=4000)])
+            else:
+                assert frozen == saved and current == report
+            with serve(container, 2):
+                refused(call(loser, requests[loser]), "STALE_REVISION")
+                exact_reply(call(winner, requests[winner]), expected)
+            assert owner("apply", "-", body=cancel) == result
+            assert history_stamp(container, STOCK) == saved
+            assert owner("report") == current
+            output = owner("backup", exported)
+            assert output["entries"] == 4 and output["warehouse"] == warehouse
+            next_bytes = transfer_bytes(container, exported, output)
+            if move == 0:
+                assert output["sha256"] != source_sha
+            else:
+                assert next_bytes == raw and output == backup
+            report, backup, raw = current, output, next_bytes
+    return dict(containers=len(previous), moves=2, original_entries=original_entries,
+                final_entries=backup["entries"], final_revision=result["step"]["revision"],
+                original_sha256=source_sha, final_sha256=backup["sha256"],
+                closing_milli={r["sku"]: r["milli"] for r in result["step"]["balances"]},
+                preserved_uids=True, policy_absent=True, wrong_pin_refused=True, overwrite_refused=True,
+                original_reply_exact=True, stale_refused=True, changed_retry_refused=True,
+                denied_before_regrant=True, single_return=True, final_backup_identical=True)
 
 
 def quantity_disconnect(container, owner, call, access, opening, issue):
@@ -910,13 +1017,13 @@ def exercise(container, peer_digest):
     documents = document_access(container, owner, call, access, opening, issue, change)
     cancelled = cancellation(container, owner, call, access, opening, issue, change)
     changed = quantity(container, owner, call, access, opening, issue, change)
-    raced = quantity_race(container, owner, call, access, opening, issue)
+    handoff, raced = quantity_race(container, owner, call, access, opening, issue)
     disconnected = quantity_disconnect(container, owner, call, access, opening, issue)
     resumed = resume_contention(container, owner, call, access, requests, corrected,
                                 (base_file, base_backup), (saved, backup))
     assert owner("backup", f"{PRIVATE}/source.json") == backup
     assert owner("permissions") == original_policy
-    return dict(
+    return handoff, dict(
         access_revisions=revisions, stale_access_refused=True, direct_access_refused=True,
         forged_uid_refused=True, read_only_enforced=True, live_revocation=True, read_regrant=True,
         query=dict(read_and_post_match=True, projection_only=True, syntax_refused=True,
@@ -958,7 +1065,9 @@ def main():
     peer_digest = hashlib.sha256(PEER_CUT.read_bytes()).hexdigest()
     assert peer_digest == os.environ["RENTGEN_PEER_CUT_SHA256"]
     with sandbox() as container:
-        controls = exercise(container, peer_digest)
+        handoff, controls = exercise(container, peer_digest)
+    controls["quantity_transfer"] = transfer_race(container, handoff)
+    del handoff
     assert hashlib.sha256(CLI.read_bytes()).hexdigest() == digest
     assert hashlib.sha256(PEER_CUT.read_bytes()).hexdigest() == peer_digest
     record = dict(schema=1, source=source, run=run, attempt=attempt, cli=digest, image=IMAGE,
