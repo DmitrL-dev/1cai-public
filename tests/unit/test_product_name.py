@@ -77,13 +77,10 @@ LEGACY_ANCHOR = re.compile(
 # Keep the existing GitHub repository name and module import paths resolvable.
 TECHNICAL_NAME = re.compile(r"\b1cai(?:-public\b|/bsl-scan(?=/|\b))")
 LOCAL_TARGET = re.compile(r"\]\((?:[\w.-]+/)*[\w.-]+\.md#[\w-]+\)")
-# Exact producer and consumer values in existing machine-readable receipts.
-DIFF_LIMIT = '"Actual synthetic fixture only; no minimum-platform, native 1C/EDT or model qualification.",'
+# Two exact reader-only values for receipts created before schema 2.
 WIRE_VALUES = {
-    "rentgen_core/metadata_runs.py": 'evidence["source"] == "real 1C/YAxUnit on a new owned file infobase",',
-    "scripts/verification/verify_metadata_migration.py": '"source": "real 1C/YAxUnit on a new owned file infobase",',
-    "scripts/verification/owned_linux_sdk_probe.py": DIFF_LIMIT,
-    "scripts/verification/verify_owned_linux_delivery.py": DIFF_LIMIT,
+    "rentgen_core/metadata_runs.py": '1: "real 1C/YAxUnit on a new owned file infobase",',
+    "scripts/verification/verify_owned_linux_delivery.py": '1: "Actual synthetic fixture only; no minimum-platform, native 1C/EDT or model qualification.",',
 }
 
 

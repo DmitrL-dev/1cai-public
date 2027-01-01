@@ -241,11 +241,27 @@ def receipt():
     cli={name:True for name in ("explicit_forward","reverse_pair","self_pair","pagination","historical_bytes","broken_unrelated_head_ignored","unknown_snapshot_refused","wrong_pair_cursor_refused","head_database_unchanged")}
     library={name:True for name in ("separate_owners_fit","combined_copy_budget_refused","pre_cancel_refused","descriptors_restored_after_refusals","post_success_authority_revocation_refused","output_scope_pair_mismatch_refused","expired_output_scope_refused")}
     library["scope"]=probe.DIFF_LIBRARY_SCOPE
-    return dict(schema=1,scope=probe.DIFF_SCOPE,sdk=sdk,cli=cli,trusted_library_controls=library,limitations=list(probe.DIFF_LIMITATIONS))
+    return dict(schema=2,scope=probe.DIFF_SCOPE,sdk=sdk,cli=cli,trusted_library_controls=library,limitations=list(probe.DIFF_LIMITATIONS))
 
 
 def test_complete_constructed_receipt_is_only_a_shape_control():
     assert verifier.require_snapshot_diff_acceptance(receipt()) is None
+
+
+def test_historical_receipt_reads_only_with_its_exact_schema_and_cannot_qualify_a_new_installation():
+    old = receipt()
+    old["schema"] = 1
+    old["limitations"][-1] = "Actual synthetic fixture only; no minimum-platform, native 1C/EDT or model qualification."
+    verifier.check_snapshot_diff_receipt(old, schema=1)
+    with pytest.raises(verifier.base.VerificationError):
+        verifier.require_snapshot_diff_acceptance(old)
+    with pytest.raises(verifier.base.VerificationError):
+        verifier.require_snapshot_diff_acceptance(dict(old, schema=2))
+    for version in (False, True, 1, "2", 2.0, 3):
+        with pytest.raises(verifier.base.VerificationError):
+            verifier.require_snapshot_diff_acceptance(dict(receipt(), schema=version))
+    with pytest.raises(verifier.base.VerificationError):
+        verifier.check_snapshot_diff_receipt(dict(receipt(), schema=1), schema=1)
 
 
 @pytest.mark.parametrize("defect",["old_receipt","unrelated_head_reused","truthy_flag","boolean_counter","library_claims_sdk","missing_negative","broad_claim"])

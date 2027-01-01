@@ -1,5 +1,7 @@
 import asyncio
 import json
+from contextlib import ExitStack
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 import shutil
@@ -150,6 +152,100 @@ def test_business_evidence_is_bound_to_preview_and_readable_after_restart(captur
     assert result["business_evidence"]["records"] == 3
     assert runs.get_preview(ctx, operation) == result
     assert (run / "business-evidence.json").exists()
+
+
+@pytest.fixture
+def migration(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "scripts/verification"))
+    import verify_metadata_migration
+
+    return verify_metadata_migration
+
+
+def _input_rows(preview):
+    inventories = preview["preview"]["inventories"]
+    return [inventories[k] for k in ("original", "baseline", "candidate")]
+
+
+def test_migration_receipt_attaches_to_its_closed_preview_and_survives_restart(captured, migration):
+    # Exercise the verifier's actual receipt writer with constructed reports, no platform execution.
+    ctx, operation, run, preview = _finished_run(captured)
+    inputs = _input_rows(preview)
+    with ExitStack() as pins:
+        pinned = migration.pin_preview(run, inputs, pins)
+        assert pinned == preview["preview_id"]
+    old = _evidence(preview)
+    args = SimpleNamespace(platform_sha256=old["platform_sha256"], ibcmd_sha256=old["ibcmd_sha256"])
+    evidence = migration.migration_evidence(args, pinned, inputs, {}, old["reports"])
+    assert evidence["schema"] == 2 and evidence["source"] == "installed platform and YAxUnit on a new owned file infobase"
+    assert evidence["source_inventories"] == old["source_inventories"]
+    with pytest.raises(CoreError, match="another preview"):
+        runs.attach_business_evidence(ctx, operation, dict(evidence, source_preview_id=None))
+    for invalid in (
+        dict(evidence, schema=1),
+        dict(old, schema=2),
+        dict(evidence, schema=True),
+        dict(evidence, schema=2.0),
+        dict(evidence, schema=3),
+        dict(evidence, source=old["source"]),
+    ):
+        with pytest.raises(CoreError):
+            runs.attach_business_evidence(ctx, operation, invalid)
+    assert not (run / "business-evidence.json").exists()
+    result = runs.attach_business_evidence(ctx, operation, evidence)
+    assert runs.get_preview(ctx, operation) == result
+    assert result["business_evidence"]["source"] == evidence["source"]
+    assert result["business_evidence"]["evidence_sha256"] == sha256(canonical_bytes(evidence))
+    assert (run / "business-evidence.json").read_bytes() == canonical_bytes(evidence)
+    with pytest.raises(CoreError) as error:
+        runs.attach_business_evidence(ctx, operation, old)
+    assert error.value.code == "METADATA_EVIDENCE_CONFLICT"
+
+
+def test_migration_preview_cannot_be_rebound_to_another_input_or_unclosed_run(captured, migration):
+    _, _, run, preview = _finished_run(captured)
+    inputs = _input_rows(preview)
+    for i in range(3):
+        changed = list(inputs)
+        changed[i] = []
+        with ExitStack() as pins, pytest.raises(ValueError, match="inventories"):
+            migration.pin_preview(run, changed, pins)
+    for name, change, message in (
+        ("runtime-request.json", dict(operation_id=str(uuid4())), "identity"),
+        ("preview.json", dict(preview_id="f" * 64), "identity"),
+        ("runtime-closed.json", dict(metadata_verified=0), "closed"),
+    ):
+        path = run / name
+        original = path.read_bytes()
+        path.write_bytes(canonical_bytes(dict(json.loads(original), **change)))
+        with ExitStack() as pins, pytest.raises(ValueError, match=message):
+            migration.pin_preview(run, inputs, pins)
+        path.write_bytes(original)
+    request = run / "runtime-request.json"
+    binding = json.loads(request.read_bytes())
+    binding["plan"]["request"]["new_name"] = "Replaced"
+    request.write_bytes(canonical_bytes(binding))
+    with ExitStack() as pins, pytest.raises(ValueError, match="plan"):
+        migration.pin_preview(run, inputs, pins)
+
+
+def test_unbound_xml_export_is_distinct_from_partial_preview(captured, migration):
+    _, _, run, preview = _finished_run(captured)
+    inputs = _input_rows(preview)
+    paths = [run / name for name in ("runtime-request.json", "runtime-closed.json", "preview.json")]
+    originals = [p.read_bytes() for p in paths]
+    for mask in range(1, 7):
+        for i, path in enumerate(paths):
+            if mask & (1 << i):
+                path.write_bytes(originals[i])
+            else:
+                path.unlink(missing_ok=True)
+        with ExitStack() as pins, pytest.raises(ValueError, match="Incomplete"):
+            migration.pin_preview(run, inputs, pins)
+    for path in paths:
+        path.unlink(missing_ok=True)
+    with ExitStack() as pins:
+        assert migration.pin_preview(run, inputs, pins) is None
 
 
 def test_business_evidence_rejects_rebinding_and_tampering(captured):

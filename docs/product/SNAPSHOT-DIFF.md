@@ -115,6 +115,13 @@ duplicate JSON keys или неверный response ID не превращаю�
 
 ## Приёмка конкретной сборки
 
+При [проверке установки на Linux](../../scripts/verification/verify_owned_linux_delivery.py)
+поле `snapshot_diff` внутри отчёта SDK использует схему 2. Изменена строка
+о границах проверки. Состав результатов CLI и MCP, а также проверки доступа,
+страниц и отказов сохранены. Старые записи можно явно прочитать через
+`check_snapshot_diff_receipt(value, schema=1)`. Для подтверждения новой
+установки нужна схема 2. Смена номера в прежнем отчёте не проходит проверку.
+
 Source implementation, локальные controls и CI предыдущего main не заменяют
 actual Linux и installed CLI/официальный SDK. Проверяемая запись связывает:
 

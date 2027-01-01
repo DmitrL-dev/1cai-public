@@ -310,6 +310,10 @@ def verify(args):
         )
     )
     require(
+        business["source_preview_id"] == preview["preview_id"],
+        "Business report belongs to another preview",
+    )
+    require(
         business["source_inventories"]
         == {
             "original": preview["preview"]["inventories"]["original"],

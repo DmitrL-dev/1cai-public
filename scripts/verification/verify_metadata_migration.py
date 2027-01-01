@@ -12,6 +12,8 @@ import shutil
 import time
 import xml.etree.ElementTree as ET
 
+from rentgen_core import metadata_runs
+from rentgen_core.edt_profiles import parse_json
 from rentgen_core._windows_source_tree import read_retained, pinned_retained
 from rentgen_core.edt_inventory import exported_inventory
 from rentgen_core.manifests import canonical_bytes, sha256
@@ -79,6 +81,94 @@ def normalize_bsl(data):
     return data.decode("utf-8-sig").replace("\r\n", "\n")
 
 
+def pin_preview(run, inventories, pins):
+    # A standalone export has no preview. Never manufacture an operation ID
+    # from the directory name or silently downgrade a broken preview.
+    names = ("runtime-request.json", "runtime-closed.json", "preview.json")
+    present = []
+    for name in names:
+        try:
+            (run / name).lstat()
+        except FileNotFoundError:
+            continue
+        present.append(name)
+    if not present:
+        return None
+    require(len(present) == len(names), "Incomplete preview operation")
+
+    def record(name):
+        raw = pins.enter_context(pinned_retained(run / name, 2 * 1024**2))
+        value = parse_json(raw)
+        require(type(value) is dict, "Invalid retained operation record")
+        return value
+
+    closed = record("runtime-closed.json")
+    require(
+        canonical_bytes(closed)
+        == canonical_bytes({"status": "closed", "metadata_verified": False}),
+        "Expected a closed preview",
+    )
+    request = record("runtime-request.json")
+    stored = record("preview.json")
+    preview = stored.get("preview")
+    require(
+        type(request.get("schema")) is int
+        and request["schema"] == 1
+        and type(request.get("plan")) is dict
+        and set(request) == {"schema", "project_id", "operation_id", "profile_id", "plan"}
+        and all(type(request[k]) is str and request[k]
+                for k in ("project_id", "operation_id", "profile_id"))
+        and type(preview) is dict
+        and type(preview.get("schema")) is int
+        and preview["schema"] == 1
+        and type(preview.get("plan_id")) is str
+        and preview["plan_id"] == request["plan"].get("plan_id"),
+        "Invalid preview operation",
+    )
+    expected = dict(zip(("original", "baseline", "candidate"), inventories, strict=True))
+    require(
+        canonical_bytes(preview.get("inventories")) == canonical_bytes(expected),
+        "Preview source inventories differ",
+    )
+    plan = dict(request["plan"])
+    plan_id = plan.pop("plan_id")
+    require(
+        plan_id == sha256(canonical_bytes(plan))
+        and plan.get("input_digest") == sha256(canonical_bytes(inventories[0])),
+        "Retained plan differs from its input or identity",
+    )
+    require(
+        canonical_bytes(stored) == canonical_bytes(metadata_runs._result(request, preview)),
+        "Preview identity differs from the retained operation",
+    )
+    return stored["preview_id"]
+
+
+def migration_evidence(args, source_preview_id, inventories, module_records, reports):
+    return {
+        "schema": 2,
+        "source": "installed platform and YAxUnit on a new owned file infobase",
+        "source_preview_id": source_preview_id,
+        "platform_sha256": args.platform_sha256,
+        "ibcmd_sha256": args.ibcmd_sha256,
+        "engine_cfe_sha256": CFE_SHA,
+        "source_inventories": dict(
+            zip(("original", "normalized", "renamed"), inventories, strict=True)
+        ),
+        "test_modules": module_records,
+        "test_framework_adjustment": "Borrowed Language.Русский in YAxUnit renamed to Russian, retaining its UUID and ru language code; base sources unchanged",
+        "unmodified_preview_execution": True,
+        "reports": reports,
+        "records": 3,
+        "value_cases": ["unicode", "empty", "length_32"],
+        "full_record_reference_preserved": True,
+        "schema_restore_preserves_data": True,
+        "wrong_uuid_compiles_but_loses_data": True,
+        "product_apply_undo": False,
+        "arbitrary_configuration_qualification": False,
+    }
+
+
 def verify(args):
     source_run = args.input_run.resolve(strict=True)
     sources = [source_run / name for name in ("input", "baseline-xml", "candidate-xml")]
@@ -119,6 +209,7 @@ def verify(args):
     test_modules = modules()
 
     with ExitStack() as pins, project_slot(root) as job:
+        source_preview_id = pin_preview(source_run, inventories, pins)
         native = NativePlatform(platform, args.platform_sha256, job=job)
         pins.enter_context(pinned_retained(platform, 64 * 1024**2))
         require(
@@ -281,27 +372,7 @@ def verify(args):
             execute("wrong-uuid", "Новое", "failed")
         require(job.active() == 0, "Native descendants remain")
         budget.check(force=True)
-    evidence = {
-        "schema": 1,
-        "source": "real 1C/YAxUnit on a new owned file infobase",
-        "platform_sha256": args.platform_sha256,
-        "ibcmd_sha256": args.ibcmd_sha256,
-        "engine_cfe_sha256": CFE_SHA,
-        "source_inventories": dict(
-            zip(("original", "normalized", "renamed"), inventories)
-        ),
-        "test_modules": module_records,
-        "test_framework_adjustment": "Borrowed Language.Русский in YAxUnit renamed to Russian, retaining its UUID and ru language code; base sources unchanged",
-        "unmodified_preview_execution": True,
-        "reports": reports,
-        "records": 3,
-        "value_cases": ["unicode", "empty", "length_32"],
-        "full_record_reference_preserved": True,
-        "schema_restore_preserves_data": True,
-        "wrong_uuid_compiles_but_loses_data": True,
-        "product_apply_undo": False,
-        "arbitrary_configuration_qualification": False,
-    }
+    evidence = migration_evidence(args, source_preview_id, inventories, module_records, reports)
     (root / "acceptance.json").write_bytes(canonical_bytes(evidence))
     return evidence
 

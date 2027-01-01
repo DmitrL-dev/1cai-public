@@ -399,7 +399,7 @@ DIFF_COUNTS=dict(added=1,removed=1,modified=1,unchanged=2)
 DIFF_LIMITATIONS=[
     "Source-path byte comparison only; no semantic identity or graph delta.",
     "Read-operation accounting is conservative; no hard RSS limit or precise during-copy SDK cancellation claim.",
-    "Actual synthetic fixture only; no minimum-platform, native 1C/EDT or model qualification.",
+    "Actual synthetic fixture only; no minimum-platform, native client, EDT or model qualification.",
 ]
 
 
@@ -664,7 +664,7 @@ async def snapshot_diff(config):
         try:
             await diff_refused(session,fixture,before,after,"PROJECT_FORBIDDEN")
         finally:set_owner(True)
-    return dict(schema=1,scope=DIFF_SCOPE,sdk=dict(explicit_forward=True,reverse_pair=True,self_pair=True,
+    return dict(schema=2,scope=DIFF_SCOPE,sdk=dict(explicit_forward=True,reverse_pair=True,self_pair=True,
         historical_bytes=True,broken_unrelated_head_ignored=True,live_inputs_removed=True,unknown_snapshot_refused=True,
         wrong_pair_cursor_refused=True,wrong_limit_cursor_refused=True,tampered_before_refused=True,tampered_after_refused=True,
         revoked_current_read_refused=True,output_scope_private=True,pagination=dict(pages=3,changes=3,limit=1,counts=DIFF_COUNTS),

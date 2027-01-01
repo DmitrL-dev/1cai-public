@@ -180,9 +180,19 @@ def require_history_access(value):
 
 
 def require_snapshot_diff_acceptance(value):
-    """The newly qualified route is mandatory; an older capture receipt fails."""
+    """New installations must provide the complete current receipt."""
+    check_snapshot_diff_receipt(value, schema=2)
+
+
+def check_snapshot_diff_receipt(value, *, schema):
+    # Historical receipt text is valid only when reading schema 1 explicitly.
+    qualifications = {
+        1: "Actual synthetic fixture only; no minimum-platform, native 1C/EDT or model qualification.",
+        2: "Actual synthetic fixture only; no minimum-platform, native client, EDT or model qualification.",
+    }
+    base.require(type(schema) is int and schema in qualifications, "Unsupported snapshot diff receipt")
     base.require(type(value) is dict and set(value)=={"schema","scope","sdk","cli","trusted_library_controls","limitations"}
-        and type(value["schema"]) is int and value["schema"]==1
+        and type(value["schema"]) is int and value["schema"] == schema
         and value["scope"]=="actual installed explicit retained-pair fixture only", "Installed retained-pair receipt required")
     sdk_flags={"explicit_forward","reverse_pair","self_pair","historical_bytes","broken_unrelated_head_ignored",
         "live_inputs_removed","unknown_snapshot_refused","wrong_pair_cursor_refused","wrong_limit_cursor_refused",
@@ -212,7 +222,7 @@ def require_snapshot_diff_acceptance(value):
     base.require(value["limitations"]==[
         "Source-path byte comparison only; no semantic identity or graph delta.",
         "Read-operation accounting is conservative; no hard RSS limit or precise during-copy SDK cancellation claim.",
-        "Actual synthetic fixture only; no minimum-platform, native 1C/EDT or model qualification.",
+        qualifications[schema],
     ], "Installed retained-pair limitations differ")
 
 

@@ -169,9 +169,13 @@ def _validate_business_evidence(evidence, result, raw):
         "unmodified_preview_execution",
     }
     require(required <= set(evidence), "Business evidence is incomplete")
-    require(type(evidence["schema"]) is int and evidence["schema"] == 1)
+    sources = {
+        1: "real 1C/YAxUnit on a new owned file infobase",
+        2: "installed platform and YAxUnit on a new owned file infobase",
+    }
+    require(type(evidence["schema"]) is int and evidence["schema"] in sources)
     require(
-        evidence["source"] == "real 1C/YAxUnit on a new owned file infobase",
+        evidence["source"] == sources[evidence["schema"]],
         "Unsupported business evidence source",
     )
     require(
