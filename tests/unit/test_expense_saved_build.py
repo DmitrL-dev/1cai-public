@@ -165,13 +165,14 @@ def handoff(tmp_path, monkeypatch):
         pytest.skip("Only the Linux runner uses a two-step file handoff")
     folder = tmp_path / "expense-saves"
     folder.mkdir(mode=0o700)
-    rows = [dict(revision=0, source_sha256=saved.file_hash(saved.MODULE))]
-    for number in (1, 2):
+    rows = []
+    for number in (0, 1, 2):
         path = folder / f"program-{number}"
         path.write_bytes(f"synthetic {number}".encode())
         path.chmod(0o500)
+        sha = "c" * 64 if number else saved.file_hash(saved.MODULE)
         rows.append(dict(revision=number, build_inputs_id=str(number) * 64,
-                         source_sha256="c" * 64, executable_sha256=saved.file_hash(path)))
+                         source_sha256=sha, executable_sha256=saved.file_hash(path)))
     report = tmp_path / "saved-replay.json"
     document = dict(schema="rentgen.expense.saved-replay/2", source_commit="a" * 40, **overlap(),
                     scope="replayed-saves-linux-owned-dap", direct_sha256="d" * 64,
@@ -185,7 +186,7 @@ def handoff(tmp_path, monkeypatch):
 def test_handoff_rejects_replaced_files_and_reordered_builds(handoff):
     folder, report, *_, pin = handoff
     original = json.loads(report.read_bytes())
-    assert saved.retained_builds(*handoff) == original["builds"][1:]
+    assert saved.retained_builds(*handoff) == original["builds"]
     first, second = folder / "program-1", folder / "program-2"
     third = folder / "swap"
     first.rename(third)
@@ -203,12 +204,21 @@ def test_handoff_rejects_replaced_files_and_reordered_builds(handoff):
 @pytest.mark.parametrize("key", [
     "schema", "scope", "direct_sha256", "source_commit", "source_tree", "run", "verifier_sha256", "lock_sha256", "scenario_sha256",
     "reversed", "duplicate", "text", "boolean", "canonical", "repinned", "extra",
+    "base-id", "base-digest", "base-text", "base-revision",
 ])
 def test_other_report_even_with_a_fresh_file_digest_is_refused(handoff, key):
     folder, report, *identity, pin = handoff
     doc = json.loads(report.read_bytes())
-    _, first, second = doc["builds"]
-    if key == "reversed":
+    baseline, first, second = doc["builds"]
+    if key == "base-id":
+        baseline["build_inputs_id"] = first["build_inputs_id"]
+    elif key == "base-digest":
+        baseline["executable_sha256"] = second["executable_sha256"]
+    elif key == "base-text":
+        baseline["source_sha256"] = second["source_sha256"]
+    elif key == "base-revision":
+        baseline["revision"] = False
+    elif key == "reversed":
         doc["builds"][1:] = [second, first]
     elif key == "duplicate":
         first["build_inputs_id"] = second["build_inputs_id"]
@@ -228,10 +238,11 @@ def test_other_report_even_with_a_fresh_file_digest_is_refused(handoff, key):
             saved.retained_builds(folder, report, *identity, expected)
 
 
+@pytest.mark.parametrize("number", [0, 2])
 @pytest.mark.parametrize("mode", ["alias", "link", "writable", "folder", "report"])
-def test_only_private_regular_files_are_eligible(handoff, mode):
+def test_only_private_regular_files_are_eligible(handoff, mode, number):
     folder, report, *_ = handoff
-    path = folder / "program-2"
+    path = folder / f"program-{number}"
     if mode == "alias":
         (folder / "copy").hardlink_to(path)
     elif mode in ("link", "report"):

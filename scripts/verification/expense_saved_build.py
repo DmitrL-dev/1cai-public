@@ -298,7 +298,7 @@ def observe(stage, temp, inputs, *, editor=False):
         stamp = f"v1:{pin['build_inputs_id']}:{digest(raw)}"
         binary = cargo(stage, target, stamp)
         executable = file_hash(binary)
-        if editor and i:
+        if editor:
             # Only retain the exact binaries tested here. The next Cargo invocation
             # replaces its output, even when the text of the source does not change.
             program = temp / native_filename(f"program-{i}")
@@ -423,16 +423,16 @@ def retained_builds(folder, report, commit, tree, run, expected):
     assert record["direct_sha256"] == os.environ["RENTGEN_DIRECT_REPORT_SHA256"]
     baseline, first, second = record["builds"]
     assert baseline["source_sha256"] == file_hash(MODULE) != first["source_sha256"] == second["source_sha256"]
-    assert first["build_inputs_id"] != second["build_inputs_id"]
-    assert first["executable_sha256"] != second["executable_sha256"]
-    for number, row in enumerate((first, second), 1):
+    for key in ("build_inputs_id", "executable_sha256"):
+        assert len({row[key] for row in record["builds"]}) == 3
+    for number, row in enumerate(record["builds"]):
         assert type(row["revision"]) is int and row["revision"] == number
         program = folder / f"program-{number}"
         info = program.lstat()
         assert stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o500
         assert info.st_nlink == 1 and info.st_uid == os.getuid() and 0 < info.st_size <= 64 * 1024**2
         assert file_hash(program) == row["executable_sha256"]
-    return [first, second]
+    return [baseline, first, second]
 
 
 def compare_editor(folder, commit, tree):
@@ -499,7 +499,7 @@ def replay_builds(folder, commit, tree):
         temp = Path(dest)
         result = replay_in(temp, commit, tree)
         folder.mkdir(mode=0o700)
-        for name in ("program-1", "program-2"):
+        for name in ("program-0", "program-1", "program-2"):
             (temp / name).rename(folder / name)
     print(canonical(result).decode())
 

@@ -109,18 +109,31 @@ for (const [host, system] of [['/runner','linux'], ['D:\\Runner','win32']]) {
     const env = {RENTGEN_EXPENSE_CLI_SHA256:'a'.repeat(64), RENTGEN_EXPENSE_SECOND_CLI_SHA256:'b'.repeat(64),
       RENTGEN_EXPENSE_BUILD_INPUTS_ID:'c'.repeat(64), RENTGEN_EXPENSE_SECOND_BUILD_INPUTS_ID:'d'.repeat(64),
       RENTGEN_EXPENSE_SOURCE_SHA256:checksum, RENTGEN_EXPENSE_SCENARIO_SHA256:scenarioHash};
-    const f = fixture(host, system, {env});
-    for (const second of [false, true]) {
-      for (const variant of ['ok','missing','repeated','foreign','bare','stale','wrongReady','accepted','wrongError']) {
-        const save = f.savedBuild(second);
-        assert.equal(save.command, second ? 'rentgenExpense.debugSave2' : 'rentgenExpense.debugSave1');
-        assert.equal(save.id, second ? env.RENTGEN_EXPENSE_SECOND_BUILD_INPUTS_ID : env.RENTGEN_EXPENSE_BUILD_INPUTS_ID);
+    const firstText = '\uFEFFИсходный модуль\n';
+    const firstHash = createHash('sha256').update(firstText).digest('hex');
+    const pins = {RENTGEN_EXPENSE_SNAPSHOT_SOURCE_SHA256:firstHash, RENTGEN_EXPENSE_SNAPSHOT_BUILD_INPUTS_ID:'e'.repeat(64),
+      RENTGEN_EXPENSE_SNAPSHOT_CLI_SHA256:'f'.repeat(64)};
+    const legacy = fixture(host, system, {env});
+    assert.equal(legacy.savedBuild(false).history, false);
+    assert.throws(() => legacy.savedBuild(true, true));
+    const f = fixture(host, system, {env:{...env, ...pins}});
+    assert.throws(() => f.savedBuild(false, true));
+    for (const [second, snapshot] of [[false, false], [true, false], [true, true]]) {
+      const text = snapshot ? firstText : content;
+      const digest = snapshot ? firstHash : checksum;
+      for (const variant of ['ok','missing','repeated','foreign','bare','stale','wrongReady','accepted','wrongError',
+        ...(snapshot ? ['oldText','oldHash','oldReady'] : [])]) {
+        const save = f.savedBuild(second, snapshot);
+        assert.equal(save.command, snapshot ? 'rentgenExpense.debugSnapshot' : second ? 'rentgenExpense.debugSave2' : 'rentgenExpense.debugSave1');
+        assert.equal(save.id, snapshot ? pins.RENTGEN_EXPENSE_SNAPSHOT_BUILD_INPUTS_ID :
+          second ? env.RENTGEN_EXPENSE_SECOND_BUILD_INPUTS_ID : env.RENTGEN_EXPENSE_BUILD_INPUTS_ID);
+        assert.equal(save.config.sourceSha256, digest);
         const state = {save, stops:[]};
         const probe = f.tracker(state);
         const request = (seq, command, args) => probe.onWillReceiveMessage({type:'request', seq, command, arguments:args});
         const reply = (seq, command, body) => probe.onDidSendMessage({type:'response', request_seq:seq, command, success:true, body});
         const src = {name:'Module.bsl', path:'/Module.bsl', sourceReference:1,
-          checksums:[{algorithm:'SHA256', checksum}], adapterData:{buildInputsId:save.id}};
+          checksums:[{algorithm:'SHA256', checksum:variant === 'oldHash' ? checksum : digest}], adapterData:{buildInputsId:save.id}};
         const other = {...src, adapterData:{buildInputsId:save.other}};
         request(1, 'launch', save.config);
         const loaded = {type:'event', event:'loadedSource', body:{reason:'new', source:variant === 'foreign' ? other : src}};
@@ -128,27 +141,41 @@ for (const [host, system] of [['/runner','linux'], ['D:\\Runner','win32']]) {
         if (variant === 'repeated') probe.onDidSendMessage(loaded);
         reply(1, 'launch', {});
         request(2, 'source', {sourceReference:1, source:variant === 'bare' ? undefined : variant === 'stale' ? other : src});
-        reply(2, 'source', {mimeType:'text/x-rentgen-expense-bsl', content});
-        request(3, 'rentgenModelReady', {sourceSha256:checksum, buildInputsId:variant === 'wrongReady' ? save.other : save.id});
+        reply(2, 'source', {mimeType:'text/x-rentgen-expense-bsl', content:variant === 'oldText' ? content : text});
+        request(3, 'rentgenModelReady', {sourceSha256:variant === 'oldReady' ? checksum : digest, buildInputsId:variant === 'wrongReady' ? save.other : save.id});
         reply(3, 'rentgenModelReady', {});
         if (!['ok','accepted','wrongError'].includes(variant)) {
           assert.ok(state.failure, variant);
           continue;
         }
         assert.equal(state.modelReady, true);
-        assert.equal(state.content, content);
+        assert.equal(state.content, text);
         assert.equal(state.failure, undefined);
-        for (const [i, cmd] of ['source','setBreakpoints'].entries()) {
-          state.foreignProbe = {cmd};
-          request(4+i, cmd, {source:other, ...(i ? {breakpoints:[{line:94}]} : {sourceReference:1})});
-          probe.onDidSendMessage({type:'response', command:cmd, request_seq:4+i, success:variant === 'accepted',
-            message:variant === 'wrongError' ? 'DAP_INVALID_REQUEST' : 'DAP_STALE_REFERENCE'});
-          if (variant === 'ok') {
-            assert.equal(state.foreignProbe.refused, true);
-            assert.equal(state.failure, undefined);
-          } else assert.ok(state.failure, variant);
+        const wrong = [other];
+        if (snapshot) {
+          const oldChecksums = [{algorithm:'SHA256', checksum}];
+          wrong.push({...src, checksums:oldChecksums}, {...other, checksums:oldChecksums});
+        }
+        let seq = 3;
+        for (const bad of wrong) {
+          for (const [i, cmd] of ['source','setBreakpoints'].entries()) {
+            state.foreignProbe = {cmd, id:bad.adapterData.buildInputsId, checksum:bad.checksums[0].checksum};
+            request(++seq, cmd, {source:bad, ...(i ? {breakpoints:[{line:snapshot ? 93 : 94}]} : {sourceReference:1})});
+            probe.onDidSendMessage({type:'response', command:cmd, request_seq:seq, success:variant === 'accepted',
+              message:variant === 'wrongError' ? 'DAP_INVALID_REQUEST' : 'DAP_STALE_REFERENCE'});
+            if (variant === 'ok') {
+              assert.equal(state.foreignProbe.refused, true);
+              assert.equal(state.failure, undefined);
+            } else assert.ok(state.failure, variant);
+          }
         }
       }
+    }
+    for (const bad of [{RENTGEN_EXPENSE_SNAPSHOT_SOURCE_SHA256:checksum},
+      {RENTGEN_EXPENSE_SNAPSHOT_CLI_SHA256:env.RENTGEN_EXPENSE_SECOND_CLI_SHA256},
+      {RENTGEN_EXPENSE_SNAPSHOT_BUILD_INPUTS_ID:env.RENTGEN_EXPENSE_BUILD_INPUTS_ID},
+      ...Object.keys(pins).map(key => ({[key]:undefined}))]) {
+      assert.throws(() => fixture(host, system, {env:{...env,...pins,...bad}}).savedBuild(false));
     }
     for (const bad of [{RENTGEN_EXPENSE_SECOND_CLI_SHA256:env.RENTGEN_EXPENSE_CLI_SHA256},
       {RENTGEN_EXPENSE_SECOND_BUILD_INPUTS_ID:env.RENTGEN_EXPENSE_BUILD_INPUTS_ID},

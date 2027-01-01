@@ -39,7 +39,7 @@ def observed(*, paired=False):
     return result
 
 
-def test_paired_editor_requires_both_launch_identities_and_each_refusal():
+def paired_observation():
     pins = dict(PINS, second_cli_sha256="d" * 64, build_inputs_id="e" * 64, second_build_inputs_id="f" * 64)
     doc = observed(paired=True)
     doc["schema"] = 4
@@ -50,6 +50,12 @@ def test_paired_editor_requires_both_launch_identities_and_each_refusal():
                            build_inputs_id=pins[key + "build_inputs_id"], loaded_before_model=True,
                            foreign_refused=["source", "setBreakpoints"], lines=[68, 72, 94, 93],
                            callers=[49] * 4, requested=110002, available=107498)
+    return pins, doc
+
+
+def test_paired_editor_requires_both_launch_identities_and_each_refusal():
+    pins, doc = paired_observation()
+    second = doc["restart"]["observation"]
     assert window.verify_observation(doc, API, pins, paired=True) == doc
     with pytest.raises(window.Rejected, match="^OBSERVATION$"):
         window.verify_observation(doc, API, pins, keyboard=True, paired=True)
@@ -73,6 +79,38 @@ def test_paired_editor_requires_both_launch_identities_and_each_refusal():
         with pytest.raises(window.Rejected, match="^OBSERVATION$"):
             window.verify_observation(doc, API, pins, paired=True)
         second[key] = saved
+
+
+def test_original_snapshot_requires_a_distinct_launch_and_checks_the_previous_source():
+    pins, doc = paired_observation()
+    pins.update(snapshot_source_sha256="1" * 64, snapshot_cli_sha256="2" * 64,
+                snapshot_build_inputs_id="3" * 64)
+    original = dict(session(), command="rentgenExpense.debugSnapshot", loaded_before_model=True,
+                    foreign_refused=["source", "setBreakpoints", "checksum.source", "checksum.setBreakpoints",
+                                     "previous.source", "previous.setBreakpoints"])
+    for key in ("source_sha256", "cli_sha256", "build_inputs_id"):
+        original[key] = pins["snapshot_" + key]
+    doc.update(schema=5, snapshot=dict(doc["restart"], observation=original))
+    assert window.verify_observation(doc, API, pins, paired=True) == doc
+    for field in ("source_sha256", "cli_sha256", "build_inputs_id"):
+        key = "snapshot_" + field
+        with pytest.raises(window.Rejected, match="^PINS$"):
+            window.verify_observation(doc, API, {k: v for k, v in pins.items() if k != key}, paired=True)
+        for prefix in (("",) if field == "source_sha256" else ("", "second_")):
+            with pytest.raises(window.Rejected, match="^PINS$"):
+                window.verify_observation(doc, API, {**pins, key: pins[prefix + field]}, paired=True)
+    saved = doc["restart"]["observation"]
+    for field in ("source_sha256", "cli_sha256", "build_inputs_id", "command", "foreign_refused",
+                  "lines", "callers", "requested", "available"):
+        wrong = dict(doc["snapshot"], observation={**original, field: saved[field]})
+        with pytest.raises(window.Rejected, match="^OBSERVATION$"):
+            window.verify_observation(dict(doc, snapshot=wrong), API, pins, paired=True)
+    for wrong in (None, doc["restart"], dict(doc["snapshot"], fresh_source_uri=False),
+                  dict(doc["snapshot"], points_cleared=False), dict(doc["snapshot"], old_requests_rejected=[])):
+        with pytest.raises(window.Rejected, match="^OBSERVATION$"):
+            window.verify_observation(dict(doc, snapshot=wrong), API, pins, paired=True)
+    with pytest.raises(window.Rejected, match="^OBSERVATION$"):
+        window.verify_observation(dict(doc, schema=4), API, pins, paired=True)
 
 
 @pytest.mark.parametrize("restart", [False, True])

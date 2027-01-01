@@ -137,9 +137,10 @@ def installed(tmp_path, platform=win.TARGET, *, pair=None):
     extension = root / win.common.DIRECTORY
     files = {"package.json": b'{"name":"expense-debug"}', "extension.cjs": b"observer-free",
              "bin/rentgen-expense.exe": b"cli", "data/expense.json": b"scenario",
-             "inputs.json": json.dumps(dict(schema=2 if pair else 1, platform=platform, **(pair or PINS))).encode()}
+             "inputs.json": json.dumps(dict(schema=3 if pair else 1, platform=platform, **(pair or PINS))).encode()}
     if pair:
         files["bin/rentgen-expense-2.exe"] = b"second"
+        files["bin/rentgen-expense-snapshot.exe"] = b"original"
     data = BytesIO()
     with ZipFile(data, "w") as vsix:
         vsix.writestr("extension.vsixmanifest", b"manifest")
@@ -185,7 +186,8 @@ def test_install_requires_single_matching_extension_and_payload(tmp_path, change
 def paired_replay():
     a, b = ("1" * 64, "2" * 64)
     same = PINS["source_sha256"]
-    builds = [dict(revision=0, source_sha256="0" * 64),
+    builds = [dict(revision=0, source_sha256="0" * 64, build_inputs_id="7" * 64,
+                   executable_sha256=win.binding.digest(b"original")),
               dict(revision=1, source_sha256=same, build_inputs_id=a,
                    other_build_inputs_id=b, executable_sha256=PINS["cli_sha256"]),
               dict(revision=2, source_sha256=same, build_inputs_id=b,
@@ -193,13 +195,15 @@ def paired_replay():
     return dict(scope="replayed-saves-windows-owned-dap", scenario_sha256=PINS["scenario_sha256"], builds=builds)
 
 
-def test_native_saves_use_the_two_pinned_files_in_a_separate_window(tmp_path, monkeypatch):
+def test_native_saves_and_original_use_three_pinned_files_in_a_separate_window(tmp_path, monkeypatch):
     pins = win.saved_pins(paired_replay(), "0" * 64, PINS["scenario_sha256"])
     assert pins == dict(PINS, second_cli_sha256=win.binding.digest(b"second"),
-                        build_inputs_id="1" * 64, second_build_inputs_id="2" * 64)
+                        build_inputs_id="1" * 64, second_build_inputs_id="2" * 64,
+                        snapshot_build_inputs_id="7" * 64, snapshot_source_sha256="0" * 64,
+                        snapshot_cli_sha256=win.binding.digest(b"original"))
     monkeypatch.setenv("SYSTEMROOT", str(tmp_path / "system"))
     command, env = win.launch(tmp_path, paired=True)
-    assert command[-1] == str(tmp_path / "expense-two-saves.vsix")
+    assert command[-1] == str(tmp_path / "expense-history.vsix")
     assert not any(k.startswith("RENTGEN_EXPENSE_") for k in env)
     command, env = win.launch(tmp_path, pins, paired=True)
     assert "--install-extension" not in command
@@ -210,17 +214,25 @@ def test_native_saves_use_the_two_pinned_files_in_a_separate_window(tmp_path, mo
                       dict(pins, second_build_inputs_id="3" * 64),
                       dict(pins, second_build_inputs_id=pins["build_inputs_id"]),
                       dict(pins, second_cli_sha256=pins["cli_sha256"]),
+                      dict(pins, snapshot_source_sha256=pins["source_sha256"]),
+                      dict(pins, snapshot_build_inputs_id=pins["second_build_inputs_id"]),
+                      dict(pins, snapshot_cli_sha256=pins["cli_sha256"]),
+                      dict(pins, snapshot_cli_sha256="9" * 64),
                       {**pins, "path": "other"}, PINS):
         with pytest.raises(win.common.Rejected):
             win.verify_install(root, raw, different, paired=True)
     with pytest.raises(win.common.Rejected):
         win.verify_install(root, raw, PINS)
-    (ext / "bin/rentgen-expense-2.exe").write_bytes(b"changed")
-    with pytest.raises((win.common.Rejected, RuntimeError)):
-        win.verify_install(root, raw, pins, paired=True)
+    for exe in ("rentgen-expense-2.exe", "rentgen-expense-snapshot.exe"):
+        target = ext / "bin" / exe
+        original = target.read_bytes()
+        target.write_bytes(b"changed")
+        with pytest.raises((win.common.Rejected, RuntimeError)):
+            win.verify_install(root, raw, pins, paired=True)
+        target.write_bytes(original)
 
 
-@pytest.mark.parametrize("change", ["host", "scenario", "order", "bool", "original", "source", "peer", "file"])
+@pytest.mark.parametrize("change", ["host", "scenario", "order", "bool", "original", "source", "peer", "base-id", "base-file", "file"])
 def test_each_save_needs_its_own_build_and_same_source(change):
     replay = paired_replay()
     original, first, second = replay["builds"]
@@ -238,6 +250,10 @@ def test_each_save_needs_its_own_build_and_same_source(change):
         second["source_sha256"] = "f" * 64
     elif change == "peer":
         second["other_build_inputs_id"] = second["build_inputs_id"]
+    elif change == "base-id":
+        original["build_inputs_id"] = second["build_inputs_id"]
+    elif change == "base-file":
+        original["executable_sha256"] = first["executable_sha256"]
     else:
         second["executable_sha256"] = first["executable_sha256"]
     with pytest.raises(win.common.Rejected):

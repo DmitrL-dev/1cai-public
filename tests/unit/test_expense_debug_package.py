@@ -172,6 +172,49 @@ def test_two_saves_are_ordered_distinct_and_keep_one_source(tmp_path, notices, p
             second_cli_sha256=two["executable_sha256"], source_sha256=digest(b"same"),
             build_inputs_id=one["build_inputs_id"], second_build_inputs_id=two["build_inputs_id"],
             scenario_sha256=digest((CORE / "fixtures/expense.json").read_bytes()))
+    snapshot = tmp_path / "snapshot"
+    snapshot.write_bytes(payload_bytes + bytes([0]))
+    baseline = dict(revision=0, build_inputs_id=digest(bytes([0])), executable_sha256=digest(snapshot.read_bytes()),
+                    source_sha256=digest(builder.MODULE.read_bytes()))
+
+    def history(rows):
+        return builder.build_saved_bytes(*paths, notices, rows, snapshot=snapshot, platform=platform)
+
+    triple = [baseline, one, two]
+    data = history(triple)
+    assert data == history(triple)
+    with ZipFile(BytesIO(data)) as reader:
+        assert len(reader.infolist()) == 12
+        original = "extension/bin/rentgen-expense-snapshot" + suffix
+        assert sorted(i.filename for i in reader.infolist() if i.external_attr >> 16 == 0o100755) == sorted(names + [original])
+        assert reader.read(original) == snapshot.read_bytes()
+        assert [reader.read(n) for n in names] == [p.read_bytes() for p in paths]
+        types = ElementTree.fromstring(reader.read("[Content_Types].xml"))
+        assert [x.get("PartName") for x in types.findall("{*}Override")] == ["/" + n for n in names + [original]]
+        package = json.loads(reader.read("extension/package.json"))
+        history_ids = commands + ["rentgenExpense.debugSnapshot"]
+        assert [c["command"] for c in package["contributes"]["commands"]] == history_ids
+        assert package["activationEvents"] == ["onCommand:" + c for c in history_ids] + ["onDebug"]
+        with ZipFile(BytesIO(raw)) as pair:
+            pins = json.loads(pair.read("extension/inputs.json"))
+        assert json.loads(reader.read("extension/inputs.json")) == dict(
+            pins, schema=3, snapshot_source_sha256=baseline["source_sha256"],
+            snapshot_build_inputs_id=baseline["build_inputs_id"], snapshot_cli_sha256=baseline["executable_sha256"])
+    with pytest.raises(ValueError):
+        build(*paths, notices, triple)
+    for wrong in [records, [one, baseline, two], [baseline, two, one],
+                  [dict(baseline, revision=False), one, two], [dict(baseline, source_sha256=digest(b"alien")), one, two],
+                  [dict(baseline, build_inputs_id=two["build_inputs_id"]), one, two],
+                  [dict(baseline, executable_sha256=one["executable_sha256"]), one, two],
+                  [baseline, *(dict(r, source_sha256=baseline["source_sha256"]) for r in records)]]:
+        with pytest.raises(ValueError):
+            history(wrong)
+    snapshot.write_bytes(other_bytes)
+    with pytest.raises(ValueError, match="SHA-256"):
+        history(triple)
+    with pytest.raises(ValueError, match="executable format"):
+        history([dict(baseline, executable_sha256=digest(other_bytes)), one, two])
+
     for bad in [[], [one], [two, one], [dict(one, revision=True), two],
                 [one, dict(two, build_inputs_id=one["build_inputs_id"])],
                 [one, dict(two, executable_sha256=one["executable_sha256"])],

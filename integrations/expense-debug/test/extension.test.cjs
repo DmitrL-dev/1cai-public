@@ -39,18 +39,23 @@ async function fixture(t, options = {}) {
   const input = path.join(root, 'data', 'expense.json');
   const manifest = path.join(root, 'inputs.json');
   const second = path.join(root, 'bin', windows ? 'rentgen-expense-2.exe' : 'rentgen-expense-2');
+  const snapshot = path.join(root, 'bin', windows ? 'rentgen-expense-snapshot.exe' : 'rentgen-expense-snapshot');
+  const ids = options.history ? [...savedCommands, 'rentgenExpense.debugSnapshot'] : savedCommands;
   const pair = options.paired ? {schema:2, second_cli_sha256:sha('second bytes'),
     build_inputs_id:sha('first'), second_build_inputs_id:sha('second')} : {};
+  if (options.history) Object.assign(pair, {schema:3, snapshot_cli_sha256:sha('snapshot bytes'),
+    snapshot_source_sha256:sha('\uFEFF' + snapshotText), snapshot_build_inputs_id:sha('snapshot')});
   const pins = {schema:1, platform:system + '-x64', cli_sha256:sha('test bytes'),
     scenario_sha256:sha('scenario'), source_sha256:sha('\uFEFF' + entryText), ...pair, ...options.pins};
   await fs.mkdir(path.dirname(cli));
   await fs.mkdir(path.dirname(input));
   await fs.writeFile(cli, 'test bytes', {mode:options.mode ?? 0o755});
   if (options.paired) await fs.writeFile(second, 'second bytes', {mode:0o755});
+  if (options.history) await fs.writeFile(snapshot, 'snapshot bytes', {mode:0o755});
   await fs.writeFile(input, 'scenario');
   const json = JSON.stringify(pins);
   await fs.writeFile(manifest, options.duplicate ? '{"schema":2,' + json.slice(1) : options.raw ?? json);
-  const f = {root, cli, input, manifest, pins, requests:[], adapters:[], messages:[], stopped:[], second, saves:[]};
+  const f = {root, cli, input, manifest, pins, requests:[], adapters:[], messages:[], stopped:[], second, snapshot, saves:[]};
   const workspace = {isTrusted:true, onDidChangeWorkspaceFolders(fn) { f.changed = fn; return registration(); }};
   const debug = {
     onDidChangeActiveStackItem:event(f, 'frameChanged'),
@@ -87,7 +92,8 @@ async function fixture(t, options = {}) {
   };
   f.prepare = session => {
     const uri = {scheme:'debug',path:'/Module.bsl',query:'session=' + session.id + '&ref=1'};
-    const model = {uri, isClosed:false, isDirty:false, languageId:'rentgen-expense-bsl', getText:() => entryText};
+    const original = options.history && session.configuration.buildInputsId === pins.snapshot_build_inputs_id;
+    const model = {uri, isClosed:false, isDirty:false, languageId:'rentgen-expense-bsl', getText:() => original ? snapshotText : entryText};
     f.ready = [];
     debug.asDebugSourceUri = (value, owner) => {
       assert.equal(owner, session);
@@ -103,7 +109,7 @@ async function fixture(t, options = {}) {
       f.ready.push([name,args]);
       assert.equal(name, 'rentgenModelReady');
       const binding = options.paired ? {buildInputsId:session.configuration.buildInputsId} : {};
-      assert.deepEqual(args, {sourceSha256:pins.source_sha256, ...binding});
+      assert.deepEqual(args, {sourceSha256:original ? pins.snapshot_source_sha256 : pins.source_sha256, ...binding});
       await f.beforeReady?.(session);
       return {};
     };
@@ -121,7 +127,7 @@ async function fixture(t, options = {}) {
     },
     commands:{registerCommand(id, run) {
       if (options.paired) {
-        assert.equal(id, savedCommands[f.saves.length]);
+        assert.equal(id, ids[f.saves.length]);
         f.saves.push(run);
       } else {
         assert.equal(id, command);
@@ -134,7 +140,7 @@ async function fixture(t, options = {}) {
     }
   };
   const packageJSON = options.paired ? {...pkg, contributes:{...pkg.contributes,
-    commands:savedCommands.map(command => ({command}))}} : pkg;
+    commands:ids.map(command => ({command}))}} : pkg;
   const context = {subscriptions:[], extensionMode:1, extensionPath:root,
     extensionUri:{scheme:'file', fsPath:root}, extension:{id:'rentgen.expense-debug', packageJSON},
     ...options.context};
@@ -177,6 +183,60 @@ test('the native package binds both fixed commands to distinct saves of identica
   f.beforeDescriptor = () => fs.writeFile(f.second, 'replacement');
   assert.equal(await f.saves[0](), false);
   assert.equal(f.adapters.length, 2);
+});
+
+test('switching from saves to the snapshot requires the original model and a third binary', async t => {
+  const f = await fixture(t, {paired:true, history:true});
+  const rows = [
+    [f.pins.build_inputs_id, f.pins.source_sha256, f.cli],
+    [f.pins.second_build_inputs_id, f.pins.source_sha256, f.second],
+    [f.pins.snapshot_build_inputs_id, f.pins.snapshot_source_sha256, f.snapshot],
+  ];
+  assert.equal(await f.saves[2]({sourceSha256:f.pins.source_sha256}), false);
+  assert.equal(f.requests.length, 0);
+  for (const index of [0,1,2,0]) {
+    const [id, moduleHash, program] = rows[index];
+    const other = rows[index === 2 ? 1 : 2];
+    f.beforeResolve = value => {
+      assert.equal(f.resolve(undefined, {...value, buildInputsId:other[0]}), null);
+      assert.equal(f.resolve(undefined, {...value, sourceSha256:other[1]}), null);
+    };
+    assert.equal(await f.saves[index](), true);
+    assert.equal(f.session.configuration.buildInputsId, id);
+    assert.equal(f.session.configuration.sourceSha256, moduleHash);
+    assert.deepEqual(f.adapters.at(-1), {file:program, args:['dap', f.input, '6'], opts:{cwd:f.root}});
+    assert.deepEqual(f.ready, [['rentgenModelReady', {sourceSha256:moduleHash, buildInputsId:id}]]);
+    f.debug.activeDebugSession = undefined;
+    f.ended(f.session);
+  }
+  f.beforeResolve = undefined;
+  f.beforeDescriptor = () => fs.writeFile(f.snapshot, 'new snapshot');
+  assert.equal(await f.saves[1](), false);
+  assert.equal(f.adapters.length, 4);
+});
+
+test('a model left over from a save must never acknowledge the snapshot or vice versa', async t => {
+  for (const index of [0,2]) {
+    const f = await fixture(t, {paired:true, history:true});
+    f.duringOpen = doc => { doc.getText = () => index === 2 ? entryText : snapshotText; };
+    assert.equal(await f.saves[index](), false);
+    assert.deepEqual(f.ready, []);
+    assert.deepEqual(f.stopped, [f.session]);
+  }
+});
+
+test('snapshot pins are mandatory, distinct from both saves and absent in legacy manifests', async t => {
+  for (const pins of [{schema:2}, {snapshot_cli_sha256:sha('second bytes')},
+    {snapshot_cli_sha256:sha('test bytes')}, {snapshot_cli_sha256:sha('missing')},
+    {snapshot_build_inputs_id:sha('first')}, {snapshot_build_inputs_id:sha('second')},
+    {snapshot_source_sha256:sha('\uFEFF' + entryText)}, {snapshot_source_sha256:undefined}]) {
+    const f = await fixture(t, {paired:true, history:true, pins});
+    assert.equal(await f.saves[2](), false);
+    assert.equal(f.requests.length, 0);
+  }
+  const f = await fixture(t, {paired:true, pins:{snapshot_cli_sha256:sha('snapshot bytes')}});
+  assert.equal(await f.saves[0](), false);
+  assert.equal(f.requests.length, 0);
 });
 
 test('a pair needs a closed manifest, two executable hashes and two save identities', async t => {
@@ -396,6 +456,7 @@ test('a changed launch or changed files fail at the descriptor boundary', async 
 });
 
 const entryText = 'Процедура Пример()\n    Возврат;\nКонецПроцедуры\n';
+const snapshotText = '// Снимок\n' + entryText;
 
 function entry(f, session, bom = false) {
   const source = {name:'Module.bsl', path:'/Module.bsl', sourceReference:1,

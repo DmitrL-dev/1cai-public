@@ -910,18 +910,31 @@ jobs:
           for record in (report, replay):
               assert record["native_session"] is record["database_applied"] is record["release_authority"] is False
           assert len(replay["builds"]) == len(baseline["builds"]) == 3
+          assert type(report["schema"]) is int and report["schema"] == 2
           one = report["observation"]
           two = one["restart"]["observation"]
+          original = one["snapshot"]["observation"]
+          for restart in (one["restart"], one["snapshot"]):
+              assert restart["fresh_session"] is restart["fresh_source_uri"] is restart["points_cleared"] is True
+              assert restart["reused_numbers"] is restart["current_requests_verified"] is True
+              assert restart["old_requests_rejected"] == ["source", "scopes", "variables"]
           for n, (old, new) in enumerate(zip(baseline["builds"], replay["builds"], strict=True)):
               assert old["executable_sha256"] != new["executable_sha256"]
               assert dict(old, executable_sha256=new["executable_sha256"]) == new
-              if n:
-                  stop = (one, two)[n - 1]
-                  assert stop["build_inputs_id"] == old["build_inputs_id"] and stop["cli_sha256"] == new["executable_sha256"]
-                  assert stop["source_sha256"] == old["source_sha256"] and stop["lines"] == [68, 72, 94, 93]
-                  assert stop["foreign_refused"] == ["source", "setBreakpoints"] and stop["callers"] == [49] * 4
-                  assert (stop["requested"], stop["available"], stop["movements"]) == (110002, 107498, 0)
-          assert one["build_inputs_id"] != two["build_inputs_id"] and one["source_sha256"] == two["source_sha256"]
+              stop = (original, one, two)[n]
+              assert type(stop["schema"]) is int and stop["schema"] == (5 if n == 1 else 1)
+              assert stop["command"] == "rentgenExpense.debug" + ("Save" + str(n) if n else "Snapshot")
+              assert stop["build_inputs_id"] == old["build_inputs_id"] and stop["cli_sha256"] == new["executable_sha256"]
+              assert stop["source_sha256"] == old["source_sha256"] and stop["scenario_sha256"] == baseline["scenario_sha256"]
+              assert stop["loaded_before_model"] is stop["model_before_entry"] is stop["second_start_refused"] is True
+              assert stop["lines"] == ([68, 72, 94, 93] if n else [67, 71, 93, 92])
+              assert stop["callers"] == ([49] if n else [48]) * 4
+              cross = [] if n else ["checksum.source", "checksum.setBreakpoints", "previous.source", "previous.setBreakpoints"]
+              assert stop["foreign_refused"] == ["source", "setBreakpoints"] + cross
+              assert (stop["requested"], stop["available"], stop["movements"]) == ((110002, 107498, 0) if n else (110000, 107500, 0))
+          assert original["source_sha256"] != one["source_sha256"] == two["source_sha256"]
+          for key in ("build_inputs_id", "cli_sha256"):
+              assert len({item[key] for item in (original, one, two)}) == 3
           PY
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
@@ -1040,17 +1053,27 @@ jobs:
             def digest: type=="string" and length==64 and test("^[a-f0-9]+$");
             def session($i):
               ($direct[0].builds[$i]) as $build |
-              .schema==(if $i==1 then 4 else 1 end) and .installed==true and .api_version=="1.135.0" and
-              .command==("rentgenExpense.debugSave"+($i|tostring)) and
+              .schema==(if $i==1 then 5 else 1 end) and .installed==true and .api_version=="1.135.0" and
+              .command==("rentgenExpense.debug"+(if $i==0 then "Snapshot" else "Save"+($i|tostring) end)) and
               .source_sha256==$build.source_sha256 and .cli_sha256==$build.executable_sha256 and
               .build_inputs_id==$build.build_inputs_id and .scenario_sha256==$direct[0].scenario_sha256 and
               .source_reference==1 and .model_before_entry==true and .loaded_before_model==true and
-              .foreign_refused==["source","setBreakpoints"] and .second_start_refused==true and
-              .lines==[68,72,94,93] and .callers==[49,49,49,49] and .reasons==["entry","step","breakpoint","step"] and
-              .document=="RN-002" and .sku=="CABLE" and .requested==110002 and .available==$build.stock_milli and
+              .foreign_refused==(["source","setBreakpoints"] +
+                (if $i==0 then ["checksum.source","checksum.setBreakpoints","previous.source","previous.setBreakpoints"] else [] end)) and
+              .second_start_refused==true and .reasons==["entry","step","breakpoint","step"] and
+              (if $i==0 then .lines==[67,71,93,92] and .callers==[48,48,48,48] and .requested==110000 and .available==107500
+               else .lines==[68,72,94,93] and .callers==[49,49,49,49] and .requested==110002 and .available==107498 end) and
+              .document=="RN-002" and .sku=="CABLE" and .available==$build.stock_milli and
               .movements==0 and .breakpoint=="ide" and .stale_frame==true and .stale_variables==true and
               .terminated==true and .disconnect==true and .adapter_exit_observed==true;
-            .schema==1 and .scope=="expense-saved-installed-vscodium-linux-x64" and
+            def restart($i):
+              .fresh_session==true and .fresh_source_uri==true and .points_cleared==true and
+              .reused_numbers==true and .current_requests_verified==true and
+              .old_requests_rejected==["source","scopes","variables"] and (.observation|session($i));
+            .schema==2 and .scope=="expense-saved-installed-vscodium-linux-x64" and
+            ($direct[0].builds|length==3 and [.[].revision]==[0,1,2] and
+              .[0].source_sha256!=.[1].source_sha256 and .[1].source_sha256==.[2].source_sha256 and
+              ([.[].build_inputs_id]|unique|length)==3 and ([.[].executable_sha256]|unique|length)==3) and
             .source==$direct[0].source_commit and .tree==$direct[0].source_tree and
             (.run+"/"+.attempt)==$direct[0].run and .observer_sha256==$observer and
             .verifier_sha256["expense_window.py"]==$verifier and .builder_sha256==$builder and .extension_sha256==$extension and
@@ -1058,9 +1081,7 @@ jobs:
             .native_session==false and .database_applied==false and .release_authority==false and
             (.install|.version=="1.135.06055" and .extension_id=="rentgen.expense-debug" and
               (.vsix_sha256|digest) and (.extension_tree_sha256|digest)) and
-            (.observation|session(1) and (.restart|.fresh_session==true and .fresh_source_uri==true and
-              .points_cleared==true and .reused_numbers==true and .current_requests_verified==true and
-              .old_requests_rejected==["source","scopes","variables"] and (.observation|session(2))))
+            (.observation|session(1) and (.restart|restart(2)) and (.snapshot|restart(0)))
           ' output/saved-editor.json
       - name: Upload only the replay and installed window reports
         if: always()

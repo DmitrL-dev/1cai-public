@@ -11,11 +11,13 @@ const {debug, workspace} = vscode;
 const ID = 'rentgen.expense-debug';
 const COMMAND = 'rentgenExpense.debugDemo';
 const SAVED = ['rentgenExpense.debugSave1', 'rentgenExpense.debugSave2'];
+const HISTORY = [...SAVED, 'rentgenExpense.debugSnapshot'];
 const TYPE = 'rentgen-expense';
 const PLATFORM = process.platform + '-' + process.arch;
 const WINDOWS = PLATFORM === 'win32-x64';
 const CLI = path.join(__dirname, 'bin', WINDOWS ? 'rentgen-expense.exe' : 'rentgen-expense');
 const SECOND = path.join(__dirname, 'bin', WINDOWS ? 'rentgen-expense-2.exe' : 'rentgen-expense-2');
+const SNAPSHOT = path.join(__dirname, 'bin', WINDOWS ? 'rentgen-expense-snapshot.exe' : 'rentgen-expense-snapshot');
 const SCENARIO = path.join(__dirname, 'data', 'expense.json');
 const HASH = /^[a-f0-9]{64}$/;
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -77,7 +79,7 @@ async function read(file, limit) {
   }
 }
 
-async function manifest(paired) {
+async function manifest(schema) {
   await directory(__dirname);
   const bytes = await read(path.join(__dirname, 'inputs.json'), 4096);
   const text = bytes.toString('utf8');
@@ -85,25 +87,33 @@ async function manifest(paired) {
   const fields = ['cli_sha256','scenario_sha256','source_sha256'];
   // Each variant has a flat, closed set of colon-free values. An extra
   // separator catches duplicate properties hidden by JSON.parse.
-  if (paired) fields.push('build_inputs_id', 'second_cli_sha256', 'second_build_inputs_id');
-  check(value?.schema === (paired ? 2 : 1) && typeof value.platform === 'string' &&
+  if (schema !== 1) fields.push('build_inputs_id', 'second_cli_sha256', 'second_build_inputs_id');
+  if (schema === 3) fields.push('snapshot_cli_sha256', 'snapshot_source_sha256', 'snapshot_build_inputs_id');
+  check(value?.schema === schema && typeof value.platform === 'string' &&
     Object.keys(value).length === fields.length + 2 && text.split(':').length === fields.length + 3 &&
     fields.every(key => typeof value[key] === 'string' && value[key].length === 64 && HASH.test(value[key])));
-  if (paired) check((WINDOWS || PLATFORM === 'linux-x64') && value.platform === PLATFORM &&
+  if (schema !== 1) check((WINDOWS || PLATFORM === 'linux-x64') && value.platform === PLATFORM &&
     value.cli_sha256 !== value.second_cli_sha256 && value.build_inputs_id !== value.second_build_inputs_id);
+  if (schema === 3) check(value.snapshot_source_sha256 !== value.source_sha256 &&
+    ![value.cli_sha256, value.second_cli_sha256].includes(value.snapshot_cli_sha256) &&
+    ![value.build_inputs_id, value.second_build_inputs_id].includes(value.snapshot_build_inputs_id));
   return Object.freeze({...value, digest:sha(bytes)});
 }
 
 async function verify(pins) {
-  check((await manifest(pins.schema === 2)).digest === pins.digest);
+  check((await manifest(pins.schema)).digest === pins.digest);
   await directory(path.dirname(SCENARIO));
   check(sha(await read(SCENARIO, 256 * 1024)) === pins.scenario_sha256);
   await directory(path.dirname(CLI));
   if (!WINDOWS) await fs.access(CLI, constants.X_OK);
   check(sha(await read(CLI, 64 * 1024 * 1024)) === pins.cli_sha256);
-  if (pins.schema === 2) {
+  if (pins.schema !== 1) {
     if (!WINDOWS) await fs.access(SECOND, constants.X_OK);
     check(sha(await read(SECOND, 64 * 1024 * 1024)) === pins.second_cli_sha256);
+  }
+  if (pins.schema === 3) {
+    if (!WINDOWS) await fs.access(SNAPSHOT, constants.X_OK);
+    check(sha(await read(SNAPSHOT, 64 * 1024 * 1024)) === pins.snapshot_cli_sha256);
   }
 }
 
@@ -148,9 +158,11 @@ exports.activate = async context => {
   const supported = (WINDOWS || PLATFORM === 'linux-x64') && installed(context);
   // Bind inputs.json once per activation, then recheck it at both boundaries.
   const commands = context.extension?.packageJSON?.contributes?.commands;
-  const paired = Array.isArray(commands) && commands.length === 2 &&
-    SAVED.every((id, i) => commands[i]?.command === id);
-  const pins = supported ? await manifest(paired).catch(() => undefined) : undefined;
+  const declares = ids => Array.isArray(commands) && commands.length === ids.length &&
+    ids.every((id, i) => commands[i]?.command === id);
+  const variants = declares(HISTORY) ? HISTORY : declares(SAVED) ? SAVED : [COMMAND];
+  const paired = variants.length > 1;
+  const pins = supported ? await manifest(variants.length).catch(() => undefined) : undefined;
 
   function blocked(ownId) {
     if (!supported || (pins && pins.platform !== PLATFORM) || vscode.env.uiKind !== vscode.UIKind.Desktop)
@@ -338,11 +350,11 @@ exports.activate = async context => {
     return {uri, same};
   }
 
-  function verifyModel(doc, same) {
+  function verifyModel(start, doc, same) {
     check(same(doc.uri) && !doc.isClosed && !doc.isDirty && doc.languageId === 'rentgen-expense-bsl');
     // The text model can strip the single UTF-8 signature from the wire text.
     const text = doc.getText();
-    check(sha(text.startsWith('\uFEFF') ? text : '\uFEFF' + text) === pins.source_sha256);
+    check(sha(text.startsWith('\uFEFF') ? text : '\uFEFF' + text) === start.config.sourceSha256);
   }
 
   // On a cold workbench the native debug: provider can be registered after
@@ -357,8 +369,8 @@ exports.activate = async context => {
     const {uri, same} = sourceAddress(session, {name:'Module.bsl', path:'/Module.bsl', sourceReference:1});
     const doc = await openEntry(uri, current);
     check(doc && current());
-    verifyModel(doc, same);
-    const result = await session.customRequest('rentgenModelReady', {sourceSha256:pins.source_sha256, ...start.binding});
+    verifyModel(start, doc, same);
+    const result = await session.customRequest('rentgenModelReady', {sourceSha256:start.config.sourceSha256, ...start.binding});
     check(result && typeof result === 'object' && !Array.isArray(result) && !Object.keys(result).length);
   }
 
@@ -393,7 +405,7 @@ exports.activate = async context => {
       source.sourceReference === 1 && (paired ? source.adapterData?.buildInputsId === start.binding.buildInputsId &&
         Object.keys(source.adapterData).length === 1 : !source.adapterData?.buildInputsId) &&
       Array.isArray(source.checksums) && source.checksums.length === 1 &&
-      source.checksums[0]?.algorithm === 'SHA256' && source.checksums[0].checksum === pins.source_sha256 &&
+      source.checksums[0]?.algorithm === 'SHA256' && source.checksums[0].checksum === start.config.sourceSha256 &&
       Number.isSafeInteger(frame.line) && frame.line > 0 &&
       Number.isSafeInteger(frame.column) && frame.column > 0);
     start.entryStage = 'URI';
@@ -408,7 +420,7 @@ exports.activate = async context => {
       return;
     }
     start.entryStage = 'MODEL';
-    verifyModel(doc, same);
+    verifyModel(start, doc, same);
     const line = frame.line - 1, column = frame.column - 1;
     check(line < doc.lineCount && column <= doc.lineAt(line).text.length);
     const editor = vscode.window.activeTextEditor;
@@ -569,7 +581,7 @@ exports.activate = async context => {
         await verify(pins).catch(() => { throw new Error(INVALID); });
         // Workspace, session and authorization may change while hashing.
         if (pending !== start || !belongs(start, session) || blocked(session.id)) throw new Error(COMMAND_ONLY);
-        const adapter = new vscode.DebugAdapterExecutable(start.second ? SECOND : CLI,
+        const adapter = new vscode.DebugAdapterExecutable(start.binary,
           ['dap', SCENARIO, '6'], {cwd:__dirname});
         start.session = session;
         return adapter;
@@ -580,17 +592,24 @@ exports.activate = async context => {
     }
   }));
 
-  async function launch(second, args) {
+  async function launch(variant, args) {
     if (args.length) return refused(paired ? 'Запустите отладку сохранения из палитры команд без параметров.' : COMMAND_ONLY);
     if (pending || running) return refused(BUSY);
     const reason = blocked();
     if (reason) return refused(reason);
-    const binding = paired ? {buildInputsId:second ? pins.second_build_inputs_id : pins.build_inputs_id} : {};
-    const name = paired ? 'Расходная накладная · шаг 6 · сохранение ' + (second ? 2 : 1) : 'Расходная накладная · шаг 6';
-    const start = pending = {second, binding, ticket:randomUUID(), entryStage:'PENDING', previousEditor:vscode.window.activeTextEditor,
+    // The command selects one whole row. Never combine the binary of one
+    // capture with the model or the operation ID of a different one.
+    const snapshot = variant === HISTORY[2];
+    const second = variant === SAVED[1];
+    const binary = snapshot ? SNAPSHOT : second ? SECOND : CLI;
+    const buildInputsId = snapshot ? pins.snapshot_build_inputs_id : second ? pins.second_build_inputs_id : pins.build_inputs_id;
+    const binding = paired ? {buildInputsId} : {};
+    const suffix = snapshot ? ' · исходный снимок' : paired ? ' · сохранение ' + (second ? 2 : 1) : '';
+    const name = 'Расходная накладная · шаг 6' + suffix;
+    const start = pending = {binary, binding, ticket:randomUUID(), entryStage:'PENDING', previousEditor:vscode.window.activeTextEditor,
       previousTab:vscode.window.tabGroups?.activeTabGroup.activeTab, config:{
       type:TYPE, request:'launch', name, stopOnEntry:true, rentgenWaitForModel:true, ...binding,
-      scenarioSha256:pins.scenario_sha256, sourceSha256:pins.source_sha256
+      scenarioSha256:pins.scenario_sha256, sourceSha256:snapshot ? pins.snapshot_source_sha256 : pins.source_sha256
     }};
     try {
       await verify(pins);
@@ -613,12 +632,9 @@ exports.activate = async context => {
     }
   }
 
-  // The Linux comparison package declares two fixed commands. A workspace
-  // configuration, command argument or environment variable cannot select a build.
-  if (paired) {
-    for (const [index, id] of SAVED.entries())
-      add(vscode.commands.registerCommand(id, (...args) => launch(index === 1, args)));
-  } else add(vscode.commands.registerCommand(COMMAND, (...args) => launch(false, args)));
+  // No workspace setting or command argument can select an executable.
+  for (const id of variants)
+    add(vscode.commands.registerCommand(id, (...args) => launch(id, args)));
 
   // Read-only failure context. No source text, identifiers, host paths or
   // error messages escape. Consumers must observe the actual UI separately.

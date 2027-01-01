@@ -93,25 +93,31 @@ def verify_install(extensions, raw, pins, *, paired=False):
     expected = {"cli_sha256", "source_sha256", "scenario_sha256"}
     if paired:
         expected.update(("build_inputs_id", "second_cli_sha256", "second_build_inputs_id"))
+        expected.update(common.SNAPSHOT_PINS)
     require(set(pins) == expected and all(isinstance(v, str) and re.fullmatch("[a-f0-9]{64}", v)
                                           for v in pins.values()), "PINS")
     require(files["bin/rentgen-expense.exe"]["sha256"] == pins["cli_sha256"] and
             files["data/expense.json"]["sha256"] == pins["scenario_sha256"], "PAYLOAD")
     second = "bin/rentgen-expense-2.exe"
+    snapshot = "bin/rentgen-expense-snapshot.exe"
     if paired:
         require(pins["second_cli_sha256"] != pins["cli_sha256"]
                 and pins["second_build_inputs_id"] != pins["build_inputs_id"]
                 and files.get(second, {}).get("sha256") == pins["second_cli_sha256"], "PAIR")
+        require(pins["snapshot_source_sha256"] != pins["source_sha256"] and
+                all(pins["snapshot_" + key] not in (pins[key], pins["second_" + key])
+                    for key in ("cli_sha256", "build_inputs_id")) and
+                files.get(snapshot, {}).get("sha256") == pins["snapshot_cli_sha256"], "SNAPSHOT")
     else:
-        require(second not in files, "PAIR")
+        require(second not in files and snapshot not in files, "PAIR")
     installed = binding.decoded(read(extension / "inputs.json", 4096))
-    wanted = dict(schema=2 if paired else 1, platform=TARGET, **pins)
+    wanted = dict(schema=3 if paired else 1, platform=TARGET, **pins)
     require(binding.encoded(installed) == binding.encoded(wanted), "PINS")
     return receipt(files)
 
 
 def package_path(root, paired):
-    return root / "expense-two-saves.vsix" if paired else PACKAGE
+    return root / "expense-history.vsix" if paired else PACKAGE
 
 
 def launch(root, pins=None, *, paired=False):
@@ -207,7 +213,7 @@ def exercise(root, raw, observer, pins, *, paired=False):
     window_job = run_owned(root, OwnedProcess, pins, paired=paired)
     archive._plain_directory(profile)
     require([entry.name for entry in profile.iterdir()] == ["observation.json"], "NO_OBSERVATION")
-    observation = common.verify_closed_window(binding.decoded(read(profile / "observation.json", 4096)),
+    observation = common.verify_closed_window(binding.decoded(read(profile / "observation.json", 8192 if paired else 4096)),
                                                PIN["api_version"], pins, root / "editor-user", paired=paired)
     require(workbench.tree(editor) == entries and workbench.tree(root / "observer") == bundle, "EDITOR")
     require(verify_install(root / "extensions", raw, pins, paired=paired) == installed
@@ -245,8 +251,12 @@ def saved_pins(replay, original, scenario):
     require(first["build_inputs_id"] == second["other_build_inputs_id"]
             != second["build_inputs_id"] == first["other_build_inputs_id"]
             and first["executable_sha256"] != second["executable_sha256"], "SAVED_PAIR")
+    require(all(baseline[k] not in (first[k], second[k])
+                for k in ("build_inputs_id", "executable_sha256")), "SAVED_SNAPSHOT")
     return dict(cli_sha256=first["executable_sha256"], second_cli_sha256=second["executable_sha256"],
                 build_inputs_id=first["build_inputs_id"], second_build_inputs_id=second["build_inputs_id"],
+                snapshot_build_inputs_id=baseline["build_inputs_id"], snapshot_source_sha256=original,
+                snapshot_cli_sha256=baseline["executable_sha256"],
                 scenario_sha256=scenario, source_sha256=first["source_sha256"])
 
 
@@ -267,21 +277,21 @@ def saved_window(temp, context, tree, checkout, observer, support, builder, dest
         replay = driver.replay_in(folder, context["source"], tree)
         require(replay["verifier_sha256"] == support[script], "SAVED_VERIFIER")
         pins = saved_pins(replay, original, scenario)
-        programs = (folder / "program-1.exe", folder / "program-2.exe")
-        records = replay["builds"][1:]
+        programs = tuple(folder / f"program-{n}.exe" for n in range(3))
+        records = replay["builds"]
 
         def package():
             for path, row in zip(programs, records, strict=True):
                 require(binding.digest(read(path, 64 * binding.MIB)) == row["executable_sha256"], "SAVED_EXE")
             require(binding.digest(read(notices, 4 * binding.MIB)) == notice_pin, "SAVED_NOTICES")
-            return builder.build_saved_bytes(*programs, notices, records, platform=TARGET)
+            return builder.build_saved_bytes(*programs[1:], notices, records, platform=TARGET, snapshot=programs[0])
 
         raw = package()
         print("SAVED_WINDOWS_INPUTS_MATCH", flush=True)
         result = installed_window(temp, raw, observer, pins, paired=True)
         require(raw == package(), "SAVED_PACKAGE")
         print("SAVED_WINDOWS_OUTPUTS_MATCH", flush=True)
-    inputs.save(destination, dict(schema=1, **context, tree=tree, native_session=False,
+    inputs.save(destination, dict(schema=2, **context, tree=tree, native_session=False,
                                   scope="expense-saved-installed-vscodium-windows-x64",
                                   release_authority=False, database_applied=False, replay=replay,
                                   observer_sha256=binding.digest(observer), verifier_sha256=support,

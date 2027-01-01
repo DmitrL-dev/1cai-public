@@ -150,24 +150,35 @@ def build_bytes(cli: Path, notices: Path, platform: str, sha256: str) -> bytes:
 
 
 def build_saved_bytes(first: Path, second: Path, notices: Path, records: list[dict], *,
-                      platform: str = "linux-x64") -> bytes:
+                      platform: str = "linux-x64", snapshot: Path | None = None) -> bytes:
     """Internal comparison. No arbitrary filenames or steps in the VSIX."""
     if platform not in BINARIES:
         raise ValueError("Unsupported target platform")
-    if len(records) != 2 or any(not isinstance(r, dict) or type(r.get("revision")) is not int or r["revision"] != i or
-                                any(not isinstance(r.get(k), str) or not re.fullmatch("[a-f0-9]{64}", r[k])
-                                    for k in ("build_inputs_id", "executable_sha256", "source_sha256"))
-                                for i, r in enumerate(records, 1)):
-        raise ValueError("Expected two ordered saved builds")
-    a, b = records
+    origin = 1 if snapshot is None else 0
+    if len(records) != 3 - origin or any(
+        not isinstance(r, dict) or type(r.get("revision")) is not int or r["revision"] != i or
+        any(not isinstance(r.get(k), str) or not re.fullmatch("[a-f0-9]{64}", r[k])
+            for k in ("build_inputs_id", "executable_sha256", "source_sha256"))
+        for i, r in enumerate(records, origin)
+    ):
+        raise ValueError("Expected two ordered saved builds" if origin else "Expected the snapshot and two saved builds")
+    a, b = records[-2:]
     if (a["source_sha256"] != b["source_sha256"] or a["build_inputs_id"] == b["build_inputs_id"]
             or a["executable_sha256"] == b["executable_sha256"]):
         raise ValueError("Expected distinct builds of one source")
     binary = "extension/bin/" + BINARIES[platform]
     files = {binary: _executable(first, platform, a["executable_sha256"]),
              _second(platform): _executable(second, platform, b["executable_sha256"])}
+    baseline = None
+    if snapshot is not None:
+        baseline = records[0]
+        if (baseline["source_sha256"] != hashlib.sha256(_read(MODULE)).hexdigest()
+                or baseline["source_sha256"] == a["source_sha256"]
+                or any(len({r[key] for r in records}) != 3 for key in ("build_inputs_id", "executable_sha256"))):
+            raise ValueError("Expected a distinct build of the original snapshot")
+        files[_snapshot(platform)] = _executable(snapshot, platform, baseline["executable_sha256"])
     return _archive(notices, platform, files, a["source_sha256"],
-                    (a["build_inputs_id"], b["build_inputs_id"]))
+                    (a["build_inputs_id"], b["build_inputs_id"]), baseline)
 
 
 def _second(platform):
@@ -175,7 +186,11 @@ def _second(platform):
     return "extension/bin/" + name
 
 
-def _archive(notices, platform, binaries, source, saves=None):
+def _snapshot(platform):
+    return "extension/bin/rentgen-expense-snapshot" + (".exe" if platform == "win32-x64" else "")
+
+
+def _archive(notices, platform, binaries, source, saves=None, baseline=None):
     license_bytes = _read(ROOT / "LICENSE")
     notice_bytes = _read(notices)
     _check_notices(notice_bytes, license_bytes)
@@ -193,6 +208,14 @@ def _archive(notices, platform, binaries, source, saves=None):
         doc["description"] = "Учебная проверка двух сборок одного текста. Обе команды открывают шестой шаг."
         commands = [dict(command=f"rentgenExpense.debugSave{i}", category="Рентген",
                          title=f"Отладить накладную · сохранение {i}") for i in (1, 2)]
+        if baseline is not None:
+            inputs.update(schema=3, snapshot_build_inputs_id=baseline["build_inputs_id"],
+                          snapshot_cli_sha256=hashlib.sha256(binaries[_snapshot(platform)]).hexdigest(),
+                          snapshot_source_sha256=baseline["source_sha256"])
+            doc["displayName"] = "Рентген. Снимок и два сохранения накладной"
+            doc["description"] = "Откройте шаг 6 в исходном снимке или в одном из двух сохранений."
+            commands.append(dict(command="rentgenExpense.debugSnapshot", category="Рентген",
+                                 title="Отладить накладную · исходный снимок"))
         doc["activationEvents"] = ["onCommand:" + c["command"] for c in commands] + ["onDebug"]
         doc["contributes"]["commands"] = commands
         package = json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode()

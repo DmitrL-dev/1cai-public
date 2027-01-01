@@ -136,23 +136,39 @@ function emptyWindow() {
   return localBlankWindow() && workspace.isTrusted === true;
 }
 
-// A separate hosted exercise packages two fixed programs of the same edited
-// module. Only the private verifier supplies the expected digests. The installed
-// debugger gets its build identities exclusively from its own inputs.json.
-function savedBuild(second) {
+// The hosted exercise compares identical saves, then returns to the original
+// module. Only this verifier receives expected digests from the driver. The
+// installed debugger reads its build identities from its own inputs.json.
+function savedBuild(second, snapshot) {
   const pair = [process.env.RENTGEN_EXPENSE_BUILD_INPUTS_ID, process.env.RENTGEN_EXPENSE_SECOND_BUILD_INPUTS_ID];
   const otherCli = process.env.RENTGEN_EXPENSE_SECOND_CLI_SHA256;
-  if ([...pair, otherCli].every(value => value === undefined)) return;
+  const snapshotId = process.env.RENTGEN_EXPENSE_SNAPSHOT_BUILD_INPUTS_ID;
+  const snapshotSource = process.env.RENTGEN_EXPENSE_SNAPSHOT_SOURCE_SHA256;
+  const snapshotCli = process.env.RENTGEN_EXPENSE_SNAPSHOT_CLI_SHA256;
+  const extra = [snapshotId, snapshotSource, snapshotCli];
+  const history = extra.some(value => value !== undefined);
+  if (!history && !snapshot && [...pair, otherCli].every(value => value === undefined)) return;
   check(pair[0] !== pair[1] && otherCli !== cli &&
-    [...pair, otherCli].every(value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)));
+    [...pair, otherCli, ...(history ? extra : [])].every(value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)));
+  if (history) check(!pair.includes(snapshotId) && snapshotSource !== source && ![cli, otherCli].includes(snapshotCli));
+  if (snapshot) {
+    check(history && second);
+    return {id:snapshotId, other:pair[1], cli:snapshotCli, snapshot:true,
+      command:'rentgenExpense.debugSnapshot', alternate:'rentgenExpense.debugSave2',
+      config:{...config, name:config.name + ' · исходный снимок', buildInputsId:snapshotId, sourceSha256:snapshotSource}};
+  }
   const index = second ? 1 : 0;
-  return {id:pair[index], other:pair[1-index], cli:second ? otherCli : cli,
+  return {history, id:pair[index], other:pair[1-index], cli:second ? otherCli : cli,
     command:'rentgenExpense.debugSave' + (index + 1), alternate:'rentgenExpense.debugSave' + (2 - index),
     config:{...config, name:config.name + ' · сохранение ' + (index + 1), buildInputsId:pair[index]}};
 }
 
+function isEdited(state) {
+  return Boolean(state.save && !state.save.snapshot);
+}
+
 function lineAt(state, original) {
-  return original + (state.save ? 1 : 0);
+  return original + (isEdited(state) ? 1 : 0);
 }
 
 function allowed(value, state) {
@@ -168,7 +184,7 @@ function moduleSource(value, state) {
       Object.keys(value.adapterData).length !== 1)) return false;
   return value?.name === moduleName && value.path === '/' + moduleName && value.sourceReference === 1 &&
     Array.isArray(value.checksums) && value.checksums.length === 1 && value.checksums[0]?.algorithm === 'SHA256' &&
-    value.checksums[0].checksum === source;
+    value.checksums[0].checksum === (state?.save?.config ?? config).sourceSha256;
 }
 
 function modelStage(state) {
@@ -268,7 +284,7 @@ function tracker(state) {
     } else if (cmd === 'source') {
       check(success === true && args.sourceReference === 1 && body.mimeType === 'text/x-rentgen-expense-bsl' &&
         typeof body.content === 'string' && body.content.startsWith('\uFEFF') &&
-        hash(body.content) === source);
+        hash(body.content) === (state.save?.config ?? config).sourceSha256);
       // A second load cannot satisfy the first request's deadline.
       if (seq === state.sourceRequest) state.content = body.content;
       if (seq === state.modelSourceRequest) state.modelContent = true;
@@ -307,7 +323,8 @@ function tracker(state) {
       }
       if (state.save && (cmd === 'source' || cmd === 'setBreakpoints')) {
         const refusal = state.foreignProbe;
-        if (refusal && refusal.cmd === cmd && !refusal.seq && args.source?.adapterData?.buildInputsId === state.save.other) {
+        if (refusal && refusal.cmd === cmd && !refusal.seq && !moduleSource(args?.source, state) &&
+            moduleSource(args?.source, {save:{id:refusal.id, config:{sourceSha256:refusal.checksum}}})) {
           refusal.seq = seq;
           pending.set(seq, {cmd, args, refusal});
           return;
@@ -327,7 +344,7 @@ function tracker(state) {
       }
       if (cmd === 'rentgenModelReady') {
         if (movement !== 'launch' || state.modelRequest || state.stops.length || !state.content || !state.modelContent ||
-            args?.sourceSha256 !== source || Object.keys(args).length !== (state.save ? 2 : 1) ||
+            args?.sourceSha256 !== (state.save?.config ?? config).sourceSha256 || Object.keys(args).length !== (state.save ? 2 : 1) ||
             (state.save && args.buildInputsId !== state.save.id)) {
           state.failure ??= 'DAP_RENTGENMODELREADY';
           return;
@@ -582,8 +599,8 @@ async function inspect(state, index, line, reason, product) {
     locals.get('Движения.Количество()') === 0);
   if (index < 2) check(!locals.has('Проведение') && !locals.has('Пара.Ключ'));
   else check(locals.get('Проведение') === true && locals.get('Пара.Ключ') === 'CABLE' &&
-    locals.get('Пара.Значение') === (state.save ? 110002 : 110000) &&
-    locals.get('Остатки[Пара.Ключ]') === (state.save ? 107498 : 107500));
+    locals.get('Пара.Значение') === (isEdited(state) ? 110002 : 110000) &&
+    locals.get('Остатки[Пара.Ключ]') === (isEdited(state) ? 107498 : 107500));
   check(active(state, top) && visible(state, line) === doc && !doc.isDirty &&
     doc.version === state.version && state.stops.length === index + 1);
   return {line:top.line, caller:caller.line, reason:stop.reason, method, locals,
@@ -741,23 +758,34 @@ async function stopAtShortage(state, command, owned) {
   return hit;
 }
 
-async function rejectOtherBuild(state) {
+async function rejectOtherBuild(state, previous) {
   stage = 'FOREIGN_BUILD';
   const current = state.stops[0].frames[0].source;
   check(moduleSource(current, state) && state.announced && state.modelReady &&
     state.entry?.frame === state.stops[0].frames[0].id && state.doc && state.stops.length === 1 &&
     visible(state, lineAt(state, 67)) === state.doc && !state.doc.isDirty);
-  // Only the save ID changes. The SHA, path and reference are all correct.
-  const wrong = {...current, adapterData:{buildInputsId:state.save.other}};
+  // Try the correct text with the other ID first. On return to the snapshot
+  // check the previous checksum alone, then replay the complete prior source.
+  const sources = [['', {...current, adapterData:{buildInputsId:state.save.other}}]];
+  if (state.save.snapshot) {
+    const old = previous.stops[0].frames[0].source;
+    check(moduleSource(old, previous) && previous.save.id === state.save.other &&
+      previous.content !== state.content && previous.doc !== state.doc &&
+      old.checksums[0].checksum !== current.checksums[0].checksum);
+    sources.push(['checksum.', {...current, checksums:old.checksums}], ['previous.', old]);
+  }
   const rejected = [];
-  for (const [cmd, args] of [['source',{sourceReference:1, source:wrong}],
-    ['setBreakpoints',{source:wrong, breakpoints:[{line:lineAt(state, 93)}]}]]) {
-    const probe = state.foreignProbe = {cmd};
-    const failed = await request(state, cmd, args).then(() => false, () => true);
-    check(failed);
-    await wait(state, () => probe.refused);
-    state.foreignProbe = undefined;
-    rejected.push(cmd);
+  for (const [prefix, wrong] of sources) {
+    for (const [cmd, args] of [['source',{sourceReference:1, source:wrong}],
+      ['setBreakpoints',{source:wrong, breakpoints:[{line:lineAt(state, 93)}]}]]) {
+      check(!moduleSource(wrong, state));
+      const probe = state.foreignProbe = {cmd, id:wrong.adapterData.buildInputsId, checksum:wrong.checksums[0].checksum};
+      const failed = await request(state, cmd, args).then(() => false, () => true);
+      check(failed);
+      await wait(state, () => probe.refused);
+      state.foreignProbe = undefined;
+      rejected.push(prefix + cmd);
+    }
   }
   // The failed requests cannot supply the positive observation.
   const body = await request(state, 'source', {sourceReference:1, source:current});
@@ -767,7 +795,7 @@ async function rejectOtherBuild(state) {
 }
 
 // Frame, variable and source references are local to the adapter process.
-// At its first stop the second adapter deliberately reuses all three numbers.
+// At its first stop each new adapter deliberately reuses all three numbers.
 // The host must not route a terminated session's request to the new process.
 async function previousSession(state, old) {
   stage = 'RESTART_SESSION';
@@ -824,7 +852,7 @@ async function run(state, subscriptions, previous) {
   await installed(product);
   live(state);
   check(!debug.activeDebugSession && !debug.breakpoints.length);
-  state.save = savedBuild(Boolean(previous));
+  state.save = savedBuild(Boolean(previous), state.snapshot);
   state.conditional = !state.save && !previous;
   if (previous && !windows && !state.save) state.keys = [];
   function command(id) {
@@ -871,7 +899,7 @@ async function run(state, subscriptions, previous) {
   await wait(state, () => product.isActive && state.session);
   const seen = [await inspect(state, 0, lineAt(state, 67), 'entry', product)];
   state.entry = {frame:seen[0].frame, reference:seen[0].reference};
-  if (state.save) state.crossed = await rejectOtherBuild(state);
+  if (state.save) state.crossed = await rejectOtherBuild(state, previous);
   if (previous) state.rejected = await previousSession(state, previous);
   stage = 'BUSY';
   check(await command(state.save?.alternate ?? launchCommand) === false && debug.activeDebugSession?.id === state.id);
@@ -969,6 +997,12 @@ function mayQuit(state) {
     (!debug.activeDebugSession || (state.session && debug.activeDebugSession.id === state.session.id));
 }
 
+function restartRecord(state, observation) {
+  return {...(state.keys ? {shortcuts:state.keys} : {}),
+    fresh_session:true, fresh_source_uri:true, points_cleared:true, reused_numbers:true,
+    old_requests_rejected:state.rejected, current_requests_verified:true, observation};
+}
+
 async function observe(context) {
   let state = {stops:[], refused:new Set()};
   const owner = await privateWindow(context);
@@ -985,10 +1019,19 @@ async function observe(context) {
       const first = result;
       state = {stops:[], refused:new Set()};
       const second = await record(state, previous);
-      result = second.error ? second : {...first, schema:state.save ? 4 : windows ? 2 : 3, restart:{
-        ...(state.keys ? {shortcuts:state.keys} : {}),
-        fresh_session:true, fresh_source_uri:true, points_cleared:true, reused_numbers:true,
-        old_requests_rejected:state.rejected, current_requests_verified:true, observation:second}};
+      result = second.error ? second : {...first, schema:state.save?.history ? 5 : state.save ? 4 : windows ? 2 : 3,
+        restart:restartRecord(state, second)};
+      if (!result.error && !state.failure && !state.foreign && state.save?.history) {
+        await privateRoot(context, profile);
+        const lastSave = state;
+        state = {snapshot:true, stops:[], refused:new Set()};
+        const snapshot = await record(state, lastSave);
+        if (snapshot.error) result = snapshot;
+        else {
+          check(previous.id !== state.id && previous.doc !== state.doc && previous.content !== state.content);
+          result.snapshot = restartRecord(state, snapshot);
+        }
+      }
     }
     await privateRoot(context, profile);
     if (!emptyWindow()) state.failure ??= 'WORKSPACE';

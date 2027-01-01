@@ -80,26 +80,55 @@ def _session(doc, api_version, pins, schema):
                 stale_frame=True, stale_variables=True, terminated=True)
 
 
+SNAPSHOT_PINS = {"snapshot_cli_sha256", "snapshot_source_sha256", "snapshot_build_inputs_id"}
+
+
 def _saved_sessions(doc, api_version, pins):
     fields = {"cli_sha256", "source_sha256", "scenario_sha256", "build_inputs_id",
               "second_cli_sha256", "second_build_inputs_id"}
+    history = "snapshot_build_inputs_id" in pins
+    if history:
+        fields.update(SNAPSHOT_PINS)
     require(set(pins) == fields and
             all(isinstance(v, str) and re.fullmatch("[a-f0-9]{64}", v) for v in pins.values()) and
             pins["cli_sha256"] != pins["second_cli_sha256"] and
             pins["build_inputs_id"] != pins["second_build_inputs_id"], "PINS")
+    if history:
+        require(pins["snapshot_source_sha256"] != pins["source_sha256"] and
+                all(pins["snapshot_" + key] not in (pins[key], pins["second_" + key])
+                    for key in ("build_inputs_id", "cli_sha256")), "PINS")
 
     def expected(value, index):
         prefix = "" if index == 1 else "second_"
         identity = {"cli_sha256": pins[prefix + "cli_sha256"], "source_sha256": pins["source_sha256"],
                     "scenario_sha256": pins["scenario_sha256"]}
-        session = _session(value, api_version, identity, 4 if index == 1 else 1)
+        session = _session(value, api_version, identity, (5 if history else 4) if index == 1 else 1)
         session.update(build_inputs_id=pins[prefix + "build_inputs_id"], loaded_before_model=True,
                        command="rentgenExpense.debugSave" + str(index), lines=[68, 72, 94, 93],
                        callers=[49] * 4, requested=110002, available=107498,
                        foreign_refused=["source", "setBreakpoints"])
         return session
 
-    return expected(doc, 1), expected(doc["restart"].get("observation"), 2)
+    first = expected(doc, 1)
+    second = expected(doc["restart"].get("observation"), 2)
+    if history:
+        snapshot = doc.get("snapshot")
+        require(type(snapshot) is dict, "OBSERVATION")
+        identity = dict(cli_sha256=pins["snapshot_cli_sha256"], source_sha256=pins["snapshot_source_sha256"],
+                        scenario_sha256=pins["scenario_sha256"])
+        original = _session(snapshot.get("observation"), api_version, identity, 1)
+        original.update(build_inputs_id=pins["snapshot_build_inputs_id"], loaded_before_model=True,
+                        command="rentgenExpense.debugSnapshot",
+                        foreign_refused=["source", "setBreakpoints", "checksum.source", "checksum.setBreakpoints",
+                                         "previous.source", "previous.setBreakpoints"])
+        first["snapshot"] = _restart(original)
+    return first, second
+
+
+def _restart(observation):
+    return dict(fresh_session=True, fresh_source_uri=True, points_cleared=True, reused_numbers=True,
+                old_requests_rejected=["source", "scopes", "variables"], current_requests_verified=True,
+                observation=observation)
 
 
 def verify_observation(doc, api_version, pins, *, keyboard=False, paired=False):
@@ -125,9 +154,7 @@ def verify_observation(doc, api_version, pins, *, keyboard=False, paired=False):
                         reasons=["entry", "step", "breakpoint", "breakpoint", "step"],
                         conditional=dict(line=92, sku="CABLE", requested=110000, available=107500, removed=True))
         restart = _session(again.get("observation"), api_version, pins, 1)
-    expected["restart"] = dict(fresh_session=True, fresh_source_uri=True, points_cleared=True,
-                               reused_numbers=True, old_requests_rejected=["source", "scopes", "variables"],
-                               current_requests_verified=True, observation=restart)
+    expected["restart"] = _restart(restart)
     if keyboard:
         expected["restart"]["shortcuts"] = [
             dict(key="F10", line=67, request="next"),
@@ -340,16 +367,19 @@ def main(*, saved=None):
     if paired:
         folder, records = saved
         editor._plain(folder)
-        first, second = records
-        package = folder / "expense-two-saves.vsix"
+        baseline, first, second = records
+        package = folder / "expense-history.vsix"
         pins = dict(cli_sha256=first["executable_sha256"], second_cli_sha256=second["executable_sha256"],
                     build_inputs_id=first["build_inputs_id"], second_build_inputs_id=second["build_inputs_id"],
-                    scenario_sha256=binding.digest(scenario), source_sha256=first["source_sha256"])
-        require(pins["source_sha256"] != binding.digest(module), "SOURCE")
+                    scenario_sha256=binding.digest(scenario), source_sha256=first["source_sha256"],
+                    snapshot_source_sha256=baseline["source_sha256"], snapshot_cli_sha256=baseline["executable_sha256"],
+                    snapshot_build_inputs_id=baseline["build_inputs_id"])
+        require(pins["source_sha256"] != binding.digest(module) == pins["snapshot_source_sha256"], "SOURCE")
         parts = (folder / "program-1", folder / "program-2", folder / "NOTICES.txt", records)
-        private(package, builder.build_saved_bytes(*parts), 0o400)
+        snapshot = folder / "program-0"
+        private(package, builder.build_saved_bytes(*parts, snapshot=snapshot), 0o400)
         raw = binding.read(package, 134 * binding.MIB)
-        require(raw == builder.build_saved_bytes(*parts), "PACKAGE")
+        require(raw == builder.build_saved_bytes(*parts, snapshot=snapshot), "PACKAGE")
     else:
         cli = ROOT / "output/expense/rentgen-expense"
         editor._plain(cli.parent)
@@ -379,8 +409,10 @@ def main(*, saved=None):
         if paired:
             require(files["bin/rentgen-expense-2"]["sha256"] == pins["second_cli_sha256"] and
                     os.access(extension / "bin/rentgen-expense-2", os.X_OK), "PAYLOAD")
+            require(files["bin/rentgen-expense-snapshot"]["sha256"] == pins["snapshot_cli_sha256"] and
+                    os.access(extension / "bin/rentgen-expense-snapshot", os.X_OK), "PAYLOAD")
         require(binding.decoded(binding.read(extension / "inputs.json", 4096))
-                == dict(schema=2 if paired else 1, platform=TARGET, **pins), "PINS")
+                == dict(schema=3 if paired else 1, platform=TARGET, **pins), "PINS")
         return editor._receipt(files)
 
     installed_tree = verify_install()
@@ -390,7 +422,7 @@ def main(*, saved=None):
     if not paired:
         require(driver_sha256 == binding.digest(binding.read(keyboard, 2 * binding.MIB)), "KEY_WINDOW")
     result = observation_path(profile, original, status)
-    observation = verify_closed_window(binding.decoded(checked(binding, result, 0o600, 4096)),
+    observation = verify_closed_window(binding.decoded(checked(binding, result, 0o600, 8192 if paired else 4096)),
                                        editor.PIN["api_version"], pins, root / "user-data",
                                        keyboard=not paired, paired=paired)
     require(commit == editor._editor(root / "editor", entries), "EDITOR")
@@ -407,7 +439,7 @@ def main(*, saved=None):
                    observation=observation, process_tree_closed=True, installed_bytes_rechecked=True,
                    native_session=False)
     if paired:
-        receipt.update(scope="expense-saved-installed-vscodium-linux-x64", release_authority=False,
+        receipt.update(schema=2, scope="expense-saved-installed-vscodium-linux-x64", release_authority=False,
                        database_applied=False, builder_sha256=binding.digest(checkout("integrations/expense-debug/build.py")),
                        extension_sha256=binding.digest(checkout("integrations/expense-debug/extension.cjs")))
         inputs.save(ROOT / "output/saved-editor.json", receipt)

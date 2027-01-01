@@ -1,0 +1,331 @@
+{
+  "direct_artifact": {
+    "id": 18411423875,
+    "name": "saved-expense-direct",
+    "bytes": 1745,
+    "sha256": "7573cbeff0a47e94629386965afd91a8e12c02a06931b9385dca95958ab12484"
+  },
+  "artifact": {
+    "id": 18412830190,
+    "name": "saved-editor-windows-x64",
+    "bytes": 3685,
+    "sha256": "f3b6782ef527c7ae2423a18304f10e2812590a5e3445db3405c160a1042c29ea"
+  },
+  "member": "saved-editor-windows.json",
+  "member_sha256": "07054ab9e7e95bf1a6a7b0e99eae7f4f4cb10b7b2769437d0195c8fe23a8fda5",
+  "report": {
+    "schema": 1,
+    "source": "4d578293647763f689eebed6a15b28ca572e326e",
+    "run": "53160990664",
+    "attempt": "1",
+    "tree": "5d022af630fa7b11fa96d3c38869b1082c13b4eb",
+    "native_session": false,
+    "scope": "expense-saved-installed-vscodium-windows-x64",
+    "release_authority": false,
+    "database_applied": false,
+    "replay": {
+      "schema": "rentgen.expense.saved-replay/2",
+      "scope": "replayed-saves-windows-owned-dap",
+      "client_sha256": "cecd72ca2399293bf29e99b22ce8607ec4bc11b050eb474ac77f3c8599561430",
+      "recording_sha256": "7f2e3b72f6f0b0a31f72a1a94c65ab1ba519e46be3842a0c8430f0e408aef843",
+      "overlap": {
+        "stacks": [
+          [
+            90,
+            49
+          ],
+          [
+            94,
+            49
+          ]
+        ],
+        "disconnected_revision": 1,
+        "survivor_revision": 2,
+        "survivor_lines": [
+          94,
+          93,
+          94
+        ],
+        "foreign_source_refusals": 3,
+        "position_milli": 60000,
+        "requested_milli": 110002,
+        "available_milli": 107498
+      },
+      "source_commit": "4d578293647763f689eebed6a15b28ca572e326e",
+      "source_tree": "5d022af630fa7b11fa96d3c38869b1082c13b4eb",
+      "run": "53160990664/1",
+      "direct_sha256": "8ccca11b1b43ef4922fa8a7d98cf08fed8814d796fdd83138742ed00fed872f6",
+      "verifier_sha256": "87931df976bac08bbe62c1f7944aca9ef4b976979d49196d760e3798866daebb",
+      "lock_sha256": "cc16692b64afef8179eb83d153e9fd830d04f3247e5980bf41f20b28b9913c1b",
+      "scenario_sha256": "6e4673b617382830fa758cb5a41acf015cde778c9324f0db97740af505081abc",
+      "rust": "1.92.0",
+      "profile": "dev",
+      "builds": [
+        {
+          "revision": 0,
+          "executable_sha256": "005a082655c9c8c114cac4130b72665b374ffa887fbfc6b08987e7244e046c1e",
+          "source_sha256": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496",
+          "build_inputs_id": "80f9c179646397e68eacb997c12a33c4ddfad6556dbe90418495c4419175a7e8",
+          "module_input_id": "d21f6b2897ac008addce838f7db181f5015533a7370fed5a7bacd4ebc173b1b0",
+          "stacks": [
+            [
+              67,
+              48
+            ],
+            [
+              89,
+              48
+            ]
+          ],
+          "stock_milli": 107500,
+          "ledger_matches": true,
+          "refusals": [
+            "DAP_INPUT_MISMATCH",
+            "DAP_INPUT_MISMATCH",
+            "DAP_STALE_REFERENCE",
+            "DAP_STALE_REFERENCE",
+            "DAP_INPUT_MISMATCH"
+          ],
+          "other_build_inputs_id": "d8b9f9f95af508306f45cc8f1514c37877fd35595dde66cdca4bfe28d8149f97",
+          "transcript_sha256": "7381bfe7000c24ecbbc64577c3148061bbe914a4a3640b6b0214e30b04e3eb46"
+        },
+        {
+          "revision": 1,
+          "executable_sha256": "33c707b255437bfd9d56841c925f80c5743052fd0736f21a322e938fa54dc7da",
+          "source_sha256": "256882406e461560926c649945b5c07d2886408c3a75301f977db36c50b4b37c",
+          "build_inputs_id": "d8b9f9f95af508306f45cc8f1514c37877fd35595dde66cdca4bfe28d8149f97",
+          "module_input_id": "b6666368485d0f6ec40e8d48d04b06ecc1cdf617d278cf1ea58cd3da9ad8b6a2",
+          "stacks": [
+            [
+              68,
+              49
+            ],
+            [
+              90,
+              49
+            ]
+          ],
+          "stock_milli": 107498,
+          "ledger_matches": false,
+          "refusals": [
+            "DAP_INPUT_MISMATCH",
+            "DAP_INPUT_MISMATCH",
+            "DAP_STALE_REFERENCE",
+            "DAP_STALE_REFERENCE",
+            "DAP_INPUT_MISMATCH"
+          ],
+          "other_build_inputs_id": "997ef781b3ede0496159b8f4e2bfd9c459b650a37511b205030a3f630cdf66c0",
+          "transcript_sha256": "ba84f17117e1cce10536c422341b3021c437f7753d5f3f0d91638294ab3cb627"
+        },
+        {
+          "revision": 2,
+          "executable_sha256": "b889543705f6317b6e2c69cd0b6cefb415b2fd1ff7df3d3f585aa6d1df7cd551",
+          "source_sha256": "256882406e461560926c649945b5c07d2886408c3a75301f977db36c50b4b37c",
+          "build_inputs_id": "997ef781b3ede0496159b8f4e2bfd9c459b650a37511b205030a3f630cdf66c0",
+          "module_input_id": "fc6bd26fed46cd9e441cae040d55286584d4c385180e5904a20f962ec59309c8",
+          "stacks": [
+            [
+              68,
+              49
+            ],
+            [
+              90,
+              49
+            ]
+          ],
+          "stock_milli": 107498,
+          "ledger_matches": false,
+          "refusals": [
+            "DAP_INPUT_MISMATCH",
+            "DAP_INPUT_MISMATCH",
+            "DAP_STALE_REFERENCE",
+            "DAP_STALE_REFERENCE",
+            "DAP_INPUT_MISMATCH"
+          ],
+          "other_build_inputs_id": "d8b9f9f95af508306f45cc8f1514c37877fd35595dde66cdca4bfe28d8149f97",
+          "transcript_sha256": "193a873d7dfdaf39dc85e8698457405b9c9079093680edafb46f6e60d807dafd"
+        }
+      ],
+      "invalid_executable_sha256": "636776ae6105b57fb264e3f3127351a8dad206b1cb490b504e131610f128213b",
+      "mismatched_module_refused": true,
+      "native_session": false,
+      "database_applied": false,
+      "release_authority": false
+    },
+    "observer_sha256": "3d02ebefeb95ce46e153ede6298122bc8c0ebf545cc381794f7bd9d57c77c0e7",
+    "verifier_sha256": {
+      "scripts/verification/editor_workbench/expense_windows.py": "5fe314189c0f0fa83b56d83f45de2495bd7618ad26d85742ceda979e1eb96632",
+      "scripts/verification/editor_workbench/expense_window.py": "f46ff457b75b4d40d7f980fb10a4f4c258a0a603ced4247ff1223a002fc20c46",
+      "scripts/verification/editor_workbench/archive.py": "3cf8b6cb6b865a3a81aab9f3ff8d001c12b011941f98ea3fe1366e5609adad19",
+      "scripts/verification/editor_workbench/inputs.py": "28d5c36fa7af6e691351df1077d4b232f279cad255596c86a98a64c6e3e7f8d5",
+      "scripts/verification/editor_workbench/supervisor.py": "09c118c1d61ddb9614ebf8e93a4b37049d217310d7ae6af475232f0f99c1db22",
+      "scripts/verification/editor_workbench/run.py": "c09cbb60f48b462e5fa1cc264e02f0be80a597dfe3b671d6f5c6d02e2e899779",
+      "scripts/verification/owned_editor_binding.py": "63e48fc737b0678efcefe82dd8363f0bd96189f5b7bf18e37b8da3553a6e04da",
+      "scripts/verification/expense_dap.py": "cecd72ca2399293bf29e99b22ce8607ec4bc11b050eb474ac77f3c8599561430",
+      "rentgen_core/native_process.py": "3ac0d9ba994d23b8bb29c20f68e19fee22b4d206e473b8bea901eb123f4a823a",
+      "rentgen_core/errors.py": "3caf33a8abc40ca620cc2b914f980a3d5ae6007960347fd781782541e6ca8428",
+      "integrations/expense-debug/build.py": "3efd8bad4ee2074d9b61ec8a5c86b4f97f780ac613c43afa4874ca308e8c46c2",
+      "integrations/expense-debug/package.json": "0df1a7fa8dcafeb3a05ee14e98f1bb8b38eb6544b627e696fd3354257d0d1a19",
+      "integrations/expense-debug/extension.cjs": "158ef4f8c1458d787cd8ad298be630923a83a1ecd13f8b10060e2384d968c63c",
+      "integrations/expense-debug/README.md": "eb3efa5ea867cfcbcd61e916169b8906b34c65f98121ae3eccbeaf693e3254e6",
+      "rust/posting-core/Cargo.lock": "cc16692b64afef8179eb83d153e9fd830d04f3247e5980bf41f20b28b9913c1b",
+      "LICENSE": "17ea2aa99a9f65047131e6a4b8981bc9f186e9b564568350ac49678675bab5d0",
+      "scripts/verification/expense_saved_build.py": "87931df976bac08bbe62c1f7944aca9ef4b976979d49196d760e3798866daebb"
+    },
+    "notices_sha256": "18179f0a19081e9e45b5ec469da0beeba60cd1e02ab9af1d6eda456e64585e3c",
+    "install": {
+      "version": "1.135.06055",
+      "api_version": "1.135.0",
+      "commit": "1a46a584725d5dd330e0bcd7f5510f24990efcf2",
+      "archive_sha256": "0bec978f201238624bc9ad43966f5e201ed8afacc37d77035a822252d9c9c200",
+      "editor_exe_sha256": "0a00f7fad6c4106f479d8123bfcf23693eda136220b22247e0cced5c634eead0",
+      "editor_tree_sha256": "02d76b0468daf561be15b0ed48ea0d2219bfd720b25b437eb6c13a42123a7754",
+      "extension_id": "rentgen.expense-debug",
+      "extension_version": "0.0.1",
+      "extension_tree_sha256": "800b5e9b35457ede210857ba475c438bbc37b756e16388ae94603fd06771a984",
+      "vsix_sha256": "a2b28ceb350f414b02f27f1ab003dbe2191dd475a499d659b0e0117081e4404a"
+    },
+    "observation": {
+      "schema": 4,
+      "api_version": "1.135.0",
+      "cli_sha256": "33c707b255437bfd9d56841c925f80c5743052fd0736f21a322e938fa54dc7da",
+      "source_sha256": "256882406e461560926c649945b5c07d2886408c3a75301f977db36c50b4b37c",
+      "scenario_sha256": "6e4673b617382830fa758cb5a41acf015cde778c9324f0db97740af505081abc",
+      "source_reference": 1,
+      "installed": true,
+      "command": "rentgenExpense.debugSave1",
+      "second_start_refused": true,
+      "model_before_entry": true,
+      "language": "rentgen-expense-bsl",
+      "breakpoint_command": "editor.debug.action.toggleBreakpoint",
+      "disconnect": true,
+      "adapter_exit_observed": true,
+      "stdout_close_observed": true,
+      "lines": [
+        68,
+        72,
+        94,
+        93
+      ],
+      "callers": [
+        49,
+        49,
+        49,
+        49
+      ],
+      "reasons": [
+        "entry",
+        "step",
+        "breakpoint",
+        "step"
+      ],
+      "variables": [
+        "custom",
+        "custom",
+        "custom",
+        "ide"
+      ],
+      "breakpoint": "ide",
+      "document": "RN-002",
+      "expected_revision": 0,
+      "revision": 0,
+      "sku": "CABLE",
+      "requested": 110002,
+      "available": 107498,
+      "movements": 0,
+      "stale_frame": true,
+      "stale_variables": true,
+      "terminated": true,
+      "build_inputs_id": "d8b9f9f95af508306f45cc8f1514c37877fd35595dde66cdca4bfe28d8149f97",
+      "loaded_before_model": true,
+      "foreign_refused": [
+        "source",
+        "setBreakpoints"
+      ],
+      "restart": {
+        "fresh_session": true,
+        "fresh_source_uri": true,
+        "points_cleared": true,
+        "reused_numbers": true,
+        "old_requests_rejected": [
+          "source",
+          "scopes",
+          "variables"
+        ],
+        "current_requests_verified": true,
+        "observation": {
+          "schema": 1,
+          "api_version": "1.135.0",
+          "cli_sha256": "b889543705f6317b6e2c69cd0b6cefb415b2fd1ff7df3d3f585aa6d1df7cd551",
+          "source_sha256": "256882406e461560926c649945b5c07d2886408c3a75301f977db36c50b4b37c",
+          "scenario_sha256": "6e4673b617382830fa758cb5a41acf015cde778c9324f0db97740af505081abc",
+          "source_reference": 1,
+          "installed": true,
+          "command": "rentgenExpense.debugSave2",
+          "second_start_refused": true,
+          "model_before_entry": true,
+          "language": "rentgen-expense-bsl",
+          "breakpoint_command": "editor.debug.action.toggleBreakpoint",
+          "disconnect": true,
+          "adapter_exit_observed": true,
+          "stdout_close_observed": true,
+          "lines": [
+            68,
+            72,
+            94,
+            93
+          ],
+          "callers": [
+            49,
+            49,
+            49,
+            49
+          ],
+          "reasons": [
+            "entry",
+            "step",
+            "breakpoint",
+            "step"
+          ],
+          "variables": [
+            "ide",
+            "ide",
+            "ide",
+            "ide"
+          ],
+          "breakpoint": "ide",
+          "document": "RN-002",
+          "expected_revision": 0,
+          "revision": 0,
+          "sku": "CABLE",
+          "requested": 110002,
+          "available": 107498,
+          "movements": 0,
+          "stale_frame": true,
+          "stale_variables": true,
+          "terminated": true,
+          "build_inputs_id": "997ef781b3ede0496159b8f4e2bfd9c459b650a37511b205030a3f630cdf66c0",
+          "loaded_before_model": true,
+          "foreign_refused": [
+            "source",
+            "setBreakpoints"
+          ]
+        }
+      }
+    },
+    "jobs": {
+      "install": {
+        "exit_code": 0,
+        "active_before_owned_cleanup": 0,
+        "cleanup_complete": true
+      },
+      "window": {
+        "exit_code": 0,
+        "active_before_owned_cleanup": 0,
+        "cleanup_complete": true
+      }
+    },
+    "process_tree_closed": true,
+    "installed_bytes_rechecked": true
+  }
+}
