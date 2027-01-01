@@ -3,6 +3,21 @@
 // displays its pages and reopens a verified, immutable source at that pin.
 const {sourceRef} = require('./core.cjs');
 
+// VS Code gives UTF-16 offsets. Only the selected identifier reaches Core.
+// Resolution, case folding, and the choice of layer belong to the snapshot index.
+function selectedName(doc, selection) {
+  const {start, end} = selection;
+  if (start.line === end.line && end.character > start.character && end.character - start.character <= 1024) {
+    const text = doc.lineAt(start.line).text;
+    const name = text.slice(start.character, end.character);
+    if (start.character >= 0 && end.character <= text.length && Buffer.byteLength(name) <= 1024 &&
+        /^[\p{Alphabetic}_][\p{Alphabetic}\p{N}_]*$/u.test(name) &&
+        !/[\p{Alphabetic}\p{N}_]$/u.test(text.slice(0, start.character)) &&
+        !/^[\p{Alphabetic}\p{N}_]/u.test(text.slice(end.character))) return name;
+  }
+  throw new Error('Выделите целиком одно имя процедуры или функции без имени модуля.');
+}
+
 function semanticView(vscode, client, current, open) {
   const locations = new WeakMap();
   const issues = new WeakMap();
@@ -13,6 +28,7 @@ function semanticView(vscode, client, current, open) {
   };
   const same = value => {
     if (pin().generation !== value.generation) throw new Error('STALE_SEMANTIC_PAGE');
+    value.ensureOrigin?.();
   };
   async function semanticPage(query, options) {
     const ticket = pin();
@@ -40,11 +56,11 @@ function semanticView(vscode, client, current, open) {
     }
     return result;
   }
-  function openSemantic(row) {
+  function openSemantic(row, ensureOrigin) {
     const value = locations.get(row);
     if (!value) throw new Error('SEMANTIC_LOCATION_UNAVAILABLE');
     same(value.ticket);
-    return open(value.ref, value);
+    return open(value.ref, value, ensureOrigin);
   }
 
   const labels = {definition:'Объявление', site:'Вызов', hypothesis:'Гипотеза', handler:'Обработчик', text:'Текст'};
@@ -85,6 +101,7 @@ function semanticView(vscode, client, current, open) {
     for (;;) {
       same(ticket);
       const page = await semanticPage(query, {...args, offset:offsets.at(-1)});
+      same(ticket);
       const unlinked = query === 'unlinked';
       const options = page.rows.map(row => unlinked ? ({
         label:'Событие · ' + plain(row.name),
@@ -115,14 +132,16 @@ function semanticView(vscode, client, current, open) {
       if (item.more) offsets.push(page.next_offset);
       else if (item.back) offsets.pop();
       else if (unlinked && page.rows.includes(item.row)) return item.row;
-      else if (locations.has(item.row)) return item.row;
+      else if (page.rows.includes(item.row) && locations.has(item.row)) return item.row;
       else await vscode.window.showInformationMessage(item.detail);
     }
   }
-  async function search() {
-    const ticket = pin();
+  async function search(origin) {
+    const ticket = {...pin(), ensureOrigin:origin?.ensureOrigin};
     const selected = current().source;
-    const action = await vscode.window.showQuickPick([
+    const name = origin && selectedName(origin.doc, origin.range);
+    const action = origin ? {label:'Вызовы и обработчики · ' + name, query:'references'} :
+      await vscode.window.showQuickPick([
       {label:'Найти объявление', query:'definitions'},
       {label:'Найти места вызова', query:'references'},
       ...(client.textSearchAvailable ? [{label:'Найти текст в модулях с учётом регистра', query:'text'}] : []),
@@ -149,12 +168,12 @@ function semanticView(vscode, client, current, open) {
       args.name = input;
     }
     if (['definitions','references'].includes(action.query)) {
-      const input = await vscode.window.showInputBox({title:'Имя процедуры или функции', prompt:'Точное имя без префикса модуля'});
+      const input = name ?? await vscode.window.showInputBox({title:'Имя процедуры или функции', prompt:'Точное имя без префикса модуля'});
       if (!input?.trim()) return;
       args.name = input.trim();
     }
     if (action.query === 'references') {
-      const declaration = await choose(ticket, 'Выберите объявление', 'definitions', args);
+      const declaration = await choose(ticket, origin ? 'Выберите объявление · ' + name : 'Выберите объявление', 'definitions', args);
       if (!declaration) return;
       args.path = declaration.path;
     } else if (action.query === 'module') {
@@ -162,9 +181,12 @@ function semanticView(vscode, client, current, open) {
     }
     const row = await choose(ticket, action.label, action.query, args);
     if (row && action.query === 'unlinked') return inspectEvent(row);
-    if (row) return openSemantic(row);
+    if (row) {
+      same(ticket);
+      return openSemantic(row, origin?.ensureOrigin);
+    }
   }
-  return Object.freeze({semanticPage, openSemantic, openUnlinked, search});
+  return Object.freeze({semanticPage, openSemantic:row => openSemantic(row), openUnlinked, search});
 }
 
 module.exports = {semanticView};

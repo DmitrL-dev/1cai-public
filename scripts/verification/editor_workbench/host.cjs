@@ -723,7 +723,7 @@ async function checkUpdates(api,cli,scenario,expected,report) {
   return comparisons;
 }
 
-async function semanticLookup(api, scenario, scanned) {
+async function semanticLookup(api, scenario, scanned, report) {
   const page = await api.semanticPage('references', {path:'base/'+scenario.module, name:'Probe'});
   assert.equal(page.snapshot, scenario.snapshot.snapshot_id);
   assert.equal(page.scanned, scanned);
@@ -753,6 +753,18 @@ async function semanticLookup(api, scenario, scanned) {
   const selected = vscode.window.activeTextEditor;
   assert.equal(selected.document.getText(selected.selection),'Probe');
   assert.equal(sha(Buffer.from(selected.document.getText())),scenario.ref.raw_sha256);
+  if (scanned === 7) checkpoint(report, 'first.references');
+  else checkpoint(report, 'restart.references');
+  await followSelectedHandler(api, scenario, selected, scanned === 1 ? 0 : 1, scanned === 7);
+  if (scanned === 7) {
+    report.selection_opened = true;
+    report.selection_cancelled = true;
+    checkpoint(report, 'first.semantic');
+  } else {
+    if (scanned === 0) report.selection_reopened = true;
+    else report.selection_delta = true;
+    checkpoint(report, 'restart.semantic');
+  }
   const comments = await api.semanticPage('text', {name:'Owned form event'});
   assert.equal(comments.scanned,0);
   assert.equal(comments.reused,4);
@@ -795,8 +807,30 @@ async function inspectUnlinked(api,scenario) {
 
 // Use the installed Quick Input actions. This does not attest a physical key
 // press or what an assistive technology announced.
-async function metadataInput(action, minimum) {
-  const command=vscode.commands.executeCommand('rentgen.pickMetadata');
+async function followSelectedHandler(api, scenario, selected, line, cold) {
+  const command='rentgen.referencesFromSelection';
+  if (cold) {
+    const before=api.workbenchSnapshot();
+    const cancelled=await pickerInput(command,'workbench.action.closeQuickOpen',1);
+    assert.equal(cancelled,undefined);
+    assert.equal(vscode.window.activeTextEditor,selected);
+    assert.equal(selected.document.getText(selected.selection),'Probe');
+    assert.deepEqual(api.workbenchSnapshot(),before);
+  }
+  const [uri]=await pickerInput(command,'workbench.action.acceptSelectedQuickOpenItem',2);
+  const {document,selection}=vscode.window.activeTextEditor;
+  assert.equal(uri.scheme,'rentgen-view');
+  assert.equal(document.uri.toString(),uri.toString());
+  assert.notEqual(document.uri.authority,selected.document.uri.authority);
+  assert.equal(document.isDirty,false);
+  assert.equal(selection.isEmpty,true);
+  assert.equal(selection.active.line,line);
+  assert.equal(sha(Buffer.from(document.getText())),scenario.ref.raw_sha256);
+  assert.deepEqual(api.workbenchSnapshot().selection,{kind:'source',ref:scenario.ref});
+}
+
+async function pickerInput(id, action, minimum) {
+  const command=vscode.commands.executeCommand(id);
   let presses=0;
   for (;presses<80;presses++) {
     const done=await Promise.race([command.then(()=>true),
@@ -874,7 +908,7 @@ async function openMetadataByInput(api, scenario) {
   assert.equal(first.kind,'source');
   assert.equal(first.ref.relative_path,scenario.module);
   assert.equal(first.ref.layer_id,objects[0].object.source_ref.layer_id);
-  const [uri]=await metadataInput('workbench.action.acceptSelectedQuickOpenItem',3);
+  const [uri]=await pickerInput('rentgen.pickMetadata','workbench.action.acceptSelectedQuickOpenItem',3);
   const doc=vscode.window.activeTextEditor.document;
   assert.equal(uri.scheme,'rentgen-view');
   assert.equal(doc.uri.toString(),uri.toString());
@@ -891,7 +925,7 @@ async function cancelMetadataByInput(api, scenario) {
   const saved=api.workbenchSnapshot();
   editor.selection=new vscode.Selection(0,9,0,0);
   assert.equal(doc.getText(editor.selection),'Procedure');
-  assert.equal(await metadataInput('workbench.action.closeQuickOpen',1),null);
+  assert.equal(await pickerInput('rentgen.pickMetadata','workbench.action.closeQuickOpen',1),null);
   assert.equal(vscode.window.activeTextEditor,editor);
   assert.equal(editor.document,doc);
   assert.equal(doc.version,version);
@@ -908,7 +942,7 @@ async function phaseOne(api, config, scenario, root, report) {
   assert.deepEqual(api.selectedSnapshot(), scenario.snapshot);
   await api.selectSnapshot(scenario.snapshot);
   checkpoint(report, 'first.semantic');
-  await semanticLookup(api, scenario, 7);
+  await semanticLookup(api, scenario, 7, report);
   report.unlinked_opened = true;
   report.semantic_cold = true;
   report.text_index = true;
@@ -1363,7 +1397,7 @@ async function phaseTwo(api, config, scenario, root, report) {
     ref:{...scenario.ref, snapshot:expected.newer_head.snapshot, raw_sha256:expected.current_source_sha256}}].entries()) {
     await api.selectSnapshot(current.snapshot);
     checkpoint(report, 'restart.semantic');
-    await semanticLookup(api, current, i);
+    await semanticLookup(api, current, i, report);
     if (i) report.unlinked_delta = true;
     else report.unlinked_reopened = true;
     if (i) report.semantic_delta = true;

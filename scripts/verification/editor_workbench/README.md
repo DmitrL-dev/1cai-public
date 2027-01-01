@@ -24,6 +24,15 @@ metadata and drives the installed quick input using workbench commands.
 It checks the opened source and verifies that cancelling keeps the current
 editor. Physical keys and screen reader output require separate verification.
 
+The installed Windows observer also invokes `rentgen.referencesFromSelection`
+on a selected `Probe` in the read-only module. It cancels the first picker,
+then accepts the declaration and the matching form handler. It compares
+the new document URI, source hash, line and persisted selection. The first
+phase records `selection_opened` and `selection_cancelled`. Restart requires
+`selection_reopened` at the same declaration and `selection_delta` at the
+shifted declaration after one module changes. The fixture uses workbench
+commands for the two pickers. It does not measure physical keyboard input.
+
 The first phase also requires `snapshot_restore_undone` and
 `draft_restore_undone`. In a dirty working copy, the observer accepts the
 default cancellation, then selects the second item of the installed

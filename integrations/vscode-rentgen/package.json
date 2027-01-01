@@ -33,6 +33,7 @@
       {"command":"rentgen.returnToOwnedCall","title":"Рентген: вернуться из сравнения к вызову","enablement":"rentgen.ownedReviewAvailable && resourceScheme == rentgen-owned-review"},
       {"command":"rentgen.reopenOwnedReview","title":"Рентген: повторно проверить доступ к сравнению","enablement":"rentgen.ownedReviewAvailable"},
       {"command":"rentgen.semanticSearch","title":"Рентген: найти объявление, вызовы и обработчики","icon":"$(references)","enablement":"rentgen.ready && rentgen.semanticAvailable"},
+      {"command":"rentgen.referencesFromSelection","title":"Рентген: найти вызовы выделенного имени","enablement":"rentgen.ready && rentgen.semanticAvailable && resourceScheme == rentgen-view && resourceExtname =~ /^[.]bsl$/i && editorHasSelection && !editorHasMultipleSelections"},
       {"command":"rentgen.revealAttachment","title":"Рентген: перейти к подключению внешней компоненты","enablement":"rentgen.ready && ((rentgen.attachmentAvailable && resourceScheme == rentgen-view && resourceExtname == .bsl) || (rentgen.attachmentEditAvailable && resourceScheme == file && resourceFilename == module.bsl))"},
       {"command":"rentgen.returnToComponentCall","title":"Рентген: вернуться к вызову внешней компоненты","enablement":"rentgen.ready && ((rentgen.attachmentReturnAvailable && resourceScheme == rentgen-view && resourceExtname == .bsl) || (rentgen.attachmentEditAvailable && resourceScheme == file && resourceFilename == module.bsl))"},
       {"command":"rentgen.inspectRevision","title":"Рентген: сверить версию, сборку и базу","icon":"$(versions)","enablement":"rentgen.ready && rentgen.revisionAvailable"},
@@ -77,6 +78,7 @@
       {"command": "rentgen.cancelRepair", "title": "Рентген: остановить правку", "icon": "$(debug-stop)", "enablement": "rentgen.repairRunning"}
     ],
     "menus": {"commandPalette": [
+      {"command":"rentgen.referencesFromSelection","when":"rentgen.ready && rentgen.semanticAvailable && resourceScheme == rentgen-view && resourceExtname =~ /^[.]bsl$/i && editorHasSelection && !editorHasMultipleSelections"},
       {"command":"rentgen.openOwnedSource","when":"rentgen.ownedReviewAvailable"},
       {"command":"rentgen.compareOwnedComponent","when":"rentgen.ownedReviewAvailable && resourceScheme == rentgen-owned-source"},
       {"command":"rentgen.returnToOwnedCall","when":"rentgen.ownedReviewAvailable && resourceScheme == rentgen-owned-review"},
@@ -103,6 +105,8 @@
       {"command":"rentgen.editDraft","when":"false"},
       {"command": "rentgen.repairSource", "when": "false"},
       {"command": "rentgen.platformCheck", "when": "false"}
+    ], "editor/context": [
+      {"command":"rentgen.referencesFromSelection","when":"rentgen.ready && rentgen.semanticAvailable && resourceScheme == rentgen-view && resourceExtname =~ /^[.]bsl$/i && editorHasSelection && !editorHasMultipleSelections","group":"navigation@4"}
     ], "view/title": [
       {"command":"rentgen.searchMetadata","when":"view == rentgen.metadata && rentgen.ready && rentgen.metadataAvailable","group":"navigation@1"},
       {"command":"rentgen.refreshMetadata","when":"view == rentgen.metadata && rentgen.ready && rentgen.metadataAvailable","group":"navigation@2"},

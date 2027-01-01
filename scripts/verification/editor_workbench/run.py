@@ -23,10 +23,10 @@ PROJECT_RECOVERY = {"second_window_ready", "first_project_still_blocked", "both_
 PHASE_FLAGS = {
     "project-peer": {"second_project_opened", "second_project_retained", "foreign_project_refused", "second_project_rechecked"},
     "peer": {"rust_navigation", "peer_overlap", "stale_refused"},
-    "first": {"metadata_pick_opened", "metadata_pick_cancelled", "snapshot_restore_undone", "draft_restore_undone", "cancelled_before_edit", "rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
+    "first": {"selection_opened", "selection_cancelled", "metadata_pick_opened", "metadata_pick_cancelled", "snapshot_restore_undone", "draft_restore_undone", "cancelled_before_edit", "rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
               "concurrent_cli", "stale_refused", "revoked_write_refused", "forged_handle_refused",
               "crash_stage_committed", "snapshot_pinned_before_restart", "semantic_cold", "unlinked_opened", "text_index", "descriptor_identity", "module_input_bound", "retained_inputs_checked", "revision_states", "bsl_cancel_requested"},
-    "restart": {"bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "retained_inputs_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "unlinked_reopened", "unlinked_delta", "rust_delta", "edt_navigation", "edt_identity", "descriptor_reopened", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
+    "restart": {"selection_reopened", "selection_delta", "bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "retained_inputs_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "unlinked_reopened", "unlinked_delta", "rust_delta", "edt_navigation", "edt_identity", "descriptor_reopened", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
                 "historical_draft_restored", "reconciled_unobserved_commit", "inspect_did_not_repeat_save",
                 "historical_bsl_bound", "bsl_unknown_reopened", "source_unchanged",
                 "fixture_read_revoked", "fixture_read_reopened", "fixture_dirty_preserved", "git_return_dirty"} | REDACTION_FLAGS,
@@ -37,7 +37,7 @@ PHASE_CHECKPOINTS = {"environment", "activation", "initial-inventories", "final-
     "first.persist-selection", "first.handoff", "restart.handoff", "restart.process", "restart.snapshot",
     "restart.selection", "restart.current-head", "restart.historical-draft", "restart.intent-recovery", "restart.compare",
     "restart.receipt-replay", "restart.historical-bsl", "restart.source", "restart.edt", "first.update-drafts", "restart.bsl-updates",
-    "restart.git-base", "restart.git-return", "restart.git-preview", "restart.git-resolution", "first.semantic", "restart.semantic",
+    "restart.git-base", "restart.git-return", "restart.git-preview", "restart.git-resolution", "first.references", "restart.references", "first.semantic", "restart.semantic",
     "restart.read-grant", "restart.read-refusal", "restart.read-recovery",
     "restart.project-ready", "restart.project-blocked", "restart.project-restored",
     "project-peer.open", "project-peer.wait", "project-peer.refused", "project-peer.references", "project-peer.recovery"}
@@ -186,13 +186,14 @@ def reduce_phase(value):
         require(type(verified) is str and re.fullmatch("[0-9a-f]{64}", verified), "Missing verified source set")
         allowed.add("verified_set_id")
     if value["phase"] == "first":
-        allowed.update({"metadata_pick_opened", "metadata_pick_cancelled", "snapshot_restore_undone", "draft_restore_undone"})
+        allowed.update({"selection_opened", "selection_cancelled", "metadata_pick_opened", "metadata_pick_cancelled", "snapshot_restore_undone", "draft_restore_undone"})
         samples = value.get("open_us")
         require(type(samples) is list and len(samples) == 5
                 and all(type(n) is int and 0 < n <= 360_000_000 for n in samples), "Invalid open timings")
     else:
         require("open_us" not in value, "Unexpected open timings")
     if value["phase"] == "restart":
+        allowed.update({"selection_reopened", "selection_delta"})
         allowed.update(REDACTION_FLAGS)
         ids = value.get("retained_inputs")
         require(type(ids) is dict and set(ids) == {"base", "upstream", "draft", "addon", "addon_upstream"}

@@ -241,10 +241,10 @@ def phase(which="first"):
     fields = {
         "project-peer": ["second_project_opened", "second_project_retained", "foreign_project_refused", "second_project_rechecked"],
         "peer": ["rust_navigation", "peer_overlap", "stale_refused"],
-        "first": ["metadata_pick_opened", "metadata_pick_cancelled", "snapshot_restore_undone", "draft_restore_undone", "cancelled_before_edit", "rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
+        "first": ["selection_opened", "selection_cancelled", "metadata_pick_opened", "metadata_pick_cancelled", "snapshot_restore_undone", "draft_restore_undone", "cancelled_before_edit", "rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
                   "concurrent_cli", "stale_refused", "revoked_write_refused", "forged_handle_refused",
                   "crash_stage_committed", "snapshot_pinned_before_restart", "semantic_cold", "unlinked_opened", "text_index", "descriptor_identity", "module_input_bound", "retained_inputs_checked", "revision_states", "bsl_cancel_requested"],
-        "restart": ["bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "retained_inputs_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "unlinked_reopened", "unlinked_delta", "rust_delta", "edt_navigation", "edt_identity", "descriptor_reopened", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
+        "restart": ["selection_reopened", "selection_delta", "bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "retained_inputs_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "unlinked_reopened", "unlinked_delta", "rust_delta", "edt_navigation", "edt_identity", "descriptor_reopened", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
                     "historical_draft_restored", "reconciled_unobserved_commit", "inspect_did_not_repeat_save",
                     "historical_bsl_bound", "bsl_unknown_reopened", "source_unchanged",
                     "fixture_read_revoked","fixture_read_reopened","fixture_dirty_preserved","git_return_dirty",
@@ -779,6 +779,7 @@ def test_complete_receipt_reduced_without_private_body(modules, which):
 
 
 @pytest.mark.parametrize("changed", [
+    {"selection_opened": False}, {"selection_cancelled": 1},
     {"snapshot_restore_undone": False}, {"draft_restore_undone": False}, {"snapshot_restore_undone": 1},
     {"metadata_pick_opened": False}, {"metadata_pick_cancelled": False}, {"cancelled_before_edit": False}, {"bsl_cancel_requested": False}, {"open_us": [0] * 5}, {"open_us": [True] * 5},
     {"rust_navigation": False}, {"rust_reused": False}, {"semantic_cold": False}, {"unlinked_opened": False}, {"text_index": False}, {"revision_states": False}, {"module_input_bound": False}, {"retained_inputs_checked": False}, {"descriptor_identity": False},
@@ -792,7 +793,7 @@ def test_incomplete_or_mislabelled_runtime_not_accepted(modules, changed):
         runner.reduce_phase(phase() | changed)
 
 
-@pytest.mark.parametrize("flag", ["bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "retained_inputs_reopened", "descriptor_reopened", "edt_identity", "bsl_unknown_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "unlinked_reopened", "unlinked_delta"])
+@pytest.mark.parametrize("flag", ["selection_reopened", "selection_delta", "bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "retained_inputs_reopened", "descriptor_reopened", "edt_identity", "bsl_unknown_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "unlinked_reopened", "unlinked_delta"])
 def test_restart_requires_warm_read_and_real_delta(modules, flag):
     _, runner = modules
     with pytest.raises(RuntimeError):

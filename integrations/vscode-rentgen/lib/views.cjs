@@ -541,7 +541,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
         } else await vscode.window.showTextDocument(document, options);
         displayed = true;
         check();
-        if (rustIndex?.reuseSource && !document.isClosed && !document.isDirty &&
+        if ((rustIndex?.reuseSource || client.semanticAvailable) && !document.isClosed && !document.isDirty &&
             Number.isSafeInteger(document.version) && documents.records.has(uri.authority)) {
           openedSources.set(document,{token:uri.authority,version:document.version});
         }
@@ -659,13 +659,49 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
   const semantic = semanticView(vscode, client, () => {
     check();
     return {snapshot:selected, generation:contextGeneration, source:selection?.kind === 'source' ? selection.ref : null};
-  }, async (ref, {line, column, literal}) => {
+  }, async (ref, {line, column, literal}, ensureOrigin) => {
     if (!sameSnapshot(selected, ref.snapshot)) throw new Error('SOURCE_REF_MISMATCH');
     const token = sourceHandles.add({kind:'source', ref, position:{line, column, literal}});
-    try {return await openSelection(token);}
+    // Keep the origin current through source delivery. Showing the result changes focus by design.
+    const current = shown => { if (!shown) ensureOrigin?.(); return true; };
+    try {return await openSelection(token, current);}
     finally {sourceHandles.delete(token);}
   });
   register('rentgen.semanticSearch', () => semantic.search());
+  register('rentgen.referencesFromSelection', async () => {
+    mutable();
+    const win = vscode.window;
+    const editor = win.activeTextEditor, doc = editor?.document;
+    if (!client.semanticAvailable) throw new Error('SEMANTIC_MODULE_UNAVAILABLE');
+    if (readBlocked || doc?.uri.scheme !== 'rentgen-view' || doc.isDirty || doc.isClosed)
+      throw new Error('Откройте модуль BSL из снимка проекта.');
+    const record = boundDocument(doc.uri), opened = openedSources.get(doc);
+    if (!opened || opened.token !== doc.uri.authority || opened.version !== doc.version ||
+        record.kind !== 'source' || !/\.bsl$/iu.test(record.ref.relative_path) ||
+        !sameSnapshot(selected, record.ref.snapshot)) throw new Error('SOURCE_REF_MISMATCH');
+    if (editor.selections.length !== 1) throw new Error('Оставьте одно выделение в модуле.');
+    const range = editor.selection;
+    const stillSelected = next => next.isReversed === range.isReversed && range.isEqual(next);
+    let displaced = false;
+    const watch = win.onDidChangeActiveTextEditor(next => {if (next !== editor) displaced = true;});
+    const move = win.onDidChangeTextEditorSelection(event => {
+      if (event.textEditor === editor && (event.selections.length !== 1 || !stillSelected(event.selections[0])))
+        displaced = true;
+    });
+    try {
+      return await semantic.search({doc, range, ensureOrigin() {
+        mutable();
+        if (displaced || editor !== win.activeTextEditor || editor.document !== doc || doc.isClosed ||
+            doc.isDirty || doc.version !== opened.version || openedSources.get(doc) !== opened ||
+            editor.selections.length !== 1 || !stillSelected(editor.selection) || readBlocked ||
+            !sameSnapshot(selected, record.ref.snapshot) || documents.records.get(opened.token) !== record)
+          throw new Error('STALE_SEMANTIC_PAGE');
+      }});
+    } finally {
+      move.dispose();
+      watch.dispose();
+    }
+  });
   // At most one small return point per live editor. Two split views of the
   // same document must never consume each other's selection.
   const componentOrigins=new WeakMap();
@@ -766,7 +802,7 @@ function createViews(vscode, client, context, {workbench = null, rustIndex = nul
   });
   async function recheckActive(doc, ref, current, direct=false) {
     const opened = openedSources.get(doc);
-    if (!opened || doc.isClosed || opened.token!==doc.uri.authority ||
+    if (!rustIndex?.reuseSource || !opened || doc.isClosed || opened.token!==doc.uri.authority ||
         !documents.records.has(opened.token) || !Number.isSafeInteger(doc.version)) return false;
     const record=boundDocument(doc.uri);
     if (!rustIndex.reuseSource({snapshot:selected, requested:ref, displayed:record.ref,

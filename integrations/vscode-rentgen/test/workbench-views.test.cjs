@@ -282,6 +282,115 @@ test('compare cannot display a stale response after selection change, failed ope
     f.dispose();
   }
 });
+function selectedRange(start, end, isReversed=true) {
+  return {start:{line:0,character:start}, end:{line:0,character:end}, isReversed,
+    isEqual(other) {return other.start.line===0 && other.end.line===0 &&
+      other.start.character===start && other.end.character===end;}};
+}
+async function selectedFixture(text='😀.Заказ_2();', range=selectedRange(3,10)) {
+  const f=fixture(), w=f.vscode.window, ws=f.vscode.workspace;
+  const active=new f.vscode.EventEmitter(), move=new f.vscode.EventEmitter();
+  const seen=[], requests=[], targets=[];
+  w.onDidChangeActiveTextEditor=active.event;
+  w.onDidChangeTextEditorSelection=move.event;
+  w.showInputBox=async()=>assert.fail('no manual input');
+  f.client.semanticAvailable=true;
+  f.client.semantic=async(selected,query,args)=>{
+    assert.deepEqual(selected,snapshot('a'));
+    requests.push([query,args]);
+    const item={kind:'definition',name:'заказ_2',path:'base/Main.bsl',line:1,sha256:'3'.repeat(64)};
+    return {next_offset:null,rows:query==='definitions'
+      ? [item,{...item,path:'addon/Main.bsl',sha256:'1'.repeat(64)}]
+      : [{...item,kind:'site',path:'addon/Call.bsl',column:3}]};
+  };
+  w.showQuickPick=async(items,options)=>{seen.push(options.title);return items.at(-1);};
+  const read=ws.openTextDocument;
+  f.client.source=async value=>{targets.push(value);return text;};
+  ws.openTextDocument=async uri=>({...await read(uri),lineCount:1,version:2,isClosed:false,isDirty:false,lineAt:()=>({text})});
+  f.vscode.Range=class {constructor(...args){f.position=args;}};
+  await f.views.initialize();
+  await f.views.openSourceRef(ref(snapshot('a')));
+  const editor=w.activeTextEditor;
+  editor.selection=range;
+  editor.selections=[range];
+  const call=()=>f.commands.get('rentgen.referencesFromSelection')({name:'Forged',path:'base/Main.bsl'});
+  return {...f,editor,doc:editor.document,seen,move,active,requests,targets,w,call,positionOf:()=>f.position};
+}
+test('selected references use the complete Unicode name and the declaration chosen in the other layer',async()=>{
+  const f=await selectedFixture();
+  await f.call();
+  assert.deepEqual(f.requests,[['definitions',{name:'Заказ_2',offset:0}],
+    ['references',{name:'Заказ_2',path:'addon/Main.bsl',offset:0}]]);
+  assert.equal(f.seen.length,2);
+  assert.ok(f.seen.every(title=>title.includes('Заказ_2')));
+  assert.deepEqual(f.targets[1],{snapshot:snapshot('a'),layer_id:'addon',relative_path:'Call.bsl',raw_sha256:'3'.repeat(64)});
+  assert.deepEqual(f.positionOf(),[0,3,0,3]);
+  assert.equal(f.shown.length,2);
+  assert.equal(f.move.listeners.size+f.active.listeners.size,0);
+  const menus=require('../package.json').contributes.menus;
+  for (const menu of ['commandPalette','editor/context']) {
+    const item=menus[menu].find(x=>x.command==='rentgen.referencesFromSelection');
+    assert.ok(item.when.includes('resourceExtname =~ /^[.]bsl$/i'));
+    assert.match(item.when,/resourceScheme == rentgen-view.*editorHasSelection && !editorHasMultipleSelections/);
+  }
+  f.dispose();
+});
+test('selection search rejects a partial, non-identifier or unbound origin before consulting Core',async()=>{
+  for (const [text,left,right] of [['Foo',1,3], ['Foo2',0,3], ['Имя',0,0], ['Имя',0,4], ['A.B',0,3],
+    [' x',0,2], ['123',0,3], ['Ж'.repeat(513),0,513], ['𐐀X',2,3], ['X𐐀',0,1]]) {
+    const f=await selectedFixture(text,selectedRange(left,right));
+    await assert.rejects(f.call(),/Выделите целиком/);
+    assert.deepEqual(f.requests,[]);
+    f.dispose();
+  }
+  for (const change of [f=>{f.editor.selections.push(f.editor.selection);}, f=>{f.doc.version++;},
+    f=>{f.editor.selection.end.line=1;}, f=>{f.doc.isDirty=true;}, f=>{f.doc.isClosed=true;},
+    f=>{f.doc.uri.query='other';}, f=>{f.editor.document={...f.doc};},
+    f=>{f.doc.uri.scheme='file';}, f=>{f.client.semanticAvailable=false;}]) {
+    const f=await selectedFixture();
+    change(f);
+    await assert.rejects(f.call());
+    assert.deepEqual(f.requests,[]);
+    assert.equal(f.shown.length,1);
+    f.dispose();
+  }
+});
+test('cancelling either selection picker does not issue the next request or replace the editor',async()=>{
+  for (const cancel of [1,2]) {
+    const f=await selectedFixture('Имя',selectedRange(0,3,false));
+    f.w.showQuickPick=async rows=>f.requests.length===cancel?undefined:rows[0];
+    await f.call();
+    assert.equal(f.requests.length,cancel);
+    assert.equal(f.targets.length,1);
+    assert.equal(f.editor,f.w.activeTextEditor);
+    assert.equal(f.move.listeners.size+f.active.listeners.size,0);
+    f.dispose();
+  }
+});
+test('a stale selection cannot silently move focus while loading either page or the final source',async()=>{
+  for (const when of ['definitions','picker','references','source']) {
+    const f=await selectedFixture();
+    const choose=f.w.showQuickPick, query=f.client.semantic, read=f.client.source;
+    f.w.showQuickPick=async(...args)=>{
+      if (when==='picker') f.move.fire({textEditor:f.editor,selections:[selectedRange(3,10,false)]});
+      return choose(...args);
+    };
+    f.client.semantic=async(...args)=>{
+      if (args[1]===when) {
+        f.active.fire({document:f.doc});
+        f.active.fire(f.editor);
+      }
+      return query(...args);
+    };
+    f.client.source=async value=>{if (when==='source') f.doc.version++;return read(value);};
+    await assert.rejects(f.call(),/STALE_SEMANTIC_PAGE/);
+    assert.equal(f.shown.length,1);
+    assert.equal(f.seen.length,{definitions:0,picker:1,references:1,source:2}[when]);
+    assert.equal(f.move.listeners.size+f.active.listeners.size,0);
+    assert.equal(f.editor,f.w.activeTextEditor);
+    f.dispose();
+  }
+});
 test('semantic navigation mints a single-snapshot result and maps Unicode scalars to UTF-16', async()=>{
   const f=fixture();await f.views.initialize();
   const row={kind:'site',path:'base/Call.bsl',sha256:'f'.repeat(64),line:2,column:3};
