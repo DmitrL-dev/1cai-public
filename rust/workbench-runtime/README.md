@@ -235,6 +235,12 @@ process must fail before handling requests. The result is limited to
 these Rust debug binaries. It cannot qualify a native compiler or update
 the status of an external database.
 
+The [Linux 3.11 run on `c6f32f1`](../../docs/product/evidence/saved-expense-c6f32f1.json)
+recorded three distinct executable and transcript hashes. Both edits changed
+the balance from 107500 to 107498 thousandths. The two saved modules have
+the same SHA-256. Each adapter rejected the other save's ID. The fourth
+process returned 2 with empty stdout.
+
 ## Replaying a recorded debug session
 
 [Rust replay](src/revision/breakpoint.rs) binds the exact saved module and
