@@ -1,0 +1,112 @@
+{
+  "schema": 1,
+  "source": "8858837f06cfd8e048ad900c9567b8e7f665d8b9",
+  "tree": "051bb4484b9f1e3df8154d27fa7b597367f91956",
+  "run": 53194565453,
+  "artifact": {
+    "id": 18425836817,
+    "name": "experimental-linux-python-3.11",
+    "bytes": 7609146,
+    "sha256": "a466b4f15f3c8d2a9ba8848890e907ec7fde107b6bf88ea3fa50a4cebe9c0de1"
+  },
+  "member": "output/retained-dap.json",
+  "member_sha256": "8d8e6c6a182629f70478cbc25ff5e30140dc6f72cefd05a0c70685eb90c0401b",
+  "report": {
+    "available_milli": 107500,
+    "blocked_open": true,
+    "clean_exits": 4,
+    "client_sha256": "098adb6fb8655c6dab119eb4237cb975819ce37dbb311ef803b924821de92fce",
+    "database_applied": false,
+    "denied": [
+      [
+        {
+          "command": "source",
+          "message": "DAP_ACCESS_DENIED",
+          "request_seq": 9,
+          "seq": 12,
+          "success": false,
+          "type": "response"
+        },
+        {
+          "body": {},
+          "event": "terminated",
+          "seq": 13,
+          "type": "event"
+        }
+      ],
+      [
+        {
+          "command": "variables",
+          "message": "DAP_ACCESS_DENIED",
+          "request_seq": 9,
+          "seq": 12,
+          "success": false,
+          "type": "response"
+        },
+        {
+          "body": {},
+          "event": "terminated",
+          "seq": 13,
+          "type": "event"
+        }
+      ]
+    ],
+    "direct_sha256": "1079e9298fff519b10746d421a645c4991a0e8b64459f3292e5d904b2230cc06",
+    "grants": [
+      [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      [
+        0,
+        1
+      ]
+    ],
+    "helper_sha256": "653efc5767a875579a9337ec5d2472fd3788e22deb458b2f0f11845831a93a99",
+    "host_sha256": "5c4a481874d36684dc2bac7f276a26b4ea1af79b62d106eddda8bf5810c1e56b",
+    "lock_sha256": "cc16692b64afef8179eb83d153e9fd830d04f3247e5980bf41f20b28b9913c1b",
+    "native_session": false,
+    "original_detached": true,
+    "projects": [
+      {
+        "build_inputs_id": "ccdc3f2d4fa5b7e6acfa88fb10d35822fda45bb4d5ae3213577947d43e8be206",
+        "executable_sha256": "a523097847d37d74f369605733a74b41581e9fe86cd512198dff5f42c1d7089a",
+        "module_input_id": "4867e8fbf512eecfde0f8c3bb7cb3e2ae91c69601b360ad5a88502dbee4a8c77",
+        "source_set_id": "0d29849e616d0a2643252487b6b7fe140c387ed8ce2169d4e80eb9f8b41e4fb7",
+        "source_sha256": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496"
+      },
+      {
+        "build_inputs_id": "89e09345cbb676b5814ad9d69389e232a24751afdcbf785528c98d45337aa02d",
+        "executable_sha256": "36a1a4aa06f8222635479d07821d0b8bb0c3a7bba3bcf2a8c90e2a2f1a9252ce",
+        "module_input_id": "1599479bda643198a4d6df3f3ce6b5ad47359b57ef10377f3012705faac969f7",
+        "source_set_id": "74712232322885a71700b3765048895bf213856fabb409fe214cfcd0a6578abf",
+        "source_sha256": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496"
+      }
+    ],
+    "reader_shared": true,
+    "release_authority": false,
+    "reopened_after_each": true,
+    "requested_milli": 110000,
+    "run": "53194565453/1",
+    "same_os_user": true,
+    "scanner_sha256": "40fb6f05174dc7185af30b5887a65deac8ab73a87304afd66b6d728afff28c75",
+    "scenario_sha256": "6e4673b617382830fa758cb5a41acf015cde778c9324f0db97740af505081abc",
+    "schema": 1,
+    "scope": "linux-installed-snapshot-dap",
+    "semantic_sha256": "3f5f1b9166b8a1e7cd296483813ed44a28e82c41de5972f3b776b8ac178be399",
+    "source_commit": "8858837f06cfd8e048ad900c9567b8e7f665d8b9",
+    "source_tree": "051bb4484b9f1e3df8154d27fa7b597367f91956",
+    "stopped": [
+      93,
+      48
+    ],
+    "survivor_reads": 4,
+    "verifier_sha256": "70b6ff6dc42ede6c8370e2e4c2ace77c108aeb0d236818bbc58b2e440eb34faa",
+    "wheel_sha256": "09d4b1b207ec143756fdf80de5bd091169e92c20815c1195ffddaa7f37ca0391"
+  },
+  "scope": "Linux x86_64, installed Core, two local projects and a single reader under the same OS identity. Stopped Rust adapter on a saved synthetic BSL module. Does not revoke previously sent data or establish editor or remote authorization."
+}
