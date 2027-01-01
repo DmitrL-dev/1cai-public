@@ -61,7 +61,10 @@ def require(condition, stage):
 
 
 def _session(doc, api_version, pins, schema):
-    require(type(doc) is dict, "OBSERVATION")
+    # The launch type determines the number of stops. A different schema
+    # describes a different run, regardless of its variable request methods.
+    require(type(doc) is dict and type(doc.get("schema")) is int and doc["schema"] == schema,
+            "OBSERVATION")
     variables = doc.get("variables")
     stops = 5 if schema in (2, 3) else 4
     require(type(variables) is list and len(variables) == stops and

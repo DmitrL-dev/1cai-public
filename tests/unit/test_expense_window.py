@@ -75,6 +75,21 @@ def test_paired_editor_requires_both_launch_identities_and_each_refusal():
         second[key] = saved
 
 
+@pytest.mark.parametrize("restart", [False, True])
+def test_observation_schema_precedes_stop_method_checks(restart):
+    receipt = observed()
+    entry = receipt["restart"]["observation"] if restart else receipt
+    correct = entry["schema"]
+    entry["variables"] = ["ide"] * (5 if restart else 4)
+    for wrong in (None, True, float(correct), 4, "1"):
+        entry["schema"] = wrong
+        with pytest.raises(window.Rejected, match="^OBSERVATION$"):
+            window.verify_observation(receipt, API, PINS)
+    entry["schema"] = correct
+    with pytest.raises(window.Rejected, match="^METHOD$"):
+        window.verify_observation(receipt, API, PINS)
+
+
 def test_keyboard_evidence_is_required_only_on_the_second_linux_launch():
     receipt = observed()
     with pytest.raises(window.Rejected, match="^OBSERVATION$"):
