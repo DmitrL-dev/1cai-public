@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "scope": "saved-build-linux-3.11-observation",
+  "source": "08710564c9cbc4f61a645efafdc17ebc00a8621d",
+  "tree": "b538ef394843f6e2dfb2aee7a30205146d332821",
+  "job_id": 164483744776,
+  "job": "Linux experimental contracts (Python 3.11)",
+  "workflow_run": 53117097205,
+  "run_attempt": 1,
+  "failed_step": {
+    "name": "Follow two equal saves from installed Core into Cargo, DAP and installed VSCodium",
+    "status": "completed",
+    "conclusion": "failure",
+    "number": 32
+  },
+  "upload_step": {
+    "name": "Upload scoped evidence and development artifacts",
+    "status": "completed",
+    "conclusion": "success",
+    "number": 33
+  },
+  "error": "2027-01-01T09:38:45.8632034Z ##[error]Process completed with exit code 1.",
+  "artifact": {
+    "id": 18393921660,
+    "name": "experimental-linux-python-3.11",
+    "bytes": 7382245,
+    "sha256": "c9dfa7c3f3015f96383cc658cb4fd2bf50f87b877190b1af032d8a7967c49171"
+  },
+  "other_reports_present": [
+    "output/installed-source-queries.json",
+    "output/installed-linux-capture/preview-pairs.json",
+    "output/plain-source-cost.json"
+  ],
+  "missing_reports": [
+    "output/saved-expense.json",
+    "output/saved-editor.json"
+  ],
+  "established_cause": null,
+  "direct_trace_verified": false,
+  "installed_pair_verified": false,
+  "release_authority": false
+}

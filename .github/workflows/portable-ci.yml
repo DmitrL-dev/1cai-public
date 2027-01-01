@@ -16,10 +16,10 @@ jobs:
   linux:
     name: Linux experimental contracts (Python ${{ matrix.python }})
     runs-on: ubuntu-24.04
-    # The focused and full suites and installed verification reached 40 minutes
-    # on 3.12 before the final byte comparison. Keep every check and the
-    # separate offline kit and development SDK deadlines on 3.11.
-    timeout-minutes: ${{ matrix.python == '3.11' && 65 || 50 }}
+    # Python 3.12 took 46 minutes on 0871056 including 19 minutes for
+    # the diagnostic suite. Keep headroom for slower hosted runners. The
+    # separate kit, development SDK and saved builds run only on 3.11.
+    timeout-minutes: ${{ matrix.python == '3.11' && 65 || 60 }}
     strategy:
       fail-fast: false
       matrix:
@@ -726,11 +726,10 @@ jobs:
               cost)
           ' "$RUNNER_TEMP/plain-source-cost.json"
           mv "$RUNNER_TEMP/plain-source-cost.json" output/plain-source-cost.json
-      - name: Follow two equal saves from installed Core into Cargo, DAP and installed VSCodium
+      - name: Follow two equal saves from installed Core into Cargo and DAP
+        id: saved_build
         if: matrix.python == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        timeout-minutes: 13
-        env:
-          RENTGEN_EXPENSE_SCREEN: ${{ runner.environment }}
+        timeout-minutes: 8
         shell: bash
         run: |
           set -euo pipefail
@@ -739,20 +738,11 @@ jobs:
           lock=rust/posting-core/Cargo.lock
           scenario=rust/posting-core/fixtures/expense.json
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          window=scripts/verification/editor_workbench
-          for path in "$script" "$lock" "$scenario" "$form" rust/workbench-runtime/tests/fixtures/expense-owner.xml \
-              rust/posting-core/examples/notices.rs LICENSE integrations/expense-debug/{extension.cjs,package.json,build.py,README.md} \
-              "$window"/{expense-window.cjs,expense_window.py,linux_install.py,linux_tree.py,archive.py,inputs.py,run.py} \
-              scripts/verification/owned_editor_binding.py; do
+          for path in "$script" "$lock" "$scenario" "$form" rust/workbench-runtime/tests/fixtures/expense-owner.xml; do
             git show "$GITHUB_SHA:$path" | cmp - "$path"
           done
           cargo +1.92.0 fetch --locked --manifest-path rust/posting-core/Cargo.toml
-          test "$RENTGEN_EXPENSE_SCREEN" = github-hosted
-          screen="$RUNNER_TEMP/expense-screen"
-          mkdir -m 700 "$screen"
-          install -m 600 /dev/null "$screen/Xauthority"
-          CARGO_NET_OFFLINE=true xvfb-run -a -f "$screen/Xauthority" -s "-screen 0 1600x1000x24 -nolisten tcp" \
-            python -I -B "$script" --compare-editor > "$RUNNER_TEMP/saved-expense.json"
+          CARGO_NET_OFFLINE=true python -I -B "$script" --retain-programs > "$RUNNER_TEMP/saved-expense.json"
           sha256_of() { sha256sum "$1" | cut -d' ' -f1; }
           jq -e --arg sha "$GITHUB_SHA" --arg tree "$(git rev-parse 'HEAD^{tree}')" --arg run "$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" \
             --arg program "$(sha256_of "$script")" --arg lock "$(sha256_of "$lock")" --arg source "$(sha256_of "$form")" \
@@ -782,6 +772,40 @@ jobs:
                 "DAP_STALE_REFERENCE","DAP_STALE_REFERENCE","DAP_INPUT_MISMATCH"]))
           ' "$RUNNER_TEMP/saved-expense.json"
           mv "$RUNNER_TEMP/saved-expense.json" output/saved-expense.json
+          echo "report=$(sha256_of output/saved-expense.json)" >> "$GITHUB_OUTPUT"
+      - name: Verify both saved executables in installed VSCodium
+        if: matrix.python == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        timeout-minutes: 9
+        env:
+          RENTGEN_EXPENSE_SCREEN: ${{ runner.environment }}
+          RENTGEN_SAVED_REPORT_SHA256: ${{ steps.saved_build.outputs.report }}
+          CARGO_NET_OFFLINE: 'true'
+          CARGO_TARGET_DIR: ${{ runner.temp }}/expense-notices
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          script=scripts/verification/expense_saved_build.py
+          lock=rust/posting-core/Cargo.lock
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          sha256_of() { sha256sum "$1" | cut -d' ' -f1; }
+          test "$(sha256_of output/saved-expense.json)" = "$RENTGEN_SAVED_REPORT_SHA256"
+          window=scripts/verification/editor_workbench
+          for path in "$script" "$lock" rust/posting-core/Cargo.toml \
+              rust/posting-core/examples/notices.rs LICENSE integrations/expense-debug/{extension.cjs,package.json,build.py,README.md} \
+              "$window"/{expense-window.cjs,expense_window.py,linux_install.py,linux_tree.py,archive.py,inputs.py,run.py} \
+              scripts/verification/owned_editor_binding.py; do
+            git show "$GITHUB_SHA:$path" | cmp - "$path"
+          done
+          cargo +1.92.0 run --offline --locked --manifest-path rust/posting-core/Cargo.toml \
+            --example notices -- "$RUNNER_TEMP/expense-saves/NOTICES.txt"
+          test "$RENTGEN_EXPENSE_SCREEN" = github-hosted
+          screen="$RUNNER_TEMP/expense-screen"
+          mkdir -m 700 "$screen"
+          install -m 600 /dev/null "$screen/Xauthority"
+          xvfb-run -a -f "$screen/Xauthority" -s "-screen 0 1600x1000x24 -nolisten tcp" \
+            python -I -B "$script" --compare-editor
+          test "$(sha256_of output/saved-expense.json)" = "$RENTGEN_SAVED_REPORT_SHA256"
           jq -e --slurpfile direct output/saved-expense.json \
             --arg observer "$(sha256_of "$window/expense-window.cjs")" \
             --arg verifier "$(sha256_of "$window/expense_window.py")" \

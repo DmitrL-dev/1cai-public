@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -217,11 +218,9 @@ def inspect_stack(binary, scenario, proof, other, raw, cwd):
                 refusals=list(failures.values()), other_build_inputs_id=other, transcript_sha256=digest(canonical(messages)))
 
 
-def cargo(stage, target, stamp, *, notices=False):
+def cargo(stage, target, stamp):
     switches = ["cargo", "+1.92.0", "build", "--offline", "--locked", "--bin", "rentgen-expense",
                 "--message-format=json-render-diagnostics", "--manifest-path", PRODUCT / "Cargo.toml"]
-    if notices:
-        switches.extend(["--example", "notices"])
     env = dict(os.environ, CARGO_TARGET_DIR=str(target), CARGO_INCREMENTAL="0",
                CARGO_NET_OFFLINE="true", CARGO_PROFILE_DEV_DEBUG="0", **{STAMP: stamp})
     output = subprocess.check_output(switches, cwd=stage, timeout=150, env=env)
@@ -231,9 +230,6 @@ def cargo(stage, target, stamp, *, notices=False):
               and r["target"]["name"] == "rentgen-expense" and r.get("executable")]
     binary = target / "debug/rentgen-expense"
     assert built["fresh"] is False and Path(built["executable"]) == binary
-    if notices:
-        subprocess.run([target / "debug/examples/notices", target.parent / "NOTICES.txt"],
-                       cwd=stage, timeout=45, env=env, check=True, stdout=subprocess.DEVNULL)
     return binary
 
 
@@ -275,7 +271,7 @@ def observe(stage, temp, inputs, *, editor=False):
             # Same bytes. Cargo must recompile for the new operation alone.
             assert slot.read_bytes() == raw
         stamp = f"v1:{pin['build_inputs_id']}:{digest(raw)}"
-        binary = cargo(stage, target, stamp, notices=editor and i == 0)
+        binary = cargo(stage, target, stamp)
         executable = file_hash(binary)
         if editor and i:
             # Only retain the exact binaries tested here. The next Cargo invocation
@@ -304,18 +300,56 @@ def observe(stage, temp, inputs, *, editor=False):
     return builds, file_hash(mismatch)
 
 
-def compare_editor(temp, records):
+def retained_builds(folder, report, commit, tree, run, expected):
+    # The two commands share only a same-job, non-exported directory. The
+    # digest comes from the step which checked the complete direct DAP trace.
+    folder_stat = folder.lstat()
+    assert stat.S_ISDIR(folder_stat.st_mode) and stat.S_IMODE(folder_stat.st_mode) == 0o700
+    assert folder_stat.st_uid == os.getuid()
+    assert not report.is_symlink() and report.is_file() and report.stat().st_size <= 65536
+    raw = report.read_bytes()
+    assert digest(raw) == expected
+    record = json.loads(raw)
+    assert raw == canonical(record) + b"\n" and record["schema"] == "rentgen.expense.saved-build/1"
+    assert (record["source_commit"], record["source_tree"], record["run"]) == (commit, tree, run)
+    assert record["verifier_sha256"] == file_hash(Path(__file__))
+    assert record["lock_sha256"] == file_hash(PRODUCT / "Cargo.lock")
+    assert record["scenario_sha256"] == file_hash(PRODUCT / "fixtures/expense.json")
+    baseline, first, second = record["builds"]
+    assert baseline["source_sha256"] == file_hash(MODULE) != first["source_sha256"] == second["source_sha256"]
+    assert first["build_inputs_id"] != second["build_inputs_id"]
+    assert first["executable_sha256"] != second["executable_sha256"]
+    for number, row in enumerate((first, second), 1):
+        assert type(row["revision"]) is int and row["revision"] == number
+        program = folder / f"program-{number}"
+        info = program.lstat()
+        assert stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o500
+        assert info.st_nlink == 1 and info.st_uid == os.getuid() and 0 < info.st_size <= 64 * 1024**2
+        assert file_hash(program) == row["executable_sha256"]
+    return [first, second]
+
+
+def compare_editor(folder, commit, tree):
+    report = Path("output/saved-expense.json")
+    run = f"{os.environ['GITHUB_RUN_ID']}/{os.environ['GITHUB_RUN_ATTEMPT']}"
+    args = (folder, report, commit, tree, run, os.environ["RENTGEN_SAVED_REPORT_SHA256"])
+    records = retained_builds(*args)
+    print("SAVED_WINDOW_INPUTS_MATCH", flush=True)
     sys.path.insert(0, str(Path(__file__).resolve().parent / "editor_workbench"))
     try:
         import expense_window
     finally:
         sys.path.pop(0)
     try:
-        expense_window.main(saved=(temp, records))
+        expense_window.main(saved=(folder, records))
     except expense_window.Rejected as error:
-        raise SystemExit("SAVED_WINDOW_" + str(error)) from None
+        print("SAVED_WINDOW_" + str(error), flush=True)
+        raise SystemExit(1) from None
     except Exception as error:
-        raise SystemExit(f"SAVED_WINDOW_FAILED {type(error).__name__} {expense_window.failure_site(error)}") from None
+        print(f"SAVED_WINDOW_FAILED {type(error).__name__} {expense_window.failure_site(error)}", flush=True)
+        raise SystemExit(1) from None
+    assert retained_builds(*args) == records
+    print("SAVED_WINDOW_OUTPUTS_MATCH", flush=True)
 
 
 def main():
@@ -323,13 +357,16 @@ def main():
         raise RuntimeError("The saved build check needs enabled assertions")
     assert sys.platform == "linux" and os.uname().machine == "x86_64"
     assert sys.version_info[:3] == (3, 11, 15) and os.getuid() and STAMP not in os.environ
-    assert sys.argv[1:] in ([], ["--compare-editor"])
-    compare = bool(sys.argv[1:])
+    assert sys.argv[1:] in ([], ["--retain-programs"], ["--compare-editor"])
+    keep = sys.argv[1:] == ["--retain-programs"]
     root = Path.cwd()
     commit = os.environ["GITHUB_SHA"]
     tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"]).decode().strip()
     assert subprocess.check_output(["git", "rev-parse", "HEAD"]).decode().strip() == commit
     assert os.environ["GITHUB_REF"] == "refs/heads/main" and os.environ["GITHUB_EVENT_NAME"] == "push"
+    folder = Path(os.environ["RUNNER_TEMP"]) / "expense-saves"
+    if sys.argv[1:] == ["--compare-editor"]:
+        return compare_editor(folder, commit, tree)
     scanner, library, helper = [Path(os.environ[key]) for key in
                                 ("RENTGEN_TEST_LINUX_SCANNER", "RENTGEN_SEMANTIC_MODULE", "RENTGEN_PAIRED_SOURCES")]
     wheel, = (root / "dist").glob("rentgen_core-*-py3-none-any.whl")
@@ -353,10 +390,12 @@ def main():
         subprocess.run(["tar", "-x", "-C", stage], input=raw, check=True)
         assert (stage / MODULE).read_bytes() == MODULE.read_bytes()
         inputs = from_core(temp, wheel, scanner, library, helper)
-        builds, mismatch = observe(stage, temp, inputs, editor=compare)
-        if compare:
-            compare_editor(temp, builds[1:])
+        builds, mismatch = observe(stage, temp, inputs, editor=keep)
         assert pins == [file_hash(p) for p in (wheel, scanner, library, helper)]
+        if keep:
+            folder.mkdir(mode=0o700)
+            for name in ("program-1", "program-2"):
+                (temp / name).rename(folder / name)
     selected = inputs[1]["selection"]
     result = dict(schema="rentgen.expense.saved-build/1", scope="installed-core-linux-owned-dap",
                   source_commit=commit, source_tree=tree,
