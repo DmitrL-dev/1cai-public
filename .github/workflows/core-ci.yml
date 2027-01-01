@@ -981,6 +981,33 @@ jobs:
               and (del(.mode,.tier1,.requests,.server_us,.symbols_us,.initialized_us,.first_symbols_us,
                 .navigation_us,.edit_revert) == $control[0]))
           ' measurements/bsl-lsp-*.json
+          # Two simultaneously open synthetic modules in a separate server.
+          # Do not include this work in the four corpus timing measurements.
+          "$new/bsl_symbols" "$java" "$RUNNER_TEMP/lsp-sample/bsl.jar" \
+            "$RUNNER_TEMP/lsp-sample/receivers" --receivers > measurements/notification-receivers.json
+          jq -c '[.observations[] | map([.version,.variant,.core,.lsp_both])]' measurements/notification-receivers.json
+          jq -e --slurpfile control "$control" '
+            .schema==1 and .scope=="bsl-notification-receivers" and
+            .native_executed==false and .jar_sha256==$control[0].jar_sha256 and
+            (.observations as $pairs |
+              ($pairs | map(map(.variant))) == [
+                ["object","object"], ["form","object"], ["argument","object"],
+                ["private","object"], ["private","argument"], ["object","argument"], ["object","object"]
+              ] and
+              ($pairs | map(map(.version))) == [[1,1],[2,1],[3,1],[4,1],[4,2],[5,2],[5,3]] and
+              all($pairs[]; .[0].sha256 != .[1].sha256) and
+              all($pairs[][]; (.sha256 | test("^[0-9a-f]{64}$")) and
+                [.core,.lsp_both]==({
+                  object:["local",true], form:["local",false],
+                  argument:["computed",false], private:["not_exported",true]
+                }[.variant])) and
+              ([$pairs[][0].sha256] | unique | length)==4 and
+              ([$pairs[][1].sha256] | unique | length)==2 and
+              all([0,1][]; . as $side | $pairs[0][$side].sha256==$pairs[6][$side].sha256) and
+              all(range(1;7); . as $i | all([0,1][]; . as $side |
+                  ($pairs[$i][$side].sha256 == $pairs[$i-1][$side].sha256) ==
+                  ($pairs[$i][$side].version == $pairs[$i-1][$side].version)))
+            )' measurements/notification-receivers.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: semantic-corpus-measurements

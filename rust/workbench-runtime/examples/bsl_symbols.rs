@@ -9,6 +9,8 @@ mod edits;
 mod positions;
 #[path = "bsl_symbols/protocol.rs"]
 mod protocol;
+#[path = "bsl_symbols/receivers.rs"]
+mod receivers;
 #[path = "bsl_symbols/sample.rs"]
 mod sample;
 
@@ -260,14 +262,7 @@ impl Audit {
     }
 }
 
-fn measure(
-    client: &mut Client,
-    cases: Vec<Case>,
-    root: &str,
-    repeat: bool,
-    start: Instant,
-    changes: Option<Vec<edits::Change>>,
-) -> Result<Audit> {
+fn initialize(client: &mut Client, root: &str) -> Result<()> {
     let init=client.request("initialize",json!({"processId":std::process::id(),"rootUri":root,
         "capabilities":{"general":{"positionEncodings":["utf-16"]},"textDocument":{"documentSymbol":{"hierarchicalDocumentSymbolSupport":true}}}}))?;
     if init["serverInfo"]["name"] != "BSL Language Server"
@@ -277,6 +272,18 @@ fn measure(
         return Err("LSP_VERSION");
     }
     client.notify("initialized", json!({}))?;
+    Ok(())
+}
+
+fn measure(
+    client: &mut Client,
+    cases: Vec<Case>,
+    root: &str,
+    repeat: bool,
+    start: Instant,
+    changes: Option<Vec<edits::Change>>,
+) -> Result<Audit> {
+    initialize(client, root)?;
     let mut audit = Audit {
         counts: Counts::default(),
         callback_bindings: BTreeMap::new(),
@@ -305,13 +312,18 @@ fn measure(
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).map(PathBuf::from).collect();
+    if let [java, jar, work, flag] = args.as_slice() {
+        if flag == Path::new("--receivers") {
+            return receivers::run(java, jar, work);
+        }
+    }
     let (args, tier1) = match args.as_slice() {
         [args @ .., flag] if flag == Path::new("--tier1") => (args, true),
         args => (args, false),
     };
     let [java, jar, work, root, source, mode] = args else {
         return Err(
-            "JAVA JAR EMPTY_WORK_PATH DATA HANDLER_ROWS per-event|per-module|edit-revert [--tier1]",
+            "JAVA JAR EMPTY_WORK_PATH DATA HANDLER_ROWS per-event|per-module|edit-revert [--tier1] or JAVA JAR EMPTY_WORK_PATH --receivers",
         );
     };
     let repeat = match mode.to_str() {

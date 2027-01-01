@@ -1,0 +1,310 @@
+{
+  "schema": 1,
+  "source": "27536886de17c09bdf6e8dfc727f381f3476a45b",
+  "tree": "2bed9bf66b9d37b334dfd700bd25a111be5abfbb",
+  "run": 53096630750,
+  "artifact": {
+    "id": 18384109661,
+    "name": "semantic-corpus-measurements",
+    "bytes": 89130,
+    "sha256": "dfa451e8e9dd276cc6c408f0b70547896203c2f7b0f24139f94437e0af441be4"
+  },
+  "scope": "Linux. Lexical coverage only on the corpus. Separate timed operation for a synthetic three-way merge, peak RSS includes process startup.",
+  "baseline": "1e8e3d849c1c4ee5f56466944c070958512447d3",
+  "pins": {
+    "rust": "6d7347c6fc0bb82aff15204808c1dd19be501adf41eff2c4d8dde7f44620b27d",
+    "python": "90b067199bd24c86047a61c1daad205186499b04a067048a427cf13368a66aa2"
+  },
+  "coverage": {
+    "blocks": 27422,
+    "declaration_sites": {
+      "declaration_depth": [
+        {
+          "closing": "none",
+          "count": 2,
+          "dot": "identifier",
+          "enclosing": "paren",
+          "keyword": "procedure_ru",
+          "line": "code",
+          "scope": "body",
+          "shape": "before_separator"
+        },
+        {
+          "closing": "none",
+          "count": 1,
+          "dot": "identifier",
+          "enclosing": "paren",
+          "keyword": "procedure_ru",
+          "line": "literal",
+          "scope": "body",
+          "shape": "before_separator"
+        },
+        {
+          "closing": "none",
+          "count": 1,
+          "dot": "postfix",
+          "enclosing": "paren",
+          "keyword": "procedure_ru",
+          "line": "literal",
+          "scope": "body",
+          "shape": "before_separator"
+        }
+      ],
+      "declaration_nested": [
+        {
+          "closing": "none",
+          "count": 1,
+          "dot": "identifier",
+          "enclosing": "none",
+          "keyword": "procedure_ru",
+          "line": "literal",
+          "scope": "body",
+          "shape": "before_dot"
+        },
+        {
+          "closing": "none",
+          "count": 43,
+          "dot": "identifier",
+          "enclosing": "none",
+          "keyword": "procedure_ru",
+          "line": "literal",
+          "scope": "body",
+          "shape": "before_equal"
+        },
+        {
+          "closing": "none",
+          "count": 1,
+          "dot": "postfix",
+          "enclosing": "none",
+          "keyword": "procedure_ru",
+          "line": "code",
+          "scope": "body",
+          "shape": "before_separator"
+        }
+      ],
+      "declaration_semicolon": [
+        {
+          "closing": "same_line",
+          "count": 1,
+          "dot": "none",
+          "enclosing": "none",
+          "keyword": "function_ru",
+          "line": "code",
+          "scope": "declaration",
+          "shape": "export_semicolon"
+        },
+        {
+          "closing": "multiline",
+          "count": 1,
+          "dot": "none",
+          "enclosing": "none",
+          "keyword": "function_ru",
+          "line": "code",
+          "scope": "declaration",
+          "shape": "semicolon"
+        },
+        {
+          "closing": "same_line",
+          "count": 4,
+          "dot": "none",
+          "enclosing": "none",
+          "keyword": "function_ru",
+          "line": "code",
+          "scope": "declaration",
+          "shape": "semicolon"
+        },
+        {
+          "closing": "multiline",
+          "count": 1,
+          "dot": "none",
+          "enclosing": "none",
+          "keyword": "procedure_ru",
+          "line": "literal",
+          "scope": "declaration",
+          "shape": "semicolon"
+        },
+        {
+          "closing": "same_line",
+          "count": 25,
+          "dot": "none",
+          "enclosing": "none",
+          "keyword": "procedure_ru",
+          "line": "code",
+          "scope": "declaration",
+          "shape": "semicolon"
+        }
+      ]
+    },
+    "member_candidate": {
+      "blocks": 30293,
+      "modules": 2109,
+      "multiple_bodies": 1563,
+      "outcomes": {
+        "BSL_UPDATE_FORMAT": 1,
+        "BSL_UPDATE_LAYOUT": 173,
+        "BSL_UPDATE_LIMIT": 2,
+        "layout_only": 1933
+      },
+      "skipped_members": 234,
+      "skipped_modules": 48,
+      "transitions": {
+        "declaration_depth": {
+          "declaration_depth": 1,
+          "layout_only": 3
+        },
+        "declaration_nested": {
+          "declaration_nested": 3,
+          "declaration_semicolon": 4,
+          "layout_only": 38
+        }
+      },
+      "unchanged_boundaries": 1892
+    },
+    "member_transfer": {
+      "applications": 82,
+      "bytes_verified": 82,
+      "limited": 0,
+      "limited_by_reason": {
+        "lines": 0,
+        "source_bytes": 0
+      },
+      "modules": 41,
+      "order_verified": 82,
+      "same_body_conflicts": 41,
+      "same_body_refused": 41,
+      "single_body": 0,
+      "strict_refused": 82
+    },
+    "modules": 2109,
+    "multiple_bodies": 1522,
+    "outcomes": {
+      "BSL_UPDATE_FORMAT": 1,
+      "BSL_UPDATE_LAYOUT": 214,
+      "BSL_UPDATE_LIMIT": 2,
+      "layout_only": 1892
+    },
+    "rejected_by_reason": {
+      "BSL_UPDATE_FORMAT": {
+        "line_endings": 1
+      },
+      "BSL_UPDATE_LAYOUT": {
+        "body_end": 2,
+        "declaration_depth": 4,
+        "declaration_nested": 45,
+        "declaration_semicolon": 32,
+        "empty_or_comments": 127,
+        "multiline_literal": 4
+      },
+      "BSL_UPDATE_LIMIT": {
+        "source_bytes": 2
+      }
+    }
+  },
+  "fixture": {
+    "bytes": 199470,
+    "expected_sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6",
+    "inputs": [
+      199465,
+      199468,
+      199467
+    ]
+  },
+  "observations": [
+    {
+      "trial": 0,
+      "side": "before",
+      "rss_kib": 34168,
+      "operation_ms": 8.069775,
+      "sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6",
+      "python": "3.12.3"
+    },
+    {
+      "trial": 0,
+      "side": "after",
+      "rss_kib": 4664,
+      "operation_ms": 5.7242999999999995,
+      "plan_id": "9fb1854c87d6b266883b79c8f9389718d3ed66662027ab5b60bd86e07773f0a9",
+      "sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6"
+    },
+    {
+      "trial": 1,
+      "side": "after",
+      "rss_kib": 4564,
+      "operation_ms": 5.511707,
+      "plan_id": "9fb1854c87d6b266883b79c8f9389718d3ed66662027ab5b60bd86e07773f0a9",
+      "sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6"
+    },
+    {
+      "trial": 1,
+      "side": "before",
+      "rss_kib": 34300,
+      "operation_ms": 8.539486,
+      "sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6",
+      "python": "3.12.3"
+    },
+    {
+      "trial": 2,
+      "side": "before",
+      "rss_kib": 34240,
+      "operation_ms": 8.212565,
+      "sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6",
+      "python": "3.12.3"
+    },
+    {
+      "trial": 2,
+      "side": "after",
+      "rss_kib": 4732,
+      "operation_ms": 5.522663,
+      "plan_id": "9fb1854c87d6b266883b79c8f9389718d3ed66662027ab5b60bd86e07773f0a9",
+      "sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6"
+    },
+    {
+      "trial": 3,
+      "side": "after",
+      "rss_kib": 4756,
+      "operation_ms": 5.460332,
+      "plan_id": "9fb1854c87d6b266883b79c8f9389718d3ed66662027ab5b60bd86e07773f0a9",
+      "sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6"
+    },
+    {
+      "trial": 3,
+      "side": "before",
+      "rss_kib": 34084,
+      "operation_ms": 8.200617,
+      "sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6",
+      "python": "3.12.3"
+    },
+    {
+      "trial": 4,
+      "side": "before",
+      "rss_kib": 34148,
+      "operation_ms": 8.167609,
+      "sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6",
+      "python": "3.12.3"
+    },
+    {
+      "trial": 4,
+      "side": "after",
+      "rss_kib": 4700,
+      "operation_ms": 5.5922849999999995,
+      "plan_id": "9fb1854c87d6b266883b79c8f9389718d3ed66662027ab5b60bd86e07773f0a9",
+      "sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6"
+    },
+    {
+      "trial": 5,
+      "side": "after",
+      "rss_kib": 4756,
+      "operation_ms": 5.916052,
+      "plan_id": "9fb1854c87d6b266883b79c8f9389718d3ed66662027ab5b60bd86e07773f0a9",
+      "sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6"
+    },
+    {
+      "trial": 5,
+      "side": "before",
+      "rss_kib": 34124,
+      "operation_ms": 8.051427,
+      "sha256": "7c69fc1a379839716e145020709334c2b1509a340ef83871ed977eed6658d5d6",
+      "python": "3.12.3"
+    }
+  ]
+}
