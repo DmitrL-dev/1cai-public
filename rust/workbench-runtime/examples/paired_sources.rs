@@ -22,6 +22,8 @@ mod preview;
 mod preview_fixture;
 #[path = "support/preview_module.rs"]
 mod preview_module;
+#[path = "paired_sources/saved_expense.rs"]
+mod saved_expense;
 #[path = "support/verified_inputs.rs"]
 mod verified_inputs;
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -108,6 +110,10 @@ fn measure(
 
 fn main() {
     let mut args = env::args().skip(1).collect::<Vec<_>>();
+    if args.first().is_some_and(|s| s == "--saved-expense") {
+        args.remove(0);
+        return saved_expense::prepare(args);
+    }
     let previous = if args.first().is_some_and(|s| s == "--sessions") {
         args.remove(0);
         let [entry, module, sha]: [String; 3] =

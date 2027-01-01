@@ -24,12 +24,15 @@ impl Session {
     fn source(&self) -> Value {
         // The editor uses this label for its debug URI. Only sourceReference
         // identifies the embedded bytes, and the label is never opened on disk.
-        json!({"name":MODULE,"path":VIRTUAL_PATH,"sourceReference":SOURCE,"checksums":[
+        let mut source = json!({"name":MODULE,"path":VIRTUAL_PATH,"sourceReference":SOURCE,"checksums":[
             {"algorithm":"SHA256","checksum":self.cursor.report().source.sha256}
-        ]})
+        ]});
+        self.binding.describe(&mut source);
+        source
     }
 
     fn check_source(&self, supplied: &Value, top_level_ref: bool) -> Result<()> {
+        self.binding.check_source(supplied)?;
         let Some(object) = supplied.as_object() else {
             return Err(STALE);
         };
@@ -123,6 +126,8 @@ impl Session {
                 }
                 if let Some(supplied) = args.get("source") {
                     self.check_source(supplied, true)?
+                } else if self.binding.bound() {
+                    return Err(STALE);
                 }
                 return Ok(
                     json!({"content":bsl::embedded_module(),"mimeType":"text/x-rentgen-expense-bsl"}),

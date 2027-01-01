@@ -726,6 +726,51 @@ jobs:
               cost)
           ' "$RUNNER_TEMP/plain-source-cost.json"
           mv "$RUNNER_TEMP/plain-source-cost.json" output/plain-source-cost.json
+      - name: Follow two equal saves from installed Core into Cargo and the running DAP stack
+        if: matrix.python == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        timeout-minutes: 9
+        shell: bash
+        run: |
+          set -euo pipefail
+          script=scripts/verification/expense_saved_build.py
+          form=integrations/expense-bsl/ExpenseDemo/Forms/Check/Ext/Form/Module.bsl
+          lock=rust/posting-core/Cargo.lock
+          scenario=rust/posting-core/fixtures/expense.json
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          for path in "$script" "$lock" "$scenario" "$form" rust/workbench-runtime/tests/fixtures/expense-owner.xml; do
+            git show "$GITHUB_SHA:$path" | cmp - "$path"
+          done
+          cargo +1.92.0 fetch --locked --manifest-path rust/posting-core/Cargo.toml --target x86_64-unknown-linux-gnu
+          CARGO_NET_OFFLINE=true python -I -B "$script" > "$RUNNER_TEMP/saved-expense.json"
+          sha256_of() { sha256sum "$1" | cut -d' ' -f1; }
+          jq -e --arg sha "$GITHUB_SHA" --arg tree "$(git rev-parse 'HEAD^{tree}')" --arg run "$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" \
+            --arg program "$(sha256_of "$script")" --arg lock "$(sha256_of "$lock")" --arg source "$(sha256_of "$form")" \
+            --arg scenario "$(sha256_of "$scenario")" --arg scanner "$RENTGEN_TEST_LINUX_SCANNER_SHA256" \
+            --slurpfile preview output/installed-linux-capture/preview-pairs.json --slurpfile core output/installed-source-queries.json '
+            def digest: type=="string" and length==64 and test("^[a-f0-9]+$");
+            def distinct_digests: length==3 and all(.[];digest) and (unique|length)==3;
+            .schema=="rentgen.expense.saved-build/1" and .scope=="installed-core-linux-owned-dap" and
+            .source_commit==$sha and .source_tree==$tree and .run==$run and .verifier_sha256==$program and
+            .lock_sha256==$lock and .scenario_sha256==$scenario and .scanner_sha256==$scanner and
+            .helper_sha256==$preview[0].helper_sha256 and .wheel_sha256==$preview[0].wheel_sha256 and
+            .semantic_sha256==$core[0].module_sha256 and .wheel_sha256==$core[0].wheel_sha256 and
+            .rust=="1.92.0" and .profile=="dev" and .retained.files==4 and .retained.layers==1 and
+            .retained.scope=="retained-sources-v1" and (.retained.source_set_id|digest) and (.proposal_content_id|digest) and
+            .original_detached==true and .mismatched_module_refused==true and (.invalid_executable_sha256|digest) and
+            .native_session==false and .database_applied==false and .release_authority==false and
+            .retained.snapshot_input_id==.builds[0].module_input_id and
+            (.builds | [.[].revision]==[0,1,2] and [.[].stock_milli]==[107500,107498,107498] and
+              [.[].ledger_matches]==[true,false,false] and .[0].stacks==[[67,48],[89,48]] and
+              .[1].stacks==[[68,49],[90,49]] and .[2].stacks==.[1].stacks and
+              .[0].source_sha256==$source and .[1].source_sha256!=$source and .[1].source_sha256==.[2].source_sha256 and
+              .[0].other_build_inputs_id==.[1].build_inputs_id and .[1].other_build_inputs_id==.[2].build_inputs_id and
+              .[2].other_build_inputs_id==.[1].build_inputs_id and
+              ([.[].executable_sha256]|distinct_digests) and ([.[].transcript_sha256]|distinct_digests) and
+              ([.[].build_inputs_id]|distinct_digests) and ([.[].module_input_id]|distinct_digests) and
+              all(.[]; (.source_sha256|digest) and .refusals==["DAP_INPUT_MISMATCH","DAP_INPUT_MISMATCH",
+                "DAP_STALE_REFERENCE","DAP_STALE_REFERENCE","DAP_INPUT_MISMATCH"]))
+          ' "$RUNNER_TEMP/saved-expense.json"
+          mv "$RUNNER_TEMP/saved-expense.json" output/saved-expense.json
       - name: Upload scoped evidence and development artifacts
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
@@ -741,6 +786,7 @@ jobs:
             output/installed-source-queries.json
             output/semantic-bytes-cost.json
             output/plain-source-cost.json
+            output/saved-expense.json
             output/installed-linux-capture/source-pairs.json
             output/installed-linux-capture/metadata-pairs.json
             output/installed-linux-capture/preview-pairs.json

@@ -212,6 +212,29 @@ Both the request and the report must match that digest. An explicit
 save operation forbids a fallback to v1. Identical text can belong
 to distinct saves. Build, runtime and application remain unobserved.
 
+### An installed draft in an owned executable
+
+The Linux 3.11 job runs [the saved module experiment](../../scripts/verification/expense_saved_build.py)
+on a push to `main`. The `paired_sources --saved-expense` mode uses
+a fresh installed wheel and a four-file fixture. The owner declaration
+is synthetic. The form XML and BSL come from the teaching application.
+The reader captures one snapshot, saves two equal revisions, detaches
+the source and scanner and reads both revisions by number. For each
+input, `module-source --verify-inputs` and `revision::verify_inputs`
+check the module and all three peers. Keep the private directory and
+helper output off the artifact list.
+
+The driver reconstructs the input IDs independently and places only
+the selected bytes in an isolated copy of the Cargo inputs. The last
+good build changes only the build binding. It must reject the first
+save's ID at launch, on the source and on the model acknowledgement.
+The [DAP check](../../docs/product/BREAKPOINTS.md#от-сохранения-до-стека) also
+compares two stack frames and the first stock balance. A fourth build
+intentionally pairs the edited module with the original hash. Its DAP
+process must fail before handling requests. The result is limited to
+these Rust debug binaries. It cannot qualify a native compiler or update
+the status of an external database.
+
 ## Replaying a recorded debug session
 
 [Rust replay](src/revision/breakpoint.rs) binds the exact saved module and

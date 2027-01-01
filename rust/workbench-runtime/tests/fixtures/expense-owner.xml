@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses">
+  <DataProcessor uuid="3a8e4b90-5962-4a96-8e83-a49e7d629375">
+    <Properties><Name>ExpenseDemo</Name></Properties>
+    <ChildObjects><Form>Check</Form></ChildObjects>
+  </DataProcessor>
+</MetaDataObject>

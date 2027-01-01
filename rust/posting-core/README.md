@@ -259,7 +259,7 @@ rentgen-expense trial fixtures/expense.json fixtures/trial.json > trial-output/r
   необязательный флаг `rentgenWaitForModel: true` вместе с `stopOnEntry: true`
   и обоими хешами. Дождитесь ответов на `configurationDone` и `launch`.
   Получите `source` с `sourceReference=1`, проверьте модуль и отправьте
-  `rentgenModelReady` с единственным аргументом `sourceSha256`.
+  `rentgenModelReady` с `sourceSha256`. Правила для отдельной сборки приведены ниже.
   Адаптер отвечает на запрос и только затем выдаёт `stopped`.
   Без флага порядок сообщений прежний.
 * Доступны оба кадра, у верхнего — значения до выполнения оператора.
@@ -320,6 +320,25 @@ rentgen-expense trial fixtures/expense.json fixtures/trial.json > trial-output/r
 в Windows и Linux подтвердились четыре остановки и два кадра. После ответа
 на `disconnect` наблюдатель дождался выхода адаптера с кодом 0. Отдельное
 закрытие stdout зафиксировано в обеих ОС.
+
+### Сборка для конкретного сохранения
+
+В [опыте с установленным Core](../../docs/product/BREAKPOINTS.md#от-сохранения-до-стека)
+у DAP есть отдельный режим. Только при сборке CLI передайте Cargo
+`RENTGEN_EXPENSE_BUILD_INPUTS=v1:<build_inputs_id>:<saved_sha256>`.
+Оба значения — по 64 строчные шестнадцатеричные цифры из проверки входов
+Core. Второе значение должно совпасть с SHA-256 полного встроенного модуля,
+включая BOM. При несовпадении `dap` завершится с кодом 2 и `DAP_INPUT_MISMATCH`.
+Переменная среды при запуске не меняет привязку готового файла.
+
+Клиент передаёт оба хеша и `buildInputsId` в `launch`. При ожидании модели
+передаёт `sourceSha256` и `buildInputsId` в `rentgenModelReady`. Для `source`,
+`setBreakpoints` и `breakpointLocations` используйте объект из `loadedSources`
+с полем `adapterData.buildInputsId`. Тот же идентификатор есть в обоих кадрах.
+Ссылка на другое сохранение отклоняется с `DAP_STALE_REFERENCE` даже при
+одинаковых байтах. Обычная сборка для VSIX сохраняет прежний протокол
+и отклоняет запрос на запуск конкретного сохранения. Сама привязка
+не удостоверяет сборщика и не даёт права на запись.
 
 ## Обороты склада
 

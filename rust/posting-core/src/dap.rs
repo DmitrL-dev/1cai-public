@@ -1,6 +1,7 @@
 //! Read-only DAP replay of a command evaluated by the embedded interpreter.
 //! The process fixes the scenario and module before reading any client bytes.
 //! The client can select stops, never a path, program, formula or executable.
+mod binding;
 mod cursor;
 mod query;
 mod wire;
@@ -41,6 +42,7 @@ enum Phase {
 
 struct Session {
     cursor: Cursor,
+    binding: binding::Binding,
     scenario: String,
     phase: Phase,
     lines_from_one: bool,
@@ -67,8 +69,15 @@ fn event(name: &str, body: Value) -> Value {
 
 impl Session {
     fn new(input: &[u8], step: usize) -> Result<Self> {
+        Self::with_build(input, step, option_env!("RENTGEN_EXPENSE_BUILD_INPUTS"))
+    }
+
+    fn with_build(input: &[u8], step: usize, stamp: Option<&str>) -> Result<Self> {
+        let cursor = Cursor::new(bsl::debug(input, step)?)?;
+        let binding = binding::Binding::read(stamp, &cursor.report().source.sha256)?;
         Ok(Self {
-            cursor: Cursor::new(bsl::debug(input, step)?)?,
+            cursor,
+            binding,
             scenario: format!("{:x}", Sha256::digest(input)),
             phase: Phase::Initial,
             lines_from_one: true,
@@ -142,6 +151,7 @@ impl Session {
                                 | "noDebug"
                                 | "stopOnEntry"
                                 | "rentgenWaitForModel"
+                                | "buildInputsId"
                                 | "sourceSha256"
                                 | "scenarioSha256"
                                 | "__sessionId"
@@ -152,15 +162,15 @@ impl Session {
                 {
                     return Err(UNSUPPORTED);
                 }
+                self.binding.require(args)?;
                 let wait = boolean(args, "rentgenWaitForModel", false)?;
                 for (key, expected) in [
                     ("sourceSha256", &self.cursor.report().source.sha256),
                     ("scenarioSha256", &self.scenario),
                 ] {
-                    if args
-                        .get(key)
-                        .map_or(wait, |v| v.as_str() != Some(expected.as_str()))
-                    {
+                    if args.get(key).map_or(wait || self.binding.bound(), |v| {
+                        v.as_str() != Some(expected.as_str())
+                    }) {
                         return Err("DAP_INPUT_MISMATCH");
                     }
                 }
@@ -187,9 +197,7 @@ impl Session {
                 if self.phase != Phase::AwaitingModel {
                     return Err(STATE);
                 }
-                if args.as_object().ok_or(INVALID)?.len() != 1 {
-                    return Err(INVALID);
-                }
+                self.binding.model(args)?;
                 let digest = args["sourceSha256"].as_str().ok_or(INVALID)?;
                 if digest != self.cursor.report().source.sha256 {
                     return Err("DAP_INPUT_MISMATCH");

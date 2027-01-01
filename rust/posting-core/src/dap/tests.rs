@@ -37,6 +37,83 @@ fn model_launch(s: &Session) -> Value {
 }
 
 #[test]
+fn an_embedded_save_requires_both_digests_and_the_same_build_on_every_source() {
+    let digest = bsl::embedded_source().unwrap().sha256;
+    let (saved, other) = ("a".repeat(64), "b".repeat(64));
+    let bad = "DAP_INPUT_MISMATCH";
+    for malformed in [
+        String::new(),
+        format!("v2:{saved}:{digest}"),
+        format!("v1:{}:{digest}", saved.to_uppercase()),
+        format!("v1:{}:{digest}", &saved[..63]),
+        format!("v1:{saved}:{other}"),
+        format!("v1:{saved}:{digest}:extra"),
+    ] {
+        assert!(matches!(Session::with_build(INPUT,6,Some(&malformed)), Err(code) if code == bad));
+    }
+    let mut plain = ready(false);
+    let mut launch = model_launch(&plain);
+    launch["buildInputsId"] = json!(saved);
+    assert_eq!(send(&mut plain, "launch", launch.clone()), Err(bad));
+    let mut s = Session::with_build(INPUT, 6, Some(&format!("v1:{saved}:{digest}"))).unwrap();
+    send(&mut s, "initialize", json!({"adapterID":"rentgen-expense"})).unwrap();
+    for key in ["sourceSha256", "scenarioSha256", "buildInputsId"] {
+        let mut missing = launch.clone();
+        missing["rentgenWaitForModel"] = json!(false);
+        missing.as_object_mut().unwrap().remove(key);
+        assert_eq!(send(&mut s, "launch", missing), Err(bad));
+        let mut wrong = launch.clone();
+        wrong[key] = json!(other);
+        assert_eq!(send(&mut s, "launch", wrong), Err(bad));
+    }
+    send(&mut s, "launch", launch).unwrap();
+    send(&mut s, "configurationDone", json!({})).unwrap();
+    let mut sources = send(&mut s, "loadedSources", json!({})).unwrap();
+    let source = sources[0]["body"]["sources"][0].take();
+    assert_eq!(source["adapterData"], json!({"buildInputsId":saved}));
+    let mut old = source.clone();
+    old["adapterData"]["buildInputsId"] = json!(other);
+    for request in [
+        json!({"sourceReference":1}),
+        json!({"sourceReference":1,"source":old}),
+    ] {
+        assert_eq!(send(&mut s, "source", request), Err(STALE));
+    }
+    for cmd in ["setBreakpoints", "breakpointLocations"] {
+        assert_eq!(
+            send(&mut s, cmd, json!({"source":old,"line":93})),
+            Err(STALE)
+        );
+    }
+    send(
+        &mut s,
+        "source",
+        json!({"sourceReference":1,"source":source}),
+    )
+    .unwrap();
+    let ack = "rentgenModelReady";
+    assert_eq!(send(&mut s, ack, json!({"sourceSha256":digest})), Err(bad));
+    assert_eq!(
+        send(
+            &mut s,
+            ack,
+            json!({"sourceSha256":digest,"buildInputsId":other})
+        ),
+        Err(bad)
+    );
+    send(
+        &mut s,
+        ack,
+        json!({"sourceSha256":digest,"buildInputsId":saved}),
+    )
+    .unwrap();
+    let reply = send(&mut s, "stackTrace", json!({"threadId":1})).unwrap();
+    let stack = reply[0]["body"]["stackFrames"].as_array().unwrap();
+    assert_eq!(stack.len(), 2);
+    assert!(stack.iter().all(|frame| frame["source"] == source));
+}
+
+#[test]
 fn pin_inputs_before_launch_and_reject_replacement() {
     let mut s = ready(false);
     for bad in [
