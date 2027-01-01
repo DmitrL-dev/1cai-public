@@ -310,7 +310,8 @@ def parent_lifetime_guard(parent):
 
 
 @asynccontextmanager
-async def server(config,fixture,*,scanner=True,observe=None,native_sources=None,shared_sources=False):
+async def server(config,fixture,*,scanner=True,observe=None,native_sources=None,shared_sources=False,
+                 capture_only=False,capture_core=None):
     import anyio
     from mcp import ClientSession,StdioServerParameters
     import mcp.client.stdio as transport
@@ -347,6 +348,13 @@ async def server(config,fixture,*,scanner=True,observe=None,native_sources=None,
         args += ["--allow-tool","rentgen_source_list","--allow-tool","rentgen_source_read"]
     else:args += ["--project",fixture["project_id"]]
     if scanner:args += ["--scanner",config["scanner"],"--scanner-sha256",config["scanner_sha256"]]
+    if capture_only or capture_core is not None:
+        require(scanner and not shared_sources and native_sources is None and observe is None,
+                "Use a dedicated capture server")
+        args += ["--allow-tool","rentgen_project_head","--allow-tool","rentgen_capture"]
+        if capture_core is not None:
+            module,digest=capture_core
+            args += ["--native-capture-checkpoints","--semantic-module",str(module),"--semantic-sha256",digest]
     if native_sources is not None:
         # Separate development probe, after the ordinary offline candidate
         # acceptance. The candidate archive does not ship this shared object.

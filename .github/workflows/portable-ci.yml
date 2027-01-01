@@ -163,6 +163,7 @@ jobs:
             tests/unit/test_native_owned_component.py tests/unit/test_native_owned_review.py \
             tests/unit/test_installed_source_cycles.py tests/unit/test_plain_cli_output.py tests/unit/test_snapshot_diff_mcp.py \
             tests/unit/test_semantic_core.py tests/unit/test_native_snapshot_facade.py tests/unit/test_retained_git_base.py \
+            tests/unit/test_native_capture_checkpoints.py \
             tests/unit/test_retained_git_plan.py tests/unit/test_retained_directory_chain.py \
             tests/unit/test_git_module_review.py tests/unit/test_git_module_moves.py \
             tests/unit/test_git_description_review.py tests/unit/test_git_editor_layers.py \
@@ -839,7 +840,17 @@ jobs:
             all(["module_sha256","notices_sha256","cargo_lock_sha256","manifest_sha256","acceptance_sha256",
                  "wheel_sha256","archive_sha256","installed_inventory"][];
                 . as $key | ($report[$key]|digest) and $report[$key] == $q[$key]) and
-            (.measurement | .schema == 1 and .scope == "linux-installed-mcp-batch" and
+            (.measurement | .schema == 3 and .scope == "linux-installed-mcp-batch" and
+              (.captures | type == "array" and length == (if $files == 64 then 12 else 1 end)) and
+              ([.captures[].snapshot] | unique | length) == (.captures | length) and
+              [.captures[].trial] == (if $files == 64 then [1,1,2,2,3,3,4,4,5,5,6,6] else [1] end) and
+              [.captures[].kind] == (if $files == 64 then [range(3) | "reuse","open","open","reuse"] else ["reuse"] end) and
+              .captures[-1].ns == .capture_ns and .captures[-1].snapshot == .snapshot and
+              all(.captures[]; .inputs_sha256 == $report.measurement.inputs_sha256 and (.snapshot|digest)
+                  and (.ns|positive) and (.warm_hwm|positive) and (.peak_hwm|positive)
+                  and .warm_hwm <= .peak_hwm and .warm_hwm % 1024 == 0 and .peak_hwm % 1024 == 0) and
+              .inputs_sha256 == (if $files == 64 then "8ad42287492793441607cd82078ea62475e60a37d4fe81af8c456c82f89c575d"
+                                 else "49a6d86a2379c4546eb813a2156c9d17edeb98bdd79b47fe06c34e43416928b9" end) and
               (.snapshot|digest) and (.rows_sha256|digest) and .files == $files and .selected == 32 and
               (.capture_ns|positive) and .payload_sha256 == "193c1ce6bb43d5fddf3435f2b7b24106702d57f1515905e78d759bf98bdf3020" and
               .payload_bytes == 262560 and .warm_modules == 2 and .timed_servers == 12 and

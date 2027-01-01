@@ -10,6 +10,11 @@ on:
       - tests/unit/native_frame_pairs.py
       - tests/unit/native_frame_width.py
       - tests/unit/native_inventory_pairs.py
+      - tests/unit/test_posix_snapshot_session.py
+      - scripts/verification/owned_linux_sdk_probe.py
+      - scripts/verification/installed_batch_cost.py
+      - scripts/verification/editor_workbench/batch.py
+      - scripts/verification/editor_workbench/batch.cjs
       - docs/product/evidence/snapshot-inventory-35cbba5.json
       - docs/product/evidence/snapshot-digests-78a9417.json
       - tests/unit/native_path_pairs.py
@@ -347,15 +352,23 @@ jobs:
               assert sha256(raw).hexdigest() == expected, root
               return {key: value for row in raw.split(b"\0") if row for value, key in [row.split(b"\t", 1)]}
           old = sources("../inventory-control", "391cd1f86a39f150a6b4a6dc09fc6bc9792dd4ede16b28a4db5e46e34ed3b88c")
-          new = sources(".", "165be0f948fca0788a7c264548974d2ed0d7a1a3fe873c2f4f68c751deae6095")
+          new = sources(".", "489a403cd8a47fd6cee799471cd711cf3ded5a8a91dec13a9c7b059fcb7206a9")
           assert old.keys() == new.keys()
           editor = {b"rust/workbench-runtime/src/buffers.rs", b"rust/workbench-runtime/src/semantic/documents.rs"}
-          assert {f for f in old if old[f] != new[f]} == editor | {
+          capture = {b"rentgen_core/LINUX-CAPTURE-BACKEND.md",
+                     b"rentgen_core/_linux_capture.py", b"rentgen_core/_posix_capture_candidate.py",
+                     b"rentgen_core/_posix_captured_sources.py", b"rentgen_core/_posix_snapshot_session.py",
+                     b"rentgen_core/cli.py", b"rentgen_core/state.py", b"rentgen_core/stdio_mcp.py"}
+          assert {f for f in old if old[f] != new[f]} == editor | capture | {
               b"rust/semantic-core/src/lib.rs", b"rust/workbench-runtime/src/semantic/mod.rs",
               b"rentgen_core/metadata_runs.py"}
-          # Isolate the two new editor files before comparing the historical
-          # inventory experiment. The timed module always comes from HEAD.
+          # Prove the pre-capture host and then the earlier editor baseline.
+          # Both native readers are timed under the same current Python host.
           prior = dict(new)
+          for path in capture:
+              prior[path] = old[path]
+          rows = b"".join(value + b"\t" + key + b"\0" for key, value in prior.items())
+          assert sha256(rows).hexdigest() == "165be0f948fca0788a7c264548974d2ed0d7a1a3fe873c2f4f68c751deae6095"
           for path in editor:
               prior[path] = old[path]
           rows = b"".join(value + b"\t" + key + b"\0" for key, value in prior.items())
@@ -631,6 +644,7 @@ jobs:
                   (.processes|type)=="array" and [.processes[].frame_sha256]==[$frames[.name][].frame_sha256] and
                   all(.processes[]; (.ns|positive) and (.rss_bytes|positive)) and
                   .ns==([.processes[].ns]|add) and .rss_bytes==([.processes[].rss_bytes]|max));
+              .ordered_inventory as $ordered |
               .snapshot as $snapshot | .library as $library | .inventory_pairs |
               .schema==5 and .observer_sha256==$observer and (.observer_sha256|digest) and
               ((.opening_platform=="darwin" and $os=="macOS") or (.opening_platform=="linux" and $os=="Linux")) and
@@ -642,6 +656,13 @@ jobs:
                 .raw_bytes==262560 and .raw_sha256=="bfb8a4848826afa400393c741aa4957a98784502a09018fed44552c5d2d5468f" and
                 .frame_bytes==366444 and pairs(false) and phases and opening) and
               (.cli as $cli | .grouped | grouped($cli;$library)) and
+              ($ordered | .schema==1 and .files==1024 and .selected==32 and
+                .inputs_sha256=="49a6d86a2379c4546eb813a2156c9d17edeb98bdd79b47fe06c34e43416928b9" and
+                (.snapshot|digest) and .snapshot!=$snapshot and .raw_bytes==262560 and
+                .raw_sha256=="193c1ce6bb43d5fddf3435f2b7b24106702d57f1515905e78d759bf98bdf3020" and
+                .frame_bytes==366444 and (.frame_sha256|digest) and
+                (. as $item | .grouped | grouped($item;$library))) and
+              $ordered.frame_sha256!=.cli.frame_sha256 and $ordered.grouped.scope!=.grouped.scope and
               (.synthetic_inventory | .files==100000 and
                 .snapshot=="9c604d47c5d9c00e269defaa80f64fd6745e2c8c9604293d24cffa5211d19a5c" and
                 .raw_bytes==96 and .raw_sha256=="467ba9bc62c80ae7696ee789172d4c43d1ff38a73cd8e35d4670eda4b5c4744d" and

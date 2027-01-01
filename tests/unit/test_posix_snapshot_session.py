@@ -34,6 +34,14 @@ PROJECT = "11111111-1111-4111-8111-111111111111"
 MODULE = "CommonModules/Caller/Ext/Module.bsl"
 
 
+def source_encoding(raw):
+    try:
+        raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return "utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8"
+
+
 @pytest.fixture
 def make_generation(tmp_path):
     def build(*, graph_damage=None, extra=None, source_format="unknown", registry=None):
@@ -62,7 +70,7 @@ def make_generation(tmp_path):
         contents = {MODULE: b"Procedure Caller() Export\nCallee.Target();\nEndProcedure\n",
                     "CommonModules/Callee/Ext/Module.bsl": b"Procedure Target() Export\nEndProcedure\n",
                     "data.xml": "<data>fixture</data>\n".encode(), **(extra or {})}
-        entries = tuple(CapturedInput("base", name, sha256(raw), len(raw), "utf-8")
+        entries = tuple(CapturedInput("base", name, sha256(raw), len(raw), source_encoding(raw))
                         for name, raw in sorted(contents.items()))
         config = SourceConfiguration(revision, (SourceLayerSpec("base", 0, "base", ".", source_format),))
         source = build_source_document(state.project_id, config, (), entries)
@@ -79,7 +87,8 @@ def make_generation(tmp_path):
         records = [dict(name="Caller", module="Caller", source_path="base/" + MODULE,
                         line=1, end_line=3, is_export=True, calls=["Callee.Target"]),
                    dict(name="Target", module="Callee", source_path="base/CommonModules/Callee/Ext/Module.bsl",
-                        line=1, end_line=2, is_export=True, calls=[])]
+                        line=1, end_line=len(contents["CommonModules/Callee/Ext/Module.bsl"].splitlines()),
+                        is_export=True, calls=[])]
         ndjson = path / "inputs/callgraph.ndjson"
         ndjson.write_bytes(b"\n".join(json.dumps(row).encode() for row in records))
         (path / "inputs/scanner-coverage.json").write_bytes(b'{"fixture":"synthetic scanner coverage"}')

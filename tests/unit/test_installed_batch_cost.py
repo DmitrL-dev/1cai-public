@@ -93,6 +93,23 @@ def test_source_rows_are_compared_beyond_their_combined_size(fault):
         asyncio.run(cost.read(session, lambda value, name, **_: value, request))
 
 
+def test_installed_clients_and_cli_select_the_same_sources_even_outside_the_timed_batch():
+    from native_inventory_pairs import numbered_inputs
+    from scripts.verification.editor_workbench import batch
+    from scripts.verification.owned_linux_sdk_probe import IMAGES
+
+    expected = {64: "8ad42287492793441607cd82078ea62475e60a37d4fe81af8c456c82f89c575d",
+                1024: "49a6d86a2379c4546eb813a2156c9d17edeb98bdd79b47fe06c34e43416928b9"}
+    for count, digest in expected.items():
+        inputs = dict(IMAGES)
+        inputs.update({f"Templates/T{i:04}.xml": cost.xml(i) for i in cost.template_numbers(count)})
+        assert len(inputs) == count
+        rows = sorted(("base", name, sha256(raw).hexdigest()) for name, raw in inputs.items())
+        assert sha256(cost.canonical(rows)).hexdigest() == digest
+    assert inputs == numbered_inputs() == batch.fixture()
+    assert list(cost.SELECTED) == batch.SELECTED
+
+
 def test_control_changes_only_the_unrequested_inventory():
     small = cost.template_numbers(64)
     large = cost.template_numbers(1024)
@@ -114,7 +131,7 @@ def test_control_changes_only_the_unrequested_inventory():
     ("/private/source", "OTHER_REFUSAL"), (None, "OTHER_REFUSAL"), ([], "OTHER_REFUSAL"),
 ])
 @pytest.mark.parametrize("changed", [True, False])
-def test_refused_capture_reports_only_the_bounded_code_and_head_change(code, expected, changed):
+def test_refused_capture_reports_only_the_bounded_code_and_head_change(code, expected, changed, monkeypatch):
     from contextlib import asynccontextmanager
 
     calls = []
@@ -131,11 +148,64 @@ def test_refused_capture_reports_only_the_bounded_code_and_head_change(code, exp
         calls.append(name)
         return SimpleNamespace(isError=True, structuredContent={"error": {"code": code, "message": "/private/source"}})
 
+    async def tools():
+        return SimpleNamespace(tools=[SimpleNamespace(name=name) for name in ("rentgen_project_head", "rentgen_capture")])
+
     @asynccontextmanager
-    async def server(*_):
-        yield SimpleNamespace(call_tool=call), 42
+    async def server(*_, **options):
+        assert options == {"capture_only": True, "capture_core": ("module", "digest")}
+        yield SimpleNamespace(call_tool=call, list_tools=tools), 42
+
+    monkeypatch.setattr(cost, "server_peak", lambda *args: 2048)
+    probe = SimpleNamespace(call=head, server=server, process_stat=lambda pid: ("S", os.getpid(), 1))
 
     with pytest.raises(RuntimeError, match=rf"^MCP capture files=1024 code={expected} elapsed_ns=\d+ "
                                            rf"head_unchanged={not changed}$"):
-        asyncio.run(cost.capture(SimpleNamespace(call=head, server=server), {}, fixture, 1024))
+        asyncio.run(cost.capture(probe, {}, fixture, 1024, 1, ("module", "digest"), set()))
     assert calls == ["rentgen_project_head", "rentgen_capture", "rentgen_project_head"]
+
+
+def test_capture_pairs_finish_with_the_native_inventory_and_keep_the_large_arm_mandatory():
+    runs = cost.capture_order(64)
+    assert [i for i, _ in runs] == [i for i in range(1, 7) for _ in range(2)]
+    assert [kind for _, kind in runs] == ["reuse", "open", "open", "reuse"] * 3
+    assert cost.capture_order(1024) == [(1, "reuse")]
+    with pytest.raises(RuntimeError):
+        cost.capture_order(128)
+
+
+@pytest.mark.parametrize("fault", ["preexisting", "server", "unexpected_tool", "peak", "current", "revision"])
+def test_capture_rejects_process_scope_memory_or_head_drift(fault, monkeypatch):
+    from contextlib import asynccontextmanager
+
+    calls = []
+    first = dict(revision=0, snapshot=None)
+    published = dict(revision=1, snapshot="id")
+
+    async def tools():
+        names = ["rentgen_project_head", "rentgen_capture"]
+        if fault == "unexpected_tool":
+            names.append("rentgen_source_read")
+        return SimpleNamespace(tools=[SimpleNamespace(name=name) for name in names])
+
+    async def head(session, name, fields):
+        calls.append(name)
+        if len(calls) == 1:
+            return published if fault == "preexisting" else first
+        return first if fault == "current" else published
+
+    async def call(*args, **kwargs):
+        result = dict(head=first if fault == "revision" else published, snapshot="id")
+        return SimpleNamespace(isError=False, structuredContent={"result": result})
+
+    @asynccontextmanager
+    async def server(*args, **kwargs):
+        assert kwargs == {"capture_only": True, "capture_core": None}
+        yield SimpleNamespace(call_tool=call, list_tools=tools), 42
+
+    peaks = iter((2048, 1024 if fault == "peak" else 2048))
+    monkeypatch.setattr(cost, "server_peak", lambda *args: next(peaks))
+    probe = SimpleNamespace(call=head, server=server, process_stat=lambda pid: ("S", os.getpid(), 1))
+    seen = {(42, 1)} if fault == "server" else set()
+    with pytest.raises(RuntimeError):
+        asyncio.run(cost.capture(probe, {}, {"project_id": "P"}, 64, 1, None, seen))

@@ -186,6 +186,52 @@ def _grouped_requests(directory, generation, registry, paths, build, cli):
     return dict(module_sha256=digest, scope=scope, frames=frames, samples=rows)
 
 
+def numbered_inputs():
+    """Construct the same 1,024 inputs independently of either installed client."""
+    data = {"CommonModules/Caller/Ext/Module.bsl": b"Procedure Caller() Export\nValue = Callee.Target();\nEndProcedure\n",
+            "CommonModules/Callee/Ext/Module.bsl": b"Function Target() Export\nReturn 1;\nEndFunction\n",
+            "fixture.bin": b"\x00\xff", "data.xml": b"<OwnedFixture/>"}
+    data.update({f"Templates/T{i:04}.xml": f"<text>{i:04}".encode() + b"x" * 8188 + b"</text>"
+                 for i in range(1020)})
+    return data
+
+
+def ordered_inventory(directory, monkeypatch, make_generation, digest):
+    """Repeat the grouping comparison with the numbered payload used by the SDK and editor."""
+    import json
+    from native_frame_pairs import REQUEST_ID, _check_module
+    from native_frame_width import _request
+    from test_semantic_core import owned_installation
+
+    directory.mkdir(mode=0o700)
+    data = numbered_inputs()
+    generation, runtime, (module, actual, _) = owned_installation(directory, monkeypatch, make_generation, data)
+    snapshot, registry = generation.snapshot, runtime.registry_path
+    assert actual == digest and len(data) == 1024 and generation.contents == data
+    sources = [("base", name, sha256(raw).hexdigest()) for name, raw in sorted(data.items())]
+    inputs_sha256 = sha256(json.dumps(sources, separators=(",", ":")).encode()).hexdigest()
+    assert inputs_sha256 == "49a6d86a2379c4546eb813a2156c9d17edeb98bdd79b47fe06c34e43416928b9"
+    _check_module(module, digest)
+    head = runtime.head(generation.principal, snapshot.project_id)
+    paths = [f"Templates/T{i:04}.xml" for i in range(992, -1, -32)]
+    inputs = [generation.contents[p] for p in paths]
+    assert len(set(inputs)) == 32
+    payload = b"".join(inputs)
+    fingerprint = sha256(payload).hexdigest()
+    assert fingerprint == "193c1ce6bb43d5fddf3435f2b7b24106702d57f1515905e78d759bf98bdf3020"
+    scope = sha256(f"semantic-v1\0{registry}\0{snapshot.project_id}".encode()).hexdigest()
+    _, frame = _request(generation, paths, scope, payload, REQUEST_ID)
+    result = dict(schema=1, snapshot=snapshot.snapshot_id, files=len(generation.contents), inputs_sha256=inputs_sha256,
+                  selected=len(paths), raw_bytes=len(payload), raw_sha256=fingerprint,
+                  frame_bytes=len(frame), frame_sha256=sha256(frame).hexdigest())
+    with TemporaryDirectory(dir=directory) as scratch:
+        result["grouped"] = _grouped_requests(Path(scratch).resolve(strict=True), generation, registry,
+                                              paths, (module, digest), result)
+    _check_module(module, digest)
+    assert runtime.head(generation.principal, snapshot.project_id) == head
+    return result
+
+
 def inventory_pairs(tmp_path, generation, runtime, control, before, after, *, clock):
     from native_frame_pairs import _check_module
     from rentgen_core.context import SnapshotRef

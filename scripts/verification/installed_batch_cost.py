@@ -131,17 +131,33 @@ def capture_code(reply):
         "SOURCE_CONFIGURATION_CONFLICT", "GRAPH_SCANNER_CANCELLED", "GRAPH_SCANNER_FAILED",
         "SOURCE_READ_LIMIT_EXCEEDED", "SOURCE_CAPTURE_UNAVAILABLE", "STATE_UNAVAILABLE", "STATE_BUSY",
         "SNAPSHOT_CORRUPT", "HEAD_CONFLICT", "PROJECT_FORBIDDEN", "OUTPUT_LIMIT_EXCEEDED",
+        "SEMANTIC_MODULE_UNAVAILABLE", "GRAPH_SCANNER_EXECUTABLE_INVALID",
     }:
         return code
     return "OTHER_REFUSAL"
 
 
-async def capture(probe, config, fixture, files):
+def capture_order(files):
+    if files == FILES:
+        # The default backend already exceeded the phase deadline at this size.
+        return [(1, "reuse")]
+    require(files == 64, "Unknown capture size")
+    return [(trial, mode) for trial in range(1, PAIRS + 1)
+            for mode in (("reuse", "open") if trial % 2 else ("open", "reuse"))]
+
+
+async def capture(probe, config, fixture, files, trial, core, processes):
     project = dict(project_id=fixture["project_id"])
-    async with probe.server(config, fixture) as (session, _):
+    async with probe.server(config, fixture, capture_only=True, capture_core=core) as (session, pid):
+        child = probe.process_stat(pid)
+        require(child and (pid, child[2]) not in processes, "Expected a fresh capture server")
+        processes.add((pid, child[2]))
+        tools = [item.name for item in (await session.list_tools()).tools]
+        require(sorted(tools) == ["rentgen_capture", "rentgen_project_head"], "Unexpected capture tools")
         head = await probe.call(session, "rentgen_project_head", project)
         require(head["snapshot"] is None and head["revision"] == 0, "Expected an empty batch project")
         params = dict(project, operation_id=str(uuid4()), expected_head=head)
+        warm = server_peak(probe, pid, child[2])
         start = perf_counter_ns()
         reply = await session.call_tool("rentgen_capture", params, read_timeout_seconds=timedelta(seconds=90))
         elapsed = perf_counter_ns() - start
@@ -150,23 +166,38 @@ async def capture(probe, config, fixture, files):
             current = await probe.call(session, "rentgen_project_head", project)
             raise RuntimeError(f"MCP capture files={files} code={code} elapsed_ns={elapsed} "
                                f"head_unchanged={current == head}")
+        peak = server_peak(probe, pid, child[2])
+        require(0 < warm <= peak and elapsed > 0, "Unexpected capture timing or peak")
         captured = reply.structuredContent["result"]
         require(captured["head"]["revision"] == 1 and captured["head"]["snapshot"] == captured["snapshot"]
                 and (await probe.call(session, "rentgen_project_head", project)) == captured["head"],
                 "Missing batch publication")
-    return captured, elapsed
+    return captured, dict(trial=trial, kind="reuse" if core else "open", ns=elapsed, warm_hwm=warm, peak_hwm=peak)
 
 
 async def run(probe, config, module, digest, unpack, cache_state, *, files=FILES):
     # Compare at the same fixed project depth, independent of checkout depth.
     # Retain the installed environment, scanner, bundle and their exact pins.
-    with TemporaryDirectory(dir="/tmp", prefix="rentgen-batch-") as work:
-        fixture = probe.project(dict(config, workspace=work), "capture")
-        return await measure(probe, config, module, digest, unpack, cache_state, fixture, files)
+    samples, processes = [], set()
+    order = capture_order(files)
+    for trial, kind in order:
+        with TemporaryDirectory(dir="/tmp", prefix="rentgen-batch-") as work:
+            fixture = probe.project(dict(config, workspace=work), "capture")
+            images = populate(probe, fixture["source"], files)
+            core = (module, digest) if kind == "reuse" else None
+            captured, sample = await capture(probe, config, fixture, files, trial, core, processes)
+            snapshot = captured["snapshot"]
+            manifest, bound, inventory = inspect_generation(probe, fixture, files, snapshot, images)
+            sample.update(snapshot=snapshot["snapshot_id"], inputs_sha256=sha(canonical(inventory)))
+            samples.append(sample)
+            if len(samples) == len(order):
+                require(core and len(processes) == len({row["snapshot"] for row in samples}) == len(samples)
+                        and len({row["inputs_sha256"] for row in samples}) == 1, "Different capture inputs or reused server")
+                return await measure(probe, config, module, digest, unpack, cache_state, fixture, files,
+                                     captured, images, manifest, bound, samples)
 
 
-async def measure(probe, config, module, digest, unpack, cache_state, fixture, files):
-    folder = fixture["source"]
+def populate(probe, folder, files):
     images = dict(probe.IMAGES)
     (folder / "Templates").mkdir()
     for i in template_numbers(files):
@@ -174,18 +205,28 @@ async def measure(probe, config, module, digest, unpack, cache_state, fixture, f
         images[name] = xml(i)
         with (folder / name).open("xb") as target:
             target.write(images[name])
-    project = dict(project_id=fixture["project_id"])
-    captured, elapsed_ns = await capture(probe, config, fixture, files)
-    folder.rename(folder.with_name("detached"))
-    snapshot = captured["snapshot"]
+    return images
+
+
+def inspect_generation(probe, fixture, files, snapshot, images):
+    fixture["source"].rename(fixture["source"].with_name("detached"))
     identity = snapshot["snapshot_id"]
     manifest = probe.generation(fixture, identity) / "manifest.json"
     bound = probe.read(manifest, 4 * 1024**2)
     entries = json.loads(bound)["source"]["entries"]
-    require(sha(bound) == identity == snapshot["manifest_hash"] and snapshot["project_id"] == project["project_id"]
+    inventory = sorted((r["layer_id"], r["relative_path"], r["raw_sha256"]) for r in entries)
+    require(sha(bound) == identity == snapshot["manifest_hash"] and snapshot["project_id"] == fixture["project_id"]
             and len(entries) == len(images) == files
-            and sorted((r["layer_id"], r["relative_path"], r["raw_sha256"]) for r in entries)
-            == sorted(("base", name, sha(raw)) for name, raw in images.items()), "Unexpected batch capture")
+            and inventory == sorted(("base", name, sha(raw)) for name, raw in images.items()), "Unexpected batch capture")
+    return manifest, bound, inventory
+
+
+async def measure(probe, config, module, digest, unpack, cache_state, fixture, files,
+                  captured, images, manifest, bound, captures):
+    folder = fixture["source"]
+    snapshot = captured["snapshot"]
+    identity = snapshot["snapshot_id"]
+    project = dict(project_id=fixture["project_id"])
     plans, rows_sha = selection(fixture["registry"], snapshot, images)
     flags = ["--registry", fixture["registry"], "--identity-profile", fixture["profile"],
              "--project", project["project_id"]]
@@ -239,8 +280,9 @@ async def measure(probe, config, module, digest, unpack, cache_state, fixture, f
     require(not folder.exists() and probe.command(config, "project-head", *flags) == captured["head"]
             and probe.read(manifest, 4 * 1024**2) == bound and sha(probe.read(module)) == digest,
             "Batch measurement changed the inputs")
-    return dict(schema=1, scope="linux-installed-mcp-batch", snapshot=identity, files=files,
-                capture_ns=elapsed_ns, payload_sha256=sha(b"".join(images[name] for name in SELECTED)),
+    return dict(schema=3, scope="linux-installed-mcp-batch", snapshot=identity, files=files,
+                inputs_sha256=captures[-1]["inputs_sha256"], captures=captures,
+                capture_ns=captures[-1]["ns"], payload_sha256=sha(b"".join(images[name] for name in SELECTED)),
                 selected=len(SELECTED), payload_bytes=PAYLOAD, rows_sha256=rows_sha, cli_verified=True,
                 warm_modules=2, timed_servers=len(processes), index_unchanged=True,
                 head_unchanged=True, detached=True, regranted=True, denied=["next-chunk", "whole"],

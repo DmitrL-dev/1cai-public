@@ -586,13 +586,16 @@ def test_same_cli_read_and_saved_bytes_on_a_full_snapshot(tmp_path, monkeypatch,
             limit=path_pairs(large_dir, large, other, outputs["limit"], diagnose=False, **options),
         )
     if os.getenv("MEASURE_INVENTORY") == "true":
-        from native_inventory_pairs import inventory_pairs
+        from native_inventory_pairs import inventory_pairs, ordered_inventory
 
         baseline = Path(os.environ["RENTGEN_INVENTORY_MODULE"]).resolve(strict=True)
         before = baseline, sha256(baseline.read_bytes()).hexdigest()
         result["inventory_pairs"] = inventory_pairs(
             tmp_path, g, runtime, os.environ["INVENTORY_CONTROL"], before, (lib, digest), clock=SESSION_CLOCK
         )
+        ordered = ordered_inventory(tmp_path / "ordered", monkeypatch, make_generation, digest)
+        assert ordered["snapshot"] not in {g.snapshot.snapshot_id, large_snapshot}
+        result["ordered_inventory"] = ordered
     if os.getenv("MEASURE_WIDTH") == "true":
         from native_frame_width import frame_width
 
