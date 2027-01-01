@@ -664,6 +664,13 @@ print(json.dumps({'version':importlib.metadata.version('rentgen-core'),
                     and proof["working_files"] == 0 and proof["index_unchanged"] is True,
                     "Installed Git selection differs")
             rights = timing["access"]
+            expected_discard = dict(schema=1, scope="retained-document-discard", revoked=True,
+                                    retired_after_regrant=True, old_document_refused=True, other_snapshot_refused=True,
+                                    stale_revision_refused=True, definitions=1024, scanned=1,
+                                    edited_sha256=timing["verified_inputs"]["draft"]["saved_sha256"],
+                                    saved_sha256=timing["verified_inputs"]["base"]["saved_sha256"])
+            require(json.dumps(rights.get("discard"), sort_keys=True) == json.dumps(expected_discard, sort_keys=True),
+                    "Retained module did not reopen in a fresh authorized view")
             require(rights["scope"] == "linux-two-profiles-one-uid-v1"
                     and rights["end_revision"] == rights["start_revision"] + 4
                     and rights["module_and_draft_denials"] == ["initial", "revoked", "receipt_replay", "final"]

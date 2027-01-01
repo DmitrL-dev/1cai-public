@@ -37,7 +37,7 @@ impl Buffers {
         self.runtime.index()
     }
 
-    fn check(&self, buffer: &Buffer) -> Result<(), Error> {
+    pub(crate) fn check(&self, buffer: &Buffer) -> Result<(), Error> {
         if self.open.get(&buffer.document.key).is_some_and(|now| {
             Arc::ptr_eq(&now.document, &buffer.document) && now.version == buffer.version
         }) {

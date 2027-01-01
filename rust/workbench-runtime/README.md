@@ -27,11 +27,19 @@ digest and UTF-8 text. Each successful change returns a new handle. Other
 open documents keep their handles. Every query still needs the latest
 index revision, even when the bytes match.
 
-To discard an edit, first obtain the original text from Core under a
-current grant. Close checks that text against the digest from before the
-open. Cancellation, a stale handle or mismatching bytes leave the current
-session intact. Revoke the view and drop the session on access loss or
-a snapshot change. No grant is issued or renewed by this library.
+The native [document session](src/semantic/documents.rs) holds one admitted
+project and snapshot. For `discard`, supply a callback that reads the exact
+module again with `source-read --base64` under the current user's grant.
+A stale document handle fails before any read. The response must match the
+full source reference, length, encoding, digest and bytes. A bad response
+or cancellation keeps the open edits. An access denial retires the session,
+even if cancellation arrives at the same time. On a snapshot change, call
+`retire`. A later grant requires a new session. The host controls permissions.
+
+[Retained source checks](examples/paired_sources/access/documents.rs) exercise
+the installed Linux reader under revocation, re-grant and a snapshot switch.
+[Unit cases](tests/retained_documents.rs) cover a stale handle and invalid
+responses with a second edited module still open.
 
 The [two-module check](../../docs/product/WORKBENCH.md#закрытие-одного-модуля)
 runs `bsl_symbols JAVA JAR EMPTY_WORK_PATH --closed` with synthetic files.

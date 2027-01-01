@@ -2,6 +2,8 @@
 //! Both profiles belong to the runner UID. Only capture::prepare's new,
 //! private test project is used. Nothing from either profile is exported.
 use super::{capture::installed, digest, fs, hex, json, measure, Engine, Path, Value, STANDARD};
+#[path = "access/documents.rs"]
+mod documents;
 #[path = "access/snapshots.rs"]
 mod snapshots;
 
@@ -228,13 +230,16 @@ pub(super) fn verify(
     change(&principal, false, 0_u64, 5, Some("MEMBERSHIP_SELF_LOCKOUT"));
     let grant = change(&target, true, 0, 1, None);
     let first = accepted();
+    let mut old_view = documents::View::open(&snapshots);
     change(&target, false, 0, 6, Some("MEMBERSHIP_CONFLICT"));
     change(&target, false, 1, 2, None);
+    old_view.denied(&snapshots);
     refused();
     assert!(grant == change(&target, true, 0, 1, None) && listing()["revision"] == start + 2);
     refused();
     change(&target, true, 2, 3, None);
     let second = accepted();
+    let discard = documents::View::open(&snapshots).reopen(&snapshots, &mut old_view);
     change(&target, false, 3, 4, None);
     refused();
     let final_list = listing();
@@ -244,7 +249,7 @@ pub(super) fn verify(
             && run("profile", "project-head", &selected, None) == header["head"]
     );
     json!({"scope":"linux-two-profiles-one-uid-v1","start_revision":start,"end_revision":start+4,
-        "pinned_drafts":drafts,"pinned_source_denials":["initial","revoked","receipt_replay","final"],
+        "discard":discard,"pinned_drafts":drafts,"pinned_source_denials":["initial","revoked","receipt_replay","final"],
         "module_and_draft_denials":["initial","revoked","receipt_replay","final"],
         "reads":[first,second],"index_unchanged":true,"head_unchanged":true,"final_access":false})
 }

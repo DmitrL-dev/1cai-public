@@ -98,6 +98,13 @@ fn expected_drafts(reads: &Value) -> Value {
         "edit_replayed":true,"revisions":[1,2,1]})
 }
 
+fn expected_discard(reads: &Value) -> Value {
+    json!({"schema":1,"scope":"retained-document-discard","revoked":true,"retired_after_regrant":true,
+        "old_document_refused":true,"other_snapshot_refused":true,"stale_revision_refused":true,
+        "edited_sha256":reads["draft"]["saved_sha256"],"saved_sha256":reads["base"]["saved_sha256"],
+        "definitions":1024,"scanned":1})
+}
+
 fn verified_preview(page: &Value) -> bool {
     use super::retained_receipts::bindings;
     let (sets, reads) = (&page["source_sets"], &page["verified_inputs"]);
@@ -119,6 +126,7 @@ fn verified_preview(page: &Value) -> bool {
         && access["final_access"] == false
         && access["head_unchanged"] == true
         && access["index_unchanged"] == true
+        && access["discard"] == expected_discard(reads)
         && access["pinned_drafts"] == expected_drafts(reads)
         && access["pinned_source_denials"]
             == json!(["initial", "revoked", "receipt_replay", "final"])
@@ -156,6 +164,7 @@ fn preview_receipts(page: &mut Value) {
         "pinned_source_sha256":page["verified_inputs"]["base"]["saved_sha256"],
         "module_input_id":page["module_inputs"]["base"]});
     page["access"] = json!({"scope":"linux-two-profiles-one-uid-v1","start_revision":0,"end_revision":4,
+        "discard":expected_discard(&page["verified_inputs"]),
         "pinned_drafts":expected_drafts(&page["verified_inputs"]),
         "pinned_source_denials":["initial","revoked","receipt_replay","final"],
         "head_unchanged":true,"index_unchanged":true,"final_access":false,"reads":[read,read],
@@ -460,6 +469,18 @@ fn linux_evidence_is_bound_to_both_snapshots_and_executables() {
         "/git/merge/elapsed_us",
         "/git/merge/peak_rss_bytes",
         "/access/module_and_draft_denials",
+        "/access/discard",
+        "/access/discard/schema",
+        "/access/discard/scope",
+        "/access/discard/revoked",
+        "/access/discard/retired_after_regrant",
+        "/access/discard/old_document_refused",
+        "/access/discard/other_snapshot_refused",
+        "/access/discard/stale_revision_refused",
+        "/access/discard/edited_sha256",
+        "/access/discard/saved_sha256",
+        "/access/discard/definitions",
+        "/access/discard/scanned",
         "/access/pinned_drafts",
         "/access/pinned_drafts/start_sha256",
         "/access/pinned_drafts/edit_sha256",
