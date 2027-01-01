@@ -349,7 +349,13 @@ fn sources() -> Vec<(String, String)> {
     all
 }
 
-pub fn run(java: &Path, jar: &Path, work: &Path, close: bool) -> Result<()> {
+pub(super) enum Exercise {
+    Links,
+    Close,
+    Reopen,
+}
+
+pub(super) fn run(java: &Path, jar: &Path, work: &Path, exercise: Exercise) -> Result<()> {
     if !java.is_absolute() || !java.is_file() || !jar.is_absolute() {
         return Err("RUNTIME");
     }
@@ -364,12 +370,10 @@ pub fn run(java: &Path, jar: &Path, work: &Path, close: bool) -> Result<()> {
     }
     let root = super::file_uri(&work)?;
     let disk = work.clone();
-    let report = protocol::run(java, jar, &work, true, move |client| {
-        if close {
-            closed::probe(client, &root, &disk)
-        } else {
-            probe(client, &root)
-        }
+    let report = protocol::run(java, jar, &work, true, move |client| match exercise {
+        Exercise::Links => probe(client, &root),
+        Exercise::Close => closed::probe(client, &root, &disk, false),
+        Exercise::Reopen => closed::probe(client, &root, &disk, true),
     })?;
     for (name, text) in files {
         if fs::read(work.join(name)).map_err(|_| "CROSS_DISK")? != text.as_bytes() {

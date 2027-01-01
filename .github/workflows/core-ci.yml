@@ -1072,6 +1072,40 @@ jobs:
                  else (.lsp.reverse|links(["direct","qualified","other_range"] +
                           (if $rows[$i].versions[0]==0 then ["discarded_call","discarded_direct"] else [] end))) end)))
           ' measurements/common-module-close.json
+          # Fresh process. Each close is followed by another peer query,
+          # an open of the saved text, and a second close with no edits.
+          "$new/bsl_symbols" "$java" "$RUNNER_TEMP/lsp-sample/bsl.jar" \
+            "$RUNNER_TEMP/lsp-sample/reopen" --reopen > measurements/common-module-reopen.json
+          jq -c '[.observations[] | [.change,.core,.lsp]]' measurements/common-module-reopen.json
+          jq -e --slurpfile closed measurements/common-module-close.json '
+            def schedule($input):
+              range(0;12) as $i |
+              ([$input[:$i][] | select(.versions|index(0))] | length * 2) as $extra |
+              ($input[$i] | del(.lsp) | .generation += $extra) as $row |
+              $row,
+              (if ($row.versions|index(0)) != null then
+                ($row | .scanned=0 | .change="repeat_peer"),
+                ($row | .scanned=0 | .change="reopen_saved" | .generation+=1 |
+                  .versions |= map(if .==0 then 1 else . end)),
+                ($row | .scanned=0 | .change="close_saved" | .generation+=2)
+              else empty end);
+            def links($allowed):
+              type=="array" and length<=4 and .==sort and
+              all(.[]; . as $value | ($allowed|index($value))!=null);
+            keys==["jar_sha256","native_executed","observations","schema","scope"] and
+            .schema==1 and .scope=="bsl-common-module-reopen" and .native_executed==false and
+            .jar_sha256==$closed[0].jar_sha256 and
+            (.observations|length==24 and map(del(.lsp))==[schedule($closed[0].observations)] and
+              all(.[]; .versions as $v |
+                (.lsp|keys==["forward","local","reverse"]) and
+                (if $v[0]==0 then .lsp.forward==null and .lsp.local==null
+                 else (.lsp.local|links(["direct","qualified","other_range"]) and index("direct")!=null) and
+                      (.lsp.forward|links(["provider","local","other_range"] +
+                          (if $v[1]==0 then ["discarded_provider"] else [] end))) end) and
+                (if $v[1]==0 then .lsp.reverse==null
+                 else (.lsp.reverse|links(["direct","qualified","other_range"] +
+                          (if $v[0]==0 then ["discarded_call","discarded_direct"] else [] end))) end)))
+          ' measurements/common-module-reopen.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: semantic-corpus-measurements

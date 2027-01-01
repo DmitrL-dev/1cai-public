@@ -26,7 +26,23 @@ const EVENTS: [(&str, [u32; 2]); 12] = [
     ("open_caller", [1, 1]),
 ];
 
-fn scene(step: usize) -> ([String; 2], Layout) {
+// In a separate server process replay the same twelve edits. After each
+// discard query the still open peer again with no intervening notification,
+// then reopen the saved bytes and close them without editing either side.
+fn schedule(reopen: bool) -> Vec<(usize, &'static str, [u32; 2])> {
+    let mut actions = Vec::new();
+    for (step, (event, versions)) in EVENTS.into_iter().enumerate() {
+        actions.push((step, event, versions));
+        if reopen && versions.contains(&0) {
+            actions.push((step, "repeat_peer", versions));
+            actions.push((step, "reopen_saved", versions.map(|v| v.max(1))));
+            actions.push((step, "close_saved", versions));
+        }
+    }
+    actions
+}
+
+fn scene(step: usize, versions: [u32; 2]) -> ([String; 2], Layout) {
     let mut texts = bodies(0);
     let shifted = matches!(step, 2..=6 | 8 | 9);
     if step == 9 {
@@ -42,7 +58,7 @@ fn scene(step: usize) -> ([String; 2], Layout) {
         texts[1] = bodies(1)[1].clone();
     }
     let layout = Layout {
-        opened: EVENTS[step].1.map(|v| v != 0),
+        opened: versions.map(|v| v != 0),
         caller_offset: u32::from(shifted),
         declaration: if matches!(step, 1 | 2 | 4) { 3 } else { 1 },
         renamed: false,
@@ -95,7 +111,7 @@ fn binding(
     }
 }
 
-pub(super) fn probe(client: &mut Client, root: &str, work: &Path) -> Result<Value> {
+pub(super) fn probe(client: &mut Client, root: &str, work: &Path, reopen: bool) -> Result<Value> {
     super::super::initialize(client, root)?;
     let uris = FILES.map(|path| format!("{root}/{path}"));
     let saved = bodies(0);
@@ -111,8 +127,8 @@ pub(super) fn probe(client: &mut Client, root: &str, work: &Path) -> Result<Valu
     let mut versions = [0u32; 2];
     let mut last = saved;
     let mut observations = Vec::new();
-    for (step, (event, next)) in EVENTS.into_iter().enumerate() {
-        let (texts, layout) = scene(step);
+    for (step, event, next) in schedule(reopen) {
+        let (texts, layout) = scene(step, next);
         let mut scanned = 0;
         for side in 0..2 {
             let old = versions[side];
@@ -139,6 +155,12 @@ pub(super) fn probe(client: &mut Client, root: &str, work: &Path) -> Result<Valu
                     .map_err(|_| "CLOSE_RESTORE")?
             } else {
                 let (buffer, batch) = if old == 0 {
+                    if event == "reopen_saved"
+                        && fs::read_to_string(work.join(FILES[side])).map_err(|_| "REOPEN_DISK")?
+                            != text
+                    {
+                        return Err("REOPEN_CHANGED");
+                    }
                     client.notify("textDocument/didOpen",json!({"textDocument":{"uri":uri,"languageId":"bsl","version":version,"text":text}}))?;
                     state
                         .open(before, FILES[side], version, content, || true)
@@ -178,8 +200,39 @@ pub(super) fn probe(client: &mut Client, root: &str, work: &Path) -> Result<Valu
     }
     client.request("shutdown", Value::Null)?;
     client.notify("exit", Value::Null)?;
+    let scope = if reopen {
+        "bsl-common-module-reopen"
+    } else {
+        "bsl-common-module-close"
+    };
     Ok(
-        json!({"schema":1,"scope":"bsl-common-module-close","jar_sha256":super::super::JAR,
+        json!({"schema":1,"scope":scope,"jar_sha256":super::super::JAR,
               "native_executed":false,"observations":observations}),
     )
+}
+
+#[test]
+fn reopening_brackets_an_unchanged_peer_and_never_resumes_a_dirty_version() {
+    let control = schedule(false);
+    let experiment = schedule(true);
+    assert_eq!(control.len(), 12);
+    assert_eq!(experiment.len(), 24);
+    let mut visits = experiment.into_iter();
+    for (step, event, versions) in control {
+        assert_eq!(visits.next(), Some((step, event, versions)));
+        if !matches!(step, 3 | 5 | 7 | 10) {
+            continue;
+        }
+        let saved = bodies(0);
+        let (text, layout) = scene(step, versions);
+        let side = if step < 7 { 1 } else { 0 };
+        assert!(!layout.opened[side] && layout.opened[1 - side]);
+        assert_eq!(text[side], saved[side]);
+        let mut fresh = versions;
+        fresh[side] = 1;
+        assert_eq!(visits.next(), Some((step, "repeat_peer", versions)));
+        assert_eq!(visits.next(), Some((step, "reopen_saved", fresh)));
+        assert_eq!(visits.next(), Some((step, "close_saved", versions)));
+    }
+    assert!(visits.next().is_none());
 }
