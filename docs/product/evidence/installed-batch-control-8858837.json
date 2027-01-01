@@ -1,0 +1,218 @@
+{
+  "schema": 1,
+  "source": "8858837f06cfd8e048ad900c9567b8e7f665d8b9",
+  "tree": "051bb4484b9f1e3df8154d27fa7b597367f91956",
+  "run": 53194565453,
+  "artifact": {
+    "id": 18425836817,
+    "name": "experimental-linux-python-3.11",
+    "bytes": 7609146,
+    "sha256": "a466b4f15f3c8d2a9ba8848890e907ec7fde107b6bf88ea3fa50a4cebe9c0de1"
+  },
+  "member": "output/installed-batch-control.json",
+  "member_sha256": "dc1965a2054c4ed0bf1e6a06262a77022579778a39e623e7d7b2c3aee3d11a95",
+  "scope": "Linux installed MCP read latency and server high-water RSS. One isolated warmed process per arm. Synthetic XML. No live database or native client.",
+  "report": {
+    "schema": 1,
+    "source_commit": "8858837f06cfd8e048ad900c9567b8e7f665d8b9",
+    "source_tree": "051bb4484b9f1e3df8154d27fa7b597367f91956",
+    "module_sha256": "3f5f1b9166b8a1e7cd296483813ed44a28e82c41de5972f3b776b8ac178be399",
+    "bundle_sha256": "cf27f05e14481e884947a028737a528c0a6262862a0e45fca1fca4015d471c8c",
+    "release_authority": false,
+    "notices_sha256": "3b0f88e3041c7202e63aefce525557f2a19088c19a1224f586319bb861948a63",
+    "cargo_lock_sha256": "fa3422f6da79f9cbedff8d1f82392cfe930c725eac69a45ae33d685bef75ec16",
+    "manifest_sha256": "47ca04068002a67fd4ed1d6555b8591d7c098d2924c1dd5143dc73f36af7ffd9",
+    "acceptance_sha256": "2e3c1c1929e37386ad9ada636e8b5e1d5026e07ea92190292b675ffb2e72ccb0",
+    "wheel_sha256": "09d4b1b207ec143756fdf80de5bd091169e92c20815c1195ffddaa7f37ca0391",
+    "archive_sha256": "35fddf29b0b8e16706e79aa090c11933fbbe115cfefb8396e0a0467eed02d9c0",
+    "installed_inventory": "a3061b9f58dd0ed6d90bbb1f99db252acc262cf71b3de326476284319230920e",
+    "mcp": "1.30.0",
+    "development_only": true,
+    "meter_sha256": "d649e1b2e26adae7375fbba6d2a55b5528742b0263cf354e4a7a269ad8611eaf",
+    "queries_sha256": "3d268dfbd1965923cee4ba62bf34e1c4f10be67b87a058c88be2a19e19ef9cea",
+    "measurement": {
+      "schema": 1,
+      "scope": "linux-installed-mcp-batch",
+      "snapshot": "eb658f5728b29251904471f16994845f5160f4e05143432c97397297e0a70618",
+      "files": 64,
+      "capture_ns": 6279535450,
+      "payload_sha256": "193c1ce6bb43d5fddf3435f2b7b24106702d57f1515905e78d759bf98bdf3020",
+      "selected": 32,
+      "payload_bytes": 262560,
+      "rows_sha256": "97997da808575bb6b97e500c1fa975a3723fd82ad6d6c323ee32a7f9d2216607",
+      "cli_verified": true,
+      "warm_modules": 2,
+      "timed_servers": 12,
+      "index_unchanged": true,
+      "head_unchanged": true,
+      "detached": true,
+      "regranted": true,
+      "denied": [
+        "next-chunk",
+        "whole"
+      ],
+      "timer": "sdk-call-perf-counter-ns",
+      "memory": "server-VmHWM-bytes",
+      "samples": [
+        {
+          "trial": 1,
+          "kind": "split",
+          "requests_ns": [
+            76313266,
+            76598288,
+            76352836,
+            71202374
+          ],
+          "ns": 300466764,
+          "warm_hwm": 71770112,
+          "peak_hwm": 72212480
+        },
+        {
+          "trial": 1,
+          "kind": "single",
+          "requests_ns": [
+            91283288
+          ],
+          "ns": 91283288,
+          "warm_hwm": 71684096,
+          "peak_hwm": 75411456
+        },
+        {
+          "trial": 2,
+          "kind": "single",
+          "requests_ns": [
+            91023870
+          ],
+          "ns": 91023870,
+          "warm_hwm": 71757824,
+          "peak_hwm": 75247616
+        },
+        {
+          "trial": 2,
+          "kind": "split",
+          "requests_ns": [
+            76112924,
+            75901113,
+            76100315,
+            76752511
+          ],
+          "ns": 304866863,
+          "warm_hwm": 71761920,
+          "peak_hwm": 72179712
+        },
+        {
+          "trial": 3,
+          "kind": "split",
+          "requests_ns": [
+            77568034,
+            76774494,
+            76259686,
+            76571117
+          ],
+          "ns": 307173331,
+          "warm_hwm": 71708672,
+          "peak_hwm": 72130560
+        },
+        {
+          "trial": 3,
+          "kind": "single",
+          "requests_ns": [
+            92425355
+          ],
+          "ns": 92425355,
+          "warm_hwm": 71626752,
+          "peak_hwm": 75407360
+        },
+        {
+          "trial": 4,
+          "kind": "single",
+          "requests_ns": [
+            96615684
+          ],
+          "ns": 96615684,
+          "warm_hwm": 71782400,
+          "peak_hwm": 75468800
+        },
+        {
+          "trial": 4,
+          "kind": "split",
+          "requests_ns": [
+            77004015,
+            77256327,
+            77037015,
+            76975156
+          ],
+          "ns": 308272513,
+          "warm_hwm": 71716864,
+          "peak_hwm": 72159232
+        },
+        {
+          "trial": 5,
+          "kind": "split",
+          "requests_ns": [
+            80328402,
+            77105383,
+            77210558,
+            77483160
+          ],
+          "ns": 312127503,
+          "warm_hwm": 71852032,
+          "peak_hwm": 72286208
+        },
+        {
+          "trial": 5,
+          "kind": "single",
+          "requests_ns": [
+            91754623
+          ],
+          "ns": 91754623,
+          "warm_hwm": 71643136,
+          "peak_hwm": 75190272
+        },
+        {
+          "trial": 6,
+          "kind": "single",
+          "requests_ns": [
+            93032155
+          ],
+          "ns": 93032155,
+          "warm_hwm": 71749632,
+          "peak_hwm": 75239424
+        },
+        {
+          "trial": 6,
+          "kind": "split",
+          "requests_ns": [
+            76449020,
+            77033785,
+            77060485,
+            76319950
+          ],
+          "ns": 306863240,
+          "warm_hwm": 71700480,
+          "peak_hwm": 72142848
+        }
+      ]
+    }
+  },
+  "medians": {
+    "ns": {
+      "split": 307018285.5,
+      "single": 92089989.0,
+      "paired": -213837039.0,
+      "lower": 6
+    },
+    "peak_hwm": {
+      "split": 72169472.0,
+      "single": 75327488.0,
+      "paired": 3147776.0,
+      "lower": 0
+    },
+    "warm_hwm": {
+      "split": 71739392.0,
+      "single": 71716864.0,
+      "paired": -43008.0,
+      "lower": 4
+    }
+  }
+}

@@ -8,6 +8,56 @@
 
 ## Статус разработки 1 января 2027, UTC
 
+### Проверка на 8858837
+
+На [этой версии](https://github.com/DmitrL-dev/1cai-public/commit/8858837f06cfd8e048ad900c9567b8e7f665d8b9)
+прошли четыре из шести запущенных процессов CI. Успешны проверки
+[накладной](https://github.com/DmitrL-dev/1cai-public/actions/runs/53194565503),
+[интерфейса](https://github.com/DmitrL-dev/1cai-public/actions/runs/53194565458),
+[сайта](https://github.com/DmitrL-dev/1cai-public/actions/runs/53194565483)
+и [диагностики](https://github.com/DmitrL-dev/1cai-public/actions/runs/53194565551).
+Остались две ошибки в замерах.
+
+* В [Linux](https://github.com/DmitrL-dev/1cai-public/actions/runs/53194565453/job/164727466960)
+  создание снимка из 1 024 файлов [прервалось по сроку](evidence/batch-capture-failure-8858837.json)
+  через 30,241 с. Голова проекта не изменилась. До замера чтения дело не дошло.
+  В проекте из 64 файлов [один запрос на 32 XML](INDEX-MEASUREMENTS.md#стоимость-запроса-через-mcp)
+  прошёл быстрее четырёх запросов по восемь во всех шести парах.
+* На [Windows](https://github.com/DmitrL-dev/1cai-public/actions/runs/53194565493/job/164728879683)
+  отдельный [повтор команд](evidence/editor-batch-failure-8858837.json)
+  завершился ошибкой после работы расширения. Время и память для этого
+  опыта неизвестны. Задание `owned-editor` пропущено. Отдельное сравнение
+  снимков на трёх ОС для этой версии не запускалось.
+
+**Отладка.** После ошибки замера в том же задании Linux прошёл
+[отзыв доступа во время остановки](evidence/retained-dap-8858837.json).
+Отключение затронуло только первый проект. Даже если права вернули
+до следующего запроса, старый сеанс завершился без выдачи переменных.
+В [отдельных запусках](evidence/saved-expense-8858837.json)
+и [повторной сборке](evidence/saved-replay-8858837.json) совпали ответы
+отладчика. В окне VSCodium на [Linux](evidence/saved-editor-8858837.json)
+и [Windows](evidence/saved-windows-8858837.json) после двух сохранений
+вернулись к исходному модулю. Проверка прав в окне ещё открыта.
+
+**Накладная.** С первой попытки прошли все 21 задание. Сверили
+[33 архива](evidence/expense-8858837.json), 278 тестов Rust и отдельные
+проверки CLI, двух форм и отладчика. На шаге 4 возврата 8 м одна программа
+отказала до проверки запаса, другая выдала кабель. Новый показ
+[первого перехода на разные строки](../../rust/posting-core/README.md#где-разошлись-пути)
+проверяется отдельно.
+
+**Core.** В общих наборах Python прошло 5 854 теста на Windows
+(пропущено 1 635), 6 362 на Linux 3.11 (1 128) и 6 361 на Linux 3.12
+(1 129). На Linux проверены [установка](evidence/installed-linux-8858837.json),
+[автономный SDK](evidence/offline-linux-8858837.json), [повторное использование индекса](evidence/installed-queries-8858837.json),
+[чтение четырёх файлов](evidence/installed-pairs-8858837.json),
+[отмена одной правки](evidence/installed-discard-8858837.json) и
+[групповая отмена](evidence/installed-editor-peers-8858837.json).
+[Пара сборок Core](evidence/core-wheel-pair-8858837.json),
+[чтение без модуля](evidence/plain-source-8858837.json) и
+[передача байтов в Rust](evidence/semantic-bytes-8858837.json)
+относятся к своим отдельным опытам. Выпуск и проверка на стенде открыты.
+
 ### Проверка на 9719fbd
 
 На [этой версии](https://github.com/DmitrL-dev/1cai-public/commit/9719fbdf28b17826927607685d39c6dc7c192893)

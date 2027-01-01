@@ -1,0 +1,48 @@
+{
+  "source_commit": "8858837f06cfd8e048ad900c9567b8e7f665d8b9",
+  "source_tree": "051bb4484b9f1e3df8154d27fa7b597367f91956",
+  "run_id": 53194565453,
+  "job_url": "https://github.com/DmitrL-dev/1cai-public/actions/runs/53194565453/job/164727466960",
+  "job_outcome": "failure",
+  "steps": [
+    {
+      "completed_at": "2027-01-01T21:04:53Z",
+      "conclusion": "failure",
+      "name": "Compare one batch with four ordered requests on the installed MCP server",
+      "number": 35,
+      "started_at": "2027-01-01T21:03:40Z"
+    },
+    {
+      "completed_at": "2027-01-01T21:05:50Z",
+      "conclusion": "success",
+      "name": "Revoke a live reader at a stopped expense breakpoint",
+      "number": 36,
+      "started_at": "2027-01-01T21:04:53Z"
+    },
+    {
+      "completed_at": "2027-01-01T21:05:53Z",
+      "conclusion": "success",
+      "name": "Upload scoped evidence and development artifacts",
+      "number": 37,
+      "started_at": "2027-01-01T21:05:50Z"
+    }
+  ],
+  "artifact": {
+    "id": 18425836817,
+    "name": "experimental-linux-python-3.11",
+    "bytes": 7609146,
+    "sha256": "a466b4f15f3c8d2a9ba8848890e907ec7fde107b6bf88ea3fa50a4cebe9c0de1"
+  },
+  "log_time": "2027-01-01T21:04:53.8464747Z",
+  "meter": "scripts/verification/installed_batch_cost.py",
+  "meter_sha256": "d649e1b2e26adae7375fbba6d2a55b5528742b0263cf354e4a7a269ad8611eaf",
+  "line": 151,
+  "request": "rentgen_capture",
+  "files": 1024,
+  "error_code": "SOURCE_READ_DEADLINE_EXCEEDED",
+  "elapsed_ns": 30241099076,
+  "head_unchanged": true,
+  "batch_read_measurements_available": false,
+  "capture_subphase_identified": false,
+  "control_report": "installed-batch-control-8858837.json"
+}
