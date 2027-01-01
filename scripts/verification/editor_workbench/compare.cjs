@@ -134,7 +134,7 @@ exports.run = async ({moduleRow,replace,problems}) => {
     if (paired || switching) {
       assert.ok(trial.side==='after' || (paired && trial.side==='before'));
       const hashes=[];
-      for (const name of ['extension.cjs','lib/views.cjs','lib/rust-index.cjs','lib/owned-review.cjs','lib/metadata-view.cjs']) {
+      for (const name of ['extension.cjs','lib/views.cjs','lib/rust-index.cjs','lib/owned-review.cjs','lib/metadata-view.cjs','lib/revision-ui.cjs','lib/edit-ui.cjs']) {
         const bytes=await fs.readFile(path.join(ext.extensionPath,name));
         hashes.push(createHash('sha256').update(bytes).digest('hex'));
       }

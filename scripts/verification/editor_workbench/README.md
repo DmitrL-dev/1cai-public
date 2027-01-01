@@ -482,19 +482,21 @@ ordinary startup with the private Windows review channel inactive against
 On a push to `main` with `[editor-pairs]`, Windows runs `window_trial` in
 `pairs` mode after navigation. Each of three series runs six alternating
 pairs with fresh profiles. VSCodium and Theia start normally, then Theia
-starts with a visible file. Compare the installed `0871056` control with
-the package first verified on `c3c2221`. Both sides use this job's Core,
-WASM, editor, durable selection and workspace. Leave the picker closed.
-This measures startup of the changed package. Measure interaction separately.
+starts with a visible file. Compare the installed control from
+`4736e6b` with the package first verified on `3b877d5`. Both sides use
+this job's Core, WASM, editor, durable selection and workspace. Leave the
+restore command idle. The first installed phase checks the actual command
+and undo separately for the snapshot and the persisted draft.
 
 Inspect `reload-pairs-packages.json` even if startup stops at the digest
-check. Match each installation against its own archive. Require differences
-in exactly `README.md`, `package.json`, `lib/metadata-view.cjs` and
-`test/metadata-view.test.cjs`. Ignore only installer metadata in the
-manifest and require the sole addition of `rentgen.pickMetadata`. The
-observer reads five entry hashes in order, covering activation, views,
-the Rust adapter, owned review and metadata. Every trial rechecks the
-installed inventories. A new package requires an explicit comparison.
+check. Match each installation against its own archive. The eight changed
+files are `README.md`, `package.json`, `extension.cjs`, `lib/edit-ui.cjs`,
+`lib/revision-ui.cjs`, `lib/rust-index.cjs`, `test/edit-ui.test.cjs` and
+`test/revision.test.cjs`. Ignore only installer metadata. The manifest adds
+the exact `rentgen.restoreEditBuffer` command and its command palette rule.
+The observer checks seven entry hashes in order, including the edit and
+revision modules. Every trial rechecks the installed inventories. A new
+package requires an explicit comparison.
 
 Both sides report `source_overlap_ms` and `source_remaining_ms`. VSCodium
 requires zero for both. Only the ordinary Theia series records the full

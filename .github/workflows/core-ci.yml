@@ -38,7 +38,7 @@ jobs:
           PYTHONUTF8: '1'
         run: |
           New-Item -ItemType Directory -Force output | Out-Null
-          python -m pytest -q --tb=short tests/unit/test_runtime_pins.py tests/unit/test_owned_attempt.py tests/unit/test_service_scm_delivery.py --junitxml=output/python-contracts.xml
+          python -m pytest -q --tb=short tests/unit/test_runtime_pins.py tests/unit/test_owned_attempt.py tests/unit/test_service_scm_delivery.py tests/unit/test_expense_window.py::test_paired_editor_requires_both_launch_identities_and_each_refusal tests/unit/test_expense_window.py::test_observation_schema_precedes_stop_method_checks --junitxml=output/python-contracts.xml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest -q --tb=short -n 3 --dist=loadfile --max-worker-restart=0 --junitxml=output/python-contracts.xml
       - name: Upload Python contract report
@@ -550,11 +550,11 @@ jobs:
           retention-days: 14
       # Two empty-profile series, then an independent Theia series with a
       # visible file and one interrupted restore. Keep the controls on failure.
-      - name: Check out the last Companion before the private Windows review channel
+      - name: Check out the accepted Companion before edit buffer restore
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[editor-pairs]')
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: 08710564c9cbc4f61a645efafdc17ebc00a8621d
+          ref: 4736e6b836ecb50e3e355dbf4dadb20e879764dc
           path: output/reload-control
           sparse-checkout: |
             integrations/open-editor
@@ -570,7 +570,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $control = git -C output/reload-control rev-parse HEAD
-          if ($control -cne '08710564c9cbc4f61a645efafdc17ebc00a8621d') { throw 'Unexpected reload control' }
+          if ($control -cne '4736e6b836ecb50e3e355dbf4dadb20e879764dc') { throw 'Unexpected reload control' }
           python -I -B output/reload-control/integrations/vscode-rentgen/build.py --output (Join-Path $env:EDITOR_WORKDIR 'control.vsix')
           $supervisor = (Resolve-Path scripts/verification/editor_workbench/supervisor.py).Path
           cargo +1.92.0 run --locked --offline --manifest-path rust/workbench-runtime/Cargo.toml --example window_trial -- $env:EDITOR_WORKDIR pairs $supervisor $env:GITHUB_SHA
