@@ -43,6 +43,46 @@ class Document(HTMLParser):
         assert not any(key.startswith('on') for key in attrs), f'Inline handler in {tag}'
 
 
+def check_expense_debug(expense: str) -> None:
+    """Bind the public example and both screenshots to the same actual page."""
+    evidence = 'docs/product/evidence/expense-033bcdf.json'
+    current = json.loads((ROOT / evidence).read_bytes())
+    assert (current['source'], current['tree']) == (
+        '033bcdfcaeb53b270df7602f5b6b846028397c9e', '770dba66fe5c6204ed7ae44f1824531213eff632')
+    assert (current['schema'], current['run'], current['attempt']) == (9, 53138016244, 1)
+    assert current['workflow_passed'] is True and not current['unresolved']
+    assert current['native_session'] is current['release_authority'] is False
+    assert len(current['jobs']) == len(set(current['jobs'].values())) == 20
+    assert current['jobs']['independent (window)'] == 164550119727
+    assert current['jobs']['portable (windows-2022, cli)'] == 164550119961
+    assert f'blob/main/{evidence}">Проверки и ограничения 033bcdf</a>' in expense
+    debug = current['browser_details']['debug']
+    assert debug['html'] == current['local']['html']
+    assert debug['scenario'] == current['local']['scenario']
+    assert debug['example'] is debug['example_cancelled'] is debug['scenario_unchanged'] is True
+    assert (debug['step'], debug['events'], debug['decision']) == (6, 25, 93)
+    assert debug['conditions'] == dict(hits=[17, 21, 17], invalid=3, no_wrap=True,
+                                       unchanged_on_error=True, reverse_plain=True, shortage=24)
+    hosts = list(current['portable'].values())
+    assert len(hosts) == 6 and all(item['checks']['example'] is True for item in hosts)
+    for report in [debug, *hosts]:
+        assert (report['source'], report['run'], report['attempt']) == (current['source'], str(current['run']), '1')
+        assert report['offline'] is True and report['requests'] == [] and report['html'] == debug['html']
+    for key, suffix, size in [('screenshot', '', (1120, 908)), ('narrow', '-narrow', (360, 800))]:
+        path = f'docs/product/evidence/expense-debug{suffix}-033bcdf.png'
+        raw = (ROOT / path).read_bytes()
+        assert raw.startswith(b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR') and unpack('>II', raw[16:24]) == size
+        assert sha256(raw).hexdigest() == debug[key]
+        assert f'blob/main/{path}"' in expense
+    for host in ('windows', 'linux'):
+        window = current['windows'][host]
+        assert window['installed_bytes_rechecked'] is True and window['process_tree_closed'] is True
+        step = window['observation']
+        assert step['lines'] == [67, 71, 92, 93, 92] and step['variables'][2] == 'custom'
+        assert (step['requested'], step['available'], step['movements']) == (110000, 107500, 0)
+        assert current['debuggers'][host]['dap']['conditional']['event_indexes'] == [16, 20, 23, 22, 23, 24, 23, 20]
+
+
 def validate() -> None:
     assert SITE.is_dir(), 'Missing site/'
     assert not any(path.is_symlink() for path in SITE.rglob('*')), 'Site artifact must not contain symlinks'
@@ -112,6 +152,7 @@ def validate() -> None:
             assert 'id="expense"' in markup and 'СНИМОК РАБОТАЮЩЕЙ ФОРМЫ' in markup
             expense = markup.split('id="expense"', 1)[1].split('</section>', 1)[0].replace('\xa0', ' ')
             assert re.findall(r'Снимок сборки ([a-f0-9]{7})\.', expense) == ['a3a0226', 'ada1959', 'ada1959', '3fefeef', '6839a2d', '2753688']
+            check_expense_debug(expense)
             evidence = 'docs/product/evidence/expense-2753688.json'
             receipt = json.loads((ROOT / evidence).read_text(encoding='utf-8'))
             assert receipt['source'] == '27536886de17c09bdf6e8dfc727f381f3476a45b'
@@ -303,18 +344,20 @@ def validate() -> None:
                 'обе копии восстановили в разные каталоги', 'Подлинность самих копий браузер не проверяет',
                 'Из двух вариантов, 102,5 и 107,5 м, сохранился один', 'связь оборвалась до получения ответа',
                 'После восстановления повтор вернул прежнюю квитанцию', 'В журнале осталось три записи',
-                'В сборке 2753688', 'actions/runs/53096630692">прошли 14 из 14 заданий</a>',
+                'В сборке 033bcdf', 'actions/runs/53138016244">прошли 20 из 20 заданий</a>',
+                'Открыть пример с отказом', 'для RN-002 не хватает 2,5 м кабеля', 'Позиция.sku = "CABLE"',
+                'На событии 21 к 60 м прибавляют 50 м', 'На событии 17 видно первое слагаемое',
                 'Что изменится, если выдать на 2,5 м меньше?', 'В третьей строке подставьте 47,5 м',
                 'Отмена коснётся шага 6 вместо шага 7', 'Конечные остатки совпадут',
                 'Нажмите «Сохранить копию»', 'все десять шагов',
                 'журнал дважды перенесли между тремя контейнерами без сети', 'Права выдали заново',
                 'Автономную накладную проверили без сети в Chromium на macOS 26 (Apple Silicon), macOS 15 (Intel)',
                 'Linux и Windows, а также в Firefox и WebKit под Linux',
-                'В установленном VSCodium на', 'runs/53096630692/job/164420631089">Linux</a>',
-                'runs/53096630692/job/164420631112">Windows</a> отладчик прошёл по строкам 67, 71, 93 и 92',
+                'В установленном VSCodium на', 'runs/53138016244/job/164550119727">Linux</a>',
+                'runs/53138016244/job/164550119961">Windows</a> отладчик прошёл по строкам 67, 71, 92, 93 и 92',
                 'Запрошено 110 м, доступно 107,5 м, движений нет',
                 'Клиент исходной платформы не запускали',
-                f'blob/main/{evidence}">Проверки и ограничения 2753688</a>',
+                'На первой остановке в строке 92 значения запросила программа проверки',
                 'INDEPENDENT-RUNTIME.md', 'rust/posting-core/README.md',
             ):
                 assert expected in expense, f'Missing expense example or qualification: {expected}'

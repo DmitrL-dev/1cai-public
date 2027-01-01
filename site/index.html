@@ -147,6 +147,8 @@
   </div>
   <details class="expense-detail">
     <summary>Почему в другом примере не провелась RN-002?</summary>
+    <p class="nextgen-disclosure">В пустой «Истории» нажмите «Открыть пример с отказом». На строке 92 видно, что для RN-002 не хватает 2,5 м кабеля. Сравните <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/evidence/expense-debug-033bcdf.png">окно разбора</a> и <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/evidence/expense-debug-narrow-033bcdf.png">экран шириной 360 пикселей</a>.</p>
+    <p class="nextgen-disclosure">Откуда взялись 110 м? Укажите строку 89 и условие <code>Позиция.sku = "CABLE"</code>. Дважды нажмите «Найти ранее». На событии 21 к 60 м прибавляют 50 м. На событии 17 видно первое слагаемое. Кнопка «К возврату» покажет результат на строке 93.</p>
     <figure class="expense-shot">
       <a href="assets/expense-debug-ada1959.png" aria-label="Открыть код и значения переменных на строке 93 в полном размере">
         <img src="assets/expense-debug-ada1959.png" width="1120" height="774" loading="lazy" alt="Шаг 6, событие 25. На строке 93 возвращается INSUFFICIENT_STOCK. Рядом со стеком показаны запрошенное количество, остаток и ноль движений.">
@@ -198,12 +200,12 @@
     <p class="nextgen-disclosure">Конечные остатки совпадут. Нажмите «Сохранить копию» и откройте файл в другом окне. В нём будут все десять шагов с новой выдачей. Исходная история и черновик останутся прежними. <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/evidence/expense-trial-2753688.png">Снимок сборки 2753688.</a></p>
   </details>
   <p class="nextgen-disclosure"><strong>Что сохранится при переезде?</strong> В проверке на Linux журнал дважды перенесли между тремя контейнерами без сети. У пользователей сохранились числовые идентификаторы. Права выдали заново. После повторных запросов количество товара и ответы остались прежними. Отмена вернула товар ровно один раз.</p>
-  <p class="nextgen-disclosure">Снимки получены в Chromium на Linux. В сборке 2753688 <a href="https://github.com/DmitrL-dev/1cai-public/actions/runs/53096630692">прошли 14 из 14 заданий</a>. Автономную накладную проверили без сети в Chromium на macOS 26 (Apple Silicon), macOS 15 (Intel), Linux и Windows, а также в Firefox и WebKit под Linux.</p>
-  <p class="nextgen-disclosure">В установленном VSCodium на <a href="https://github.com/DmitrL-dev/1cai-public/actions/runs/53096630692/job/164420631089">Linux</a> и <a href="https://github.com/DmitrL-dev/1cai-public/actions/runs/53096630692/job/164420631112">Windows</a> отладчик прошёл по строкам 67, 71, 93 и 92. На точке останова в строке 93 видно, почему выдача не прошла. Запрошено 110 м, доступно 107,5 м, движений нет. Клиент исходной платформы не запускали.</p>
+  <p class="nextgen-disclosure">Снимки получены в Chromium на Linux. В сборке 033bcdf <a href="https://github.com/DmitrL-dev/1cai-public/actions/runs/53138016244">прошли 20 из 20 заданий</a>. Автономную накладную проверили без сети в Chromium на macOS 26 (Apple Silicon), macOS 15 (Intel), Linux и Windows, а также в Firefox и WebKit под Linux.</p>
+  <p class="nextgen-disclosure">В установленном VSCodium на <a href="https://github.com/DmitrL-dev/1cai-public/actions/runs/53138016244/job/164550119727">Linux</a> и <a href="https://github.com/DmitrL-dev/1cai-public/actions/runs/53138016244/job/164550119961">Windows</a> отладчик прошёл по строкам 67, 71, 92, 93 и 92. На первой остановке в строке 92 значения запросила программа проверки. Запрошено 110 м, доступно 107,5 м, движений нет. Клиент исходной платформы не запускали.</p>
   <div class="expense-links">
     <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/rust/posting-core/README.md">Как открыть накладную и повторить пример</a>
     <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/INDEPENDENT-RUNTIME.md">План замены платформы</a>
-    <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/evidence/expense-2753688.json">Проверки и ограничения 2753688</a>
+    <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/evidence/expense-033bcdf.json">Проверки и ограничения 033bcdf</a>
   </div>
 </section>
 <section class="nextgen-section shell section" id="nextgen" aria-labelledby="nextgen-title">

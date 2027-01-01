@@ -1,0 +1,120 @@
+{
+  "direct_artifact": {
+    "id": 18401418943,
+    "name": "saved-expense-direct",
+    "bytes": 1744,
+    "sha256": "1fb03c7ab872fdf48da10ad49f903aebedff67a60abd47ce469bf64e704085e4"
+  },
+  "artifact": {
+    "id": 18403171003,
+    "name": "saved-editor-linux-x64",
+    "bytes": 3403,
+    "sha256": "c9f539da5983fc9ff0e0d906de94b31e1345b2a60633f447691dfca35fd60f49"
+  },
+  "member": "saved-replay.json",
+  "member_sha256": "dac12c85972f916be43a6936ed9ec7ca63a6b95230fe520e87a53cec9a5d4121",
+  "report": {
+    "builds": [
+      {
+        "build_inputs_id": "68b98ec066387e783df2c3794d96c3d88a2c94eadeb71eebe747c51efb3778ac",
+        "executable_sha256": "6228bf492f7f23b44bc8974acf752abf497158a2493505001863199a4612547f",
+        "ledger_matches": true,
+        "module_input_id": "6974214e100280554b8f9a45fcdd591771f66aa6109d76e512363824faee0145",
+        "other_build_inputs_id": "de4f69862f1be1036aa902979c0adf94ab9f9d64ae78cfb0b74a217ad2d3f4c7",
+        "refusals": [
+          "DAP_INPUT_MISMATCH",
+          "DAP_INPUT_MISMATCH",
+          "DAP_STALE_REFERENCE",
+          "DAP_STALE_REFERENCE",
+          "DAP_INPUT_MISMATCH"
+        ],
+        "revision": 0,
+        "source_sha256": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496",
+        "stacks": [
+          [
+            67,
+            48
+          ],
+          [
+            89,
+            48
+          ]
+        ],
+        "stock_milli": 107500,
+        "transcript_sha256": "cd1412528c220313d0c1dbbc20baad3f5e4a31011d0a1e893e937133b7f79656"
+      },
+      {
+        "build_inputs_id": "de4f69862f1be1036aa902979c0adf94ab9f9d64ae78cfb0b74a217ad2d3f4c7",
+        "executable_sha256": "3d80b903b7cac657c00cf69ce1b9f16a88bb32e1afb8604d35ceac94f189c6d0",
+        "ledger_matches": false,
+        "module_input_id": "6047147d9f84d431154f4e183b723d26a10c0ee79fa75b4462613ee057c23645",
+        "other_build_inputs_id": "74f17aaa70c33330954dbe5dd6260d6a6b7c75b9bc6817b1650b79942a2af551",
+        "refusals": [
+          "DAP_INPUT_MISMATCH",
+          "DAP_INPUT_MISMATCH",
+          "DAP_STALE_REFERENCE",
+          "DAP_STALE_REFERENCE",
+          "DAP_INPUT_MISMATCH"
+        ],
+        "revision": 1,
+        "source_sha256": "256882406e461560926c649945b5c07d2886408c3a75301f977db36c50b4b37c",
+        "stacks": [
+          [
+            68,
+            49
+          ],
+          [
+            90,
+            49
+          ]
+        ],
+        "stock_milli": 107498,
+        "transcript_sha256": "9a68a85a9c55d5f071bada6005b1d380cdb6c848a71386def41427e1fb9f59d5"
+      },
+      {
+        "build_inputs_id": "74f17aaa70c33330954dbe5dd6260d6a6b7c75b9bc6817b1650b79942a2af551",
+        "executable_sha256": "e41db2765e1dfb00cdd9b89d8249244a04fd78a13f39e49bc393ba3b839b41f7",
+        "ledger_matches": false,
+        "module_input_id": "06f3430e9e1fadfd7aceb4200763186f9b8708a589ab43336bb53e91b0f7fcba",
+        "other_build_inputs_id": "de4f69862f1be1036aa902979c0adf94ab9f9d64ae78cfb0b74a217ad2d3f4c7",
+        "refusals": [
+          "DAP_INPUT_MISMATCH",
+          "DAP_INPUT_MISMATCH",
+          "DAP_STALE_REFERENCE",
+          "DAP_STALE_REFERENCE",
+          "DAP_INPUT_MISMATCH"
+        ],
+        "revision": 2,
+        "source_sha256": "256882406e461560926c649945b5c07d2886408c3a75301f977db36c50b4b37c",
+        "stacks": [
+          [
+            68,
+            49
+          ],
+          [
+            90,
+            49
+          ]
+        ],
+        "stock_milli": 107498,
+        "transcript_sha256": "b882fc6e55071b2032c48846384156b3173550a87db2b0aa5694745ab31c653c"
+      }
+    ],
+    "database_applied": false,
+    "direct_sha256": "839320a7e54a1ddbb9a277d557329432bb07e2fb874271b214c92ba4792ed52d",
+    "invalid_executable_sha256": "364a50b8b316471a6ae9788d954438aa4d47dcc8d247e603e39413004e85e731",
+    "lock_sha256": "cc16692b64afef8179eb83d153e9fd830d04f3247e5980bf41f20b28b9913c1b",
+    "mismatched_module_refused": true,
+    "native_session": false,
+    "profile": "dev",
+    "release_authority": false,
+    "run": "53138016174/1",
+    "rust": "1.92.0",
+    "scenario_sha256": "6e4673b617382830fa758cb5a41acf015cde778c9324f0db97740af505081abc",
+    "schema": "rentgen.expense.saved-replay/1",
+    "scope": "replayed-saves-linux-owned-dap",
+    "source_commit": "033bcdfcaeb53b270df7602f5b6b846028397c9e",
+    "source_tree": "770dba66fe5c6204ed7ae44f1824531213eff632",
+    "verifier_sha256": "c9e246be77b49abdacd712a81e5658cf2e8ece125619fff223c0749b62eb57f1"
+  }
+}
