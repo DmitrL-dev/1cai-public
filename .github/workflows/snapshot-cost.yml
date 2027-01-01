@@ -8,6 +8,7 @@ on:
       - .github/workflows/snapshot-cost.yml
       - tests/unit/test_native_snapshot_cost.py
       - tests/unit/native_frame_pairs.py
+      - tests/unit/native_frame_width.py
       - scripts/verification/verify_linux_capture_delivery.py
       - tests/unit/test_native_snapshot_facade.py
       - tests/unit/test_native_owned_component.py
@@ -165,6 +166,8 @@ jobs:
       # The byte-for-byte experiment is separate from the two-session baseline.
       FRAME_CONTROL: fb8fb4132b10bf5d191af803559473aed2564e1b
       MEASURE_FRAMES: ${{ contains(github.event.head_commit.message, '[batch-frame]') }}
+      # One current build and one snapshot, independent of the historical transport comparison.
+      MEASURE_WIDTH: ${{ contains(github.event.head_commit.message, '[batch-width]') }}
       # Last reader with archive support but no two-snapshot review. Never timed.
       LEGACY: 8b8015288ad246685d3255c616c3f07899d0c1ea
       PYTHONUTF8: '1'
@@ -374,6 +377,34 @@ jobs:
               all((.before,.buffered,.after);test("^[0-9a-f]{64}$")) and
               (.batch|frame($sizes.batch)) and (.limit|frame($sizes.limit)) and
               .batch.frame_sha256!=.limit.frame_sha256 and .batch.frame_bytes<.limit.frame_bytes
+            ' "$report"
+          fi
+          if [[ "$MEASURE_WIDTH" == true ]]; then
+            jq -e --arg lib "$digest" '
+              def positive: type=="number" and .>0 and floor==.;
+              def digest: type=="string" and test("^[0-9a-f]{64}$");
+              def order: map([.trial,.width]);
+              . as $report | .frame_width | .frames as $frames |
+              .library==$lib and .library==$report.library and .files==1024 and
+              .snapshot!=$report.snapshot and .snapshot!=$report.limit_snapshot and
+              .request_id=="00000000-0000-4000-8000-000000000001" and
+              .raw_bytes==1048576 and .base64_bytes==1398104 and
+              all((.library,.snapshot,.raw_sha256); digest) and
+              ($frames|keys)==["2","32","8"] and
+              ([$frames[].frame_sha256]|unique|length)==3 and
+              all($frames[]; (.frame_sha256|digest) and (.frame_bytes|positive) and
+                .frame_bytes>1398104 and .frame_bytes<=2097152 and (.refs_bytes|positive) and .refs_bytes<=65536) and
+              (.samples|order)==(.phases|order) and
+              ([.samples[].trial]==[range(1;7)|.,.,.]) and
+              ([.samples|group_by(.trial)[]|map(.width)]|unique|length==6) and
+              all(.samples|group_by(.trial)[]; map(.width)|sort==[2,8,32]) and
+              all((.samples[],.phases[]); (.ns|positive) and
+                .frame_sha256==$frames[.width|tostring].frame_sha256) and
+              all(.samples[]; .rss_bytes|positive) and
+              all(.phases[]; .read_calls==.width and .read_bytes==1048576 and
+                .written_bytes==$frames[.width|tostring].frame_bytes and
+                all((.enter_ns,.active_ns,.read_ns,.exit_ns,.post_close_ns,.stdout_ns); positive) and
+                .read_ns<.active_ns and .enter_ns+.active_ns+.exit_ns+.post_close_ns+.stdout_ns<.ns)
             ' "$report"
           fi
           previous_digest="$(shasum -a 256 "$RENTGEN_CHECKPOINT_PREVIOUS_MODULE" | cut -d ' ' -f 1)"

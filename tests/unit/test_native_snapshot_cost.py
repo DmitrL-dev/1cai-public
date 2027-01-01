@@ -537,6 +537,10 @@ def test_same_cli_read_and_saved_bytes_on_a_full_snapshot(tmp_path, monkeypatch,
             batch=frame_pairs(tmp_path, g, runtime, paths, outputs["batch"], **builds),
             limit=frame_pairs(large_dir, large, other, paths, outputs["limit"], **builds),
         )
+    if os.getenv("MEASURE_WIDTH") == "true":
+        from native_frame_width import frame_width
+
+        result["frame_width"] = frame_width(tmp_path / "width", monkeypatch, make_generation, extra(), digest)
     (tmp_path / "snapshot-facade-pairs.json").write_text(json.dumps(result), encoding="utf-8")
     for operation in ["startup", "read", "save"]:
         for name in apps:
