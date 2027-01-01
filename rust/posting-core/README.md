@@ -50,6 +50,12 @@ Enter в его полях может стереть черновики. В `8a6
 На Mac проверен один документ. Установка редактора и запись в журнал
 в эту проверку не входят.
 
+В [повторе на `78a9417`](../../docs/product/evidence/expense-partial-78a9417.json)
+хеш CLI на Intel совпал, пройдены 24 проверки отладчика. Два задания на macOS 26
+остались без исполнителя. При повторе нужна одна попытка CI для сборки Linux
+и клиентов, чтобы совпали номера в [отчёте CLI](../../scripts/verification/expense_portable_cli.py)
+и [проверке браузера](../../tests/gui/browser/expense-portable.mjs).
+
 ## Попробовать в браузере
 
 Для быстрого просмотра откройте [сборку `033bcdf`](https://github.com/DmitrL-dev/1cai-public/actions/runs/53138016244#artifacts).
