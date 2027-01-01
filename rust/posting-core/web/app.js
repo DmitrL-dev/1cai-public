@@ -1115,8 +1115,84 @@
   const trialResult = byId("trial-result");
   const trialError = byId("trial-error");
 
+  const trialExport = byId("trial-export");
+  const trialSave = byId("trial-save");
+  const trialShow = byId("trial-show");
+  const trialJson = byId("trial-json");
+  const trialCopyStatus = byId("trial-copy-status");
+  let reviewedTrial = null;
+
+  function hideTrialJson() {
+    trialJson.value = "";
+    trialJson.hidden = true;
+    trialShow.setAttribute("aria-expanded", "false");
+    trialShow.textContent = "Показать JSON";
+  }
+
+  function checkedTrialCopy() {
+    if (!trialDialog.open || !reviewedTrial || trialResult.hidden || trialExport.hidden) return null;
+    try {
+      const review = JSON.parse(reviewedTrial);
+      if (review.step === inspected + 1 && review.line === trialLine.selectedIndex + 1 &&
+          review.new_milli === readQuantity(trialInput)) {
+        // Rust verifies the complete preview, including the original scenario,
+        // both calculations and later reversals. Never save the active report.
+        const copy = window.expenseTrialCopy(report.scenario, reviewedTrial);
+        if (copy.ok === true && typeof copy.scenario_json === "string") {
+          const result = window.expenseRunText(copy.scenario_json);
+          const candidate = result.report?.scenario;
+          // The WASM envelope may reorder object keys. Check the typed digest
+          // and keep the original Rust serialization for a byte-exact export.
+          if (result.ok === true && candidate.warehouse === review.warehouse &&
+              candidate.commands[inspected].lines[review.line - 1].milli === review.new_milli &&
+              result.report.trace.steps[inspected].status === "OK") {
+            const proof = window.expenseAttest(candidate);
+            if (proof.ok === true && proof.receipt.scenario_sha256 === review.trial_sha256) {
+              return copy.scenario_json;
+            }
+          }
+        }
+      }
+    } catch {
+      // A broken or stale result must not leave a previous copy available.
+    }
+    clearTrial();
+    trialError.textContent = "Не удалось сверить копию. Пересчитайте вариант. История не изменилась.";
+    trialError.hidden = false;
+    byId("trial-run").focus();
+    return null;
+  }
+
+  trialShow.addEventListener("click", () => {
+    trialCopyStatus.textContent = "";
+    if (!trialJson.hidden) return hideTrialJson();
+    const raw = checkedTrialCopy();
+    if (raw === null) return;
+    trialJson.value = raw;
+    trialJson.hidden = false;
+    trialShow.setAttribute("aria-expanded", "true");
+    trialShow.textContent = "Скрыть JSON";
+    trialJson.focus();
+    trialJson.select();
+  });
+
+  trialSave.addEventListener("click", () => {
+    if (trialSave.hidden) return;
+    const raw = checkedTrialCopy();
+    if (raw === null) return;
+    try {
+      downloadJson(raw, "rentgen-" + report.scenario.warehouse + "-trial-" + (inspected + 1) + ".json");
+      trialCopyStatus.textContent = "Если загрузка не началась, нажмите «Показать JSON» и скопируйте текст.";
+    } catch {
+      trialCopyStatus.textContent = "Не удалось начать загрузку. Откройте JSON и скопируйте текст.";
+    }
+  });
+
   function clearTrial() {
-    trialResult.hidden = trialError.hidden = true;
+    reviewedTrial = null;
+    trialExport.hidden = trialResult.hidden = trialError.hidden = true;
+    trialCopyStatus.textContent = "";
+    hideTrialJson();
     trialInput.setCustomValidity("");
     byId("trial-stock").open = false;
     byId("trial-steps").replaceChildren();
@@ -1233,6 +1309,11 @@
         quantity(after_milli) + " " + product(sku).unit));
       return row;
     }));
+    if (accepted) {
+      reviewedTrial = JSON.stringify(data);
+      trialSave.hidden = window.self !== window.top || !canDownloadJson();
+      trialExport.hidden = false;
+    }
     trialResult.hidden = false;
   }
 
@@ -1779,14 +1860,26 @@
     }
     importScenario(raw);
   });
-  byId("save").addEventListener("click", () => {
-    if (typeof Blob === "undefined" || !window.URL?.createObjectURL) return showExchange(false);
-    const blob = new Blob([JSON.stringify(report.scenario)], { type: "application/json" });
+  function canDownloadJson() {
+    return typeof Blob === "function" && typeof window.URL?.createObjectURL === "function" &&
+      typeof window.URL.revokeObjectURL === "function";
+  }
+
+  function downloadJson(raw, filename) {
+    const blob = new Blob([raw], { type: "application/json" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = "rentgen-" + report.scenario.warehouse + ".json";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    link.download = filename;
+    try {
+      link.click();
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    }
+  }
+
+  byId("save").addEventListener("click", () => {
+    if (!canDownloadJson()) return showExchange(false);
+    downloadJson(JSON.stringify(report.scenario), "rentgen-" + report.scenario.warehouse + ".json");
     notice("В JSON включены начальные остатки и история операций. Черновики строк в файл не входят.");
   });
 

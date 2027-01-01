@@ -33,16 +33,19 @@
       return {ok: false, error: "INVALID_QUERY"};
     if (action === 12 && (typeof observed !== "string" || observed.length > 16384))
       return {ok: false, error: "INVALID_TRIAL"};
+    if (action === 13 && (typeof observed !== "string" || observed.length > 1048576))
+      return {ok: false, error: "INVALID_TRIAL"};
     if ((action === 3 || action === 9) && (!Number.isInteger(observed) || observed < 1 || observed > 64))
       return {ok: false, error: "INVALID_STEP"};
     if (action === 4 && (!observed.every(n => Number.isInteger(n) && n >= 0 && n <= 64)
         || observed[0] > observed[1])) return {ok: false, error: "INVALID_RANGE"};
     let report = new Uint8Array();
-    if (action === 1 || action === 6 || action === 7 || action === 8 || action === 10 || action === 12)
+    if (action === 1 || action === 6 || action === 7 || action === 8 || action === 10 || action === 12 || action === 13)
       report = encode.encode(observed);
     if (action === 7 && report.length > 16384) return {ok: false, error: "INVALID_CORRECTION"};
     if (action === 8 && report.length > 16384) return {ok: false, error: "INVALID_QUERY"};
     if (action === 12 && report.length > 16384) return {ok: false, error: "INVALID_TRIAL"};
+    if (action === 13 && report.length > 1048576) return {ok: false, error: "INVALID_TRIAL"};
     if (action === 6 && report.length > 65536) return {ok: false, error: "INVALID_RECEIPT"};
     if (action === 10 && report.length > 1048576) return {ok: false, error: "INVALID_COMPARISON"};
     if (action === 3 || action === 9 || action === 11) report = Uint8Array.of(observed);
@@ -69,6 +72,7 @@
   window.expenseQuery = (scenario, raw) => call(JSON.stringify(scenario), raw, 8);
   window.expenseImpact = (scenario, after) => call(JSON.stringify(scenario), after, 11);
   window.expenseTrial = (scenario, change) => call(JSON.stringify(scenario), JSON.stringify(change), 12);
+  window.expenseTrialCopy = (scenario, raw) => call(JSON.stringify(scenario), raw, 13);
   window.expenseVerifyComparison = (scenario, raw) => call(JSON.stringify(scenario), raw, 10);
   window.expenseAttest = scenario => call(JSON.stringify(scenario), null, 5);
   window.expenseVerifyReceipt = (scenario, raw) => call(JSON.stringify(scenario), raw, 6);

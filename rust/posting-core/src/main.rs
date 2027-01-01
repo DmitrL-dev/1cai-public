@@ -115,6 +115,18 @@ fn execute() -> Result<bool, &'static str> {
             )?)?;
             Ok(true)
         }
+        [action, path, report] if action == "trial-copy" && !(path == "-" && report == "-") => {
+            let text = rentgen_posting_core::trial::verified_copy(
+                &read(path, MAX_SCENARIO, "INVALID_SCENARIO")?,
+                &read(report, MAX_REPORT, "INVALID_TRIAL")?,
+            )?;
+            // The file is exactly the byte sequence pinned by trial_sha256.
+            io::stdout()
+                .lock()
+                .write_all(text.as_bytes())
+                .map_err(|_| "WRITE_FAILED")?;
+            Ok(true)
+        }
         [action, path, change] if action == "correct" && !(path == "-" && change == "-") => {
             let input = read(path, MAX_SCENARIO, "INVALID_SCENARIO")?;
             let change = read(change, MAX_OPERATION, "INVALID_CORRECTION")?;
@@ -200,6 +212,7 @@ fn execute() -> Result<bool, &'static str> {
             #[cfg(target_os = "linux")]
             println!("rentgen-expense journal transfer NEW_DIR SCENARIO REPORT RUN_ID TRUSTED_PLAN_SHA256 THROUGH");
             println!("rentgen-expense trial <scenario.json|-> <change.json|->");
+            println!("rentgen-expense trial-copy <scenario.json|-> <trial.json|->");
             println!("rentgen-expense correct <scenario.json|-> <change.json|->");
             println!("rentgen-expense describe\nrentgen-expense attest <scenario.json|->\nrentgen-expense verify-receipt <scenario.json|-> <receipt.json|->");
             println!("rentgen-expense run <scenario.json|->\nrentgen-expense run-bsl <scenario.json|->\nrentgen-expense explain-bsl <scenario.json|->\nrentgen-expense debug-bsl <scenario.json|-> STEP\nrentgen-expense register <scenario.json|-> AFTER THROUGH\nrentgen-expense compare <scenario.json|-> <report.json|->");

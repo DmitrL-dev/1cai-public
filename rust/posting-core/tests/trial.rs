@@ -1,7 +1,12 @@
 //! The expected trial is handwritten. In particular, steps 8 and 9 have
 //! different intermediate stock but identical decisions and movements.
-use rentgen_posting_core::{trial::preview, MAX_OPERATION, MAX_SCENARIO};
+use rentgen_posting_core::{
+    replay,
+    trial::{preview, verified_copy},
+    MAX_OPERATION, MAX_REPORT, MAX_SCENARIO,
+};
 use serde_json::{json, to_value, to_vec, Value};
+use sha2::{Digest, Sha256};
 
 const INPUT: &[u8] = include_bytes!("../fixtures/expense.json");
 const EXPECTED: &[u8] = include_bytes!("../fixtures/trial-expected.json");
@@ -34,6 +39,108 @@ fn exact_depletion_changes_the_later_post_and_the_target_of_its_reversal() {
     assert_eq!(other["trial_requested_milli"], 107500);
     assert_eq!(other["steps"], expected["steps"]);
     assert_ne!(other["trial_sha256"], expected["trial_sha256"]);
+}
+
+#[test]
+fn exported_scenario_is_the_exact_accepted_alternative_even_with_a_later_refusal() {
+    let out = verified_copy(INPUT, EXPECTED).unwrap();
+    let meta: Value = serde_json::from_slice(EXPECTED).unwrap();
+    assert_eq!(
+        format!("{:x}", Sha256::digest(out.as_bytes())),
+        meta["trial_sha256"].as_str().unwrap()
+    );
+    let mut original = replay(INPUT).unwrap();
+    let copy = replay(out.as_bytes()).unwrap();
+    assert_eq!(copy.trace.steps[5].status, "OK");
+    assert_eq!(copy.trace.steps[6].status, "STALE_REVISION");
+    assert_eq!(copy.trace.steps[9].movements[0].delta_milli, 107500);
+    assert_eq!(
+        copy.trace.steps[9].balances,
+        original.trace.steps[9].balances
+    );
+    original.scenario.commands[5].lines[2].milli = 47500;
+    assert_eq!(copy.scenario, original.scenario);
+    assert_eq!(to_vec(&copy.scenario).unwrap(), out.as_bytes());
+    // The other duplicate SKU gives identical decisions but a different file.
+    let other = trial(INPUT, &edit(6, 2, 57500));
+    let second = verified_copy(INPUT, &to_vec(&other).unwrap()).unwrap();
+    assert_ne!(out, second);
+    let second_report = replay(second.as_bytes()).unwrap();
+    let lines = &second_report.scenario.commands[5].lines;
+    assert_eq!((lines[1].milli, lines[2].milli), (57500, 50000));
+}
+
+#[test]
+fn copy_rechecks_the_original_even_if_the_target_hash_is_identical() {
+    let mut original: Value = serde_json::from_slice(INPUT).unwrap();
+    let reordered = to_vec(&original).unwrap();
+    let receipt = trial(INPUT, CHANGE);
+    let pretty = serde_json::to_vec_pretty(&receipt).unwrap();
+    assert_eq!(
+        verified_copy(&reordered, &pretty),
+        verified_copy(INPUT, EXPECTED)
+    );
+    original["commands"][5]["lines"][2]["milli"] = json!(51000);
+    let changed = to_vec(&original).unwrap();
+    let updated = trial(&changed, CHANGE);
+    assert_eq!(updated["trial_sha256"], receipt["trial_sha256"]);
+    assert_ne!(updated["scenario_sha256"], receipt["scenario_sha256"]);
+    assert_eq!(verified_copy(&changed, EXPECTED), Err("TRIAL_MISMATCH"));
+    let mut forged = updated;
+    forged["scenario_sha256"] = receipt["scenario_sha256"].clone();
+    assert_eq!(
+        verified_copy(&changed, &to_vec(&forged).unwrap()),
+        Err("TRIAL_MISMATCH")
+    );
+}
+
+#[test]
+fn export_requires_the_whole_review_including_decisions_and_reversal_links() {
+    let review = trial(INPUT, CHANGE);
+    for (pointer, replacement) in [
+        ("/schema", json!("rentgen.expense.trial/2")),
+        ("/trial_sha256", json!("0".repeat(64))),
+        ("/source_sha256", json!("0".repeat(64))),
+        ("/steps/0/after/decision", json!(93)),
+        ("/steps/1/after/status", json!("OK")),
+        ("/steps/2/after/reverses_step", json!(7)),
+        ("/steps/2/after/movements/0/delta_milli", json!(7500)),
+        ("/balances/0/after_milli", json!(1)),
+    ] {
+        let mut altered = review.clone();
+        *altered.pointer_mut(pointer).unwrap() = replacement;
+        assert_eq!(
+            verified_copy(INPUT, &to_vec(&altered).unwrap()),
+            Err("TRIAL_MISMATCH"),
+            "{pointer}"
+        );
+    }
+    let refused = trial(INPUT, &edit(6, 3, 47501));
+    assert_eq!(
+        verified_copy(INPUT, &to_vec(&refused).unwrap()),
+        Err("TRIAL_REFUSED")
+    );
+    let mut missing = review.clone();
+    missing["steps"][0]["before"]
+        .as_object_mut()
+        .unwrap()
+        .remove("reverses_step");
+    let mut extra = review.clone();
+    extra["steps"][0]["after"]["extra"] = json!(false);
+    let duplicate = format!(
+        "{{\"step\":6,{}",
+        &serde_json::to_string(&review).unwrap()[1..]
+    );
+    for bad in [
+        to_vec(&missing).unwrap(),
+        to_vec(&extra).unwrap(),
+        duplicate.into_bytes(),
+        CHANGE.to_vec(),
+        vec![b' '; MAX_REPORT + 1],
+    ] {
+        assert_eq!(verified_copy(INPUT, &bad), Err("INVALID_TRIAL"));
+    }
+    assert_eq!(verified_copy(b"{}", EXPECTED), Err("INVALID_SCENARIO"));
 }
 
 #[test]
@@ -119,6 +226,11 @@ fn last_step_and_last_line_accept_both_quantity_bounds() {
     assert_eq!(exact["steps"][0]["step"], 64);
     assert_eq!(exact["steps"][0]["after"]["status"], "OK");
     assert_eq!(exact["balances"][0]["after_milli"], 0);
+    let text = verified_copy(&input, &to_vec(&exact).unwrap()).unwrap();
+    assert_eq!(
+        replay(text.as_bytes()).unwrap().scenario.commands[63].lines[31].milli,
+        1
+    );
     let large = trial(&input, &edit(64, 32, 999_999_999_999));
     assert_eq!(large["requested_milli"], 33);
     assert_eq!(large["trial_requested_milli"], 1_000_000_000_030_i64);
@@ -246,7 +358,34 @@ fn cli_reads_files_or_one_stream_and_preserves_both_original_files() {
         assert!(output.stderr.is_empty());
         assert_eq!(output.stdout, wire);
     }
+    let copy = run(&["trial-copy", "scenario.json", "-"], &wire);
+    assert!(copy.status.success() && copy.stderr.is_empty());
+    assert_eq!(
+        copy.stdout,
+        verified_copy(INPUT, EXPECTED).unwrap().as_bytes()
+    );
+    let reopened = run(&["run", "-"], &copy.stdout);
+    assert!(reopened.status.success() && reopened.stderr.is_empty());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&reopened.stdout).unwrap()["trace"]["steps"][6]["status"],
+        "STALE_REVISION"
+    );
     for (args, input, error) in [
+        (
+            ["trial-copy", "scenario.json", "-"],
+            to_vec(&trial(INPUT, &edit(6, 3, 47501))).unwrap(),
+            "TRIAL_REFUSED",
+        ),
+        (
+            ["trial-copy", "scenario.json", "change.json"],
+            Vec::new(),
+            "INVALID_TRIAL",
+        ),
+        (
+            ["trial-copy", "-", "-"],
+            Vec::new(),
+            "USAGE: rentgen-expense --help",
+        ),
         (
             ["trial", "scenario.json", "-"],
             edit(6, 3, 50000),

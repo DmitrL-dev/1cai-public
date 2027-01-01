@@ -592,6 +592,12 @@ dialog .actions { justify-content: flex-end; padding: 18px 0 0; border: 0; }
 #trial-stock summary { color: var(--blue); font-size: 14px; font-weight: 550; cursor: pointer; padding: 14px 0 2px; }
 #trial-balances > li { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 15px; padding: 9px 0; }
 #trial-balances > li + li { border-top: 1px solid var(--line); }
+#trial-export { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 14px; }
+.trial-buttons { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; }
+#trial-show { margin: 0; }
+#trial-copy-note, #trial-copy-status { color: var(--muted); font-size: 14px; margin: 6px 0 0; }
+#trial-json { height: 116px; margin-top: 8px; }
+#trial-copy-status:empty { margin: 0; }
 @media (max-width: 680px) {
   .trial-inputs { grid-template-columns: minmax(0, 1fr) auto; gap: 10px 6px; }
   .trial-inputs label:first-child { grid-column: 1 / -1; }

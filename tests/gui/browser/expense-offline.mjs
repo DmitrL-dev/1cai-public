@@ -39,6 +39,13 @@ const register = JSON.parse(readFileSync(resolve(output, "register.json"), "utf8
 const trialInput = readFileSync(resolve(fixtures, "trial.json"));
 const trialBytes = readFileSync(resolve(output, "trial.json"));
 const trialExpected = JSON.parse(trialBytes);
+const trialCopy = readFileSync(resolve(output, "trial-copy.json"));
+assert.equal(hash(trialCopy), trialExpected.trial_sha256);
+const adjusted = structuredClone(expected.scenario);
+adjusted.commands[5].lines[2].milli = 47500;
+assert.deepEqual(JSON.parse(trialCopy), adjusted);
+assert.deepEqual(execFileSync(cli, ["trial-copy", resolve(fixtures, "expense.json"), "-"],
+  {input: trialBytes, timeout: 10000}), trialCopy);
 assert.deepEqual(JSON.parse(trialInput), {step: 6, line: 3, new_milli: 47500});
 assert.deepEqual(trialExpected, JSON.parse(readFileSync(resolve(fixtures, "trial-expected.json"))));
 assert.deepEqual(execFileSync(cli, ["trial", resolve(fixtures, "expense.json"), "-"],
@@ -533,6 +540,10 @@ await openOffline("workbook-html", 1280, 970, async page => {
   await expect(frame.locator("#trial-steps > li")).toHaveCount(3);
   await expect(frame.locator('#trial-steps > li[data-step="7"]')).toHaveAttribute("data-after", "STALE_REVISION");
   await expect(frame.locator('#trial-steps > li[data-step="10"]')).toContainText("Отменяет шаг 6");
+  await expect(frame.locator("#trial-save")).toBeHidden();
+  await frame.locator("#trial-show").press("Enter");
+  await expect(frame.locator("#trial-json")).toBeFocused();
+  await expect(frame.locator("#trial-json")).toHaveValue(trialCopy.toString("utf8"));
   await page.keyboard.press("Escape");
   await expect(frame.locator("#trial-dialog")).toBeHidden();
   await expect(frame.locator("#trial-open")).toBeFocused();
@@ -556,7 +567,7 @@ await openOffline("workbook-html", 1280, 970, async page => {
   await expect(frame.locator("#comparison")).toHaveAttribute("data-matched", "true");
   return {steps: 10, text_transfer: true, native_session: false, html: hash(unpacked),
     sandbox: "allow-scripts", focus_checked: ["replace", "inspect", "register", "impact", "trial", "compare"],
-    trial_history_intact: true, local_actions: ["new-key", "post-key", "new-click", "post-click"]};
+    trial_history_intact: true, trial_copy: hash(trialCopy), local_actions: ["new-key", "post-key", "new-click", "post-click"]};
 });
 
 await openOffline("narrow", 360, 800, async (page, fits) => {
@@ -599,14 +610,43 @@ for (const [name, width, height] of [["impact", 1280, 940], ["impact-narrow", 36
   });
 }
 
+let downloadedTrial;
 for (const [name, width, height] of [["trial", 1280, 960], ["trial-narrow", 360, 800]]) {
   await openOffline(name, width, height, async (page, fits) => {
-    await checkTrial(page, {fits, scenario: expected.scenario, expected: trialExpected, output, narrow: width === 360});
+    downloadedTrial = await checkTrial(page, {fits, scenario: expected.scenario, expected: trialExpected,
+      copyBytes: trialCopy, output, narrow: width === 360});
     return {steps: expected.trace.steps.length, affected: trialExpected.steps.map(row => row.step),
-      history_intact: true, draft_intact: true, boundary_milli: [47500, 47501],
+      trial_copy: hash(downloadedTrial), history_intact: true, draft_intact: true, boundary_milli: [47500, 47501],
       screenshot: hash(readFileSync(resolve(output, name + ".png")))};
   });
 }
+
+// Open the actual browser download in a new offline process and compare each
+// visible step with both native calculations. No browser storage is shared.
+await openOffline("trial-reopened", 1024, 820, async page => {
+  assert.deepEqual(downloadedTrial, trialCopy);
+  const replayed = run(downloadedTrial);
+  assert.deepEqual(JSON.parse(execFileSync(cli, ["run-bsl", "-"], {input: downloadedTrial})), replayed);
+  await page.setInputFiles("#file", {name: "rentgen-SKLAD-01-trial-6.json",
+    mimeType: "application/json", buffer: downloadedTrial});
+  await expect(page.locator("#history button")).toHaveCount(10);
+  await page.click("#copy-open");
+  assert.deepEqual(JSON.parse(await page.locator("#scenario-json").inputValue()), replayed.scenario);
+  await page.click("#copy-close");
+  for (const [i, step] of replayed.trace.steps.entries()) {
+    await page.click('#history button[data-step="' + (i + 1) + '"]');
+    await assertStep(page, step);
+  }
+  const ledger = await page.evaluate(data => window.expenseRegister(data, 0, 10), replayed.scenario);
+  assert.equal(ledger.ok, true);
+  const last = ledger.register.movements.filter(item => item.step === 10);
+  assert.deepEqual(last.map(item => item.reverses_step), [6, 6]);
+  assert.deepEqual(last.map(({sku, delta_milli}) => ({sku, delta_milli})),
+    trialExpected.steps.at(-1).after.movements);
+  return {steps: replayed.trace.steps.length, trial_copy: hash(downloadedTrial),
+    selected: replayed.trace.steps[5].status, next: replayed.trace.steps[6].status,
+    reverses: last.map(item => item.reverses_step)};
+});
 
 const receipt = {
   schema: 1, source, run: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT,
@@ -618,7 +658,7 @@ const receipt = {
   debug: hash(readFileSync(resolve(output, "debug.json"))),
   register: hash(readFileSync(resolve(output, "register.json"))),
   query_input: hash(queryInput), query: hash(queryBytes), print_form: hash(printBytes),
-  trial_input: hash(trialInput), trial: hash(trialBytes),
+  trial_input: hash(trialInput), trial: hash(trialBytes), trial_copy: hash(trialCopy),
   application: hash(appBytes), replay_receipt: hash(replayBytes),
   correction_journal: hash(correctionBytes), prefix: hash(prefix), change: hash(change), corrected: hash(corrected),
   scenario: hash(scenario), expected: hash(readFileSync(resolve(fixtures, "expected.json"))),

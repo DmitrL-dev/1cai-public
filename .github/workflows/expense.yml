@@ -155,6 +155,24 @@ jobs:
           output/expense/rentgen-expense register rust/posting-core/fixtures/expense.json 0 10 > output/expense/register.json
           output/expense/rentgen-expense trial rust/posting-core/fixtures/expense.json rust/posting-core/fixtures/trial.json > output/expense/trial.json
           jq -e --slurpfile expected rust/posting-core/fixtures/trial-expected.json '. == $expected[0]' output/expense/trial.json
+          cli=output/expense/rentgen-expense
+          sample=rust/posting-core/fixtures/expense.json
+          copy=output/expense/trial-copy.json
+          "$cli" trial-copy "$sample" output/expense/trial.json > "$copy"
+          test "$(sha256sum "$copy" | cut -d' ' -f1)" = "$(jq -er .trial_sha256 output/expense/trial.json)"
+          jq -e --slurpfile source "$sample" '. == ($source[0] | .commands[5].lines[2].milli = 47500)' "$copy" > /dev/null
+          "$cli" run "$copy" > "$RUNNER_TEMP/copy.json"
+          "$cli" run-bsl "$copy" > "$RUNNER_TEMP/copy-bsl.json"
+          cmp "$RUNNER_TEMP/copy.json" "$RUNNER_TEMP/copy-bsl.json"
+          jq -e '.trace.steps | .[5].status == "OK" and .[6].status == "STALE_REVISION"' "$RUNNER_TEMP/copy.json"
+          "$cli" register "$copy" 0 10 | jq -e --slurpfile original output/expense/register.json '
+            ([.movements[] | select(.step == 10) | .reverses_step] == [6,6]) and
+            ([$original[0].movements[] | select(.step == 10) | .reverses_step] == [7,7,7]) and
+            ([.balances[].closing_milli] == [$original[0].balances[].closing_milli])'
+          jq '.new_milli = 47501' rust/posting-core/fixtures/trial.json | "$cli" trial "$sample" - > "$RUNNER_TEMP/refused.json"
+          if "$cli" trial-copy "$sample" "$RUNNER_TEMP/refused.json" > "$RUNNER_TEMP/blocked.json" 2> "$RUNNER_TEMP/refusal.txt"; then exit 1; fi
+          test ! -s "$RUNNER_TEMP/blocked.json"
+          grep -Fxq 'TRIAL_REFUSED' "$RUNNER_TEMP/refusal.txt"
           output/expense/rentgen-expense query rust/posting-core/fixtures/expense.json rust/posting-core/fixtures/query.json > output/expense/query.json
           jq -e --slurpfile register output/expense/register.json '
             .schema == "rentgen.expense.rows/1" and .table == "Обороты" and
@@ -721,7 +739,11 @@ jobs:
           assert run("debug-bsl", "6") == (golden / "debug.json").read_bytes()
           assert run("register", "0", "10") == (golden / "register.json").read_bytes()
           trial_input = Path("fixtures/trial.json")
-          assert run("trial", trial_input) == (golden / "trial.json").read_bytes()
+          trial_path = golden / "trial.json"
+          assert run("trial", trial_input) == trial_path.read_bytes()
+          trial_copy = golden / "trial-copy.json"
+          assert run("trial-copy", trial_path) == trial_copy.read_bytes()
+          assert sha(trial_copy) == json.loads(trial_path.read_bytes())["trial_sha256"]
           query_input = Path("fixtures/query.json")
           assert run("query", query_input) == (golden / "query.json").read_bytes()
           assert run("transfer-plan", "fixtures/expected.json", "SYNTH") == (golden / "transfer-plan.json").read_bytes()
@@ -748,7 +770,7 @@ jobs:
                      cli=sha(exe), report=sha(golden/"actual.json"), explanation=sha(golden/"explanation.json"),
                      notices=sha(out/"NOTICES.txt"), debug=sha(golden/"debug.json"), register=sha(golden/"register.json"),
                      query_input=sha(query_input), query=sha(golden/"query.json"),
-                     trial_input=sha(trial_input), trial=sha(golden/"trial.json"),
+                     trial_input=sha(trial_input), trial=sha(trial_path), trial_copy=sha(trial_copy),
                      transfer_plan=sha(golden/"transfer-plan.json"), print_form=sha(golden/"print-form.json"),
                      replay_receipt=sha(golden/"replay-receipt.json"), application=sha(golden/"application.json"),
                      change_sha256=sha(change), prefix_sha256=sha(before),

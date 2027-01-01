@@ -1,5 +1,6 @@
 //! Try a different quantity on one rejected posting, without appending commands.
-//! The caller supplies only a scenario and a change, never an earlier trace.
+//! Preview takes only the scenario and the requested change. Export also
+//! requires a full preview and independently recomputes it from that scenario.
 
 use crate::model::{Command, Movement, Scenario};
 use crate::{bsl, decode, ledger, register, MAX_OPERATION, MAX_REPORT};
@@ -17,7 +18,8 @@ struct Change {
     new_milli: i64,
 }
 
-#[derive(Debug, Eq, PartialEq, Serialize)]
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Trial {
     pub schema: String,
     pub warehouse: String,
@@ -36,7 +38,8 @@ pub struct Trial {
     pub balances: Vec<Balance>,
 }
 
-#[derive(Debug, Eq, PartialEq, Serialize)]
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Step {
     pub step: usize,
     pub document: String,
@@ -45,7 +48,8 @@ pub struct Step {
     pub after: Outcome,
 }
 
-#[derive(Debug, Eq, PartialEq, Serialize)]
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Outcome {
     pub status: String,
     pub decision: usize,
@@ -55,7 +59,8 @@ pub struct Outcome {
     pub reverses_step: Option<usize>,
 }
 
-#[derive(Debug, Eq, PartialEq, Serialize)]
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Balance {
     pub sku: String,
     pub before_milli: i64,
@@ -120,6 +125,30 @@ fn requested(command: &Command, sku: &str) -> i64 {
 /// A second refusal is a valid outcome and always includes the selected step.
 pub fn preview(input: &[u8], change: &[u8]) -> Result<Trial, &'static str> {
     let change: Change = decode(change, MAX_OPERATION).ok_or(INVALID)?;
+    calculate(input, change).map(|(trial, _)| trial)
+}
+
+/// Export only the exact, accepted alternative described by a full preview.
+/// This binds both histories and the later reversals, even if the closing
+/// balances happen to coincide. No request or journal ID is issued.
+pub fn verified_copy(input: &[u8], observed: &[u8]) -> Result<String, &'static str> {
+    let expected: Trial = decode(observed, MAX_REPORT).ok_or(INVALID)?;
+    let change = Change {
+        step: expected.step,
+        line: expected.line,
+        new_milli: expected.new_milli,
+    };
+    let (actual, text) = calculate(input, change)?;
+    if actual != expected {
+        return Err(MISMATCH);
+    }
+    if actual.steps.first().is_none_or(|s| s.after.status != "OK") {
+        return Err("TRIAL_REFUSED");
+    }
+    Ok(text)
+}
+
+fn calculate(input: &[u8], change: Change) -> Result<(Trial, String), &'static str> {
     if !(1..=ledger::MAX_COMMANDS).contains(&change.step)
         || !ledger::valid_quantity_change(change.line, change.new_milli)
     {
@@ -148,8 +177,8 @@ pub fn preview(input: &[u8], change: &[u8]) -> Result<Trial, &'static str> {
     let requested_milli = requested(command, &sku);
     command.lines[change.line - 1].milli = change.new_milli;
     let trial_requested_milli = requested(command, &sku);
-    let bytes = serde_json::to_vec(&scenario).map_err(|_| MISMATCH)?;
-    let after = checked_replay(bsl::inspect(&bytes)?, index)?;
+    let text = serde_json::to_string(&scenario).map_err(|_| MISMATCH)?;
+    let after = checked_replay(bsl::inspect(text.as_bytes())?, index)?;
     if before.source_sha256 != after.source_sha256 || after.scenario != scenario {
         return Err(MISMATCH);
     }
@@ -189,7 +218,7 @@ pub fn preview(input: &[u8], change: &[u8]) -> Result<Trial, &'static str> {
         schema: "rentgen.expense.trial/1".into(),
         warehouse: scenario.warehouse,
         scenario_sha256,
-        trial_sha256: format!("{:x}", Sha256::digest(&bytes)),
+        trial_sha256: format!("{:x}", Sha256::digest(text.as_bytes())),
         source_sha256: before.source_sha256,
         step: change.step,
         line: change.line,
@@ -205,7 +234,7 @@ pub fn preview(input: &[u8], change: &[u8]) -> Result<Trial, &'static str> {
     if serde_json::to_vec(&trial).map_err(|_| MISMATCH)?.len() > MAX_REPORT {
         return Err("OUTPUT_TOO_LARGE");
     }
-    Ok(trial)
+    Ok((trial, text))
 }
 
 #[cfg(test)]

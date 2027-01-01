@@ -81,6 +81,8 @@ pub extern "C" fn expense_execute(kind: u32, split: usize) -> usize {
             },
             12 => crate::trial::preview(scenario, report)
                 .map(|trial| json!({"ok":true, "trial":trial})),
+            13 => crate::trial::verified_copy(scenario, report)
+                .map(|text| json!({"ok":true, "scenario_json":text})),
             _ => Err("INVALID_SCENARIO"),
         }
     } else {

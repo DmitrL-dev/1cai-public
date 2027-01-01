@@ -67,6 +67,8 @@ const attestation = verified(artifact("replay-receipt.json"), receipt.replay_rec
 const proof = JSON.parse(attestation);
 const trialInput = JSON.parse(verified(fixture("trial.json"), receipt.trial_input));
 const trial = JSON.parse(verified(artifact("trial.json"), receipt.trial));
+const trialCopy = verified(artifact("trial-copy.json"), receipt.trial_copy);
+assert.equal(receipt.trial_copy, trial.trial_sha256);
 assert.deepEqual(trialInput, {step: 6, line: 3, new_milli: 47500});
 assert.deepEqual(trial, JSON.parse(readFileSync(fixture("trial-expected.json"), "utf8")));
 assert.equal(trial.scenario_sha256, proof.scenario_sha256);
@@ -282,6 +284,8 @@ async function checkTrial(page) {
   const before = await snapshot();
   assert.deepEqual(await page.evaluate(([data, edit]) => window.expenseTrial(data, edit),
     [expected.scenario, trialInput]), {ok: true, trial});
+  assert.deepEqual(await page.evaluate(([data, review]) => window.expenseTrialCopy(data, review),
+    [expected.scenario, JSON.stringify(trial)]), {ok: true, scenario_json: trialCopy});
 
   const open = page.locator("#trial-open");
   const dialog = page.locator("#trial-dialog");
@@ -308,6 +312,15 @@ async function checkTrial(page) {
     "Отменяет шаг 7", "Отменяет шаг 6",
   ]);
   assert.deepEqual(await snapshot(), before);
+  await expect(page.locator("#trial-save")).toBeVisible();
+  await page.locator("#trial-show").press("Enter");
+  await expect(page.locator("#trial-json")).toBeFocused();
+  await expect(page.locator("#trial-json")).toHaveValue(trialCopy);
+  await quantity.fill("47,501");
+  await expect(page.locator("#trial-json")).toHaveValue("");
+  await page.click("#trial-run");
+  await expect(rows).toHaveCount(1);
+  await expect(page.locator("#trial-export")).toBeHidden();
   await page.click("#trial-close");
   await expect(dialog).toBeHidden();
   await expect(page.locator("#inspect-dialog")).toBeVisible();
@@ -450,7 +463,7 @@ async function exercise(page) {
     text_steps: steps.length, rejection_step: rejection, rejection_line: decision, full_fragment: true,
     latest_step: steps.length, trace_matched: true, reopened_steps: saved.commands.length,
     receipt_verified: true, changed_decision_refused: true,
-    ...printChecks, ...queryChecks, trial_matched: true, trial_history_intact: true,
+    ...printChecks, ...queryChecks, trial_matched: true, trial_copy_matched: true, trial_history_intact: true,
     correction_matched: true, correction_refused: true, invalid_utf8_preserved: true, file_reopens: fileReopens,
     replayed: true, posted_revision: 3, cable_milli: 119999,
   };
@@ -522,7 +535,7 @@ try {
     client_module: receipt.client_module, explanation: receipt.explanation, debug: receipt.debug,
     register: receipt.register, saved: savedHash,
     query_input: receipt.query_input, query: receipt.query, print_form: receipt.print_form,
-    trial_input: receipt.trial_input, trial: receipt.trial,
+    trial_input: receipt.trial_input, trial: receipt.trial, trial_copy: receipt.trial_copy,
     application: receipt.application, replay_receipt: receipt.replay_receipt,
     corrected: receipt.corrected, correction_journal: receipt.correction_journal,
     native_session: false, offline: true, requests, page_errors: pageErrors, checks,

@@ -3,7 +3,7 @@ import {expect} from "@playwright/test";
 import assert from "node:assert/strict";
 import {resolve} from "node:path";
 
-export async function checkTrial(page, {fits, scenario, expected, output, narrow}) {
+export async function checkTrial(page, {fits, scenario, expected, copyBytes, output, narrow}) {
   const el = selector => page.locator(selector);
   const inspect = el("#inspect-open");
   const inspection = el("#inspect-dialog");
@@ -12,6 +12,9 @@ export async function checkTrial(page, {fits, scenario, expected, output, narrow
   const line = el("select#trial-line");
   const quantity = el("#trial-quantity");
   const result = el("#trial-result");
+  const show = el("#trial-show");
+  const json = el("#trial-json");
+  const save = el("#trial-save");
   const steps = el("#trial-steps > [data-step]");
   const balances = el("#trial-balances > [data-sku]");
   const history = n => el('#history button[data-step="' + n + '"]');
@@ -57,6 +60,25 @@ export async function checkTrial(page, {fits, scenario, expected, output, narrow
   assert.deepEqual(await page.evaluate(input =>
     window.expenseTrial(input, {step: 6, line: 3, new_milli: 47500}), scenario), {ok: true, trial: expected});
 
+  const verifyCopy = (data, raw) => page.evaluate(([input, text]) =>
+    window.expenseTrialCopy(input, text), [data, raw]);
+  const raw = JSON.stringify(expected);
+  const copy = await verifyCopy(scenario, raw);
+  assert.deepEqual(copy, {ok: true, scenario_json: copyBytes.toString("utf8")});
+  const reordered = Object.fromEntries(Object.entries(scenario).reverse());
+  assert.deepEqual(await verifyCopy(reordered, JSON.stringify(expected, null, 2)), copy);
+  const changed = structuredClone(scenario);
+  changed.commands[5].lines[2].milli = 51000;
+  assert.deepEqual(await verifyCopy(changed, raw), {ok: false, error: "TRIAL_MISMATCH"});
+  const forged = structuredClone(expected);
+  forged.steps.at(-1).after.reverses_step = 7;
+  assert.deepEqual(await verifyCopy(scenario, JSON.stringify(forged)), {ok: false, error: "TRIAL_MISMATCH"});
+  assert.deepEqual(await verifyCopy(scenario, '{"step":6,' + raw.slice(1)), {ok: false, error: "INVALID_TRIAL"});
+  const refused = await page.evaluate(input =>
+    window.expenseTrial(input, {step: 6, line: 3, new_milli: 47501}), scenario);
+  assert.equal(refused.ok, true);
+  assert.deepEqual(await verifyCopy(scenario, JSON.stringify(refused.trial)), {ok: false, error: "TRIAL_REFUSED"});
+
   // The button must disappear again for both other refusals and successes.
   for (const [step, status] of [[6, "INSUFFICIENT_STOCK"], [5, "UNKNOWN_SKU"], [7, "OK"]]) {
     await history(step).click();
@@ -88,6 +110,8 @@ export async function checkTrial(page, {fits, scenario, expected, output, narrow
   await el("#trial-run").click();
   await checkSteps([["6", "INSUFFICIENT_STOCK", "INSUFFICIENT_STOCK"]]);
   await expect(el("#trial-total")).toContainText("107,501");
+  await expect(save).toBeHidden();
+  await expect(show).toBeHidden();
   assert.deepEqual(await snapshot(), before);
 
   // Both CABLE lines can reach the same total, but require different edits.
@@ -126,6 +150,27 @@ export async function checkTrial(page, {fits, scenario, expected, output, narrow
   await expect(el("#trial-title")).toBeInViewport();
   await page.screenshot({path: resolve(output, narrow ? "trial-narrow.png" : "trial.png"), animations: "disabled"});
 
+  await expect(save).toBeVisible();
+  const [download] = await Promise.all([page.waitForEvent("download"), save.click()]);
+  assert.equal(download.suggestedFilename(), "rentgen-SKLAD-01-trial-6.json");
+  assert.equal(await download.failure(), null);
+  const bytes = [];
+  for await (const chunk of await download.createReadStream()) bytes.push(chunk);
+  const downloaded = Buffer.concat(bytes);
+  assert.deepEqual(downloaded, copyBytes);
+  await show.press("Enter");
+  await expect(show).toHaveAttribute("aria-expanded", "true");
+  await expect(json).toBeFocused();
+  await expect(json).toHaveValue(downloaded.toString("utf8"));
+  assert.ok(await json.evaluate(node => node.readOnly && node.selectionStart === 0 &&
+    node.selectionEnd === node.value.length));
+  await checkWidth(dialog);
+  await show.click();
+  await expect(show).toHaveAttribute("aria-expanded", "false");
+  await expect(json).toBeHidden();
+  await expect(json).toHaveValue("");
+  assert.deepEqual(await snapshot(), before);
+
   const details = dialog.locator("details").filter({has: balances});
   if (!await details.evaluate(node => node.open)) await details.locator("summary").click();
   assert.deepEqual(await balances.evaluateAll(items => items.map(item => item.dataset.sku)),
@@ -150,7 +195,11 @@ export async function checkTrial(page, {fits, scenario, expected, output, narrow
   await quantity.fill("47,5");
   await quantity.press("Enter");
   await checkSteps(transitions);
+  await show.press("Enter");
+  await expect(json).toHaveValue(copyBytes.toString("utf8"));
   await quantity.fill("47,5001");
+  await expect(save).toBeHidden();
+  await expect(json).toHaveValue("");
   await expect(result).toBeHidden();
   await el("#trial-run").click();
   await expect(result).toBeHidden();
@@ -158,6 +207,15 @@ export async function checkTrial(page, {fits, scenario, expected, output, narrow
     await expect(el("#trial-error")).toBeVisible();
     await expect(el("#trial-error")).toHaveText(/\S/);
   }
+  // Even a change with no input event must not export a stale result.
+  await quantity.fill("47,5");
+  await quantity.press("Enter");
+  await expect(show).toBeVisible();
+  await quantity.evaluate(node => { node.value = "47,4"; });
+  await show.click();
+  await expect(el("#trial-error")).toBeVisible();
+  await expect(save).toBeHidden();
+  await expect(json).toHaveValue("");
   await el("#trial-close").click();
   await expect(dialog).toBeHidden();
   await expect(opener).toBeFocused();
@@ -169,4 +227,5 @@ export async function checkTrial(page, {fits, scenario, expected, output, narrow
   assert.deepEqual(JSON.parse(await el("#scenario-json").inputValue()), scenario);
   await el("#copy-close").click();
   assert.deepEqual(await snapshot(), before);
+  return downloaded;
 }
