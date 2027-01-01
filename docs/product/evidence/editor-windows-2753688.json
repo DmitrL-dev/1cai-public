@@ -1,0 +1,246 @@
+{
+  "artifact": {
+    "id": 18387115591,
+    "name": "owned-review-windows-x64",
+    "bytes": 2806,
+    "sha256": "688684a4b17772734a3a5a9762b87ab0cec4a139568aa4d692c68dd48ab156ef"
+  },
+  "inputs": [
+    {
+      "id": 18386406553,
+      "name": "owned-windows-fixture",
+      "bytes": 7357,
+      "sha256": "2ef849edebf110749e649561869ff0ecdd6453892fd34b53627526a1f67d4107"
+    },
+    {
+      "id": 18384617392,
+      "name": "verified-semantic-core-development",
+      "bytes": 1193023,
+      "sha256": "30e222ccc6cf58d3674404e3c28739deba7e5045d45d04343ebeae4d857b0271"
+    },
+    {
+      "id": 18385159553,
+      "name": "owned-review-linux-x64",
+      "bytes": 4111,
+      "sha256": "5d26dd89e538f1d7a91f1cd792819cdd4a726607a153b88750fc91447909d6e0"
+    },
+    {
+      "id": 18384336908,
+      "name": "verified-core-development",
+      "bytes": 19448597,
+      "sha256": "5cda86c940982f99ed7c066715caa6562f14eeb598279817d1a3c39220346ddd"
+    },
+    {
+      "id": 18383849183,
+      "name": "verified-workbench-wasm-development",
+      "bytes": 486846,
+      "sha256": "84a11ef03a1825bf8c2e0dcfaf0139b681fa417e1733fea5c0180ac85382f145"
+    },
+    {
+      "id": 18384258321,
+      "name": "native-editor-workbench-evidence",
+      "bytes": 14190,
+      "sha256": "21907568e9ace15388939a85aadd2b145da3d28b470dd8849ff8e9bc371d370e"
+    },
+    {
+      "id": 18384233434,
+      "name": "owned-editor-input",
+      "bytes": 492662,
+      "sha256": "fd395372e80a1ed2f19cc79312d045c3e0cce97271299d95e439b8a779660a83"
+    }
+  ],
+  "report": {
+    "artifacts": {
+      "fixture": {
+        "id": "18386406553",
+        "sha256": "2ef849edebf110749e649561869ff0ecdd6453892fd34b53627526a1f67d4107"
+      },
+      "semantic": {
+        "id": "18384617392",
+        "sha256": "30e222ccc6cf58d3674404e3c28739deba7e5045d45d04343ebeae4d857b0271"
+      }
+    },
+    "authorizations": [
+      "init",
+      "read",
+      "read",
+      "read",
+      "revoke",
+      "read",
+      "restore",
+      "read"
+    ],
+    "binding": {
+      "archive_bytes": 1455898,
+      "archive_sha256": "77e954dfee6dc9810a59e8e7cb5315d1b038f53b0d1cb27565925c0a87c68a7c",
+      "context": {
+        "repository": "DmitrL-dev/1cai-public",
+        "run": "53096630750/1",
+        "source": "27536886de17c09bdf6e8dfc727f381f3476a45b",
+        "tree": "2bed9bf66b9d37b334dfd700bd25a111be5abfbb"
+      },
+      "editor_launched": false,
+      "evidence": {
+        "id": "18384258321",
+        "sha256": "21907568e9ace15388939a85aadd2b145da3d28b470dd8849ff8e9bc371d370e"
+      },
+      "input_sha256": "359d470acacbdab40f8e634703e239fd65b9e8a863adb1e8c4fd8dd77d8c8506",
+      "kit": {
+        "id": "18384336908",
+        "sha256": "5cda86c940982f99ed7c066715caa6562f14eeb598279817d1a3c39220346ddd"
+      },
+      "linux_wasm_sha256": "dbaa28b43917a13d4aa8ff3e8c0713b09fe694eed1811e6f255aca9bb42ae2a1",
+      "module": {
+        "id": "18383849183",
+        "sha256": "84a11ef03a1825bf8c2e0dcfaf0139b681fa417e1733fea5c0180ac85382f145"
+      },
+      "scope": "owned-windows-editor-bytes-under-linux-node",
+      "source_inventory_sha256": "ee5904d3ab16f217a86aaf37f7b558f72e7ebc68713290d8bec8588a778ade82",
+      "transfer": {
+        "id": "18384233434",
+        "sha256": "fd395372e80a1ed2f19cc79312d045c3e0cce97271299d95e439b8a779660a83"
+      },
+      "vsix_sha256": "1040b41e215d04cc876401f1a73a0ea6dff13aed53736f877a83f92945b4a778",
+      "windows_wasm_sha256": "ae5644319b89327188aedb5522d02d995da9db13129ea2b1b80cf87fe5055eef"
+    },
+    "bootstrap_authorizations": [
+      "read"
+    ],
+    "call_to_export_confirmed": false,
+    "context": {
+      "repository": "DmitrL-dev/1cai-public",
+      "run": "53096630750/1",
+      "source": "27536886de17c09bdf6e8dfc727f381f3476a45b",
+      "tree": "2bed9bf66b9d37b334dfd700bd25a111be5abfbb"
+    },
+    "engine_started_on_windows": false,
+    "files": {
+      "Delivery.xml": "c57a0e095c72fb79edf18e6ec5103a8caec10d7ef56943d909bece9018818811",
+      "Module.bsl": "dce01a94772589fd05fa57ade1768d5eb3f47e94384ee43e097d4a1c5c76c420",
+      "new.bin": "8fe6e045a6b98f3ee9b5ce47a09a2dde4ba610b5c5eca4d8a950eb89f730cacd",
+      "old.bin": "f6ee9a79d4b589356cb961da664126a11faaaf7fc4f162ded5330a4c4c57721e",
+      "owned-review.json": "5fcc12dd4f6582b2f9d9832d360b14e5b36e71bd432199794300672d42058c1b"
+    },
+    "installed": {
+      "kit_sha256": "047aced1cf35e45733117419e222502936d8bbcabb07f62fb48a89a8c024b664",
+      "scanner_sha256": "25dcf8d7304464e1cbb73fccc0d983705367226460b7cd3bf3e880b414b81ce3",
+      "semantic_module_sha256": "2833ee61b1049b4b25f979476b6722d159131edc91d808a413501cf0c0d47f7d",
+      "vsix_sha256": "1040b41e215d04cc876401f1a73a0ea6dff13aed53736f877a83f92945b4a778",
+      "wheel_sha256": "23f2ebee4d91acf2c14ebc636d33e9c8ecd61102a3d316fbd923dc3d23c4506c",
+      "workbench_wasm_sha256": "ae5644319b89327188aedb5522d02d995da9db13129ea2b1b80cf87fe5055eef"
+    },
+    "installed_files": 159,
+    "installed_unchanged": true,
+    "linux_lines_matched": true,
+    "linux_projection_sha256": "dd25c66cfb4fe478a10da7e1438544a0800049676e7307f431f37503a15ff3b2",
+    "linux_review_id": "291f891de9013f76e883604447b8bebd4b49e77697d8d3b6f035b8e8056adcfa",
+    "local_review_id": "cf764bc96906c23010390e73e9f7dc98841cfa45397a1b03cc680598ea7a4b5e",
+    "local_snapshots": [
+      "8d767db79f7bb38fcaaf9c631e6caebc65546379e0f9303459e41090d6b014c2",
+      "fd977c6b754ec2756115106d9cf36a95221ba766be79d38bacc9882c98452e01"
+    ],
+    "native_session": false,
+    "release_authority": false,
+    "report_sha256": "d05c0993c3488280f0d754bcaed765395d0be35797291e4565687f3ac814d282",
+    "restored": true,
+    "revoked": {
+      "review": "PROJECT_FORBIDDEN",
+      "source": "PROJECT_FORBIDDEN"
+    },
+    "runtime_observed": false,
+    "schema": 1,
+    "scope": "owned-delivery-windows-projection-v1",
+    "window": {
+      "install": {
+        "api_version": "1.135.0",
+        "archive_sha256": "0bec978f201238624bc9ad43966f5e201ed8afacc37d77035a822252d9c9c200",
+        "commit": "1a46a584725d5dd330e0bcd7f5510f24990efcf2",
+        "companion_id": "rentgen.project-companion",
+        "companion_tree_sha256": "7d9bc9bb8f7f9391af776961523e8b9d56b54ed716a96bcd4ac3b3ba509a63c1",
+        "companion_version": "0.1.21",
+        "editor_exe_sha256": "0a00f7fad6c4106f479d8123bfcf23693eda136220b22247e0cced5c634eead0",
+        "editor_tree_sha256": "02d76b0468daf561be15b0ed48ea0d2219bfd720b25b437eb6c13a42123a7754",
+        "version": "1.135.06055",
+        "vsix_sha256": "1040b41e215d04cc876401f1a73a0ea6dff13aed53736f877a83f92945b4a778"
+      },
+      "installed_bytes_rechecked": true,
+      "jobs": {
+        "install": {
+          "active_before_owned_cleanup": 0,
+          "cleanup_complete": true,
+          "exit_code": 0
+        },
+        "window": {
+          "active_before_owned_cleanup": 0,
+          "cleanup_complete": true,
+          "exit_code": 0
+        }
+      },
+      "native_session": false,
+      "observation": {
+        "active": true,
+        "api_version": "1.135.0",
+        "clean_open": [
+          true,
+          true
+        ],
+        "columns": [
+          1,
+          2
+        ],
+        "companion_version": "0.1.21",
+        "concealed_sha256": [
+          "8d46e22979fffbcbbd45b7eed671a2fafbdcaf65337230fe5846f53e7eabbbee",
+          "8d46e22979fffbcbbd45b7eed671a2fafbdcaf65337230fe5846f53e7eabbbee"
+        ],
+        "focus": [
+          1,
+          2,
+          1
+        ],
+        "installed": true,
+        "ownedReview": true,
+        "ready": false,
+        "retry": "PROJECT_FORBIDDEN",
+        "review_lines_sha256": [
+          "aaf8cdf83645d27cd6c4232cd500ddabef56fac1b0a69f362c8f289e68e8c6ab",
+          "f36887a367e45d8e61de18da36482d847fc3fd3e760653afb68cd9388cd68333",
+          "2e60b0146373a6d5c050635fe695538603f4d37766d033b263f69a5472cf0f4a",
+          "5b4669cfdc635386e10dcd129803f8153dbf15a279e65c34ae2904893041901a",
+          "9823f97c4379f5a37a8be28b63f4f4a7770f772b2d51be331279b6ba8f9f2675",
+          "fa212c2a0886706cbfe07b3ccf51f681a6926abd87808fb56f48fe242129e88c",
+          "dbeba7a8c42e608bbf1b63802d58b8894eaf0d3f3c086eea28e0ba03008cbd83",
+          "977f0671fdb8308d9d1655f90a35ecafe6cc2fcccbd1716094b8c162f066f3d5"
+        ],
+        "revoked": "PROJECT_FORBIDDEN",
+        "schema": 1,
+        "selections": [
+          [
+            8,
+            27,
+            8,
+            17
+          ],
+          [
+            1,
+            4,
+            1,
+            31
+          ],
+          [
+            8,
+            27,
+            8,
+            17
+          ]
+        ],
+        "source_sha256": "dce01a94772589fd05fa57ade1768d5eb3f47e94384ee43e097d4a1c5c76c420"
+      },
+      "observer_sha256": "3153c11a294ef1f89a84682d3a904986b7a2466e7e2fd8f23472c89855a1b26a",
+      "process_tree_closed": true,
+      "schema": 1,
+      "scope": "installed-owned-review-vscodium-windows-x64",
+      "wasm_sha256": "ae5644319b89327188aedb5522d02d995da9db13129ea2b1b80cf87fe5055eef"
+    }
+  }
+}
