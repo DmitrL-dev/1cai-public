@@ -118,28 +118,34 @@ def _darwin_acl_api():
     return get_acl, get_entry, free, valid
 
 
+def _private_darwin_acl(fd):
+    """Inspect a fresh ACL on the held fd after each mode/owner check."""
+    get_acl, get_entry, free, valid = _darwin_acl_api()
+    ctypes.set_errno(0)
+    acl = get_acl(fd, 0x100)  # ACL_TYPE_EXTENDED, never path based.
+    if not acl:
+        # Darwin reports ENOENT when this held, fstat-verified object has no ACL.
+        if ctypes.get_errno() == errno.ENOENT:
+            return True
+        raise _unsafe("Cannot inspect private retained ACL")
+    try:
+        if valid(acl) != 0:
+            raise _unsafe("Invalid private retained ACL")
+        entry = ctypes.c_void_p()
+        ctypes.set_errno(0)
+        result = get_entry(acl, 0, ctypes.byref(entry))
+        if result != -1 or ctypes.get_errno() != errno.EINVAL:
+            raise _unsafe("Extended ACL is not admitted for private retained objects")
+    finally:
+        free(acl)
+    return True
+
+
 def _private(fd, info, *, directory):
     if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != (0o700 if directory else 0o600):
         raise _unsafe("Private retained object ownership or permissions differ")
     if sys.platform == "darwin":
-        get_acl, get_entry, free, valid = _darwin_acl_api()
-        ctypes.set_errno(0)
-        acl = get_acl(fd, 0x100)  # ACL_TYPE_EXTENDED, never path based.
-        if not acl:
-            # Darwin reports ENOENT when this held, fstat-verified object has no ACL.
-            if ctypes.get_errno() == errno.ENOENT:
-                return
-            raise _unsafe("Cannot inspect private retained ACL")
-        try:
-            if valid(acl) != 0:
-                raise _unsafe("Invalid private retained ACL")
-            entry = ctypes.c_void_p()
-            ctypes.set_errno(0)
-            result = get_entry(acl, 0, ctypes.byref(entry))
-            if result != -1 or ctypes.get_errno() != errno.EINVAL:
-                raise _unsafe("Extended ACL is not admitted for private retained objects")
-        finally:
-            free(acl)
+        _private_darwin_acl(fd)
     else:
         names = ("system.posix_acl_access", "system.posix_acl_default") if directory else ("system.posix_acl_access",)
         for name in names:
@@ -176,6 +182,7 @@ class Directory:
         self._bind_directory = bind_directory
         self._verify_chain = bind_directory(chain) if bind_directory is not None else None
         self._verify_private = getattr(self._verify_chain, "private_directories", None)
+        self._verify_darwin = getattr(self._verify_chain, "private_directories_darwin", None)
         self._closed = False
 
     def verify(self):
@@ -193,6 +200,9 @@ class Directory:
                     raise _unsafe()
         if self._verify_private is not None:
             if self._verify_private(self._private_ancestors) is not True:
+                raise _unsafe("Private retained directory ownership, permissions or ACL differ")
+        elif self._verify_darwin is not None:
+            if self._verify_darwin(self._private_ancestors, _private_darwin_acl) is not True:
                 raise _unsafe("Private retained directory ownership, permissions or ACL differ")
         else:
             for fd in self._private_ancestors:

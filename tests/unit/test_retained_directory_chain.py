@@ -49,32 +49,40 @@ def test_path_counter_observes_exit_without_changing_the_cli(tmp_path, argument,
     assert json.loads(marks.read_bytes()) == dict(sessions=0, split=0, depth=0)
 
 
-
-@pytest.mark.parametrize("platform,native,host", [("linux", 8, 0), ("darwin", 0, 24)])
-def test_directory_probe_requires_each_walk_and_original_verifiers(platform, native, host):
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+@pytest.mark.parametrize("variant", ["before", "compat", "after"])
+def test_directory_probe_requires_each_walk_and_original_verifiers(platform, variant):
     from native_path_pairs import _directory_counts
 
+    native = platform == "linux" or variant == "after"
     rows = {name: dict(calls=2 if name == "copy" else 1, checks=8, native_chain=8,
-                       native_private=native, host_private_entries=host, chain_entries=48,
+                       native_private=8 if native else 0, host_private_entries=0 if native else 24,
+                       host_acl_entries=24 if platform == "darwin" else 0, chain_entries=48,
                        private_entries=24, verify_ns=5, span_ns=9)
             for name in ("copy", "first", "second", "close")}
-    counts = _directory_counts(rows, 2, platform)
+    counts = _directory_counts(rows, 2, platform, variant)
     for values in rows.values():
         values.update(verify_ns=6, span_ns=10)
-    assert _directory_counts(rows, 2, platform) == counts
+    assert _directory_counts(rows, 2, platform, variant) == counts
     for wrong in ("unsupported", "linux" if platform == "darwin" else "darwin"):
         with pytest.raises(AssertionError):
-            _directory_counts(rows, 2, wrong)
+            _directory_counts(rows, 2, wrong, variant)
+    with pytest.raises(AssertionError):
+        _directory_counts(rows, 2, platform, "unknown")
+    if platform == "darwin":
+        with pytest.raises(AssertionError):
+            _directory_counts(rows, 2, platform, "before" if native else "after")
     for bad in (dict(native_chain=7), dict(native_private=9), dict(private_entries=7),
                 dict(host_private_entries=23), dict(native_private=0, host_private_entries=0),
                 dict(native_private=8, host_private_entries=24), dict(host_private_entries=False),
-                dict(chain_entries=23), dict(calls=True), dict(span_ns=6), dict(verify_ns=0),
-                dict(path="unexpected")):
+                dict(host_acl_entries=23), dict(host_acl_entries=False), dict(chain_entries=23),
+                dict(calls=True), dict(span_ns=6), dict(verify_ns=0), dict(path="unexpected")):
         with pytest.raises(AssertionError):
-            _directory_counts({**rows, "close": {**rows["close"], **bad}}, 2, platform)
+            _directory_counts({**rows, "close": {**rows["close"], **bad}}, 2, platform, variant)
     del rows["second"]
     with pytest.raises(AssertionError):
-        _directory_counts(rows, 2, platform)
+        _directory_counts(rows, 2, platform, variant)
+
 
 def test_native_lexical_parts_match_posix_without_changing_the_inventory(reader):
     table = reader.snapshot_inventory()
@@ -205,7 +213,70 @@ def test_snapshot_chain_rechecks_actual_acl_at_every_depth(tmp_path, reader, att
     assert failure.value.errno == errno.EBADF
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="Linux descriptor ACLs")
+@pytest.mark.skipif(sys.platform != "darwin", reason="Darwin extended ACLs on held descriptors")
+@pytest.mark.parametrize("depth", [0, 1, 2])
+def test_darwin_private_suffix_observes_acl_changes_at_each_depth(tmp_path, reader, depth):
+    import pwd
+    import stat
+    from rentgen_core._posix_source_tree import _private_darwin_acl, open_directory
+
+    account = pwd.getpwuid(os.getuid()).pw_name
+    root = tmp_path / "retained"
+    folders = [root, root / "first", root / "first" / "last"]
+    for folder in folders:
+        folder.mkdir(mode=0o700)
+    value = folders[-1] / "value"
+    value.write_bytes(b"retained")
+    value.chmod(0o600)
+    for index, bind in enumerate((None, reader.bind_directory, reader.bind_snapshot_directory)):
+        with open_directory(root, private=True, bind_directory=bind) as parent, \
+                parent.child("first", private=True) as middle, middle.child("last", private=True) as last:
+            assert last._verify_private is None
+            assert callable(last._verify_darwin) == (index == 2)
+            descriptors = last._private_ancestors
+            assert len(descriptors) == 3
+            assert last.read("value", 32) == b"retained"
+            subprocess.run(["/bin/chmod", "+a", f"user:{account} allow read", folders[depth]], check=True)
+            try:
+                assert stat.S_IMODE(os.fstat(descriptors[depth]).st_mode) == 0o700
+                for _ in range(2):
+                    with pytest.raises(CoreError, match="ACL") as refused:
+                        last.read("value", 32)
+                    assert refused.value.code == "SNAPSHOT_CORRUPT"
+            finally:
+                subprocess.run(["/bin/chmod", "-N", folders[depth]], check=True)
+            assert last.read("value", 32) == b"retained"
+    with pytest.raises(OSError) as failure:
+        last._verify_darwin(descriptors, _private_darwin_acl)
+    assert failure.value.errno == errno.EBADF
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Darwin ACL callback")
+def test_darwin_chain_needs_one_explicit_approval_per_held_fd(tmp_path, reader):
+    from rentgen_core._posix_source_tree import _private_darwin_acl, open_directory
+
+    tmp_path.chmod(0o700)
+    with open_directory(tmp_path, private=True, bind_directory=reader.bind_snapshot_directory) as parent, \
+            parent.child("child", private=True, create=True) as child:
+        check = child._verify_darwin
+        expected = child._private_ancestors
+        seen = []
+
+        def observed(fd):
+            seen.append(fd)
+            return _private_darwin_acl(fd)
+
+        for bad in ((), expected[::-1], expected * 2, (expected[0],) * 2):
+            assert check(bad, observed) is False
+        seen.clear()
+        for _ in range(2):
+            assert check(expected, observed) is True
+        assert tuple(seen) == expected * 2
+        for ambiguous in (False, None, 1, "true"):
+            assert check(expected, lambda fd: ambiguous) is False
+        child.verify()
+
+
 @pytest.mark.parametrize("mode", [0o750, 0o1700, 0o755])
 def test_snapshot_chain_refuses_initial_non_private_mode(tmp_path, reader, mode):
     from rentgen_core._posix_source_tree import open_directory

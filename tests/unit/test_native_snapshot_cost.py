@@ -547,7 +547,7 @@ def test_same_cli_read_and_saved_bytes_on_a_full_snapshot(tmp_path, monkeypatch,
         assert len({digest, path_digest, previous_digest}) == 3
         options = dict(before=(earlier, ["--semantic-module", baseline, "--semantic-sha256", path_digest]),
                        after=(roots["after"], apps["after"][1]), staging=staged_module, clock=SESSION_CLOCK)
-        session = "rentgen_core/_posix_snapshot_session.py"
+        session = "rentgen_core/_posix_source_tree.py"
         result["path_pairs"] = dict(
             control=os.environ["PATH_CONTROL"], before=path_digest, after=digest,
             hosts=[sha256((folder / session).read_bytes()).hexdigest() for folder in (earlier, roots["after"])],

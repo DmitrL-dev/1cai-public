@@ -74,33 +74,20 @@ impl DirectoryChain {
     }
 }
 
-/// Only pinned Linux snapshot sessions opt in. Other callers, platforms and
-/// older modules still use DirectoryChain and the host ACL implementation.
-#[cfg(target_os = "linux")]
+/// Only pinned snapshot sessions opt in. Old hosts can use __call__ by
+/// itself and still check permissions and ACLs in the host.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[pyclass(frozen, module = "_rentgen_semantic")]
 pub(crate) struct SnapshotChain(pub(super) DirectoryChain);
 
-#[cfg(target_os = "linux")]
-#[pymethods]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 impl SnapshotChain {
-    fn __call__(&self) -> PyResult<bool> {
-        self.0.__call__()
-    }
-
-    fn private_directories(&self, descriptors: Vec<RawFd>) -> PyResult<bool> {
-        use nix::{errno::Errno, unistd::geteuid};
-        use std::os::fd::AsRawFd;
-        use xattr::FileExt;
-
-        // Each borrow lives only between the fresh fstat and the end of this
-        // iteration, with the GIL held. Never convert a path or take ownership.
-        struct Held<'a>(&'a Member);
-        impl AsRawFd for Held<'_> {
-            fn as_raw_fd(&self) -> RawFd {
-                self.0.fd
-            }
-        }
-        impl FileExt for Held<'_> {}
+    fn check_private(
+        &self,
+        descriptors: Vec<RawFd>,
+        acl: impl Fn(&Member) -> PyResult<bool>,
+    ) -> PyResult<bool> {
+        use nix::unistd::geteuid;
 
         // Retained generations start at a private root. Every descendant
         // opened by a snapshot session must be private as well.
@@ -119,6 +106,38 @@ impl SnapshotChain {
             {
                 return Ok(false);
             }
+            if !acl(member)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[pymethods]
+impl SnapshotChain {
+    fn __call__(&self) -> PyResult<bool> {
+        self.0.__call__()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn private_directories(&self, descriptors: Vec<RawFd>) -> PyResult<bool> {
+        use nix::errno::Errno;
+        use std::os::fd::AsRawFd;
+        use xattr::FileExt;
+
+        // Each borrow lives only between the fresh fstat and the end of this
+        // iteration, with the GIL held. Never convert a path or take ownership.
+        struct Held<'a>(&'a Member);
+        impl AsRawFd for Held<'_> {
+            fn as_raw_fd(&self) -> RawFd {
+                self.0.fd
+            }
+        }
+        impl FileExt for Held<'_> {}
+
+        self.check_private(descriptors, |member| {
             let held = Held(member);
             for name in ["system.posix_acl_access", "system.posix_acl_default"] {
                 match held.get_xattr(name) {
@@ -128,8 +147,23 @@ impl SnapshotChain {
                     Err(e) => return Err(e.into()),
                 }
             }
-        }
-        Ok(true)
+            Ok(true)
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn private_directories_darwin(
+        &self,
+        descriptors: Vec<RawFd>,
+        check_acl: &Bound<'_, PyAny>,
+    ) -> PyResult<bool> {
+        // Check the Darwin extended ACL immediately after each fresh fstat.
+        // The host owns both the fd and the ACL handle. Retain neither.
+        use pyo3::types::PyBool;
+        self.check_private(descriptors, |member| {
+            let accepted = check_acl.call1((member.fd,))?;
+            Ok(accepted.is_exact_instance_of::<PyBool>() && accepted.is_truthy()?)
+        })
     }
 }
 

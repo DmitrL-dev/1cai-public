@@ -169,9 +169,9 @@ jobs:
       MEASURE_FRAMES: ${{ contains(github.event.head_commit.message, '[batch-frame]') }}
       # One current build and one snapshot, independent of the historical transport comparison.
       MEASURE_WIDTH: ${{ contains(github.event.head_commit.message, '[batch-width]') }}
-      # Last unmodified CLI and native paths, on the same dependency graph.
-      PATH_CONTROL: 54136ba2b0cd96f7144c60e2ec4d95e00b8c8ddd
-      MEASURE_PATHS: ${{ contains(github.event.head_commit.message, '[batch-paths]') }}
+      # Both components use native path splitting. Only private directory checks change.
+      PATH_CONTROL: c6f32f13212d02386e5305412fda22f8ac756018
+      MEASURE_PATHS: ${{ contains(github.event.head_commit.message, '[batch-directory]') }}
       # Last reader with archive support but no two-snapshot review. Never timed.
       LEGACY: 8b8015288ad246685d3255c616c3f07899d0c1ea
       PYTHONUTF8: '1'
@@ -284,14 +284,15 @@ jobs:
           old, new = sources("../path-control"), sources(".")
           assert old.keys() == new.keys()
           assert {f for f in old if old[f] != new[f]} == {
-              b"rust/semantic-core/src/inventory.rs", b"rentgen_core/_posix_snapshot_session.py"}
+              b"rust/semantic-core/src/directory.rs", b"rust/semantic-core/src/checkpoints.rs",
+              b"rentgen_core/_posix_source_tree.py"}
           PY
           export PYO3_PYTHON="$(command -v python)"
           target="$RUNNER_TEMP/path-control-target"
           if [[ "$RUNNER_OS" == Linux ]]; then
             (cd ../path-control && "$RUNNER_TEMP/linux_build" "$target")
             binary="$target/release/lib_rentgen_semantic.so"
-            echo "e9ddf59ed626b39ec51d37a5917d937ffe64f4b284d595a5a5faa50bacc68dc7  $binary" | sha256sum -c -
+            echo "8161ed198e63232858e1ea98aa20fdc34c529bcd8b2ce79feb2af22d4e772e4c  $binary" | sha256sum -c -
           else
             cargo +1.92.0 build --release --locked --manifest-path ../path-control/rust/semantic-core/Cargo.toml --target-dir "$target"
             binary="$target/release/lib_rentgen_semantic.dylib"
@@ -383,7 +384,7 @@ jobs:
             rust/platform-research/fixtures/delivery.rs -o "$RUNNER_TEMP/delivery.so"
           echo "RENTGEN_OWNED_DELIVERY=$RUNNER_TEMP/delivery.so" >> "$GITHUB_ENV"
           echo "DELIVERY_SHA256=$(sha256sum "$RUNNER_TEMP/delivery.so" | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
-      - name: Verify retained descriptors, including both Linux ACLs, before timing
+      - name: Verify retained descriptors and real directory ACL changes before timing
         working-directory: current
         run: python -B -m pytest -q --tb=short tests/unit/test_retained_directory_chain.py
       - name: Compare all six orders of three builds on the same 1024 files
@@ -458,22 +459,25 @@ jobs:
           fi
           if [[ "$MEASURE_PATHS" == true ]]; then
             baseline="$(shasum -a 256 "$RENTGEN_PATH_MODULE" | cut -d ' ' -f 1)"
-            older="$(shasum -a 256 ../path-control/rentgen_core/_posix_snapshot_session.py | cut -d ' ' -f 1)"
-            newer="$(shasum -a 256 rentgen_core/_posix_snapshot_session.py | cut -d ' ' -f 1)"
+            older="$(shasum -a 256 ../path-control/rentgen_core/_posix_source_tree.py | cut -d ' ' -f 1)"
+            newer="$(shasum -a 256 rentgen_core/_posix_source_tree.py | cut -d ' ' -f 1)"
             jq -e --arg os "$RUNNER_OS" --arg ctrl "$PATH_CONTROL" --arg a "$baseline" --arg b "$digest" --arg x "$older" --arg y "$newer" '
               def positive: type=="number" and .>0 and floor==.;
-              def directories($copies):
+              def directories($copies;$variant):
                 keys==["close","copy","first","second"] and
                 .copy.calls==$copies and all((.first,.second,.close); .calls==1) and
-                all(.[]; keys==["calls","chain_entries","checks","host_private_entries","native_chain",
-                                 "native_private","private_entries","span_ns","verify_ns"] and
-                  (del(.native_private,.host_private_entries) | all(.[];positive)) and .native_chain==.checks and
-                  (if $os=="Linux" then .native_private==.checks and .host_private_entries==0
-                   elif $os=="macOS" then .native_private==0 and .host_private_entries==.private_entries
+                all(.[]; keys==["calls","chain_entries","checks","host_acl_entries","host_private_entries",
+                                 "native_chain","native_private","private_entries","span_ns","verify_ns"] and
+                  (del(.native_private,.host_private_entries,.host_acl_entries) | all(.[];positive)) and
+                  .native_chain==.checks and
+                  (if $os=="Linux" then .native_private==.checks and .host_private_entries==0 and .host_acl_entries==0
+                   elif $os=="macOS" then .host_acl_entries==.private_entries and
+                     (if $variant=="after" then .native_private==.checks and .host_private_entries==0
+                      else .native_private==0 and .host_private_entries==.private_entries end)
                    else false end) and
                   .chain_entries>=.private_entries and .private_entries>=.checks and
                   .checks>=2*$copies and .verify_ns<.span_ns);
-              def counts: map_values(del(.span_ns,.verify_ns));
+              def counts: map_values(del(.span_ns,.verify_ns,.native_private,.host_private_entries));
               def series($sha):
                 ([.[].trial]==[range(1;7)|.,.,.]) and
                 ([group_by(.trial)[]|map(.name)]|unique|length==6) and
@@ -497,11 +501,12 @@ jobs:
                 (.exit_ns|positive) and (.active_ns|positive) and .enter_ns+.active_ns+.exit_ns<.ns) and
               .limit.directories=={} and
               (.batch.hits.after.split as $copies | all(.batch.phases[]; .parts.copy.calls==$copies) and
-                (.batch.directories | keys==["after","before","compat"] and all(.[]; directories($copies)) and
+                (.batch.directories | keys==["after","before","compat"] and
+                  all(to_entries[]; .key as $arm | .value | directories($copies;$arm)) and
                   (.before|counts)==(.compat|counts) and (.before|counts)==(.after|counts))) and
-              .batch.hits.before=={sessions:1,split:0,depth:0} and .batch.hits.compat==.batch.hits.before and
-              (.batch.hits.after | .sessions==1 and (.split|positive) and .split>=1026 and
-                (.depth|positive) and .depth>=3*.split)
+              (.batch.hits | keys==["after","before","compat"] and .before==.compat and .before==.after and
+                (.after | keys==["depth","sessions","split"] and .sessions==1 and (.split|positive) and
+                  .split>=1026 and (.depth|positive) and .depth>=3*.split))
             ' "$report"
           fi
           previous_digest="$(shasum -a 256 "$RENTGEN_CHECKPOINT_PREVIOUS_MODULE" | cut -d ' ' -f 1)"

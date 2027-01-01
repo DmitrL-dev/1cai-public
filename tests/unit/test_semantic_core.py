@@ -1309,6 +1309,7 @@ def test_native_chain_stops_publication_after_a_retained_directory_changes(insta
             held.extend(session._descriptor_caps)
             assert held and all(callable(cap._verify_chain) for cap in held)
             assert all(callable(cap._verify_private) == (sys.platform == "linux") for cap in held)
+            assert all(callable(cap._verify_darwin) == (sys.platform == "darwin") for cap in held)
             if change == "mode":
                 g.path.chmod(0o755)
             else:

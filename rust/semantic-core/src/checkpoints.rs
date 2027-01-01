@@ -332,7 +332,7 @@ impl Checkpoints {
         crate::directory::DirectoryChain::bind(chain)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[staticmethod]
     fn bind_snapshot_directory(
         chain: Vec<crate::directory::Input>,

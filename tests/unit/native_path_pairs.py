@@ -1,4 +1,4 @@
-"""Keep both host and library paths fixed while comparing POSIX path handling."""
+"""Compare private directory checks at fixed paths and identical replies."""
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -23,7 +23,29 @@ Directory = tree.Directory
 active = None
 verify = Directory.verify
 original_private = tree._private
+original_acl_api = tree._darwin_acl_api
+original_directory = Directory.__init__
 in_verify = None
+
+def acl_api():
+    result = original_acl_api()
+    if in_verify is not None:
+        in_verify["host_acl_entries"] += 1
+    return result
+
+def directory_init(self, *args, **kwargs):
+    original_directory(self, *args, **kwargs)
+    expected = self._private_ancestors
+    for attribute in ("_verify_private", "_verify_darwin"):
+        native = getattr(self, attribute, None)
+        if native is not None:
+            def observed(descriptors, *params, check=native):
+                result = check(descriptors, *params)
+                if in_verify is not None:
+                    assert descriptors == expected and result is True
+                    in_verify["native_private"] += 1
+                return result
+            setattr(self, attribute, observed)
 
 def private(fd, info, *, directory):
     result = original_private(fd, info, directory=directory)
@@ -49,7 +71,6 @@ def counted(directory):
     row["chain_entries"] += len(directory._chain)
     row["private_entries"] += len(directory._private_ancestors)
     row["native_chain"] += int(directory._verify_chain is not None)
-    row["native_private"] += int(directory._verify_private is not None)
     return result
 
 def grouped(method, copy):
@@ -60,7 +81,8 @@ def grouped(method, copy):
                                      "first" if kwargs["entering"] else "second")
         row = counts.setdefault("directories", {}).setdefault(label,
             dict(calls=0, checks=0, chain_entries=0, private_entries=0,
-                 native_chain=0, native_private=0, host_private_entries=0, verify_ns=0, span_ns=0))
+                 native_chain=0, native_private=0, host_private_entries=0, host_acl_entries=0,
+                 verify_ns=0, span_ns=0))
         active = (self, row)
         row["calls"] += 1
         start = perf_counter_ns()
@@ -72,6 +94,8 @@ def grouped(method, copy):
     return measure
 
 tree._private = private
+tree._darwin_acl_api = acl_api
+Directory.__init__ = directory_init
 Directory.verify = counted
 Session._copy = grouped(Session._copy, True)
 Session._inventory = grouped(Session._inventory, False)
@@ -102,25 +126,29 @@ finally:
 """
 
 
-def _directory_counts(rows, copies, platform):
+def _directory_counts(rows, copies, platform, variant):
     """Compare counts only. The clock belongs to an instrumented process."""
-    assert platform in {"linux", "darwin"}
+    assert platform in {"linux", "darwin"} and variant in {"before", "compat", "after"}
     assert set(rows) == {"copy", "first", "second", "close"}
     comparable = {}
     for name, item in rows.items():
         assert set(item) == {"calls", "checks", "chain_entries", "private_entries",
-                             "native_chain", "native_private", "host_private_entries", "verify_ns", "span_ns"}
+                             "native_chain", "native_private", "host_private_entries", "host_acl_entries",
+                             "verify_ns", "span_ns"}
         assert all(type(value) is int and value >= 0 for value in item.values())
         assert item["calls"] == (copies if name == "copy" else 1)
         assert item["native_chain"] == item["checks"]
-        # Linux verifies the private suffix in Rust once per chain. On
-        # Darwin the host must actually inspect every private ancestor.
+        # Count actual calls. The old Mac module needs the full Python check
+        # even in the new host. Every Mac variant must reach the ACL API.
+        native = platform == "linux" or variant == "after"
+        expected = (item["checks"], 0) if native else (0, item["private_entries"])
         observed = item["native_private"], item["host_private_entries"]
-        expected = (item["checks"], 0) if platform == "linux" else (0, item["private_entries"])
-        assert observed == expected, (name, platform, observed, expected)
+        assert observed == expected, (name, platform, variant, observed, expected)
+        assert item["host_acl_entries"] == (item["private_entries"] if platform == "darwin" else 0)
         assert item["chain_entries"] >= item["private_entries"] >= item["checks"] >= 2 * copies
         assert 0 < item["verify_ns"] < item["span_ns"]
-        comparable[name] = {key: value for key, value in item.items() if not key.endswith("_ns")}
+        comparable[name] = {key: value for key, value in item.items()
+                            if not key.endswith("_ns") and key not in {"native_private", "host_private_entries"}}
     return comparable
 
 
@@ -193,16 +221,14 @@ def path_pairs(tmp_path, generation, runtime, expected, *, before, after, stagin
                             hits[name] = json.loads(marks.read_bytes())
                             assert hits[name]["sessions"] == 1
                             directories[name] = hits[name].pop("directories")
-                            if name == "after":
-                                assert hits[name]["split"] >= len(generation.contents) + 2
-                                assert hits[name]["depth"] >= 3 * hits[name]["split"]
-                            else:
-                                assert hits[name]["split"] == hits[name]["depth"] == 0
+                            assert hits[name]["split"] >= len(generation.contents) + 2
+                            assert hits[name]["depth"] >= 3 * hits[name]["split"]
     if diagnose:
         assert set(directories) == set(builds)
+        assert hits["before"] == hits["compat"] == hits["after"]
         copies = hits["after"]["split"]
         assert all(row["parts"]["copy"]["calls"] == copies for row in phases)
-        controls = [_directory_counts(directories[name], copies, sys.platform) for name in builds]
+        controls = [_directory_counts(directories[name], copies, sys.platform, name) for name in builds]
         assert controls[0] == controls[1] == controls[2]
     assert runtime.head(generation.principal, snapshot.project_id) == head
     for _, flags in (before, after):
