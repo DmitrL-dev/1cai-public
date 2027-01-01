@@ -1177,7 +1177,58 @@
   const stockRule = byId("stock-rule");
   const ruleResult = byId("stock-rule-result");
 
-  function showStockRule(rule) {
+  // The rejected posting moved nothing. Its balances are the common starting
+  // point of the two BSL executions, even when other commands preceded this one.
+  function ruleGoods(first, scenario) {
+    const command = scenario.commands[first.step - 1];
+    const {original, edited} = first;
+    if (command.op !== "post" || command.document !== original.document || command.document !== edited.document ||
+        !original.posted || edited.posted) throw new Error("Different documents");
+    const groups = new Map();
+    for (const {sku, milli} of command.lines) {
+      if (!groups.has(sku)) groups.set(sku, []);
+      groups.get(sku).push(milli);
+    }
+    const before = new Map(edited.balances.map(row => [row.sku, row.milli]));
+    const after = new Map(original.balances.map(row => [row.sku, row.milli]));
+    const issued = new Map(original.movements.map(row => [row.sku, -row.delta_milli]));
+    if (before.size !== edited.balances.length || after.size !== original.balances.length ||
+        before.size !== after.size || issued.size !== original.movements.length || issued.size !== groups.size ||
+        before.get(first.sku) !== first.available_milli || issued.get(first.sku) !== first.requested_milli)
+      throw new Error("Inconsistent stock");
+    for (const [sku, amount] of before) {
+      if (amount - (issued.get(sku) ?? 0) !== after.get(sku)) throw new Error("Unbalanced movement");
+    }
+
+    const goods = element("div", "", "rule-goods");
+    for (const [sku, amount] of issued) {
+      const parts = groups.get(sku);
+      if (!after.has(sku) || !parts || parts.reduce((sum, value) => sum + value, 0) !== amount)
+        throw new Error("Different line totals");
+      const unit = " " + product(sku).unit;
+      const formula = parts.length > 1 ? parts.map(quantity).join(" + ") + " = " : "";
+      const table = document.createElement("table");
+      table.dataset.sku = sku;
+      table.createCaption().textContent = sku + " · " + formula + quantity(amount) + unit;
+      const header = table.createTHead().insertRow();
+      for (const label of ["Версия", "Выдано", "Осталось"]) {
+        const cell = element("th", label);
+        cell.scope = "col";
+        header.append(cell);
+      }
+      const body = table.createTBody();
+      for (const [label, movement, balance] of [["Исходный код", amount, after.get(sku)], ["Копия", 0, before.get(sku)]]) {
+        const row = body.insertRow();
+        const title = element("th", label);
+        title.scope = "row";
+        row.append(title, element("td", quantity(movement) + unit), element("td", quantity(balance) + unit));
+      }
+      goods.append(table);
+    }
+    return goods;
+  }
+
+  function showStockRule(rule, scenario) {
     const preview = JSON.parse(reviewedTrial);
     if (rule.schema !== "rentgen.expense.stock-rule/1" ||
         rule.scenario_sha256 !== preview.trial_sha256 || rule.source_sha256 !== preview.source_sha256 ||
@@ -1220,7 +1271,7 @@
           ["Остатки", rule.balance_changes]]) {
         facts.append(element("dt", label), element("dd", (values.length === 1 ? "Шаг " : "Шаги ") + values.join(", ")));
       }
-      ruleResult.append(facts);
+      ruleResult.append(ruleGoods(first, scenario), facts);
     } else {
       ruleResult.append(element("p", "Попробуйте выдать ровно весь остаток товара. Проверьте количество во всех строках с тем же кодом."));
     }
@@ -1235,7 +1286,7 @@
     try {
       const comparison = window.expenseStockRule(raw);
       if (!comparison.ok) throw new Error("Stock comparison failed");
-      showStockRule(comparison.rule);
+      showStockRule(comparison.rule, JSON.parse(raw));
     } catch {
       ruleResult.textContent = "Не удалось сверить условия BSL. История и черновик не изменились.";
     }

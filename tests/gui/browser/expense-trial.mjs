@@ -16,6 +16,23 @@ export async function checkStockRule(target, expected) {
   await expect(result.locator(".rule-variants span")).toHaveText(["Исходный код · Строка 92", "Копия · Строка 92"]);
   await expect(result.locator("[data-ok=true]")).toHaveText("Проведено · Строка 112");
   await expect(result.locator("[data-ok=false]")).toHaveText("Отказ · Строка 93");
+  const goods = result.locator(".rule-goods");
+  await expect(goods.locator("table")).toHaveCount(2);
+  for (const [sku, total, cells] of [
+    ["CABLE", "60 + 47,5 = 107,5 м", ["107,5 м", "0 м", "0 м", "107,5 м"]],
+    ["SWITCH", "2 шт.", ["2 шт.", "22 шт.", "0 шт.", "24 шт."]],
+  ]) {
+    const table = goods.locator('table[data-sku="' + sku + '"]');
+    await expect(table).toBeVisible();
+    await expect(table.locator("caption")).toHaveText(sku + " · " + total);
+    await expect(table.locator('th[scope="col"]')).toHaveText(["Версия", "Выдано", "Осталось"]);
+    await expect(table.locator('th[scope="row"]')).toHaveText(["Исходный код", "Копия"]);
+    await expect(table.locator("td")).toHaveText(cells);
+    assert.ok(await table.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+  }
+  const [left, right] = await result.locator(".rule-variants [data-ok]").evaluateAll(nodes =>
+    nodes.map(node => ({left: node.getBoundingClientRect().left, top: node.getBoundingClientRect().top})));
+  if (Math.abs(left.left - right.left) > 1) assert.ok(Math.abs(left.top - right.top) <= 1);
   await expect(result.locator("dd")).toHaveText(["Шаги 6, 7", "Шаги 6, 7, 10", "Шаги 6, 7, 8, 9"]);
   await expect(result).toContainText("В конце истории остатки снова совпадают");
   assert.ok(await result.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
@@ -150,11 +167,14 @@ export async function checkTrial(page, {fits, scenario, expected, copyBytes, rul
   await quantity.press("Enter");
   await el("#stock-rule summary").press("Enter");
   await expect(el("#stock-rule-result")).toContainText("На этой копии результаты совпали");
-  await expect(el("#stock-rule-result dd")).toHaveCount(0);
+  await expect(el("#stock-rule-result dd, #stock-rule-result table")).toHaveCount(0);
   await quantity.fill("57,5");
   await expect(el("#stock-rule-result")).toBeEmpty();
   await quantity.press("Enter");
   await checkSteps(transitions);
+  await el("#stock-rule summary").press("Enter");
+  await expect(el('#stock-rule-result [data-sku="CABLE"] caption')).toHaveText("CABLE · 57,5 + 50 = 107,5 м");
+  assert.deepEqual(await snapshot(), before);
   await line.selectOption("3");
   await expect(result).toBeHidden();
   await expect(quantity).toHaveValue("50");

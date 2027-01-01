@@ -627,12 +627,22 @@ dialog .actions { justify-content: flex-end; padding: 18px 0 0; border: 0; }
 #stock-rule-result p { margin: 10px 0; }
 #stock-rule-result small { color: var(--muted); font-size: 13px; }
 .rule-variants { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(292px, 100%), 1fr)); gap: 8px; margin: 10px 0; }
-.rule-variants > div { padding: 10px 12px; border-radius: 7px; background: white; }
+.rule-variants > div { display: flex; flex-direction: column; min-width: 0; padding: 10px 12px; border-radius: 7px; background: white; }
 .rule-variants span { color: var(--muted); font-size: 13px; }
-.rule-variants code { display: block; margin: 6px 0; font: 14px/1.6 var(--mono); white-space: normal; overflow-wrap: anywhere; }
+.rule-variants code { display: block; margin: 6px 0; font: 13px/1.6 var(--mono); white-space: normal; overflow-wrap: anywhere; }
 .rule-variants mark { padding: 2px 3px; border-radius: 3px; background: var(--tint); color: var(--blue); font-weight: 700; }
+.rule-variants [data-ok] { margin-top: auto; }
 .rule-variants [data-ok="true"] { color: var(--green); }
 .rule-variants [data-ok="false"] { color: var(--red); }
+.rule-goods { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(268px, 100%), 1fr)); gap: 8px; }
+.rule-goods table { background: white; border-radius: 0 0 7px 7px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.rule-goods caption { text-align: left; padding: 8px; font-weight: 650; background: white; border-radius: 7px 7px 0 0; }
+.rule-goods tr > * { padding: 6px 8px; vertical-align: top; }
+.rule-goods tr > :not(:first-child) { text-align: right; }
+@media (max-width: 420px) {
+  .rule-goods tr > * { padding-inline: 4px; }
+  #stock-rule-result { padding-inline: 9px; }
+}
 #stock-rule-result dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin: 12px 0; font-size: 14px; }
 #stock-rule-result dt { color: var(--muted); }
 #stock-rule-result dd { margin: 0; font-variant-numeric: tabular-nums; }

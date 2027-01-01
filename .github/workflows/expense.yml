@@ -677,6 +677,10 @@ jobs:
 
   mac-cli:
     needs: replay
+    # Share one slot per Mac image with Chromium in this attempt only.
+    concurrency:
+      group: expense-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}-native
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
@@ -730,6 +734,10 @@ jobs:
 
   portable:
     needs: replay
+    # Keep each non-Mac engine independent. Only two jobs may share a group.
+    concurrency:
+      group: expense-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}-${{ startsWith(matrix.os, 'macos-') && 'native' || matrix.engine }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:

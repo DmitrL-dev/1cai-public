@@ -76,6 +76,29 @@ def test_dap_cannot_borrow_a_different_binary_replay_or_conditional_trace():
             cli.check_dap({**report, key: value}, REFERENCE, pin, "darwin")
 
 
+def test_mac_pairs_share_only_their_own_runner_queue():
+    jobs = yaml.safe_load((ROOT / ".github/workflows/expense.yml").read_bytes())["jobs"]
+    # At most one job running and one pending. A third could evict a waiting job.
+    groups = {}
+    for key, suffix in (("mac-cli", "native"),
+                        ("portable", "${{ startsWith(matrix.os, 'macos-') && 'native' || matrix.engine }}")):
+        job = jobs[key]
+        assert job["strategy"]["fail-fast"] is False
+        assert job["concurrency"] == {
+            "group": "expense-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}-" + suffix,
+            "cancel-in-progress": False,
+        }
+        for row in job["strategy"]["matrix"]["include"]:
+            host = row["os"]
+            kind = "native" if host.startswith("macos-") else row["engine"]
+            groups.setdefault((host, kind), []).append(row.get("engine", key))
+    for (host, _), jobs_in_group in groups.items():
+        if host.startswith("macos-"):
+            assert jobs_in_group == ["mac-cli", "chromium"]
+        else:
+            assert len(jobs_in_group) == 1
+
+
 def test_matrix_uses_the_exact_replay_and_keeps_architectures_separate():
     wf = yaml.safe_load((ROOT / ".github/workflows/expense.yml").read_bytes())
     triggers = wf.get("on", wf.get(True))
