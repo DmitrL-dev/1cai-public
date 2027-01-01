@@ -143,6 +143,7 @@ class Client:
                                  linesStartAt1=True, columnsStartAt1=True, pathFormat="path")
         assert capabilities["supportsConfigurationDoneRequest"] is True
         assert capabilities["supportsStepBack"] is True
+        assert capabilities["supportsConditionalBreakpoints"] is True
         if pins:
             self.call("launch", program="other.bsl", error="DAP_UNSUPPORTED")
             for key in pins:
@@ -195,6 +196,8 @@ class Client:
         assert stopped["allThreadsStopped"] is True
         if reason == "breakpoint":
             assert stopped["hitBreakpointIds"] == [self.breakpoints[expected["line"]]]
+        else:
+            assert "hitBreakpointIds" not in stopped
         if self.previous is None:
             threads = self.call("threads")["threads"]
             assert len(threads) == 1 and integer(threads[0], "id") == 1
@@ -282,6 +285,44 @@ def recording(argv, module):
     return hashlib.sha256(raw).hexdigest(), events, hits
 
 
+def conditional_trace(argv, events, pins):
+    with child(argv) as streams:
+        client = Client(*streams, source_sha256=pins["sourceSha256"])
+        client.launch(True, **pins)
+        client.stop(events[0], "entry")
+        points = [
+            {"line": 92, "condition": "Пара.Значение > Остатки[Пара.Ключ]"},
+            {"line": 89, "condition": 'Позиция.sku = "CABLE"'},
+            {"line": 85, "condition": "Сумма = 0"},
+            {"line": 86, "condition": "Сумма > 0"},
+            {"line": 93, "condition": "Пара.Ключ = 110000"},
+            {"line": 91, "condition": "Вычислить(1) = 1"},
+        ]
+        result = client.call("setBreakpoints", source=client.source, breakpoints=points)["breakpoints"]
+        assert len(result) == len(points)
+        for index, point in enumerate(result):
+            assert point["verified"] is (index < 2)
+            if point["verified"]:
+                client.check_source(point["source"])
+                line = integer(point, "line")
+                assert line == points[index]["line"] == integer(point, "id")
+                client.breakpoints[line] = line
+        # Check both the variables and the handles at each visit, including
+        # the non-matching SWITCH record reached by stepping explicitly.
+        trace = []
+        for command, index, reason in (
+            ("continue", 16, "breakpoint"), ("continue", 20, "breakpoint"),
+            ("continue", 23, "breakpoint"), ("stepBack", 22, "step"),
+            ("next", 23, "breakpoint"), ("next", 24, "step"),
+            ("reverseContinue", 23, "breakpoint"), ("reverseContinue", 20, "breakpoint"),
+        ):
+            client.stop(events[index], reason, command)
+            trace.append(index)
+        assert client.call("setBreakpoints", source=client.source, breakpoints=[])["breakpoints"] == []
+        client.finish()
+    return dict(lines=sorted(client.breakpoints), event_indexes=trace, refused=len(points) - 2)
+
+
 def exercise(argv, module, events, hits, pins):
     with child(argv) as streams:
         client = Client(*streams, source_sha256=pins["sourceSha256"])
@@ -342,15 +383,18 @@ def main(exe, scenario, step, output):
     module = MODULE.read_bytes()
     pin, events, hits = recording([exe, "debug-bsl", scenario, step], module)
     pins = dict(sourceSha256=hashlib.sha256(module).hexdigest(), scenarioSha256=digest(Path(scenario)))
-    exercise([exe, "dap", scenario, step], module, events, hits, pins)
+    argv = [exe, "dap", scenario, step]
+    exercise(argv, module, events, hits, pins)
+    conditional = conditional_trace(argv, events, pins)
     receipt = dict(
         schema=1, scope="expense-dap", source=os.environ["GITHUB_SHA"], run=os.environ["GITHUB_RUN_ID"],
         attempt=os.environ["GITHUB_RUN_ATTEMPT"], platform=sys.platform, native_session=False,
         cli=digest(exe), scenario=pins["scenarioSha256"], module=pins["sourceSha256"],
-        recording=pin, step=6, events=len(events), breakpoint_lines=[event["line"] for event in hits],
+        conditional=conditional, recording=pin, step=6, events=len(events), breakpoint_lines=[event["line"] for event in hits],
         checks=["source_bytes", "input_pins", "program_and_path_refused", "stack", "locals", "paging",
                 "stale_references", "hover", "watch", "read_only", "breakpoints", "stopOnEntry",
                 "next", "stepBack", "reverseContinue", "source_before_entry", "one_ready_ack",
+                "conditional_breakpoints", "conditional_reverse", "conditional_clear",
                 "terminated", "disconnect", "invalid_frame", "duplicate_field"],
     )
     with Path(output).open("x", encoding="utf-8", newline="\n") as stream:

@@ -25,6 +25,7 @@ ENTRY_STAGES = (
 )
 STAGES = {
     "PROFILE", "ENV", "EXTENSION", "BUSY", "SESSION", "CLEAR_POINT",
+    "CONDITION_ADD", "CONDITION_RUN", "CONDITION_CLEAR",
     "RESTART_SESSION", "RESTART_SOURCE", "RESTART_SCOPES", "RESTART_VARIABLES",
     "KEY_WINDOW", "KEY_FOCUS", "KEY_F10", "KEY_F9", "KEY_F5",
     "MODEL_REQUEST", "MODEL_REPLY", "MODEL_CHECK", "MODEL_READY",
@@ -39,7 +40,7 @@ STAGES = {
     "STALE_SCOPES", "STALE_VARIABLES", "END", "ADAPTER_NO_EXIT", "DAP_PROTOCOL",
     *(f"ADAPTER_{kind}_{phase}" for kind in ("CLOSE", "ERROR", "SIGNAL", "EXIT2", "EXIT", "ORDER")
       for phase in ("START", "MODEL_REQUEST", "MODEL_REPLY", "MODEL_CHECK", "MODEL_READY", "READY",
-                    "ENTRY", "STEP", "BREAK", "BACK", "TERM", "END")),
+                    "ENTRY", "STEP", "CONDITION", "BREAK", "BACK", "TERM", "END")),
     *("DAP_" + cmd for cmd in ("SOURCE", "STACKTRACE", "LAUNCH", "STOPPED", "TERMINATED",
                                "NEXT", "CONTINUE", "STEPBACK", "STEPOUT", "SETBREAKPOINTS",
                                "SCOPES", "VARIABLES", "DISCONNECT", "RENTGENMODELREADY")),
@@ -62,7 +63,8 @@ def require(condition, stage):
 def _session(doc, api_version, pins, schema):
     require(type(doc) is dict, "OBSERVATION")
     variables = doc.get("variables")
-    require(type(variables) is list and len(variables) == 4 and
+    stops = 5 if schema in (2, 3) else 4
+    require(type(variables) is list and len(variables) == stops and
             all(method in ("ide", "custom") for method in variables) and doc.get("breakpoint") == "ide"
             and doc.get("adapter_exit_observed") is True and type(doc.get("stdout_close_observed")) is bool, "METHOD")
     return dict(schema=schema, api_version=api_version, **pins, source_reference=1,
@@ -116,6 +118,9 @@ def verify_observation(doc, api_version, pins, *, keyboard=False, paired=False):
         expected, restart = _saved_sessions(doc, api_version, pins)
     else:
         expected = _session(doc, api_version, pins, 3 if keyboard else 2)
+        expected.update(lines=[67, 71, 92, 93, 92], callers=[48] * 5,
+                        reasons=["entry", "step", "breakpoint", "breakpoint", "step"],
+                        conditional=dict(line=92, sku="CABLE", requested=110000, available=107500, removed=True))
         restart = _session(again.get("observation"), api_version, pins, 1)
     expected["restart"] = dict(fresh_session=True, fresh_source_uri=True, points_cleared=True,
                                reused_numbers=True, old_requests_rejected=["source", "scopes", "variables"],

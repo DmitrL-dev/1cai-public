@@ -107,14 +107,16 @@ def test_no_success_from_abnormal_exit_or_unclosed_job(tmp_path, monkeypatch, st
     ("dap", dict(attempt="1")), ("dap", dict(source="b" * 40)), ("dap", dict(platform="linux")),
     ("dap", dict(cli="b" * 64)), ("dap", dict(scenario="c" * 64)), ("dap", dict(module="d" * 64)),
     ("dap", dict(recording="e" * 64)), ("dap", dict(events=24)), ("dap", dict(step=6.0)),
-    ("dap", dict(breakpoint_lines=[93])),
+    ("dap", dict(breakpoint_lines=[93])), ("dap", dict(conditional={})),
+    ("dap", dict(conditional=dict(lines=[89, 92], event_indexes=[16, 20, 22], refused=4))),
 ])
 def test_bind_cli_and_direct_dap_to_same_run(which, change):
     base = dict(schema=1, **CONTEXT, native_session=False, cli=PINS["cli_sha256"])
     cli = dict(**base, debug="a" * 64, platform="windows-x64", identical=True, notices=NOTICES)
     dap = dict(**base, scope="expense-dap", recording=cli["debug"], platform="win32",
                scenario=PINS["scenario_sha256"], module=PINS["source_sha256"], step=6,
-               events=25, breakpoint_lines=[89, 89, 89, 92, 92, 93])
+               events=25, breakpoint_lines=[89, 89, 89, 92, 92, 93],
+               conditional=dict(lines=[89, 92], event_indexes=[16, 20, 23, 22, 23, 24, 23, 20], refused=4))
     win.verify_provenance(cli, dap, CONTEXT, PINS, NOTICES)
     (cli if which == "cli" else dap).update(change)
     with pytest.raises(win.common.Rejected):

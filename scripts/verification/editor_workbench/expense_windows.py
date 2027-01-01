@@ -51,7 +51,8 @@ def verify_provenance(cli, dap, context, pins, notices):
         (cli, dict(**expected, platform="windows-x64", identical=True, notices=notices)),
         (dap, dict(**expected, platform="win32", scope="expense-dap", recording=recording,
                    scenario=pins["scenario_sha256"], module=pins["source_sha256"],
-                   step=6, events=25, breakpoint_lines=[89, 89, 89, 92, 92, 93])),
+                   step=6, events=25, breakpoint_lines=[89, 89, 89, 92, 92, 93],
+                   conditional=dict(lines=[89, 92], event_indexes=[16, 20, 23, 22, 23, 24, 23, 20], refused=4))),
     ):
         require(binding.encoded({key: actual.get(key) for key in wanted}) == binding.encoded(wanted),
                 "PROVENANCE")

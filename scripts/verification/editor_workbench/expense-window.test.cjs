@@ -10,7 +10,7 @@ const path = require('node:path');
 const {compileFunction} = require('node:vm');
 const filename = path.join(__dirname, 'expense-window.cjs');
 const load = compileFunction(readFileSync(filename, 'utf8') +
-  '\nreturn {savedBuild, layout, privateRoot, installed, wait, request, sameFile, observe, moduleSource, moduleUri, tracker, inspect, setBreakpoint, previousSession, clearDemoPoint, keyTarget, observeKey};',
+  '\nreturn {savedBuild, layout, privateRoot, installed, wait, request, sameFile, observe, moduleSource, moduleUri, tracker, inspect, setBreakpoint, confirmedPoints, previousSession, clearDemoPoint, keyTarget, observeKey};',
   ['exports','require','__dirname','process','Date'], {filename});
 
 function fixture(temp, platform = process.platform, options = {}) {
@@ -573,6 +573,49 @@ test('only a single owned point can be cleared between installed sessions', asyn
     if (['ok','none'].includes(change)) await f.clearDemoPoint(state, point);
     else await assert.rejects(f.clearDemoPoint(state, point));
     assert.deepEqual(removed, change === 'ok' ? [point] : []);
+  }
+});
+
+test('an added condition and the F9 point must both match the latest workbench request', () => {
+  const {f, state, top} = entryProbe();
+  const source = top.source;
+  const conditional = {line:92, condition:'Пара.Значение > Остатки[Пара.Ключ]'};
+  const plain = {line:93};
+  const ack = line => ({id:line, line, verified:true, source});
+  const request = points => ({source, breakpoints:points});
+  const confirm = (sent, received) => f.confirmedPoints(request(sent), {breakpoints:received}, state, true);
+  const accepted = [ack(92), ack(93)];
+  assert.equal(confirm([conditional, plain], accepted), true);
+  assert.equal(confirm([plain, conditional], [...accepted].reverse()), true);
+  for (const points of [[plain], [conditional, conditional], [plain, plain], [plain, conditional],
+    [{line:92}, plain], [{...conditional, condition:'Сумма=0'}, plain],
+    [conditional, {...plain, condition:conditional.condition}]]) assert.equal(confirm(points, accepted), false);
+  for (const result of [[ack(93), ack(92)], [ack(92)], [ack(92), {...ack(93), id:92}],
+    [{...ack(92), verified:false}, ack(93)], [ack(92), {...ack(93), source:{}}]])
+    assert.equal(confirm([conditional, plain], result), false);
+  assert.equal(f.confirmedPoints(request([plain]), {breakpoints:[ack(93)]}, state, false), true);
+  assert.equal(f.confirmedPoints(request([conditional]), {breakpoints:[ack(92)]}, state, false), false);
+});
+
+test('the extra stop belongs to the first installed launch and must hit 92 before 93', () => {
+  for (const wrong of [undefined, 2, 3]) {
+    const {state, f} = entryProbe();
+    state.conditional = true;
+    state.modelReady = true;
+    state.stops.push({reason:'step'});
+    const probe = f.tracker(state);
+    for (const [seq, line] of [[2,92], [3,93]]) {
+      probe.onWillReceiveMessage({type:'request', seq, command:'continue', arguments:{threadId:1}});
+      probe.onDidSendMessage({type:'response', request_seq:seq, command:'continue', success:true});
+      probe.onDidSendMessage({type:'event', event:'stopped', body:{threadId:1, reason:'breakpoint',
+        allThreadsStopped:true, hitBreakpointIds:[seq === wrong ? 185 - line : line]}});
+      if (seq === wrong) {
+        assert.equal(state.failure, 'DAP_STOPPED');
+        break;
+      }
+      assert.equal(state.failure, undefined);
+      assert.equal(state.stops.length, seq + 1);
+    }
   }
 });
 

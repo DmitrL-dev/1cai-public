@@ -26,17 +26,22 @@ def session():
                 movements=0, stale_frame=True, stale_variables=True, terminated=True)
 
 
-def observed():
+def observed(*, paired=False):
     result = session()
     result.update(schema=2, restart=dict(fresh_session=True, fresh_source_uri=True, points_cleared=True,
                                         reused_numbers=True, old_requests_rejected=["source", "scopes", "variables"],
                                         current_requests_verified=True, observation=session()))
+    if not paired:
+        result.update(lines=[67, 71, 92, 93, 92], callers=[48] * 5,
+                      reasons=["entry", "step", "breakpoint", "breakpoint", "step"],
+                      conditional=dict(line=92, sku="CABLE", requested=110000, available=107500, removed=True))
+        result["variables"].insert(2, "ide")
     return result
 
 
 def test_paired_editor_requires_both_launch_identities_and_each_refusal():
     pins = dict(PINS, second_cli_sha256="d" * 64, build_inputs_id="e" * 64, second_build_inputs_id="f" * 64)
-    doc = observed()
+    doc = observed(paired=True)
     doc["schema"] = 4
     second = doc["restart"]["observation"]
     for i, session_doc in enumerate((doc, second), 1):
@@ -188,12 +193,15 @@ def test_renderer_hints_reject_log_aliases(tmp_path):
 def test_preserve_dap_request_provenance():
     receipt = observed()
     assert window.verify_observation(receipt, API, PINS) == receipt
-    receipt.update(variables=["ide"] * 4, breakpoint="ide")
+    receipt.update(variables=["ide"] * 5, breakpoint="ide")
     assert window.verify_observation(receipt, API, PINS) == receipt
 
 
 @pytest.mark.parametrize("change", [
     dict(lines=[67, 71, 92, 93]), dict(callers=[48] * 3), dict(stale_frame=1),
+    dict(lines=[67, 71, 93, 92]), dict(variables=["ide"] * 4), dict(conditional=None),
+    dict(conditional=dict(line=92, sku="SWITCH", requested=2000, available=24000, removed=True)),
+    dict(conditional=dict(line=92, sku="CABLE", requested=110000, available=107500, removed=1)),
     dict(stale_variables=False), dict(source_reference=True), dict(revision=False),
     dict(requested=107500), dict(available=107500.0), dict(document="RN-001"),
     dict(source_sha256=PINS["cli_sha256"]), dict(movements=1), dict(terminated=False),
@@ -211,6 +219,7 @@ def test_reject_false_or_unbound_dap_receipt(change):
 
 
 @pytest.mark.parametrize("label, code", [
+    ("TIMEOUT_CONDITION_ADD", "TIMEOUT_CONDITION_ADD"), ("CONDITION_CLEAR", "CONDITION_CLEAR"),
     ("RESTART_SESSION", "RESTART_SESSION"), ("TIMEOUT_CLEAR_POINT", "TIMEOUT_CLEAR_POINT"),
     ("RESTART_SOURCE", "RESTART_SOURCE"), ("RESTART_SCOPES", "RESTART_SCOPES"),
     ("RESTART_VARIABLES", "RESTART_VARIABLES"), ("RESTART_SESSION_private", "OBSERVER"),

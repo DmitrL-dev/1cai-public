@@ -177,14 +177,35 @@ function modelStage(state) {
   return state.modelRequest ? 'MODEL_READY' : 'MODEL_CHECK';
 }
 
+const shortage = 'Пара.Значение > Остатки[Пара.Ключ]';
+
+// Match the workbench request and its response by index. The editor may sort
+// the two locations, but only the added location may carry the condition.
+function confirmedPoints(args, body, state, conditional) {
+  const sent = args?.breakpoints, received = body?.breakpoints;
+  if (args?.source?.sourceReference !== 1 || !Array.isArray(sent) || !Array.isArray(received) ||
+      sent.length !== (conditional ? 2 : 1) || received.length !== sent.length) return false;
+  const wanted = new Map([[lineAt(state, 93), undefined]]);
+  if (conditional) wanted.set(lineAt(state, 92), shortage);
+  return sent.every((point, index) => {
+    const bp = received[index];
+    return wanted.has(point?.line) && point.condition === wanted.get(point.line) &&
+      wanted.delete(point.line) && bp?.verified === true && bp.line === point.line &&
+      bp.id === bp.line && moduleSource(bp.source, state);
+  });
+}
+
 // The adapter may answer launch after configurationDone. Attribute replies to
 // the request's stop, including any late traffic from a previous variables view.
 function tracker(state) {
   const pending = new Map();
+  const moves = state.conditional
+    ? ['launch','next','continue','continue','stepBack'] : ['launch','next','continue','stepBack'];
   let movement;
   function adapterFailure(kind) {
     const phase = state.disconnected ? 'END' : state.terminated ? 'TERM' :
-      state.stops.length ? ['ENTRY', 'STEP', 'BREAK', 'BACK'][state.stops.length - 1] :
+      state.stops.length ? (state.conditional ? ['ENTRY', 'STEP', 'CONDITION', 'BREAK', 'BACK'] :
+        ['ENTRY', 'STEP', 'BREAK', 'BACK'])[state.stops.length - 1] :
       state.modelReady ? 'READY' : movement === 'launch' ? modelStage(state) : 'START';
     state.failure ??= 'ADAPTER_' + kind + '_' + phase;
   }
@@ -196,14 +217,17 @@ function tracker(state) {
         state.announced = true;
       } else if (message.event === 'stopped') {
         const {threadId, reason, hitBreakpointIds} = message.body;
-        check(state.stops.length < 4 && movement === ['launch','next','continue','stepBack'][state.stops.length]);
+        check(state.stops.length < moves.length && movement === moves[state.stops.length]);
         check(threadId === 1 && message.body.allThreadsStopped === true);
         check(state.modelReady === true);
-        if (reason === 'breakpoint') check(hitBreakpointIds?.length === 1 && hitBreakpointIds[0] === lineAt(state, 93));
+        if (reason === 'breakpoint') {
+          const expected = state.conditional && state.stops.length === 2 ? 92 : 93;
+          check(hitBreakpointIds?.length === 1 && hitBreakpointIds[0] === lineAt(state, expected));
+        } else check(hitBreakpointIds === undefined);
         state.stops.push({reason, frames:[], scopes:new Map(), variables:new Map()});
         movement = undefined;
       } else if (message.event === 'terminated') {
-        check(movement === 'stepOut' && state.stops.length === 4);
+        check(movement === 'stepOut' && state.stops.length === moves.length);
         state.terminated = true;
       }
       return;
@@ -222,11 +246,7 @@ function tracker(state) {
     }
     if (cmd === 'setBreakpoints') {
       if (stop?.breakpoint?.seq === seq) {
-        const bp = body?.breakpoints?.[0];
-        stop.breakpoint.verified = args?.source?.sourceReference === 1 &&
-          Array.isArray(args.breakpoints) && args.breakpoints.length === 1 && args.breakpoints[0]?.line === lineAt(state, 93) &&
-          success === true && Array.isArray(body?.breakpoints) && body.breakpoints.length === 1 && bp?.verified === true &&
-          bp.line === lineAt(state, 93) && bp.id === bp.line && moduleSource(bp.source, state);
+        stop.breakpoint.verified = success === true && confirmedPoints(args, body, state, stop.breakpoint.conditional);
       }
     } else if (['launch','next','continue','stepBack','stepOut'].includes(cmd)) {
       check(success && !movement && (cmd === 'launch' ? allowed(args, state) : args.threadId === 1));
@@ -681,6 +701,46 @@ async function setBreakpoint(state, command) {
   return 'ide';
 }
 
+// Exercise a real SourceBreakpoint in the first standard session. Keep
+// the ordinary F9 point active before, during and after this extra stop.
+async function stopAtShortage(state, command, owned) {
+  stage = 'CONDITION_ADD';
+  const uri = state.doc.uri;
+  const location = new vscode.Location(uri, new vscode.Position(91, 0));
+  const point = new vscode.SourceBreakpoint(location, true, shortage);
+  const current = (stop, line) => {
+    live(state);
+    check(state.stops.at(-1) === stop && active(state, stop.frames[0]) &&
+      visible(state, line) === state.doc && !state.doc.isDirty && state.doc.version === state.version);
+  };
+  const present = item => debug.breakpoints.some(bp => bp.id === item.id && bp.enabled &&
+    bp.location?.uri.toString() === uri.toString() && bp.location.range.start.line === item.location.range.start.line &&
+    bp.condition === item.condition);
+  const begin = state.stops[1];
+  current(begin, 71);
+  const added = begin.breakpoint = {conditional:true};
+  debug.addBreakpoints([point]);
+  await wait(state, () => added.verified !== undefined);
+  check(added.verified && debug.breakpoints.length === 2 && point.id !== owned.id &&
+    present(point) && present(owned));
+  current(begin, 71);
+  stage = 'CONDITION_RUN';
+  await command('workbench.action.debug.continue');
+  // Both visits have line 92. inspect also requires the CABLE amounts in
+  // this new active frame, so a pause on SWITCH cannot satisfy the check.
+  const hit = await inspect(state, 2, 92, 'breakpoint');
+  stage = 'CONDITION_CLEAR';
+  const stop = state.stops[2];
+  current(stop, 92);
+  check(added.verified && present(point) && present(owned));
+  const removed = stop.breakpoint = {};
+  debug.removeBreakpoints([point]);
+  await wait(state, () => removed.verified !== undefined);
+  check(removed.verified && debug.breakpoints.length === 1 && present(owned));
+  current(stop, 92);
+  return hit;
+}
+
 async function rejectOtherBuild(state) {
   stage = 'FOREIGN_BUILD';
   const current = state.stops[0].frames[0].source;
@@ -765,6 +825,7 @@ async function run(state, subscriptions, previous) {
   live(state);
   check(!debug.activeDebugSession && !debug.breakpoints.length);
   state.save = savedBuild(Boolean(previous));
+  state.conditional = !state.save && !previous;
   if (previous && !windows && !state.save) state.keys = [];
   function command(id) {
     live(state);
@@ -821,16 +882,19 @@ async function run(state, subscriptions, previous) {
   const [owned] = debug.breakpoints;
   check(debug.breakpoints.length === 1 && typeof owned.id === 'string' && owned.id.length > 0 &&
     owned.enabled && owned.location?.range.start.line === lineAt(state, 92) && moduleUri(owned.location.uri, state.id));
+  if (state.conditional) seen.push(await stopAtShortage(state, command, owned));
   stage = 'CONTINUE';
   await command('workbench.action.debug.continue');
-  seen.push(await inspect(state, 2, lineAt(state, 93), 'breakpoint'));
+  seen.push(await inspect(state, seen.length, lineAt(state, 93), 'breakpoint'));
   stage = 'BACK';
   await command('workbench.action.debug.stepBack');
-  seen.push(await inspect(state, 3, lineAt(state, 92), 'step'));
+  seen.push(await inspect(state, seen.length, lineAt(state, 92), 'step'));
 
   stage = 'STALE';
-  check(new Set(seen.map(s => s.frame)).size === 4 && new Set(seen.map(s => s.reference)).size === 4);
-  state.probe = {scopes:seen[2].frame, variables:seen[2].reference};
+  check(new Set(seen.map(s => s.frame)).size === seen.length &&
+    new Set(seen.map(s => s.reference)).size === seen.length);
+  const decision = seen.at(-2);
+  state.probe = {scopes:decision.frame, variables:decision.reference};
   for (const [cmd, key] of [['scopes','frameId'], ['variables','variablesReference']]) {
     stage = 'STALE_' + cmd.toUpperCase();
     const rejected = await request(state, cmd, {[key]:state.probe[cmd]}).then(() => false, () => true);
@@ -846,13 +910,16 @@ async function run(state, subscriptions, previous) {
   check(!debug.activeDebugSession);
   await clearDemoPoint(state, owned);
   if (state.keys) check(state.keys.length === shortcuts.length && !state.waitingForKey);
-  const last = seen[2].locals;
+  const last = decision.locals;
   return {schema:1, installed:true, command:launchCommand, second_start_refused:true, model_before_entry:state.modelReady,
     language:state.doc.languageId, breakpoint_command:'editor.debug.action.toggleBreakpoint',
     disconnect:state.disconnected, adapter_exit_observed:state.cleanExit === true,
     stdout_close_observed:state.stdoutClosed === true, api_version:vscode.version, cli_sha256:state.save?.cli ?? cli, scenario_sha256:scenario,
     source_sha256:hash(state.content), source_reference:state.stops[0].frames[0].source.sourceReference,
     ...(state.save ? {build_inputs_id:state.save.id, loaded_before_model:state.announced, foreign_refused:state.crossed} : {}),
+    ...(state.conditional ? {conditional:{line:seen[2].line, sku:seen[2].locals.get('Пара.Ключ'),
+      requested:seen[2].locals.get('Пара.Значение'), available:seen[2].locals.get('Остатки[Пара.Ключ]'),
+      removed:true}} : {}),
     lines:seen.map(s => s.line), callers:seen.map(s => s.caller), reasons:seen.map(s => s.reason),
     variables:seen.map(s => s.method), breakpoint, document:last.get('Действие.document'),
     expected_revision:last.get('Действие.expected_revision'), revision:last.get('Состояние.Ревизия'),

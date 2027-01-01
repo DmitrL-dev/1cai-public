@@ -12,12 +12,13 @@ fn send(session: &mut Session, command: &str, arguments: Value) -> Result<Vec<Va
 }
 fn ready(zero: bool) -> Session {
     let mut s = Session::new(INPUT, 6).unwrap();
-    send(
+    let init = send(
         &mut s,
         "initialize",
         json!({"adapterID":"rentgen-expense","linesStartAt1":!zero,"columnsStartAt1":!zero}),
     )
     .unwrap();
+    assert_eq!(init[0]["body"]["supportsConditionalBreakpoints"], true);
     s
 }
 fn configure(zero: bool) -> Session {
@@ -461,4 +462,157 @@ fn restart_does_not_reuse_a_recording_or_stale_data() {
         )
     );
     assert!(matches!(s.phase, Phase::Closed));
+}
+
+#[test]
+fn a_condition_selects_individual_visits_and_agrees_in_both_directions() {
+    for zero in [false, true] {
+        let mut s = configure(zero);
+        let source = s.source();
+        let line = 92 - usize::from(zero);
+        let rule = "Пара.Значение > Остатки[Пара.Ключ]";
+        let reply = send(
+            &mut s,
+            "setBreakpoints",
+            json!({"source":source,"breakpoints":[
+            {"line":line,"column":usize::from(!zero),"condition":rule},
+            {"line":line}]}),
+        )
+        .unwrap();
+        let accepted = &reply[0]["body"]["breakpoints"];
+        assert_eq!(
+            accepted[0],
+            json!({"line":line,"source":source,"verified":true,"id":92})
+        );
+        assert_eq!(accepted[1]["verified"], false);
+        send(&mut s, "configurationDone", json!({})).unwrap();
+        // A bad tail must not partially install the preceding unconditional point.
+        assert_eq!(
+            send(
+                &mut s,
+                "setBreakpoints",
+                json!({"source":source,"breakpoints":[
+          {"line":line},{"line":null}]})
+            ),
+            Err(INVALID)
+        );
+        assert_eq!(
+            send(
+                &mut s,
+                "setBreakpoints",
+                json!({"source":{"sourceReference":2},"breakpoints":[]})
+            ),
+            Err(STALE)
+        );
+        for (command, reason, key, number) in [
+            ("continue", "breakpoint", "CABLE", 92),
+            ("stepBack", "step", "SWITCH", 92),
+            ("next", "breakpoint", "CABLE", 92),
+            ("next", "step", "CABLE", 93),
+            ("reverseContinue", "breakpoint", "CABLE", 92),
+            ("reverseContinue", "entry", "", 67),
+        ] {
+            let response = send(&mut s, command, json!({"threadId":1})).unwrap();
+            let body = &response[1]["body"];
+            assert_eq!(body["reason"], reason);
+            if reason == "breakpoint" {
+                assert_eq!(body["hitBreakpointIds"], json!([92]));
+            } else {
+                assert!(body.get("hitBreakpointIds").is_none());
+            }
+            let event = s.cursor.current().unwrap();
+            assert_eq!(event.line, number);
+            if !key.is_empty() {
+                assert_eq!(event.locals["Пара.Ключ"], key);
+            }
+        }
+        // A valid replacement with no matching events must clear the old hits.
+        let reply = send(
+            &mut s,
+            "setBreakpoints",
+            json!({"source":source,"breakpoints":[
+            {"line":line,"condition":"Пара.Значение < -1"}]}),
+        )
+        .unwrap();
+        assert_eq!(reply[0]["body"]["breakpoints"][0]["verified"], true);
+        assert_eq!(
+            send(&mut s, "continue", json!({"threadId":1})).unwrap()[1]["event"],
+            "terminated"
+        );
+    }
+}
+
+#[test]
+fn conditions_are_total_typed_comparisons_not_code_or_logpoints() {
+    let mut s = configure(false);
+    let events = &s.cursor.report().events;
+    for (expr, expected) in [
+        (r#"Позиция.sku = "CABLE""#, vec![16, 20]),
+        (r#"Позиция.sku <> "CABLE""#, vec![11]),
+        ("Сумма >= 60000", vec![20]),
+        ("Сумма <= 0", vec![11, 16]),
+        ("Сумма < Позиция.milli", vec![11, 16]),
+        ("Сумма > 0", vec![20]),
+        ("Проведение = Истина", vec![11, 16, 20]),
+        ("Проведение <> Ложь", vec![11, 16, 20]),
+        ("Действие.lines.Количество() = 3", vec![11, 16, 20]),
+    ] {
+        let rule = condition::Rule::prepare(events, 89, Some(&json!(expr))).unwrap();
+        assert_eq!(
+            (0..events.len())
+                .filter(|&i| rule.hit(i))
+                .collect::<Vec<_>>(),
+            expected,
+            "{expr}"
+        );
+    }
+    // At 85 the first event has no sum. At 86 some sums are null.
+    for line in [85, 86] {
+        assert!(condition::Rule::prepare(events, line, Some(&json!("Сумма = 0"))).is_none());
+    }
+    let mut limit = String::from("Сумма=0");
+    limit.push_str(&" ".repeat(256 - limit.len()));
+    assert!(condition::Rule::prepare(events, 89, Some(&json!(limit))).is_some());
+    let mut points = vec![
+        json!({"line":89,"hitCondition":"2"}),
+        json!({"line":89,"logMessage":"text"}),
+        json!({"line":89,"condition":"Сумма=0","logMessage":"text"}),
+    ];
+    for expr in [
+        json!(null),
+        json!(true),
+        json!(3),
+        json!(["Сумма"]),
+        json!(""),
+        json!("Истина"),
+        json!("Сумма ="),
+        json!("Сумма == 0"),
+        json!("Сумма = 1.5"),
+        json!("Сумма=01"),
+        json!("Сумма = 9223372036854775808"),
+        json!("Сумма = Ложь"),
+        json!("Сумма = Позиция.sku"),
+        json!(r#"Позиция.sku > "CABLE""#),
+        json!(r#"Сумма = "0""#),
+        json!("Сумма=0\n"),
+        json!("Сумма > 0 И Проведение"),
+        json!("Сумма = Вычислить(1)"),
+        json!("сумма = 0"),
+        json!(format!("{limit} ")),
+    ] {
+        points.push(json!({"line":89,"condition":expr}));
+    }
+    points.push(json!({"line":89,"condition":"Сумма > 0"}));
+    let source = s.source();
+    let reply = send(
+        &mut s,
+        "setBreakpoints",
+        json!({"source":source,"breakpoints":points}),
+    )
+    .unwrap();
+    let result = reply[0]["body"]["breakpoints"].as_array().unwrap();
+    assert_eq!(result.len(), points.len());
+    for (index, r) in result.iter().enumerate() {
+        assert_eq!(r["verified"], index + 1 == points.len(), "{index}");
+    }
 }

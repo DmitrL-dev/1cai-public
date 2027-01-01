@@ -1,4 +1,5 @@
 //! Replay one recorded invocation. Two consecutive events can share a line.
+use super::condition::Rule;
 use rentgen_posting_core::bsl::{self, DebugEvent, DebugReport};
 use rentgen_posting_core::history::MAX_COMMANDS;
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,7 +18,7 @@ pub(super) enum Stop {
 pub(super) struct Cursor {
     report: DebugReport,
     visited: BTreeSet<usize>,
-    breakpoints: BTreeSet<usize>,
+    breakpoints: BTreeMap<usize, Rule>,
     position: Option<usize>,
     // Zero before start. Returning to the same event still invalidates old handles.
     epoch: usize,
@@ -80,7 +81,7 @@ impl Cursor {
         Ok(Self {
             visited: validate(&report)?,
             report,
-            breakpoints: BTreeSet::new(),
+            breakpoints: BTreeMap::new(),
             position: None,
             epoch: 0,
         })
@@ -94,12 +95,15 @@ impl Cursor {
         self.visited.contains(&line)
     }
 
-    pub(super) fn replace_breakpoints(&mut self, lines: &[usize]) {
-        self.breakpoints = lines
-            .iter()
-            .copied()
-            .filter(|&line| self.executable(line))
-            .collect();
+    pub(super) fn replace_breakpoints(&mut self, mut points: BTreeMap<usize, Rule>) {
+        points.retain(|line, _| self.executable(*line));
+        self.breakpoints = points;
+    }
+
+    fn hit(&self, index: usize) -> bool {
+        self.breakpoints
+            .get(&self.report.events[index].line)
+            .is_some_and(|rule| rule.hit(index))
     }
 
     pub(super) fn current(&self) -> Option<&DebugEvent> {
@@ -137,7 +141,7 @@ impl Cursor {
     }
 
     fn find_breakpoint(&self, mut indices: impl Iterator<Item = usize>) -> Option<usize> {
-        indices.find(|&index| self.breakpoints.contains(&self.report.events[index].line))
+        indices.find(|&index| self.hit(index))
     }
 
     fn stop_at(&mut self, target: Option<usize>, force_entry: bool) -> Result<Stop, &'static str> {
@@ -146,7 +150,9 @@ impl Cursor {
         Ok(match self.current() {
             None => Stop::End,
             Some(_) if force_entry => Stop::Entry,
-            Some(event) if self.breakpoints.contains(&event.line) => Stop::Breakpoint(event.line),
+            Some(event) if target.is_some_and(|index| self.hit(index)) => {
+                Stop::Breakpoint(event.line)
+            }
             Some(_) if target == Some(0) => Stop::Entry,
             Some(_) => Stop::Step,
         })
@@ -160,6 +166,10 @@ mod tests {
 
     const INPUT: &[u8] = include_bytes!("../../fixtures/expense.json");
 
+    fn lines(selected: &[usize]) -> BTreeMap<usize, Rule> {
+        selected.iter().map(|&n| (n, Rule::Always)).collect()
+    }
+
     fn refusal() -> Cursor {
         Cursor::new(bsl::debug(INPUT, 6).unwrap()).unwrap()
     }
@@ -168,7 +178,7 @@ mod tests {
     fn replay_keeps_distinct_visits_in_both_directions() {
         let mut cursor = refusal();
         assert_eq!(cursor.report().decision, 93);
-        cursor.replace_breakpoints(&[89, 92, 93]);
+        cursor.replace_breakpoints(lines(&[89, 92, 93]));
         assert_eq!(cursor.start(false), Ok(Breakpoint(89)));
         assert_eq!(cursor.current().unwrap().locals["Позиция.sku"], "SWITCH");
         for sum in [0, 60_000] {
@@ -197,13 +207,16 @@ mod tests {
         for line in [0, 48, 68, 105, usize::MAX] {
             assert!(!cursor.executable(line));
         }
-        cursor.replace_breakpoints(&[0, 48, 67, 89, 89, 105, usize::MAX]);
-        assert_eq!(cursor.breakpoints, BTreeSet::from([67, 89]));
+        cursor.replace_breakpoints(lines(&[0, 48, 67, 89, 89, 105, usize::MAX]));
+        assert_eq!(
+            cursor.breakpoints.keys().copied().collect::<Vec<_>>(),
+            vec![67, 89]
+        );
         assert_eq!(cursor.start(false), Ok(Breakpoint(67)));
         assert_eq!(cursor.resume("continue"), Ok(Breakpoint(89)));
-        cursor.replace_breakpoints(&[92]);
+        cursor.replace_breakpoints(lines(&[92]));
         assert_eq!(cursor.resume("continue"), Ok(Breakpoint(92)));
-        cursor.replace_breakpoints(&[]);
+        cursor.replace_breakpoints(lines(&[]));
         assert_eq!(cursor.resume("reverseContinue"), Ok(Entry));
         assert_eq!(cursor.current().unwrap().line, 67);
         assert_eq!(cursor.resume("continue"), Ok(End));
@@ -215,7 +228,7 @@ mod tests {
         assert_eq!(cursor.resume("next"), Err("DAP_NOT_STOPPED"));
         assert!(cursor.current().is_none());
         assert_eq!(cursor.epoch(), 0);
-        cursor.replace_breakpoints(&[67, 89]);
+        cursor.replace_breakpoints(lines(&[67, 89]));
         assert_eq!(cursor.start(true), Ok(Entry));
         assert_eq!(cursor.start(false), Err("DAP_ALREADY_STARTED"));
         assert_eq!(cursor.resume("jump"), Err("DAP_UNSUPPORTED"));

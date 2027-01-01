@@ -1,6 +1,6 @@
 //! DAP projections of one fixed module and the current stop. No path lookup.
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const MODULE: &str = "Module.bsl";
 // A rooted path component for debug:/Module.bsl. Never pass it to the file system.
@@ -74,26 +74,37 @@ impl Session {
         if items.len() > 128 {
             return Err("DAP_LIMIT");
         }
-        let mut verified = Vec::new();
+        let mut verified = BTreeMap::new();
         let mut results = Vec::with_capacity(items.len());
         for item in items {
             let line = self.line_in(&item["line"])?;
-            if !modified
-                && item
-                    .as_object()
-                    .is_some_and(|obj| obj.keys().all(|k| matches!(k.as_str(), "line" | "column")))
-                && item
+            if modified
+                || !item.as_object().is_some_and(|obj| {
+                    obj.keys()
+                        .all(|k| matches!(k.as_str(), "line" | "column" | "condition"))
+                })
+                || item
                     .get("column")
-                    .is_none_or(|v| v.as_u64() == Some(u64::from(self.columns_from_one)))
-                && self.cursor.executable(line)
+                    .is_some_and(|v| v.as_u64() != Some(u64::from(self.columns_from_one)))
+                || !self.cursor.executable(line)
             {
-                verified.push(line);
-                results.push(json!({"verified":true,"line":self.line_out(line),"id":line,"source":self.source()}));
-            } else {
-                results.push(json!({"verified":false,"message":"Доступны только пройденные строки исходного модуля без условий."}));
+                results.push(json!({"verified":false,"message":"Укажите начало пройденной строки исходного модуля."}));
+                continue;
             }
+            let std::collections::btree_map::Entry::Vacant(slot) = verified.entry(line) else {
+                results.push(json!({"verified":false,"message":"Для этой строки уже задана точка останова."}));
+                continue;
+            };
+            let Some(rule) =
+                condition::Rule::prepare(&self.cursor.report().events, line, item.get("condition"))
+            else {
+                results.push(json!({"verified":false,"message":"Сравните доступные на этой строке значения, например «Пара.Значение > Остатки[Пара.Ключ]»."}));
+                continue;
+            };
+            slot.insert(rule);
+            results.push(json!({"verified":true,"line":self.line_out(line),"id":line,"source":self.source()}));
         }
-        self.cursor.replace_breakpoints(&verified);
+        self.cursor.replace_breakpoints(verified);
         Ok(json!({"breakpoints":results}))
     }
 
