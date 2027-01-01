@@ -923,6 +923,98 @@ def test_internal_posix_fresh_process_pairs(installed, tmp_path):
 
 
 @native
+@pytest.mark.parametrize("route", [(False, None), (True, None), (False, "00000000-0000-4000-8000-000000000001")])
+def test_batch_retains_only_selected_original_refs_during_read(installed, route):
+    import gc
+    import weakref
+    from rentgen_core.local import _semantic_module
+    from rentgen_core.sources import SourceEntry, SourceRef
+
+    g, runtime, (lib, digest, _) = installed
+    module = _semantic_module(lib, digest)
+    identity = PROJECT, g.snapshot.snapshot_id
+    paths = list(g.contents)
+    assert len(paths) > 2
+    wanted = [paths[-1], paths[0]]
+    refs = [next(row for row in batch_refs(g) if row["relative_path"] == p) for p in wanted]
+    weak, events = {}, []
+
+    def entries():
+        # Mint fresh references. The test deliberately does not keep this
+        # inventory alive. Only the native transport owns the selected refs.
+        events.append("inventory")
+        result = []
+        for path, raw in g.contents.items():
+            ref = SourceRef(g.snapshot, "base", path, hashlib.sha256(raw).hexdigest())
+            weak[path] = weakref.ref(ref)
+            result.append(SourceEntry(ref, len(raw), None))
+        return tuple(result)
+
+    def read(ref):
+        gc.collect()
+        assert set(weak) == set(paths)
+        assert {p for p, pointer in weak.items() if pointer() is not None} == set(wanted)
+        assert weak[ref.relative_path]() is ref
+        events.append(ref.relative_path)
+        return g.contents[ref.relative_path]
+
+    session = SimpleNamespace(entries=entries, read_source=read, checkpoint=lambda: events.append("checkpoint"))
+    hooks = (lambda: events.append("exit"), lambda: events.append("authorize"), lambda: False)
+    response = json.loads(module.sources(str(runtime.registry_path), identity, json.dumps(refs), route, session, hooks))
+    page = response if not route[1] else response["result"]["source_batch"]
+    assert [row["ref"] for row in page["sources"]] == refs
+    assert [base64.b64decode(row["data"], validate=True) for row in page["sources"]] == [g.contents[p] for p in wanted]
+    assert events == ["authorize", "inventory", *wanted, "checkpoint", "exit", "authorize"]
+    gc.collect()
+    assert all(pointer() is None for pointer in weak.values())
+
+
+@native
+def test_batch_checks_even_unrequested_rows_and_counts_before_read(installed):
+    from rentgen_core.local import _semantic_module
+
+    g, runtime, (lib, digest, _) = installed
+    module = _semantic_module(lib, digest)
+    identity = PROJECT, g.snapshot.snapshot_id
+    refs = batch_refs(g)
+    valid, peer = refs[:2]
+    calls = []
+
+    def row(ref):
+        value = dict(ref, snapshot=SimpleNamespace(**ref["snapshot"]))
+        return SimpleNamespace(ref=SimpleNamespace(**value), size_bytes=len(g.contents[peer["relative_path"]]))
+
+    class Rows(list):
+        difference = 0
+
+        def __len__(self):
+            return super().__len__() + self.difference
+
+    requested = row(valid)
+    requested.size_bytes = len(g.contents[valid["relative_path"]])
+    other = row(peer)
+    hooks = (lambda: calls.append("exit"), lambda: None, lambda: False)
+    for neighbor, difference, expected in [
+        ([other, other], 0, "SEMANTIC_INVALID_SOURCE"),
+        ([other, requested], 0, "SEMANTIC_INVALID_SOURCE"),
+        ([row(dict(peer, raw_sha256="g" * 64))], 0, "SEMANTIC_INVALID_SOURCE"),
+        ([row(dict(peer, layer_id="base/foreign"))], 0, "SEMANTIC_INVALID_SOURCE"),
+        ([row(dict(peer, snapshot=dict(peer["snapshot"], manifest_hash="!" * 64)))], 0, "SEMANTIC_INVALID_SOURCE"),
+        ([other], -1, "SEMANTIC_INVALID_SOURCE"),
+        ([other], 1, "SEMANTIC_INVALID_SOURCE"),
+        ([other], 100000, "SEMANTIC_LIMIT_EXCEEDED"),
+    ]:
+        rows = Rows([requested, *neighbor])
+        rows.difference = difference
+        session = SimpleNamespace(entries=lambda: rows, read_source=lambda ref: calls.append(ref),
+                                  checkpoint=lambda: calls.append("checkpoint"))
+        with pytest.raises(CoreError) as failure:
+            module.sources(str(runtime.registry_path), identity, json.dumps([valid]), (False, None), session, hooks)
+        assert failure.value.code == expected
+        assert not calls
+
+
+@native
 @pytest.mark.parametrize("installed", [{f"Templates/M{i}.xml": bytes([65+i])*4096 for i in range(12)}], indirect=True)
 def test_native_batch_holds_only_requested_bytes_but_checks_every_peer(installed, monkeypatch, capsys):
     g, runtime, (lib, digest, _) = installed

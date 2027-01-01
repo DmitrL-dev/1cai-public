@@ -18,7 +18,7 @@ use rentgen_workbench_runtime::{
     },
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::Path,
     time::{Duration, Instant},
 };
@@ -98,13 +98,22 @@ impl Batch {
         })
     }
 
-    fn entries(&mut self, py: Python<'_>) -> PyResult<Vec<Entry>> {
+    fn entries(
+        &mut self,
+        py: Python<'_>,
+        requested: Option<&HashSet<String>>,
+    ) -> PyResult<Vec<Entry>> {
         let rows = self.session.bind(py).call_method0("entries")?;
         let len = rows.len()?;
         if len > 100_000 {
             return Err(invalid(py, Failure::Limit));
         }
-        let mut files = Vec::with_capacity(len);
+        // For source batches keep only the original references that can
+        // reach read_source. Peers still count towards the total and must be
+        // unique across the whole capture. The two sets are disjoint by path.
+        let wanted = requested.map_or(len, |paths| len.min(paths.len()));
+        let mut files = Vec::with_capacity(wanted);
+        let mut peers = HashSet::with_capacity(len - wanted);
         for row in rows.try_iter()? {
             let row = row?;
             let source = row.getattr("ref")?;
@@ -117,18 +126,30 @@ impl Batch {
                 || !pin.getattr("manifest_hash")?.eq(self.snapshot.as_str())?
                 || layer.contains('/')
                 || path_key(&path).is_err()
-                || self.refs.contains_key(&path)
-                || files.len() == len
+                || files.len() + peers.len() == len
             {
                 return Err(invalid(py, Failure::InvalidSource));
             }
+            let kept_path = if requested.is_some_and(|paths| !paths.contains(&path)) {
+                if !peers.insert(path) {
+                    return Err(invalid(py, Failure::InvalidSource));
+                }
+                None
+            } else {
+                if self.refs.contains_key(&path) {
+                    return Err(invalid(py, Failure::InvalidSource));
+                }
+                Some(path)
+            };
             let sha = hash(&source.getattr("raw_sha256")?.extract::<String>()?)
                 .map_err(|e| invalid(py, e))?;
             let size = row.getattr("size_bytes")?.extract()?;
-            self.refs.insert(path.clone(), source.unbind());
-            files.push(Entry { path, sha, size });
+            if let Some(path) = kept_path {
+                self.refs.insert(path.clone(), source.unbind());
+                files.push(Entry { path, sha, size });
+            }
         }
-        if files.len() != len {
+        if files.len() + peers.len() != len {
             return Err(invalid(py, Failure::InvalidSource));
         }
         Ok(files)
@@ -161,7 +182,11 @@ impl Capture for Batch {
     }
 
     fn inventory(&mut self) -> Result<Vec<Entry>> {
-        self.core(|this, py| this.entries(py))
+        self.core(|this, py| this.entries(py, None))
+    }
+
+    fn batch_inventory(&mut self, paths: &HashSet<String>) -> Result<Vec<Entry>> {
+        self.core(|this, py| this.entries(py, Some(paths)))
     }
 
     fn read(&mut self, entry: &Entry) -> Result<Vec<u8>> {

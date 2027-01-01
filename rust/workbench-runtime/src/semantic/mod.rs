@@ -96,6 +96,16 @@ pub struct Entry {
 pub trait Capture {
     fn authorize(&mut self) -> Result<()>;
     fn inventory(&mut self) -> Result<Vec<Entry>>;
+    /// A hint for a single bounded source batch. An optimized transport may
+    /// drop unrequested rows only after checking the full inventory, including
+    /// peer duplicates and the file limit. The caller still authenticates all
+    /// requested paths, digests and sizes before reading any source bytes.
+    fn batch_inventory(
+        &mut self,
+        _paths: &std::collections::HashSet<String>,
+    ) -> Result<Vec<Entry>> {
+        self.inventory()
+    }
     fn read(&mut self, entry: &Entry) -> Result<Vec<u8>>;
     /// Borrow an immutable reader-owned buffer for the duration of one
     /// operation. The callback cannot retain a reference to the bytes.

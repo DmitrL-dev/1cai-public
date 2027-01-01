@@ -189,7 +189,7 @@ impl BatchOutput<'_> {
         }
         check(source)?;
         source.authorize()?;
-        let files = source.inventory()?;
+        let files = source.batch_inventory(&unique)?;
         if files.len() > super::MAX_FILES {
             return Err(Failure::Limit);
         }
