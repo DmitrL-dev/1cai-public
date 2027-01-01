@@ -1,7 +1,7 @@
 // Reopen the exact Linux artifact on a separate runner. No server or native CLI.
 import {chromium, expect, firefox, webkit} from "@playwright/test";
 import {pasteWorkspace} from "./expense-workspace.mjs";
-import {checkStockRule} from "./expense-trial.mjs";
+import {checkReturnExample, checkStockRule} from "./expense-trial.mjs";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {readFileSync, writeFileSync} from "node:fs";
@@ -74,6 +74,12 @@ const trialCopy = verified(artifact("trial-copy.json"), receipt.trial_copy);
 assert.equal(receipt.trial_copy, trial.trial_sha256);
 const stockRule = JSON.parse(verified(artifact("stock-rule.json"), receipt.stock_rule));
 const stockRegister = JSON.parse(verified(artifact("stock-register.json"), receipt.stock_register));
+const links = receipt.reports.find(row => row.name === "stock-links");
+const returnInput = verified(artifact("stock-links.json"), links.scenario);
+const returnCopy = JSON.parse(returnInput);
+returnCopy.commands[1].lines[0].milli = 8000;
+const returnBytes = JSON.stringify(returnCopy);
+assert.equal(hash(returnBytes), links.trial_copy);
 assert.deepEqual(stockRegister.rule, stockRule);
 assert.deepEqual(stockRegister.edited, register);
 assert.equal(stockRule.scenario_sha256, receipt.trial_copy);
@@ -495,7 +501,7 @@ async function exercise(page) {
     text_steps: steps.length, rejection_step: rejection, rejection_line: decision, full_fragment: true,
     latest_step: steps.length, trace_matched: true, reopened_steps: saved.commands.length,
     receipt_verified: true, changed_decision_refused: true,
-    example: true, conditional_shortage: true, conditional_reverse: true,
+    example: true, returns_example: true, conditional_shortage: true, conditional_reverse: true,
     ...printChecks, ...queryChecks, stock_rule_matched: true, stock_register_matched: true,
     trial_matched: true, trial_copy_matched: true, trial_history_intact: true,
     correction_matched: true, correction_refused: true, invalid_utf8_preserved: true, file_reopens: fileReopens,
@@ -560,6 +566,9 @@ try {
   await page.click("#copy-open");
   assert.deepEqual(JSON.parse(await page.inputValue("#scenario-json")), expected.scenario);
   await page.click("#copy-close");
+  await page.reload();
+  assert.equal(page.url(), url);
+  await checkReturnExample(page, returnInput, returnBytes);
   await page.reload();
   assert.equal(page.url(), url);
   const checks = await exercise(page);

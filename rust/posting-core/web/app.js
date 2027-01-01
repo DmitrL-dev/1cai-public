@@ -1270,7 +1270,11 @@
       const columns = element("div", "", "rule-sides");
       columns.append(returnSide(scenario, change, "original", "Исходный код", comparison.original),
         returnSide(scenario, change, "edited", "Копия", comparison.edited));
-      section.append(title, columns);
+      section.append(title);
+      if (!comparison.rule.movement_changes.includes(change.step)) {
+        section.append(element("p", "Товары и количество совпадают. Сравните, какую выдачу отменили в каждой версии."));
+      }
+      section.append(columns);
       result.append(section);
     }
     return result;
@@ -1412,7 +1416,7 @@
     trialFit.textContent = trialFit.hidden ? "" : "Подставить " + quantity(limit) + " " + unit;
   }
 
-  trialOpen.addEventListener("click", () => {
+  function openTrial() {
     if (!inspection.open || trialOpen.hidden || !fragment) return;
     const rows = trialLines();
     byId("trial-context").textContent = report.scenario.commands[inspected].document +
@@ -1427,12 +1431,16 @@
     trialLine.selectedIndex = canFit >= 0 ? canFit : rows.findLastIndex(row => row.available < row.total);
     selectTrialLine();
     openDialog(trialDialog, "trial-title");
-  });
+  }
+  trialOpen.addEventListener("click", openTrial);
   trialLine.addEventListener("change", selectTrialLine);
   trialInput.addEventListener("input", clearTrial);
-  trialFit.addEventListener("click", () => {
+  function fitTrial() {
     clearTrial();
     trialInput.value = quantity(trialLines()[trialLine.selectedIndex].limit);
+  }
+  trialFit.addEventListener("click", () => {
+    fitTrial();
     trialInput.focus();
     trialInput.select();
   });
@@ -2049,15 +2057,35 @@
   const pasteResult = byId("paste-result");
   let replacement = null;
 
-  function openValidated(result, refusal = -1) {
+  function compareExampleReturns() {
+    openTrial();
+    if (!trialDialog.open || trialFit.hidden) return;
+    fitTrial();
+    runTrial();
+    if (!reviewedTrial) return;
+    // Focus the first changed cancellation after the normal comparison
+    // has been calculated. No draft, command or saved rule is changed.
+    stockRule.addEventListener("toggle", () => {
+      if (!trialDialog.open || !stockRule.open) return;
+      const heading = ruleResult.querySelector(".rule-return h3") || stockRule.querySelector("summary");
+      if (heading.tagName === "H3") heading.tabIndex = -1;
+      heading.focus({preventScroll: true});
+      heading.scrollIntoView({block: "start"});
+    }, {once: true});
+    stockRule.open = true;
+  }
+
+  function openValidated(result, tutorial = null) {
     if (exchange.open) exchange.close();
     load(result);
-    if (refusal >= 0) {
+    if (tutorial) {
+      const {refusal, compareReturns} = tutorial;
       inspect(refusal);
       notice("Открыт учебный пример. Выбран шаг " + (refusal + 1) + " из " + report.trace.steps.length + ".");
       byId("inspect-open").focus({preventScroll: true});
       openInspection();
       if (!fragment) return;
+      if (compareReturns) return compareExampleReturns();
       openRecording();
       findShortage();
       debugFeedback.scrollIntoView({block: "nearest"});
@@ -2130,11 +2158,11 @@
     offerReplacement(result, result.workspace ? null : prepareAdvance(result, raw));
   }
 
-  byId("example-refusal").addEventListener("click", () => {
+  function showExample(button, compareReturns) {
     if (report.trace.steps.length) return;
     let example;
     try {
-      const bytes = Uint8Array.from(atob(byId("example-refusal").dataset.scenario), c => c.charCodeAt(0));
+      const bytes = Uint8Array.from(atob(button.dataset.scenario), c => c.charCodeAt(0));
       example = window.expenseRunText(new TextDecoder("utf-8", {fatal: true}).decode(bytes));
     } catch {
       example = null;
@@ -2142,15 +2170,18 @@
     const refusal = example?.ok === true
       ? example.report.trace.steps.findIndex(step => step.status === "INSUFFICIENT_STOCK") : -1;
     if (refusal < 0) return notice("Не удалось проверить учебный пример. Ввод сохранён в форме.", true);
-    if (canReplaceDirectly()) return openValidated(example, refusal);
+    const tutorial = {refusal, compareReturns};
+    if (canReplaceDirectly()) return openValidated(example, tutorial);
     // A tutorial can only replace a workspace after confirmation. It must
     // never be offered as a continuation of the user's warehouse history.
-    offerReplacement(example, null, refusal);
-  });
+    offerReplacement(example, null, tutorial);
+  }
+  byId("example-refusal").addEventListener("click", event => showExample(event.currentTarget, false));
+  byId("example-returns").addEventListener("click", event => showExample(event.currentTarget, true));
 
-  function offerReplacement(result, advance, refusal = -1) {
-    replacement = { result, advance, refusal };
-    byId("replace-title").textContent = refusal >= 0 ? "Открыть пример вместо текущего ввода?" :
+  function offerReplacement(result, advance, tutorial = null) {
+    replacement = { result, advance, tutorial };
+    byId("replace-title").textContent = tutorial ? "Открыть пример вместо текущего ввода?" :
       result.workspace ? "Открыть рабочую копию?" : "Как открыть историю?";
     byId("advance-info").hidden = !advance;
     byId("advance-info").textContent = advance?.message || "";
@@ -2184,7 +2215,7 @@
   byId("replace-confirm").addEventListener("click", () => {
     const selected = replacement;
     replaceDialog.close();
-    if (selected) openValidated(selected.result, selected.refusal);
+    if (selected) openValidated(selected.result, selected.tutorial);
   });
 
   // A delayed read cannot replace a newer edit, import or dialog.

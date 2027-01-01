@@ -2,7 +2,7 @@
 // no substitute for the library compiled into this exact offline document.
 import {chromium, expect} from "@playwright/test";
 import {exerciseImpact} from "./expense-impact.mjs";
-import {checkReturnLinks, checkStockRule, checkTrial} from "./expense-trial.mjs";
+import {checkReturnExample, checkReturnLinks, checkStockRule, checkTrial} from "./expense-trial.mjs";
 import {pasteWorkspace, reopenWorkspace, saveEditedWorkspace} from "./expense-workspace.mjs";
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
@@ -55,6 +55,19 @@ assert.deepEqual(execFileSync(cli, ["compare-stock-rule", "-"], {input: trialCop
 assert.equal(stockRule.scenario_sha256, hash(trialCopy));
 assert.deepEqual(stockRule.first.edited, expected.trace.steps[5]);
 assert.deepEqual(stockRule.first.original.movements, trialExpected.steps[0].after.movements);
+const returnExample = (() => {
+  const path = resolve(fixtures, "stock-links.json");
+  const input = readFileSync(path);
+  const trial = execFileSync(cli, ["trial", path, "-"], {
+    input: JSON.stringify({step: 2, line: 1, new_milli: 8000}), timeout: 10000,
+  });
+  const copy = execFileSync(cli, ["trial-copy", path, "-"], {input: trial, timeout: 10000});
+  const variant = JSON.parse(input);
+  variant.commands[1].lines[0].milli = 8000;
+  assert.deepEqual(JSON.parse(copy), variant);
+  assert.equal(JSON.stringify(variant), copy.toString("utf8"));
+  return {input, copy};
+})();
 const workspaceInput = readFileSync(resolve(fixtures, "workspace.json"));
 const workspace = readFileSync(resolve(output, "workspace.json"), "utf8");
 const advanceHistory = readFileSync(resolve(output, "advance-history.json"));
@@ -531,6 +544,10 @@ await openOffline("workbook-html", 1280, 970, async page => {
   await frame.locator("#new").click();
   await frame.locator("#confirm-new").click();
   await expect(frame.locator("#history button")).toHaveCount(0);
+  await checkReturnExample(frame, returnExample.input, returnExample.copy.toString("utf8"));
+  await frame.locator("#new").click();
+  await frame.locator("#confirm-new").click();
+  await expect(frame.locator("#history button")).toHaveCount(0);
   await frame.locator("#new").click();
   await frame.locator("#new-warehouse").fill("TEST-ENTER");
   await frame.locator("#new-warehouse").press("Enter");
@@ -619,7 +636,7 @@ await openOffline("workbook-html", 1280, 970, async page => {
   await frame.locator("#compare-close").click();
   await frame.locator("#lines input").first().fill("2,125");
   const work = await pasteWorkspace(frame, workspace, advanced, true);
-  return {...work, example: true, example_cancelled: true, workspace: hash(workspace), steps: 10, text_transfer: true, native_session: false, html: hash(unpacked),
+  return {...work, example: true, example_cancelled: true, returns_example: true, workspace: hash(workspace), steps: 10, text_transfer: true, native_session: false, html: hash(unpacked),
     sandbox: "allow-scripts", focus_checked: ["replace", "inspect", "register", "impact", "trial", "compare"],
     trial_history_intact: true, trial_copy: hash(trialCopy), stock_rule: hash(ruleBytes),
     stock_register: hash(stockRegisterBytes), local_actions: ["new-key", "post-key", "new-click", "post-click"]};
@@ -707,15 +724,7 @@ await openOffline("trial-reopened", 1024, 820, async page => {
 });
 
 await openOffline("stock-links", 1024, 820, async page => {
-  const path = resolve(fixtures, "stock-links.json");
-  const input = readFileSync(path);
-  const trial = execFileSync(cli, ["trial", path, "-"], {
-    input: JSON.stringify({step: 2, line: 1, new_milli: 8000}), timeout: 10000,
-  });
-  const copy = execFileSync(cli, ["trial-copy", path, "-"], {input: trial, timeout: 10000});
-  const variant = JSON.parse(input);
-  variant.commands[1].lines[0].milli = 8000;
-  assert.deepEqual(JSON.parse(copy), variant);
+  const {input, copy} = returnExample;
   const raw = execFileSync(cli, ["compare-stock-register", "-"], {input: copy, timeout: 10000});
   const books = JSON.parse(raw);
   assert.equal(books.rule.scenario_sha256, hash(copy));
@@ -733,6 +742,20 @@ await openOffline("stock-links", 1024, 820, async page => {
   writeFileSync(resolve(output, "stock-links-register.json"), raw, {flag: "wx"});
   return {scenario: hash(input), trial_copy: hash(copy), stock_register: hash(raw),
     links: books.reversal_changes, history_intact: true};
+});
+
+await openOffline("stock-links-narrow", 360, 800, async (page, fits) => {
+  const {input, copy} = returnExample;
+  let screenshot;
+  await checkReturnExample(page, input, copy.toString("utf8"), {confirm: true, capture: async () => {
+    await fits();
+    const result = page.locator("#stock-rule-result");
+    assert.ok(await result.evaluate(node => node.scrollWidth <= node.clientWidth));
+    screenshot = hash(await page.screenshot({path: resolve(output, "stock-links-narrow.png"), animations: "disabled"}));
+  }});
+  assert.ok(screenshot);
+  return {scenario: hash(input), trial_copy: hash(copy), screenshot, history_intact: true,
+    cancelled_intact: true, confirmed: true, focus_on_reversal: true};
 });
 
 let downloadedWorkspace;

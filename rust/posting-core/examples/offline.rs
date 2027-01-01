@@ -87,6 +87,10 @@ fn main() -> std::io::Result<()> {
             "/*EXPENSE_EXAMPLE*/",
             STANDARD.encode(include_str!("../fixtures/expense.json").replace("\r\n", "\n")),
         ),
+        (
+            "/*RETURNS_EXAMPLE*/",
+            STANDARD.encode(include_str!("../fixtures/stock-links.json").replace("\r\n", "\n")),
+        ),
         ("/*RENTGEN_STYLE*/", style),
         ("/*RENTGEN_HOST*/", host),
         ("/*RENTGEN_APP*/", app),

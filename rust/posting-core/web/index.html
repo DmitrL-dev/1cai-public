@@ -121,7 +121,10 @@
         </div>
         <div id="empty" class="hint">
           <p>Здесь появятся проведения, отмены и отказы.</p>
-          <button type="button" id="example-refusal" data-scenario="/*EXPENSE_EXAMPLE*/" aria-haspopup="dialog">Открыть пример с отказом</button>
+          <div class="history-examples" role="group" aria-label="Учебные примеры">
+            <button type="button" id="example-refusal" data-scenario="/*EXPENSE_EXAMPLE*/" aria-haspopup="dialog">Открыть пример с отказом</button>
+            <button type="button" id="example-returns" data-scenario="/*RETURNS_EXAMPLE*/" aria-haspopup="dialog">Сравнить возврат 8 м</button>
+          </div>
         </div>
         <ol id="history" reversed></ol>
       </section>

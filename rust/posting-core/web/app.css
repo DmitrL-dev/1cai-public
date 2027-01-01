@@ -137,7 +137,8 @@ header { background: white; border-bottom: 1px solid var(--line); }
 .count { font-size: 13px; }
 .hint { padding: 0 var(--pad) 22px; font-size: 14px; }
 #empty p { margin: 0 0 12px; }
-#example-refusal { max-width: 100%; color: var(--blue); }
+.history-examples { display: flex; flex-wrap: wrap; gap: 8px; }
+.history-examples button { max-width: 100%; color: var(--blue); white-space: normal; }
 #limit, #correction-limit { padding-top: 12px; }
 #correction-error:not(:empty) {
   margin: 0 var(--pad) 16px;

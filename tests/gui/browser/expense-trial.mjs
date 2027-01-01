@@ -81,12 +81,50 @@ export async function checkReturnLinks(page, input, copy, expected) {
   await expect(el("#trial-quantity")).toHaveValue("8");
   await el("#trial-run").click();
   await el("#stock-rule > summary").press("Enter");
+  await verifyReturns(el, input, copy);
+  assert.deepEqual(await page.evaluate(raw => window.expenseStockRegister(raw), copy), {ok: true, comparison: expected});
+}
+
+// Use the embedded teaching example with no file picker. Both saved-page
+// and isolated Workbook checks must finish on the untouched rejection.
+export async function checkReturnExample(root, input, copy, {confirm = false, capture} = {}) {
+  const el = selector => root.locator(selector);
+  const open = el("#example-returns");
+  await expect(open).toHaveText("Сравнить возврат 8 м");
+  if (confirm) {
+    const field = el("#lines input").first();
+    await field.fill("17,25");
+    await open.press("Enter");
+    await expect(el("#replace-cancel")).toBeFocused();
+    await expect(el("#advance-history")).toBeHidden();
+    await el("#replace-cancel").press("Enter");
+    await expect(field).toHaveValue("17,25");
+    await expect(el("#history button")).toHaveCount(0);
+    await open.press("Enter");
+    await expect(el("#replace-cancel")).toBeFocused();
+    await el("#replace-confirm").press("Enter");
+  } else {
+    await open.press("Enter");
+  }
+  const title = el("#stock-rule-result .rule-return h3").first();
+  await expect(title).toBeFocused();
+  await expect(title).toBeInViewport();
+  await expect(el("#trial-quantity")).toHaveValue("8");
+  await expect(el("#history button")).toHaveCount(9);
+  await expect(open).toBeHidden();
+  if (capture) await capture();
+  await verifyReturns(el, input, copy);
+}
+
+async function verifyReturns(el, input, copy) {
   const changes = el("#stock-rule-result .rule-return");
   await expect(changes.locator("h3")).toHaveText([
     "Шаг 5 · Отмена RN-002", "Шаг 8 · Отмена RN-004", "Шаг 9 · Отмена RN-003",
   ]);
   const refused = "Отмена отклонена. Товар не вернулся.";
-  await expect(changes.locator("p")).toHaveText([
+  await expect(changes.locator(":scope > p")).toHaveCount(1);
+  await expect(changes.first().locator(":scope > p")).toContainText("Товары и количество совпадают.");
+  await expect(changes.locator(".rule-side p")).toHaveText([
     "CABLE +8 м", "CABLE +8 м", refused, "CABLE +5 м", "CABLE +10 м", refused,
   ]);
   for (const [i, origins] of [[0, [2, 4]], [1, [null, 7]], [2, [6, null]]]) {
@@ -107,10 +145,9 @@ export async function checkReturnLinks(page, input, copy, expected) {
   await expect(changes.locator("details[open]")).toHaveCount(4);
   await el("#trial-show").press("Enter");
   await expect(el("#trial-json")).toHaveValue(copy);
-  assert.deepEqual(await page.evaluate(raw => window.expenseStockRegister(raw), copy), {ok: true, comparison: expected});
   await el("#trial-close").click();
   await el("#inspect-close").click();
-  await expect(rejected).toHaveAttribute("aria-current", "step");
+  await expect(el('#history button[data-step="2"]')).toHaveAttribute("aria-current", "step");
   await expect(el("#status")).toHaveAttribute("data-status", "INSUFFICIENT_STOCK");
   await el("#copy-open").click();
   assert.deepEqual(JSON.parse(await el("#scenario-json").inputValue()), JSON.parse(input));
