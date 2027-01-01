@@ -108,6 +108,13 @@ fn execute() -> Result<bool, &'static str> {
                 Err("LINUX_JOURNAL_REQUIRED")
             }
         }
+        [action, path, change] if action == "trial" && !(path == "-" && change == "-") => {
+            print(rentgen_posting_core::trial::preview(
+                &read(path, MAX_SCENARIO, "INVALID_SCENARIO")?,
+                &read(change, MAX_OPERATION, "INVALID_TRIAL")?,
+            )?)?;
+            Ok(true)
+        }
         [action, path, change] if action == "correct" && !(path == "-" && change == "-") => {
             let input = read(path, MAX_SCENARIO, "INVALID_SCENARIO")?;
             let change = read(change, MAX_OPERATION, "INVALID_CORRECTION")?;
@@ -192,6 +199,7 @@ fn execute() -> Result<bool, &'static str> {
             println!("rentgen-expense transfer-plan SCENARIO REPORT RUN_ID");
             #[cfg(target_os = "linux")]
             println!("rentgen-expense journal transfer NEW_DIR SCENARIO REPORT RUN_ID TRUSTED_PLAN_SHA256 THROUGH");
+            println!("rentgen-expense trial <scenario.json|-> <change.json|->");
             println!("rentgen-expense correct <scenario.json|-> <change.json|->");
             println!("rentgen-expense describe\nrentgen-expense attest <scenario.json|->\nrentgen-expense verify-receipt <scenario.json|-> <receipt.json|->");
             println!("rentgen-expense run <scenario.json|->\nrentgen-expense run-bsl <scenario.json|->\nrentgen-expense explain-bsl <scenario.json|->\nrentgen-expense debug-bsl <scenario.json|-> STEP\nrentgen-expense register <scenario.json|-> AFTER THROUGH\nrentgen-expense compare <scenario.json|-> <report.json|->");

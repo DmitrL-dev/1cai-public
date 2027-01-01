@@ -65,6 +65,12 @@ assert.deepEqual(query.rows, [["CABLE", 107500, 7500, 12500, 112500]]);
 const model = JSON.parse(verified(artifact("application.json"), receipt.application));
 const attestation = verified(artifact("replay-receipt.json"), receipt.replay_receipt);
 const proof = JSON.parse(attestation);
+const trialInput = JSON.parse(verified(fixture("trial.json"), receipt.trial_input));
+const trial = JSON.parse(verified(artifact("trial.json"), receipt.trial));
+assert.deepEqual(trialInput, {step: 6, line: 3, new_milli: 47500});
+assert.deepEqual(trial, JSON.parse(readFileSync(fixture("trial-expected.json"), "utf8")));
+assert.equal(trial.scenario_sha256, proof.scenario_sha256);
+assert.equal(trial.source_sha256, receipt.client_module);
 const printForm = JSON.parse(verified(artifact("print-form.json"), receipt.print_form));
 assert.equal(printForm.scenario_sha256, proof.scenario_sha256);
 assert.deepEqual([printForm.issued_at, printForm.verified_through, printForm.revision], [9, 10, 3]);
@@ -266,6 +272,49 @@ async function checkQuery(page, target) {
   };
 }
 
+async function checkTrial(page) {
+  const snapshot = () => page.evaluate(() => ({
+    draft: Array.from(document.querySelectorAll("#invoice input, #invoice select"), e => [e.value, e.disabled]),
+    history: Array.from(document.querySelectorAll("#history button"), e =>
+      [e.dataset.step, e.getAttribute("aria-current"), e.textContent]),
+    ledger: Array.from(document.querySelectorAll("#step, #status, #movements tr, #balances tr"), e => e.textContent),
+  }));
+  const before = await snapshot();
+  assert.deepEqual(await page.evaluate(([data, edit]) => window.expenseTrial(data, edit),
+    [expected.scenario, trialInput]), {ok: true, trial});
+
+  const open = page.locator("#trial-open");
+  const dialog = page.locator("#trial-dialog");
+  const quantity = page.locator("#trial-quantity");
+  const rows = page.locator("#trial-steps > li");
+  // Keyboard activation gives the nested dialog a focused opener in WebKit too.
+  await expect(open).toBeVisible();
+  await open.press("Enter");
+  await expect(dialog).toBeVisible();
+  await expect(page.locator("#trial-line")).toHaveValue(String(trialInput.line));
+  await expect(quantity).toHaveValue("50");
+  await page.click("#trial-fit");
+  await expect(quantity).toHaveValue("47,5");
+  await expect(page.locator("#trial-result")).toBeHidden();
+  await page.click("#trial-run");
+  await expect(page.locator("#trial-result")).toBeVisible();
+  await expect(page.locator("#trial-error")).toBeHidden();
+  await expect(page.locator("#trial-total")).toContainText("110 → 107,5 м");
+  const transitions = await rows.evaluateAll(items =>
+    items.map(({dataset}) => [Number(dataset.step), dataset.before, dataset.after]));
+  assert.deepEqual(transitions, trial.steps.map(row => [row.step, row.before.status, row.after.status]));
+  await expect(rows.locator("[data-ok] strong")).toHaveText([
+    "Недостаточно товара на складе", "Проведено", "Проведено", "Ревизия документа устарела",
+    "Отменяет шаг 7", "Отменяет шаг 6",
+  ]);
+  assert.deepEqual(await snapshot(), before);
+  await page.click("#trial-close");
+  await expect(dialog).toBeHidden();
+  await expect(page.locator("#inspect-dialog")).toBeVisible();
+  await expect(open).toBeFocused();
+  assert.deepEqual(await snapshot(), before);
+}
+
 async function exercise(page) {
   const history = page.locator("#history button");
   const entry = n => page.locator("#history button[data-step='" + n + "']");
@@ -322,6 +371,7 @@ async function exercise(page) {
   await expect(page.locator("#inspect-dialog")).toBeVisible();
   await expect(page.locator("#inspect-title")).toHaveText("Разбор шага " + rejection);
   await expect(page.locator("#inspect-context")).toContainText(denied.document);
+  await checkTrial(page);
   await expect(page.locator("#inspect-status")).toHaveAttribute("data-status", denied.status);
   await expect(page.locator("#inspect-match")).toHaveAttribute("data-matched", "true");
   await expect(page.locator("#inspect-sha256")).toHaveText(receipt.client_module);
@@ -339,6 +389,9 @@ async function exercise(page) {
   await page.click("#inspect-close");
   await expect(entry(rejection)).toHaveAttribute("aria-current", "step");
   await checkLedger(page, denied);
+  await page.click("#copy-open");
+  assert.deepEqual(JSON.parse(await page.inputValue("#scenario-json")), expected.scenario);
+  await page.click("#copy-close");
   await page.click("#latest");
   await expect(entry(steps.length)).toHaveAttribute("aria-current", "step");
   await checkLedger(page, steps.at(-1));
@@ -397,7 +450,7 @@ async function exercise(page) {
     text_steps: steps.length, rejection_step: rejection, rejection_line: decision, full_fragment: true,
     latest_step: steps.length, trace_matched: true, reopened_steps: saved.commands.length,
     receipt_verified: true, changed_decision_refused: true,
-    ...printChecks, ...queryChecks,
+    ...printChecks, ...queryChecks, trial_matched: true, trial_history_intact: true,
     correction_matched: true, correction_refused: true, invalid_utf8_preserved: true, file_reopens: fileReopens,
     replayed: true, posted_revision: 3, cable_milli: 119999,
   };
@@ -469,6 +522,7 @@ try {
     client_module: receipt.client_module, explanation: receipt.explanation, debug: receipt.debug,
     register: receipt.register, saved: savedHash,
     query_input: receipt.query_input, query: receipt.query, print_form: receipt.print_form,
+    trial_input: receipt.trial_input, trial: receipt.trial,
     application: receipt.application, replay_receipt: receipt.replay_receipt,
     corrected: receipt.corrected, correction_journal: receipt.correction_journal,
     native_session: false, offline: true, requests, page_errors: pageErrors, checks,

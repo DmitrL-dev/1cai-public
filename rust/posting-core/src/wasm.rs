@@ -79,6 +79,8 @@ pub extern "C" fn expense_execute(kind: u32, split: usize) -> usize {
                     .map(|preview| json!({"ok":true, "preview":preview})),
                 _ => Err("INVALID_RANGE"),
             },
+            12 => crate::trial::preview(scenario, report)
+                .map(|trial| json!({"ok":true, "trial":trial})),
             _ => Err("INVALID_SCENARIO"),
         }
     } else {

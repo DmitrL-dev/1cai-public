@@ -1107,6 +1107,171 @@
     });
   }
 
+  const trialOpen = byId("trial-open");
+  const trialDialog = byId("trial-dialog");
+  const trialLine = byId("trial-line");
+  const trialInput = byId("trial-quantity");
+  const trialFit = byId("trial-fit");
+  const trialResult = byId("trial-result");
+  const trialError = byId("trial-error");
+
+  function clearTrial() {
+    trialResult.hidden = trialError.hidden = true;
+    trialInput.setCustomValidity("");
+    byId("trial-stock").open = false;
+    byId("trial-steps").replaceChildren();
+    byId("trial-balances").replaceChildren();
+  }
+
+  // The selected step was rejected. Its balances are the available stock
+  // before posting. Count every occurrence of the same SKU in this command.
+  function trialLines() {
+    const rows = report.scenario.commands[inspected].lines;
+    const stock = new Map(report.trace.steps[inspected].balances.map(row => [row.sku, row.milli]));
+    const totals = new Map();
+    for (const {sku, milli} of rows) totals.set(sku, (totals.get(sku) || 0) + milli);
+    return rows.map(({sku, milli}) => {
+      const available = stock.get(sku);
+      const total = totals.get(sku);
+      return {sku, milli, available, total, limit:available - (total - milli), unit:product(sku).unit};
+    });
+  }
+
+  function selectTrialLine() {
+    clearTrial();
+    const {sku, milli, available, total, limit, unit} = trialLines()[trialLine.selectedIndex];
+    trialInput.value = quantity(milli);
+    byId("trial-label").textContent = "Новое количество, " + unit;
+    const other = total - milli;
+    byId("trial-hint").textContent = sku + " · Доступно " + quantity(available) + " " + unit +
+      (other ? " · В других строках " + quantity(other) + " " + unit : "") +
+      (limit <= 0 ? ". Одной этой правки не хватит." : "");
+    trialFit.hidden = limit <= 0 || limit >= milli;
+    trialFit.textContent = trialFit.hidden ? "" : "Подставить " + quantity(limit) + " " + unit;
+  }
+
+  trialOpen.addEventListener("click", () => {
+    if (!inspection.open || trialOpen.hidden || !fragment) return;
+    const rows = trialLines();
+    byId("trial-context").textContent = report.scenario.commands[inspected].document +
+      " · Шаг " + (inspected + 1) + " · " + report.scenario.warehouse;
+    trialLine.replaceChildren(...rows.map(({sku, milli, unit}, i) => {
+      const option = element("option", (i + 1) + ". " + sku + " · " + quantity(milli) + " " + unit);
+      option.value = i + 1;
+      return option;
+    }));
+    // Prefer the last line whose reduction can cover its item's shortfall.
+    const canFit = rows.findLastIndex(row => row.limit > 0 && row.available < row.total);
+    trialLine.selectedIndex = canFit >= 0 ? canFit : rows.findLastIndex(row => row.available < row.total);
+    selectTrialLine();
+    openDialog(trialDialog, "trial-title");
+  });
+  trialLine.addEventListener("change", selectTrialLine);
+  trialInput.addEventListener("input", clearTrial);
+  trialFit.addEventListener("click", () => {
+    clearTrial();
+    trialInput.value = quantity(trialLines()[trialLine.selectedIndex].limit);
+    trialInput.focus();
+    trialInput.select();
+  });
+  trialDialog.addEventListener("close", () => {
+    if (trialDialog.open) return;
+    clearTrial();
+    trialLine.replaceChildren();
+    trialInput.value = "";
+    if (inspection.open && !trialOpen.hidden) trialOpen.focus({ preventScroll:true });
+  });
+
+  function trialOutcome(outcome, label) {
+    const group = document.createElement("div");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", label);
+    group.dataset.label = label;
+    group.dataset.ok = outcome.status === "OK";
+    const status = outcome.status !== "OK" ? (reasons[outcome.status] || outcome.status) :
+      outcome.reverses_step ? "Отменяет шаг " + outcome.reverses_step : "Проведено";
+    group.append(element("strong", status),
+      element("small", "BSL · стр. " + outcome.decision + " · Рев. " + outcome.revision +
+        (outcome.status !== "OK" && outcome.posted ? " · Проведена ранее" : "")));
+    if (outcome.movements.length) {
+      const moves = outcome.movements.map(({sku, delta_milli}) =>
+        sku + " " + (delta_milli > 0 ? "+" : "") + quantity(delta_milli) + " " + product(sku).unit);
+      group.append(element("div", moves.join(" · "), "trial-changes"));
+    }
+    return group;
+  }
+
+  function trialStep(change) {
+    const row = document.createElement("li");
+    row.dataset.step = change.step;
+    row.dataset.before = change.before.status;
+    row.dataset.after = change.after.status;
+    const head = document.createElement("div");
+    head.append(element("strong", "Шаг " + change.step), element("code", change.document),
+      element("small", change.op === "post" ? "Проведение" : "Отмена"));
+    row.append(head, trialOutcome(change.before, "В истории"), trialOutcome(change.after, "В пробном расчёте"));
+    return row;
+  }
+
+  function renderTrial(data) {
+    const accepted = data.steps[0].after.status === "OK";
+    const unit = product(data.sku).unit;
+    const later = data.steps.length - 1;
+    byId("trial-verdict").dataset.tone = accepted ? "success" : "error";
+    byId("trial-summary").textContent = (accepted ? "Проведение пройдёт." : "Отказ сохранится.") +
+      (later ? " Последующих шагов с изменениями — " + later + "." : " Дальнейших изменений нет.");
+    byId("trial-total").textContent = data.sku + " во всех строках · " +
+      quantity(data.requested_milli) + " → " + quantity(data.trial_requested_milli) + " " + unit +
+      " · Доступно " + quantity(data.available_milli) + " " + unit;
+    byId("trial-steps").replaceChildren(...data.steps.map(trialStep));
+    const same = data.balances.every(item => item.before_milli === item.after_milli);
+    byId("trial-stock-title").textContent = same ? "Конечные остатки совпадают" : "Как изменятся конечные остатки";
+    byId("trial-balances").replaceChildren(...data.balances.map(({sku, before_milli, after_milli}) => {
+      const row = document.createElement("li");
+      row.dataset.sku = sku;
+      row.append(element("code", sku), element("span", quantity(before_milli) + " → " +
+        quantity(after_milli) + " " + product(sku).unit));
+      return row;
+    }));
+    trialResult.hidden = false;
+  }
+
+  function runTrial() {
+    clearTrial();
+    const value = readQuantity(trialInput);
+    if (value === null) return;
+    const row = trialLines()[trialLine.selectedIndex];
+    if (row.milli === value) {
+      trialInput.setCustomValidity("Укажите количество, которое отличается от исходного.");
+      trialInput.reportValidity();
+      return;
+    }
+    const change = {step:inspected + 1, line:trialLine.selectedIndex + 1, new_milli:value};
+    try {
+      const {ok, trial} = window.expenseTrial(report.scenario, change);
+      if (ok && trial.schema === "rentgen.expense.trial/1" && trial.warehouse === report.scenario.warehouse &&
+          trial.source_sha256 === fragment.source.sha256 && trial.step === change.step && trial.line === change.line &&
+          trial.sku === row.sku && trial.old_milli === row.milli && trial.new_milli === value &&
+          trial.available_milli === row.available && trial.requested_milli === row.total &&
+          trial.trial_requested_milli === row.total - row.milli + value &&
+          trial.steps[0].step === change.step && trial.steps[0].before.status === "INSUFFICIENT_STOCK") {
+        renderTrial(trial);
+        return;
+      }
+    } catch {
+      clearTrial();
+    }
+    trialError.textContent = "Не удалось сверить пробный расчёт с историей. Данные не изменились.";
+    trialError.hidden = false;
+  }
+
+  byId("trial-run").addEventListener("click", runTrial);
+  trialInput.addEventListener("keydown", event => {
+    if (event.key !== "Enter" || event.isComposing || event.repeat) return;
+    event.preventDefault();
+    runTrial();
+  });
+
   const inspection = byId("inspect-dialog");
   const sourceArea = byId("inspect-source");
   const sourceToggle = byId("source-toggle");
@@ -1149,6 +1314,7 @@
     byId("inspect-title").textContent = "Разбор шага " + (inspected + 1);
     byId("inspect-context").textContent = selected.document +
       (selected.op === "post" ? " · Проведение" : " · Отмена проведения");
+    trialOpen.hidden = true;
     byId("inspect-result").hidden = true;
     const error = byId("inspect-error");
     error.hidden = true;
@@ -1183,6 +1349,7 @@
     match.dataset.matched = result.matched;
     match.textContent = result.matched ? "Весь сценарий совпадает с эталонным расчётом." :
       "Первое расхождение с эталоном — " + result.path + ". Эталонный статус этого шага — " + selected.status + ".";
+    trialOpen.hidden = !result.matched || step.status !== "INSUFFICIENT_STOCK" || selected.status !== step.status;
     byId("inspect-line").textContent = decision;
     byId("inspect-sha256").textContent = result.source.sha256;
     byId("inspect-result").hidden = false;

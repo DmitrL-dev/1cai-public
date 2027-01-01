@@ -2,6 +2,7 @@
 // no substitute for the library compiled into this exact offline document.
 import {chromium, expect} from "@playwright/test";
 import {exerciseImpact} from "./expense-impact.mjs";
+import {checkTrial} from "./expense-trial.mjs";
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
@@ -35,6 +36,13 @@ const workbook = readFileSync(resolve(output, "Workbook.bsl"), "utf8");
 const explanation = JSON.parse(readFileSync(resolve(output, "explanation.json"), "utf8"));
 const recording = JSON.parse(readFileSync(resolve(output, "debug.json"), "utf8"));
 const register = JSON.parse(readFileSync(resolve(output, "register.json"), "utf8"));
+const trialInput = readFileSync(resolve(fixtures, "trial.json"));
+const trialBytes = readFileSync(resolve(output, "trial.json"));
+const trialExpected = JSON.parse(trialBytes);
+assert.deepEqual(JSON.parse(trialInput), {step: 6, line: 3, new_milli: 47500});
+assert.deepEqual(trialExpected, JSON.parse(readFileSync(resolve(fixtures, "trial-expected.json"))));
+assert.deepEqual(execFileSync(cli, ["trial", resolve(fixtures, "expense.json"), "-"],
+  {input: trialInput, timeout: 10000}), trialBytes);
 const queryInput = readFileSync(resolve(fixtures, "query.json"));
 const queryBytes = readFileSync(resolve(output, "query.json"));
 const query = JSON.parse(queryBytes);
@@ -514,6 +522,27 @@ await openOffline("workbook-html", 1280, 970, async page => {
     await expect(frame.locator("#" + name + "-dialog")).toBeHidden();
     await expect(open).toBeFocused();
   }
+  const rejectedStep = frame.locator("#history button[data-step='6']");
+  await rejectedStep.click();
+  await frame.locator("#inspect-open").press("Enter");
+  await frame.locator("#trial-open").press("Enter");
+  await expect(frame.locator("#trial-title")).toBeFocused();
+  await frame.locator("#trial-fit").press("Enter");
+  await expect(frame.locator("#trial-quantity")).toHaveValue("47,5");
+  await frame.locator("#trial-quantity").press("Enter");
+  await expect(frame.locator("#trial-steps > li")).toHaveCount(3);
+  await expect(frame.locator('#trial-steps > li[data-step="7"]')).toHaveAttribute("data-after", "STALE_REVISION");
+  await expect(frame.locator('#trial-steps > li[data-step="10"]')).toContainText("Отменяет шаг 6");
+  await page.keyboard.press("Escape");
+  await expect(frame.locator("#trial-dialog")).toBeHidden();
+  await expect(frame.locator("#trial-open")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(frame.locator("#inspect-open")).toBeFocused();
+  await expect(rejectedStep).toHaveAttribute("aria-current", "step");
+  await frame.locator("#copy-open").press("Enter");
+  await frame.locator("#export-mode").click();
+  assert.deepEqual(JSON.parse(await frame.locator("#scenario-json").inputValue()), expected.scenario);
+  await frame.locator("#copy-close").click();
   await frame.locator("#history button[data-step='1']").click();
   await expect(frame.locator("#history-note")).toContainText("RN-002");
   await frame.locator("#latest").click();
@@ -526,7 +555,8 @@ await openOffline("workbook-html", 1280, 970, async page => {
   await frame.locator("#compare").click();
   await expect(frame.locator("#comparison")).toHaveAttribute("data-matched", "true");
   return {steps: 10, text_transfer: true, native_session: false, html: hash(unpacked),
-    sandbox: "allow-scripts", focus_checked: ["replace", "inspect", "register", "impact", "compare"], local_actions: ["new-key", "post-key", "new-click", "post-click"]};
+    sandbox: "allow-scripts", focus_checked: ["replace", "inspect", "register", "impact", "trial", "compare"],
+    trial_history_intact: true, local_actions: ["new-key", "post-key", "new-click", "post-click"]};
 });
 
 await openOffline("narrow", 360, 800, async (page, fits) => {
@@ -569,6 +599,15 @@ for (const [name, width, height] of [["impact", 1280, 940], ["impact-narrow", 36
   });
 }
 
+for (const [name, width, height] of [["trial", 1280, 960], ["trial-narrow", 360, 800]]) {
+  await openOffline(name, width, height, async (page, fits) => {
+    await checkTrial(page, {fits, scenario: expected.scenario, expected: trialExpected, output, narrow: width === 360});
+    return {steps: expected.trace.steps.length, affected: trialExpected.steps.map(row => row.step),
+      history_intact: true, draft_intact: true, boundary_milli: [47500, 47501],
+      screenshot: hash(readFileSync(resolve(output, name + ".png")))};
+  });
+}
+
 const receipt = {
   schema: 1, source, run: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT,
   scope: "expense-local-replay", native_session: false,
@@ -579,6 +618,7 @@ const receipt = {
   debug: hash(readFileSync(resolve(output, "debug.json"))),
   register: hash(readFileSync(resolve(output, "register.json"))),
   query_input: hash(queryInput), query: hash(queryBytes), print_form: hash(printBytes),
+  trial_input: hash(trialInput), trial: hash(trialBytes),
   application: hash(appBytes), replay_receipt: hash(replayBytes),
   correction_journal: hash(correctionBytes), prefix: hash(prefix), change: hash(change), corrected: hash(corrected),
   scenario: hash(scenario), expected: hash(readFileSync(resolve(fixtures, "expected.json"))),

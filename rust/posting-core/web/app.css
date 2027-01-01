@@ -567,6 +567,48 @@ dialog .actions { justify-content: flex-end; padding: 18px 0 0; border: 0; }
   .register-table, #register-movements button { font-size: 13px; }
 }
 
+#trial-open { color: var(--blue); border-color: #c4d1fc; margin-bottom: 8px; }
+#trial-dialog { width: min(900px, 95vw); max-height: 92vh; overflow-wrap: anywhere; }
+.trial-head, .trial-available { display: flex; justify-content: space-between; align-items: start; gap: 10px; }
+.trial-head > div, .trial-inputs label { min-width: 0; }
+#trial-context { color: var(--muted); margin-top: 4px; font-size: 14px; }
+.trial-inputs { display: grid; grid-template-columns: minmax(0, 1fr) 180px auto; align-items: end; gap: 12px; }
+.trial-inputs label { font-size: 13px; color: var(--muted); }
+.trial-inputs :is(select, input) { display: block; margin-top: 4px; font-size: 16px; color: var(--ink); }
+.trial-available { align-items: center; color: var(--muted); font-size: 14px; flex-wrap: wrap; gap: 0 6px; margin: 6px 0; }
+#trial-fit { margin: 0; padding-inline: 5px; }
+#trial-verdict, #trial-error { padding: 12px 14px; margin: 10px 0 0; border-radius: 8px; }
+#trial-total { font-size: 14px; margin-top: 3px; }
+.trial-columns, #trial-steps > li {
+  display: grid; grid-template-columns: minmax(0, 0.62fr) repeat(2, minmax(0, 1fr)); gap: 12px; padding: 10px;
+}
+.trial-columns { margin-top: 9px; background: var(--bg); font-size: 13px; color: var(--muted); border-radius: 7px 7px 0 0; }
+#trial-steps, #trial-balances { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+#trial-steps > li { border-bottom: 1px solid var(--line); }
+#trial-steps :is(small, code) { display: block; font-size: 13px; color: var(--muted); margin-top: 3px; }
+#trial-steps [data-ok] strong { color: var(--red); }
+#trial-steps [data-ok="true"] strong { color: var(--green); }
+#trial-steps .trial-changes { font-size: 13px; margin-top: 4px; }
+#trial-stock summary { color: var(--blue); font-size: 14px; font-weight: 550; cursor: pointer; padding: 14px 0 2px; }
+#trial-balances > li { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 15px; padding: 9px 0; }
+#trial-balances > li + li { border-top: 1px solid var(--line); }
+@media (max-width: 680px) {
+  .trial-inputs { grid-template-columns: minmax(0, 1fr) auto; gap: 10px 6px; }
+  .trial-inputs label:first-child { grid-column: 1 / -1; }
+  #trial-run { min-height: 39px; }
+  #trial-label { display: block; }
+  .trial-available { padding-top: 4px; }
+  .trial-columns { display: none; }
+  #trial-steps > li { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding-inline: 0; }
+  #trial-steps li > :first-child { display: flex; gap: 7px; flex-wrap: wrap; grid-column: 1 / -1; align-items: baseline; }
+  #trial-steps [data-ok]::before { content: attr(data-label); display: block; color: var(--muted); font-size: 12px; margin-bottom: 3px; }
+}
+@media (max-width: 390px) {
+  #trial-title { font-size: 20px; }
+  #trial-close, #trial-run { padding-inline: 9px; }
+  #trial-steps, #trial-steps .trial-changes { font-size: 13px; }
+}
+
 /* A dialog has its own scroll box. Keep the full link hit area inside it. */
 #inspect-dialog button.link { margin-right: 0; }
 #inspect-dialog { width: min(800px, 95vw); overflow-wrap: anywhere; }

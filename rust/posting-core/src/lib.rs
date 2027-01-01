@@ -12,6 +12,7 @@ pub mod print_form;
 pub mod query;
 pub mod register;
 pub mod transfer;
+pub mod trial;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 

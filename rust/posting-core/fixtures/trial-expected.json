@@ -1,0 +1,74 @@
+{
+  "schema": "rentgen.expense.trial/1",
+  "warehouse": "SKLAD-01",
+  "scenario_sha256": "db78c80254b57a84810c23f11b125a6d89d4ea2336988654f9ab73767c48ecbe",
+  "trial_sha256": "4a7b696ffcd4eda946649b3536a01ebcbfb816dc5c54e762338c04301ce9d9e2",
+  "source_sha256": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496",
+  "step": 6,
+  "line": 3,
+  "sku": "CABLE",
+  "old_milli": 50000,
+  "new_milli": 47500,
+  "available_milli": 107500,
+  "requested_milli": 110000,
+  "trial_requested_milli": 107500,
+  "steps": [
+    {
+      "step": 6, "document": "RN-002", "op": "post",
+      "before": {
+        "status": "INSUFFICIENT_STOCK", "decision": 93, "revision": 0, "posted": false,
+        "movements": [], "reverses_step": null
+      },
+      "after": {
+        "status": "OK", "decision": 112, "revision": 1, "posted": true,
+        "movements": [
+          {"sku": "CABLE", "delta_milli": -107500},
+          {"sku": "SWITCH", "delta_milli": -2000}
+        ],
+        "reverses_step": null
+      }
+    },
+    {
+      "step": 7, "document": "RN-002", "op": "post",
+      "before": {
+        "status": "OK", "decision": 112, "revision": 1, "posted": true,
+        "movements": [
+          {"sku": "CABLE", "delta_milli": -7500},
+          {"sku": "SWITCH", "delta_milli": -3000},
+          {"sku": "DUCT", "delta_milli": -15000}
+        ],
+        "reverses_step": null
+      },
+      "after": {
+        "status": "STALE_REVISION", "decision": 68, "revision": 1, "posted": true,
+        "movements": [], "reverses_step": null
+      }
+    },
+    {
+      "step": 10, "document": "RN-002", "op": "cancel",
+      "before": {
+        "status": "OK", "decision": 112, "revision": 2, "posted": false,
+        "movements": [
+          {"sku": "CABLE", "delta_milli": 7500},
+          {"sku": "SWITCH", "delta_milli": 3000},
+          {"sku": "DUCT", "delta_milli": 15000}
+        ],
+        "reverses_step": 7
+      },
+      "after": {
+        "status": "OK", "decision": 112, "revision": 2, "posted": false,
+        "movements": [
+          {"sku": "CABLE", "delta_milli": 107500},
+          {"sku": "SWITCH", "delta_milli": 2000}
+        ],
+        "reverses_step": 6
+      }
+    }
+  ],
+  "balances": [
+    {"sku": "CABLE", "before_milli": 117500, "after_milli": 117500},
+    {"sku": "SOCKET", "before_milli": 34000, "after_milli": 34000},
+    {"sku": "SWITCH", "before_milli": 24000, "after_milli": 24000},
+    {"sku": "DUCT", "before_milli": 75000, "after_milli": 75000}
+  ]
+}

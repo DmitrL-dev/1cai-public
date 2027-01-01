@@ -362,6 +362,7 @@
     <div id="inspect-result" hidden>
       <p id="inspect-status"></p>
       <p id="inspect-match"></p>
+      <button type="button" id="trial-open" aria-haspopup="dialog" hidden>Проверить другое количество</button>
       <div class="source-head">
         <h3 id="source-caption">Возврат в строке <span id="inspect-line"></span></h3>
         <button id="source-toggle" class="link" aria-controls="inspect-source" aria-expanded="false">Весь фрагмент</button>
@@ -408,6 +409,42 @@
       <button id="inspect-close" data-close>Закрыть</button>
     </div>
   </dialog>
+  <dialog id="trial-dialog" aria-labelledby="trial-title" aria-describedby="trial-context trial-note">
+    <div class="trial-head">
+      <div>
+        <h2 id="trial-title" tabindex="-1">Пробный расчёт</h2>
+        <div id="trial-context"></div>
+      </div>
+      <button type="button" id="trial-close" data-close>Закрыть</button>
+    </div>
+    <p id="trial-note">Измените одну строку на копии. Рентген повторит все команды до конца истории. Документы и черновик останутся как были.</p>
+    <div class="trial-inputs">
+      <label>Строка накладной<select id="trial-line"></select></label>
+      <label><span id="trial-label">Новое количество</span>
+        <input id="trial-quantity" inputmode="decimal" autocomplete="off" aria-describedby="trial-hint">
+      </label>
+      <button type="button" id="trial-run" class="primary">Пересчитать</button>
+    </div>
+    <div class="trial-available">
+      <span id="trial-hint"></span>
+      <button type="button" class="link" id="trial-fit" hidden></button>
+    </div>
+    <p id="trial-error" role="alert" data-tone="error" hidden></p>
+    <section id="trial-result" hidden aria-labelledby="trial-summary">
+      <div id="trial-verdict" role="status" aria-atomic="true">
+        <strong id="trial-summary"></strong>
+        <div id="trial-total"></div>
+      </div>
+      <h3>Выбранный шаг и последствия</h3>
+      <div class="trial-columns" aria-hidden="true"><span>Команда</span><span>В истории</span><span>В пробном расчёте</span></div>
+      <ol id="trial-steps"></ol>
+      <details id="trial-stock">
+        <summary id="trial-stock-title">Остатки в конце истории</summary>
+        <ul id="trial-balances"></ul>
+      </details>
+    </section>
+  </dialog>
+
   <dialog id="compare-dialog" aria-labelledby="compare-title">
     <h2 id="compare-title">Сверка с BSL</h2>
     <p id="compare-info">Вставьте полный отчёт BSL в JSON с полями <code>scenario</code> и <code>trace</code>. Сверка охватит все шаги текущего сценария.</p>
