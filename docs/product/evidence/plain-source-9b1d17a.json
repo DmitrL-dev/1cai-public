@@ -1,0 +1,346 @@
+{
+  "source": "9b1d17aa69fdc4daadaa6b42584b50ab482ebb53",
+  "tree": "66b6309bd1c72cb66588dd1e7400b39c54b54fb9",
+  "run": 53154453175,
+  "result": {
+    "after_inventory_sha256": "8873d9ee7f93e32b1cbd4bf548c8a5962508c808ac8d1df42967ba1e9f0cb7fe",
+    "after_sha256": "09d4b1b207ec143756fdf80de5bd091169e92c20815c1195ffddaa7f37ca0391",
+    "before_inventory_sha256": "50b40b11283cbc2c5d65e3a938bdddbc60e4f81a4ad7e881a11a7e8bfcad6489",
+    "before_sha256": "883630f3783b6768d428b644039973a5dfc5009485a5381861bc642f24d77865",
+    "capture_sha256": "76179e5985bd0df704684c0f61e36b5f4e651033405eaca3b5714f2705ec6040",
+    "cases": [
+      {
+        "command": "source-list",
+        "cycles": [
+          2,
+          1
+        ],
+        "medians": [
+          678824256.0,
+          37026.0,
+          577977632.0,
+          37110.0
+        ],
+        "paired": {
+          "peak_rss_kib": 50.0,
+          "wall_ns": -100618730.0
+        },
+        "result_sha256": "2a891992ee1aaff0bbc9d366efb5ad7c557d3a09dac8e35cc116db422046e892",
+        "samples": [
+          [
+            672215791,
+            36932,
+            578058468,
+            37148
+          ],
+          [
+            683028742,
+            37172,
+            578239701,
+            37208
+          ],
+          [
+            685325791,
+            37036,
+            576370720,
+            37060
+          ],
+          [
+            674619770,
+            36956,
+            579572707,
+            36960
+          ],
+          [
+            684509647,
+            37016,
+            577896796,
+            37080
+          ],
+          [
+            672351934,
+            37040,
+            575903515,
+            37140
+          ]
+        ],
+        "snapshot": "93ec754afdc15cf3d42fc6f6e978a87634e6883b2a1ddd6d219e36da380d3500"
+      },
+      {
+        "command": "source-read",
+        "cycles": [
+          2,
+          1
+        ],
+        "medians": [
+          692032883.5,
+          36896.0,
+          580357220.0,
+          37102.0
+        ],
+        "paired": {
+          "peak_rss_kib": 188.0,
+          "wall_ns": -110801453.5
+        },
+        "result_sha256": "5f56c6862353b983fd69d32da00fd45dbc56dadf94309679fac172b12f046b66",
+        "samples": [
+          [
+            669620580,
+            36844,
+            582064771,
+            37196
+          ],
+          [
+            713883704,
+            36872,
+            579412484,
+            37076
+          ],
+          [
+            689660841,
+            36904,
+            580950952,
+            37076
+          ],
+          [
+            686849154,
+            37060,
+            579763488,
+            37128
+          ],
+          [
+            694404926,
+            36888,
+            581511908,
+            37208
+          ],
+          [
+            696833914,
+            37080,
+            577434240,
+            37008
+          ]
+        ],
+        "snapshot": "93ec754afdc15cf3d42fc6f6e978a87634e6883b2a1ddd6d219e36da380d3500"
+      },
+      {
+        "command": "source-list",
+        "cycles": [
+          2,
+          1
+        ],
+        "medians": [
+          693600686.0,
+          37036.0,
+          583256874.5,
+          37114.0
+        ],
+        "paired": {
+          "peak_rss_kib": 90.0,
+          "wall_ns": -111245789.5
+        },
+        "result_sha256": "7e0321d0c8f0f44da9f574db8e922a973bf65acacdd736b0d16d976338084080",
+        "samples": [
+          [
+            690514858,
+            36968,
+            580183727,
+            37172
+          ],
+          [
+            703838558,
+            37016,
+            578705985,
+            37172
+          ],
+          [
+            699598553,
+            37088,
+            587438105,
+            37148
+          ],
+          [
+            688331743,
+            36960,
+            583632297,
+            37080
+          ],
+          [
+            682135303,
+            37056,
+            593661516,
+            37044
+          ],
+          [
+            696686514,
+            37068,
+            582881452,
+            37068
+          ]
+        ],
+        "snapshot": "cf71e189d2b2dce39be88b138a116663c4e530dda087786ad68dbdea491bcafd"
+      },
+      {
+        "command": "source-read",
+        "cycles": [
+          2,
+          1
+        ],
+        "medians": [
+          695143630.0,
+          37024.0,
+          585297154.5,
+          37152.0
+        ],
+        "paired": {
+          "peak_rss_kib": 132.0,
+          "wall_ns": -106101742.5
+        },
+        "result_sha256": "ce69ebc283a37062860676f9bc8168eba10b8972d92e3cd6bcbc88e984ad18f0",
+        "samples": [
+          [
+            690596431,
+            36848,
+            588198091,
+            37160
+          ],
+          [
+            696206766,
+            36936,
+            598853217,
+            37148
+          ],
+          [
+            696790377,
+            37024,
+            591400629,
+            37136
+          ],
+          [
+            694080494,
+            37024,
+            576906205,
+            37156
+          ],
+          [
+            716598279,
+            37064,
+            575782076,
+            37080
+          ],
+          [
+            689209955,
+            37080,
+            582396218,
+            37212
+          ]
+        ],
+        "snapshot": "cf71e189d2b2dce39be88b138a116663c4e530dda087786ad68dbdea491bcafd"
+      }
+    ],
+    "control_commit": "3fefeef8809b02e8a34654c4d8e2d6af9be6dcc8",
+    "control_tree": "99cb12dee6373ccfc090bf7b48e08868ec81f524",
+    "files_per_snapshot": 8,
+    "method": {
+      "bytecode_cache": false,
+      "columns": [
+        "A_wall_ns",
+        "A_peak_rss_kib",
+        "B_wall_ns",
+        "B_peak_rss_kib"
+      ],
+      "cycles": "linux-inotify during one untimed warmup per side",
+      "paired": "median of within-pair B minus A",
+      "peak_rss_kib": "GNU time %M for the CLI process",
+      "wall_ns": "perf_counter_ns around GNU time, fresh isolated CLI and both output pipes"
+    },
+    "order": [
+      "AB",
+      "BA",
+      "AB",
+      "BA",
+      "AB",
+      "BA"
+    ],
+    "pairs": 6,
+    "platform": "linux-x86_64",
+    "python": "3.11.15",
+    "queries_sha256": "7bdab880c904e5c243c1ab27fd2341b2a99af86f374b8b23f871378bca8846ee",
+    "run": "53154453175/1",
+    "schema": "plain-source-cost-v1",
+    "scope": "installed-linux-cli-no-module",
+    "snapshots": [
+      "93ec754afdc15cf3d42fc6f6e978a87634e6883b2a1ddd6d219e36da380d3500",
+      "cf71e189d2b2dce39be88b138a116663c4e530dda087786ad68dbdea491bcafd"
+    ],
+    "source_commit": "9b1d17aa69fdc4daadaa6b42584b50ab482ebb53",
+    "source_tree": "66b6309bd1c72cb66588dd1e7400b39c54b54fb9",
+    "timer_sha256": "3b11dec50514a8473e9f6efa7a34d584d0657538c09988f61b72d38ad4991a10",
+    "verifier_sha256": "32ac270f41da8b41c97cac7c9d938b41de08c18d8329b48ab964dae335c5ad60",
+    "version": "0.1.0.dev20"
+  },
+  "artifacts": [
+    {
+      "id": 18409725235,
+      "name": "experimental-linux-python-3.11",
+      "bytes": 7526199,
+      "sha256": "1cec0ab88b6020dfb3f3b6dc6f42b7d42f3f9803e7fd3ce9adb14b8cdb0f0584"
+    },
+    {
+      "id": 18409296077,
+      "name": "owned-linux-cli-mcp-py311-x86_64-v1",
+      "bytes": 12729133,
+      "sha256": "0cd96ab8d9565354238da230ebfb06a7d4e9ce5baf1c3f8abed3e9f1c6584742"
+    }
+  ],
+  "paired_after_minus_before": [
+    {
+      "wall_ns": {
+        "delta_median": -100618730.0,
+        "lower": 6,
+        "higher": 0
+      },
+      "peak_rss_kib": {
+        "delta_median": 50.0,
+        "lower": 0,
+        "higher": 6
+      }
+    },
+    {
+      "wall_ns": {
+        "delta_median": -110801453.5,
+        "lower": 6,
+        "higher": 0
+      },
+      "peak_rss_kib": {
+        "delta_median": 188.0,
+        "lower": 1,
+        "higher": 5
+      }
+    },
+    {
+      "wall_ns": {
+        "delta_median": -111245789.5,
+        "lower": 6,
+        "higher": 0
+      },
+      "peak_rss_kib": {
+        "delta_median": 90.0,
+        "lower": 1,
+        "higher": 4
+      }
+    },
+    {
+      "wall_ns": {
+        "delta_median": -106101742.5,
+        "lower": 6,
+        "higher": 0
+      },
+      "peak_rss_kib": {
+        "delta_median": 132.0,
+        "lower": 0,
+        "higher": 6
+      }
+    }
+  ]
+}
