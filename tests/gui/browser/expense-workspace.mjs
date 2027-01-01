@@ -42,7 +42,13 @@ async function preview(form, raw, sandbox = false) {
   await expect(form.locator("#workspace-dialog")).toBeVisible();
   await expect(form.locator("#workspace-error")).toBeEmpty();
   await expect(form.locator("#workspace-list li")).toHaveCount(3);
+  await expect(form.locator("#workspace-active")).toHaveText("RN-001");
   await expect(form.locator("#workspace-step")).toHaveText("6 из 10");
+  await expect(form.locator("#workspace-step-document")).toHaveText("RN-002");
+  await expect(form.locator("#workspace-step-document")).toBeVisible();
+  await expect(form.locator("#workspace-list li span")).toHaveText([
+    "Исправление · 2 строки", "Черновик · 3 строки", "Черновик · 1 строка",
+  ]);
   if (sandbox) await expect(form.locator("#workspace-save")).toBeHidden();
   await form.locator("#workspace-show").press("Enter");
   await expect(form.locator("#workspace-json")).toHaveValue(raw);
@@ -54,6 +60,10 @@ async function preview(form, raw, sandbox = false) {
 export async function saveEditedWorkspace(page, {raw, sample, fits, capture}) {
   const expected = JSON.parse(raw);
   assert.deepEqual(expected.scenario, sample);
+  await page.click("#workspace-open");
+  await expect(page.locator("#workspace-step")).toHaveText("На начало");
+  await expect(page.locator("#workspace-step-document")).toBeHidden();
+  await page.click("#workspace-close");
   await page.setInputFiles("#file", {name:"history.json", mimeType:"application/json",
     buffer:Buffer.from(JSON.stringify(sample))});
   await expect(page.locator("#document")).toHaveValue("RN-002");
@@ -63,6 +73,8 @@ export async function saveEditedWorkspace(page, {raw, sample, fits, capture}) {
   await page.click("#workspace-open");
   await expect(page.locator("#workspace-save")).toBeDisabled();
   await expect(page.locator("#workspace-error")).toContainText("RN-002, строка 1");
+  await expect(page.locator("#workspace-step")).toHaveText("10 из 10");
+  await expect(page.locator("#workspace-step-document")).toBeHidden();
   await page.click("#workspace-close");
   await expect(fields.first()).toHaveValue("12 мл");
   for (const [i, line] of expected.drafts[0].rows.entries()) await fields.nth(i).fill(line.value);
@@ -122,6 +134,10 @@ export async function pasteWorkspace(form, raw, sandbox = false) {
   await expect(form.locator("#history button")).toHaveCount(10);
   await documentCode(form, "RN-002");
   assert.deepEqual(await rows(form), expected.drafts[0].rows);
+  await form.locator("#workspace-open").click();
+  await expect(form.locator("#workspace-step-document")).toBeHidden();
+  await expect(form.locator("#workspace-step-document")).toBeEmpty();
+  await form.locator("#workspace-close").click();
   await exportScenario(form, expected.scenario);
   return {workspace_matched:true, drafts_preserved:true, unsubmitted:true};
 }
@@ -150,6 +166,8 @@ async function splitWorkspace(page, original) {
   const copies = [];
   for (const i of [1, 2]) {
     await part.selectOption(String(i));
+    await expect(page.locator("#workspace-active")).toHaveText(active.document);
+    await expect(page.locator("#workspace-step-document")).toHaveText("RN-002");
     await expect(preview).toBeHidden();
     await expect(preview).toHaveValue("");
     await page.click("#workspace-show");

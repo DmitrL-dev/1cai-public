@@ -265,6 +265,7 @@ dialog .actions { justify-content: flex-end; padding: 18px 0 0; border: 0; }
 #workspace-details div { min-width: 0; flex: auto; }
 #workspace-details dt { color: var(--muted); font-size: 13px; }
 #workspace-details dd { margin: 4px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+#workspace-step-document:not([hidden]) { display: block; margin-top: 2px; }
 #workspace-split { margin-top: 16px; }
 #workspace-split label { font-weight: 600; }
 #workspace-part { margin-top: 6px; }

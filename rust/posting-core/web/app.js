@@ -1039,6 +1039,12 @@
     else cell.append(element("code", value));
   }
 
+  const rowRules = new Intl.PluralRules("ru");
+  function rowCount(count) {
+    const noun = { one: "строка", few: "строки", many: "строк" }[rowRules.select(count)];
+    return count + " " + noun;
+  }
+
   function showQuery(data, columns) {
     if (!data.rows.length) {
       byId("query-empty").hidden = false;
@@ -1056,9 +1062,7 @@
       columns.forEach((column, i) => queryCell(row.insertCell(), column, values[i], values[skuIndex]));
       return row;
     }));
-    const count = data.rows.length;
-    const noun = { one: "строка", few: "строки", many: "строк" }[new Intl.PluralRules("ru").select(count)];
-    byId("query-count").textContent = data.table + " · " + count + " " + noun;
+    byId("query-count").textContent = data.table + " · " + rowCount(data.rows.length);
     byId("query-result").hidden = false;
     queryBody.closest(".query-table").scrollTo(0, 0);
     byId("query-result").scrollIntoView({ block: "nearest" });
@@ -1978,6 +1982,10 @@
     byId("workspace-warehouse").textContent = copy.scenario.warehouse;
     byId("workspace-active").textContent = copy.active;
     byId("workspace-step").textContent = copy.inspected ? copy.inspected + " из " + copy.scenario.commands.length : "На начало";
+    const documentAtStep = copy.scenario.commands[copy.inspected - 1]?.document;
+    const other = byId("workspace-step-document");
+    other.hidden = !documentAtStep || documentAtStep === copy.active;
+    other.textContent = other.hidden ? "" : documentAtStep;
     const count = copy.drafts.length;
     byId("workspace-drafts").textContent = (count === total ?
       "Черновиков — " + count : "В этой части — " + count + " из " + total + " черновиков") +
@@ -1988,7 +1996,7 @@
       if (!draft) continue;
       const row = element("li", "");
       const code = element("code", draft.document);
-      const label = (draft === copy.correction ? "Исправление" : "Черновик") + " · Строк — " + draft.rows.length;
+      const label = (draft === copy.correction ? "Исправление" : "Черновик") + " · " + rowCount(draft.rows.length);
       if (!copy.correction && draft.document !== copy.active) {
         const open = element("button", "", "link");
         open.type = "button";
