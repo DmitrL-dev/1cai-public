@@ -34,6 +34,56 @@ def observed():
     return result
 
 
+def test_keyboard_evidence_is_required_only_on_the_second_linux_launch():
+    receipt = observed()
+    with pytest.raises(window.Rejected, match="^OBSERVATION$"):
+        window.verify_observation(receipt, API, PINS, keyboard=True)
+    receipt["schema"] = 3
+    keys = [
+        dict(key="F10", line=67, request="next"),
+        dict(key="F9", line=93, request="setBreakpoints"),
+        dict(key="F5", line=71, request="continue"),
+    ]
+    receipt["restart"]["shortcuts"] = keys
+    assert window.verify_observation(receipt, API, PINS, keyboard=True) == receipt
+    with pytest.raises(window.Rejected, match="^OBSERVATION$"):
+        window.verify_observation(receipt, API, PINS)
+    for bad in (None, keys[:2], keys[::-1], keys + keys, [*keys[:2], {**keys[2], "line": 93}],
+                [dict(keys[0], request="stepIn"), *keys[1:]], [dict(keys[0], pid=15), *keys[1:]]):
+        receipt["restart"]["shortcuts"] = bad
+        with pytest.raises(window.Rejected, match="^OBSERVATION$"):
+            window.verify_observation(receipt, API, PINS, keyboard=True)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Xvfb screen in the hosted Linux job")
+def test_keyboard_driver_refuses_foreign_or_shared_displays(tmp_path, monkeypatch):
+    screen = tmp_path / "expense-screen"
+    screen.mkdir(mode=0o700)
+    authority = screen / "Xauthority"
+    authority.write_bytes(b"fixture")
+    authority.chmod(0o600)
+    env = dict(RENTGEN_EXPENSE_SCREEN="github-hosted", DISPLAY=":99", XAUTHORITY=str(authority))
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    window.private_display(tmp_path)
+    for name, value in (("RENTGEN_EXPENSE_SCREEN", "self-hosted"), ("DISPLAY", ":0"),
+                        ("DISPLAY", "remote:99"), ("XAUTHORITY", str(tmp_path / "other"))):
+        monkeypatch.setenv(name, value)
+        with pytest.raises(window.Rejected, match="^DISPLAY$"):
+            window.private_display(tmp_path)
+        monkeypatch.setenv(name, env[name])
+    for item, mode in ((screen, 0o700), (authority, 0o600)):
+        item.chmod(mode | 0o004)
+        with pytest.raises(window.Rejected, match="^DISPLAY$"):
+            window.private_display(tmp_path)
+        item.chmod(mode)
+    target = screen / "other"
+    authority.rename(target)
+    authority.symlink_to(target)
+    with pytest.raises(window.Rejected, match="^DISPLAY$"):
+        window.private_display(tmp_path)
+
+
 @pytest.mark.parametrize("field", [
     "fresh_session", "fresh_source_uri", "points_cleared", "reused_numbers",
     "old_requests_rejected", "current_requests_verified", "observation",
@@ -257,7 +307,10 @@ def test_real_editor_uses_same_run_adapter_without_workspace_program():
     assert download["with"]["artifact-ids"] == "${{ needs.replay.outputs.artifact_id }}"
     commands = "\n".join(s.get("run", "") for s in job["steps"])
     assert commands.index("sha256sum -c -") < commands.index("chmod 755")
-    assert "xvfb-run" in commands and "expense_window.py" in commands and "--no-sandbox" not in commands
+    assert 'xvfb-run -a -f "$screen/Xauthority"' in commands and "expense_window.py" in commands
+    assert "-nolisten tcp" in commands and "--no-sandbox" not in commands and "xdotool" in commands
+    keyboard, = [step for step in job["steps"] if "expense_window.py" in step.get("run", "")]
+    assert keyboard["env"]["RENTGEN_EXPENSE_SCREEN"] == "${{ runner.environment }}"
     script = (root / "scripts/verification/expense_users.py").read_text("utf-8")
     pinned, = re.findall(r'^IMAGE = "(ubuntu@sha256:[0-9a-f]{64})"$', script, re.M)
     assert "docker pull " + pinned in commands

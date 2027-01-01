@@ -1,0 +1,93 @@
+name: Synthetic expense recovery on a fresh hosted machine
+
+on:
+  workflow_call:
+    inputs:
+      returning:
+        type: boolean
+        required: true
+      archive:
+        type: string
+        required: true
+      cli:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  restore:
+    runs-on: ${{ inputs.returning && 'ubuntu-22.04' || 'ubuntu-24.04' }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12.10'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          artifact-ids: ${{ inputs.archive }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/expense-package
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: expense-users-linux
+          path: output/reference
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: ${{ inputs.returning && 'expense-move-continued' || 'expense-move-source' }}
+          path: output/received
+      - name: Restore only the pinned teaching journal, bind new accounts and check repeated requests
+        env:
+          RENTGEN_CLI_SHA256: ${{ inputs.cli }}
+          HOST_KIND: ${{ runner.environment }}
+          PHASE: ${{ inputs.returning && 'reopen' || 'continue' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$HOST_KIND" = github-hosted
+          test "$(id -u)" -ne 0
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cli="$RUNNER_TEMP/expense-package/rentgen-expense"
+          test -f "$cli" && test ! -L "$cli" || exit 1
+          [[ "$RENTGEN_CLI_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$RENTGEN_CLI_SHA256" "$cli" | sha256sum -c -
+          mkdir -m 700 output/expense
+          install -m 555 "$cli" output/expense/rentgen-expense
+          docker pull ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+          python -I -B scripts/verification/expense_restore.py "$PHASE"
+          jq -e --arg phase "$PHASE" --arg sha "$GITHUB_SHA" --arg cli "$RENTGEN_CLI_SHA256" \
+            --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+            --slurpfile original output/reference/warehouse-users.json '
+            $original[0].controls.quantity_rebind as $move |
+            keys==["accounts","added_entries","attempt","bad_pin_refused","cli",
+                  "closing_milli","conflict_refused","former_accounts_denied","fresh_store","image",
+                  "input_entries","input_sha256","native_session","origin_sha256","original_reply_identical",
+                  "output_entries","output_sha256","overwrite_refused","policy_absent","regrant_required",
+                  "release_authority","repeated_return_identical","report_sha256","request_sha256","revoked_retry_denied",
+                  "run","schema","scope","source","stale_refused",
+                  "step","tree","ubuntu"] and
+            .schema==1 and .scope=="synthetic-expense-host-recovery" and
+            .image==$original[0].image and (.tree|type=="string" and test("^[0-9a-f]{40}$")) and
+            .source==$sha and .cli==$cli and .run==$run and .attempt==$attempt and
+            .native_session==false and .release_authority==false and
+            .output_sha256==$move.final_sha256 and .output_entries==4 and
+            .closing_milli==$move.closing_milli and
+            all((.request_sha256,.report_sha256,.origin_sha256); type=="string" and test("^[0-9a-f]{64}$")) and
+            all((.fresh_store,.policy_absent,.regrant_required,.former_accounts_denied,.revoked_retry_denied,
+                 .original_reply_identical,.conflict_refused,.stale_refused,.bad_pin_refused,
+                 .overwrite_refused,.repeated_return_identical); .==true) and
+            (if $phase=="continue" then .step==1 and .ubuntu=="24.04" and .accounts==[23102,23103] and
+               .input_sha256==$move.original_sha256 and .input_entries==3 and .added_entries==1
+             else .step==2 and .ubuntu=="22.04" and .accounts==[24103,24102] and
+               .input_sha256==.output_sha256 and .input_entries==4 and .added_entries==0
+             end)
+          ' output/restored/restore.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: ${{ inputs.returning && 'expense-move-reopened' || 'expense-move-continued' }}
+          path: output/restored/
+          if-no-files-found: error

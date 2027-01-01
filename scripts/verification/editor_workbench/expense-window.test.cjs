@@ -10,7 +10,7 @@ const path = require('node:path');
 const {compileFunction} = require('node:vm');
 const filename = path.join(__dirname, 'expense-window.cjs');
 const load = compileFunction(readFileSync(filename, 'utf8') +
-  '\nreturn {layout, privateRoot, installed, wait, request, sameFile, observe, moduleSource, moduleUri, tracker, inspect, setBreakpoint, previousSession, clearDemoPoint};',
+  '\nreturn {layout, privateRoot, installed, wait, request, sameFile, observe, moduleSource, moduleUri, tracker, inspect, setBreakpoint, previousSession, clearDemoPoint, keyTarget, observeKey};',
   ['exports','require','__dirname','process','Date'], {filename});
 
 function fixture(temp, platform = process.platform, options = {}) {
@@ -36,6 +36,54 @@ function fixture(temp, platform = process.platform, options = {}) {
       getuid:windows ? undefined : process.getuid}, options.clock ?? Date);
   return {base, observer, profile, user, extension, context, product, api, ...guards};
 }
+
+test('Linux keys require our private display, one exact owner and the installed executable', async () => {
+  const base = '/runner/expense-codium';
+  const title = 'Rentgen-' + 'a'.repeat(32);
+  const env = {DISPLAY:':99', XAUTHORITY:'/runner/expense-screen/Xauthority', RENTGEN_EXPENSE_KEY_TITLE:title};
+  const {keyTarget} = fixture('/runner', 'linux');
+  for (const field of Object.keys(env)) {
+    for (const bad of [null, '', ':0', 'remote:99', '../Xauthority', '.*', title + 'a']) {
+      await assert.rejects(keyTarget(base, {...env, [field]:bad}, () => '12\n', () => base + '/editor/codium'));
+    }
+  }
+  for (const bad of ['15\n24\n', '0\n', '99\n\n', '4294967296\n', '0x44\n', ' 19\n', '98', '']) {
+    for (const target of ['search', 'getwindowpid']) {
+      await assert.rejects(keyTarget(base, env, op => op === target ? bad : '1\n', () => base + '/editor/codium'));
+    }
+  }
+  const find = (...args) => {
+    assert.ok(['search', 'getwindowpid'].includes(args[0]));
+    if (args[0] === 'search') {
+      assert.deepEqual(args, ['search', '--onlyvisible', '--name', title]);
+      return '231\n';
+    }
+    assert.deepEqual(args, ['getwindowpid', '231']);
+    return '16\n';
+  };
+  await assert.rejects(keyTarget(base, env, find, () => '/foreign/editor/codium'));
+  assert.equal(await keyTarget(base, env, find, exe => {
+    assert.equal(exe, '/proc/16/exe');
+    return base + '/editor/codium';
+  }), '231');
+  await assert.rejects(fixture('D:\\Runner', 'win32').keyTarget(base, env, find, () => base + '/editor/codium'));
+});
+
+test('only a matching DAP request confirms a pending keyboard action, once', () => {
+  const {observeKey} = fixture('/runner', 'linux');
+  for (const request of ['next', 'setBreakpoints', 'continue']) {
+    const item = {request};
+    const state = {keys:[]};
+    observeKey(state, request);
+    state.waitingForKey = item;
+    observeKey(state, 'stackTrace');
+    assert.deepEqual(state.keys, []);
+    observeKey(state, request);
+    observeKey(state, request);
+    assert.deepEqual(state.keys, [item]);
+    assert.equal(state.waitingForKey, undefined);
+  }
+});
 
 const content = '\uFEFFМодуль\n';
 const checksum = createHash('sha256').update(content).digest('hex');

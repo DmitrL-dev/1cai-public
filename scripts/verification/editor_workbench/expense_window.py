@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import re
+import secrets
 import stat
 import subprocess
 import sys
@@ -25,6 +26,7 @@ ENTRY_STAGES = (
 STAGES = {
     "PROFILE", "ENV", "EXTENSION", "BUSY", "SESSION", "CLEAR_POINT",
     "RESTART_SESSION", "RESTART_SOURCE", "RESTART_SCOPES", "RESTART_VARIABLES",
+    "KEY_WINDOW", "KEY_FOCUS", "KEY_F10", "KEY_F9", "KEY_F5",
     "MODEL_REQUEST", "MODEL_REPLY", "MODEL_CHECK", "MODEL_READY",
     "WORKSPACE", "START", "STEP_OVER", "BREAKPOINT", "BREAKPOINT_RETURN", "CONTINUE", "BACK", "STALE",
     "ENTRY_STACK_REQUEST_67", "ENTRY_STACK_REPLY_67", "ENTRY_COLUMN_67",
@@ -73,7 +75,7 @@ def _session(doc, api_version, pins, schema):
                 stale_frame=True, stale_variables=True, terminated=True)
 
 
-def verify_observation(doc, api_version, pins):
+def verify_observation(doc, api_version, pins, *, keyboard=False):
     import json
 
     require(type(doc) is dict, "OBSERVATION")
@@ -81,13 +83,19 @@ def verify_observation(doc, api_version, pins):
         label = doc["error"]
         require(isinstance(label, str) and label.removeprefix("TIMEOUT_") in STAGES, "OBSERVER")
         raise Rejected(label)
-    expected = _session(doc, api_version, pins, 2)
+    expected = _session(doc, api_version, pins, 3 if keyboard else 2)
     again = doc.get("restart")
     require(type(again) is dict, "OBSERVATION")
     expected["restart"] = dict(fresh_session=True, fresh_source_uri=True, points_cleared=True,
                                reused_numbers=True, old_requests_rejected=["source", "scopes", "variables"],
                                current_requests_verified=True,
                                observation=_session(again.get("observation"), api_version, pins, 1))
+    if keyboard:
+        expected["restart"]["shortcuts"] = [
+            dict(key="F10", line=67, request="next"),
+            dict(key="F9", line=93, request="setBreakpoints"),
+            dict(key="F5", line=71, request="continue"),
+        ]
     # Distinguish booleans from numbers, reject extra fields and all payloads
     # which could smuggle source text, paths or arbitrary variable values.
     require(json.dumps(doc, sort_keys=True) == json.dumps(expected, sort_keys=True), "OBSERVATION")
@@ -153,9 +161,9 @@ def renderer_hints(user_data):
     return ",".join(name for name, marker in markers if marker in errors) or "UNCLASSIFIED"
 
 
-def verify_closed_window(doc, api_version, pins, user_data):
+def verify_closed_window(doc, api_version, pins, user_data, *, keyboard=False):
     try:
-        return verify_observation(doc, api_version, pins)
+        return verify_observation(doc, api_version, pins, keyboard=keyboard)
     except Rejected as error:
         if str(error).removeprefix("TIMEOUT_").startswith(("TAB_", "NO_EDITOR_", "MODEL_", "ADAPTER_")):
             print("EXPENSE_RENDERER_HINTS=" + renderer_hints(user_data), flush=True)
@@ -181,11 +189,11 @@ def checked(binding, path, mode, limit):
     return binding.read(path, limit)
 
 
-def install_editor(editor, root, package):
+def install_editor(editor, root, package, title=None):
     try:
         editor._install(root, package, settings={
             "debug.openDebug": "openOnDebugBreak", "debug.focusEditorOnBreak": True,
-            "debug.confirmOnExit": "never",
+            "debug.confirmOnExit": "never", "window.title": title,
         })
     except subprocess.TimeoutExpired:
         raise Rejected("INSTALL_TIMEOUT") from None
@@ -193,10 +201,26 @@ def install_editor(editor, root, package):
         raise Rejected("INSTALL_TIMEOUT" if error.returncode == 124 else "INSTALL") from None
 
 
-def run_editor(root, profile, pins):
-    require(os.environ.get("DISPLAY") and os.environ.get("XAUTHORITY"), "DISPLAY")
+def private_display(temp):
+    # The workflow creates this screen for this one observer. No existing
+    # desktop or default authority is an acceptable target for function keys.
+    home = temp / "expense-screen"
+    authority = home / "Xauthority"
+    require(os.environ.get("RENTGEN_EXPENSE_SCREEN") == "github-hosted" and
+            re.fullmatch(r":[1-9][0-9]{1,4}", os.environ.get("DISPLAY", "")) and
+            os.environ.get("XAUTHORITY") == str(authority), "DISPLAY")
+    for path, kind, mode in ((home, stat.S_ISDIR, 0o700), (authority, stat.S_ISREG, 0o600)):
+        info = path.lstat()
+        require(kind(info.st_mode) and info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == mode,
+                "DISPLAY")
+    require(info.st_size > 0 and info.st_nlink == 1, "DISPLAY")
+
+
+def run_editor(root, profile, pins, title):
+    private_display(root.parent)
     env = dict(PATH="/usr/bin:/bin", HOME=str(root / "home"), TMPDIR=str(root / "tmp"),
                LANG="C.UTF-8", DISPLAY=os.environ["DISPLAY"], XAUTHORITY=os.environ["XAUTHORITY"],
+               RENTGEN_EXPENSE_KEY_TITLE=title,
                XDG_RUNTIME_DIR=str(root / "xdg"), GDK_BACKEND="x11", RENTGEN_EXPENSE_PROFILE=str(profile))
     env["RENTGEN_EXPENSE_EXTENSION"] = str(root / "extensions" / DIRECTORY)
     env.update({"RENTGEN_EXPENSE_" + key.upper(): digest for key, digest in pins.items()})
@@ -287,7 +311,8 @@ def main():
     editor._download(archive)
     entries = editor._inventory(archive, root / "editor")
     commit = editor._editor(root / "editor", entries)
-    install_editor(editor, root, package)
+    title = "Rentgen-" + secrets.token_hex(16)
+    install_editor(editor, root, package, title)
 
     def verify_install():
         files = editor.installed_extension(root / "extensions", raw, IDENTITY, VERSION)
@@ -300,10 +325,13 @@ def main():
         return editor._receipt(files)
 
     installed_tree = verify_install()
-    status = run_editor(root, profile, pins)
+    keyboard = Path("/usr/bin/xdotool")
+    driver_sha256 = binding.digest(binding.read(keyboard, 2 * binding.MIB))
+    status = run_editor(root, profile, pins, title)
+    require(driver_sha256 == binding.digest(binding.read(keyboard, 2 * binding.MIB)), "KEY_WINDOW")
     result = observation_path(profile, original, status)
     observation = verify_closed_window(binding.decoded(checked(binding, result, 0o600, 4096)),
-                                       editor.PIN["api_version"], pins, root / "user-data")
+                                       editor.PIN["api_version"], pins, root / "user-data", keyboard=True)
     require(commit == editor._editor(root / "editor", entries), "EDITOR")
     require(installed_tree == verify_install() and raw == binding.read(package, len(raw)), "INSTALLED")
     for path, (expected, mode) in bundle.items():
@@ -316,6 +344,7 @@ def main():
     inputs.save(ROOT / "output/expense-window.json",
                 dict(schema=1, source=sha, tree=tree, run=run, attempt=attempt,
                      scope="expense-dap-installed-vscodium-linux-x64", install=install,
+                     xdotool_sha256=driver_sha256,
                      observer_sha256=binding.digest(observer), verifier_sha256=support,
                      observation=observation, process_tree_closed=True, installed_bytes_rechecked=True,
                      native_session=False))

@@ -40,18 +40,19 @@ def check_directories(container, uid, parent_mode):
 
 
 @contextmanager
-def sandbox(*, previous_cli=None):
-    # Only the two executables cross the mount boundary. The finite lifetime and
+def sandbox(*, previous_cli=None, cli_only=False):
+    # Only the required executables cross the mount boundary. The finite lifetime and
     # --rm also cover an interrupted runner that cannot reach the finally block.
     second, guest = (PEER_CUT, "/peer-cut") if previous_cli is None else (previous_cli, GUEST_PREVIOUS)
+    assert not (cli_only and previous_cli is not None)
+    extra = [] if cli_only else ["--mount", f"type=bind,src={second},dst={guest},readonly"]
     container = subprocess.check_output([
         "docker", "run", "--detach", "--rm", "--pull=never", "--name", f"expense-users-{uuid4().hex}",
         "--user", f"{OWNER}:{GROUP}", "--network=none", "--cap-drop=ALL",
         "--security-opt=no-new-privileges", "--read-only",
         "--tmpfs", "/box:rw,nosuid,nodev,noexec,mode=1777,size=16m",
         "--mount", f"type=bind,src={CLI},dst={GUEST_CLI},readonly",
-        "--mount", f"type=bind,src={second},dst={guest},readonly",
-        IMAGE, "sleep", "300",
+        *extra, IMAGE, "sleep", "300",
     ], timeout=30, text=True).strip()
     assert re.fullmatch("[0-9a-f]{64}", container)
     try:
@@ -567,14 +568,19 @@ def quantity_contenders(container, stock):
     return replies
 
 
-def quantity_race(container, owner, call, access, opening, issue):
-    stock, restored = f"{PRIVATE}/quantity-race", f"{PRIVATE}/quantity-race-restored"
+def race_inputs():
     document = "RN-001"
     choices = {ALICE: 102500, BOB: 107500}
     grants = {uid: dict(role="quantity", document=document, document_revision=1, line=3, new_milli=amount)
               for uid, amount in choices.items()}
     requests = {uid: dict(action="quantity", request_id="RACE", document=document,
                           expected_revision=1, line=3, new_milli=amount) for uid, amount in choices.items()}
+    return document, choices, grants, requests
+
+
+def quantity_race(container, owner, call, access, opening, issue):
+    stock, restored = f"{PRIVATE}/quantity-race", f"{PRIVATE}/quantity-race-restored"
+    document, choices, grants, requests = race_inputs()
     assert owner("init", "-", body=opening, stock=stock)["scenario"] == opening
     issued = owner("apply", "-", body=issue, stock=stock)
     assert issued == receipt(issue["request_id"], 1, issued["step"])
@@ -663,123 +669,154 @@ def bind_transfer_users(container, owner, backup, mapping, winner, wrong):
     return policy
 
 
-def transfer_race(origin, handoff, *, remap=False):
-    """Recover the disputed line, cancel on the new node, recover that result again."""
+# The only backups allowed into the hosted transfer experiment. The two
+# synthetic RACE outcomes and their single reversals are independently
+# reconstructed from opening.json and issue.json by test_expense_restore.
+MOVE_UIDS = ((23102, 23103), (24103, 24102))
+MOVE_SHA256 = {
+    ALICE: ("85ccd1789c8dffb2ca40e199baac1c1e6987c13e26007b2e69881450aa364ff0",
+            "252eb8f5a7deca68bf2bbac76f6de0069ad47a5335f7bd89dc7eaead8812ea04"),
+    BOB: ("5eed71e9ae42e7cdbb26a3993481f6ae28240928905fd98a4f831d748cb256cd",
+          "bddd83b59724b4618d08474f83f32bb1e2e915b05f36d6e609db4e2a016fa978"),
+}
+
+
+def checked_move(raw, winner, *, final):
+    expected = MOVE_SHA256.get(winner)
+    if expected is None or type(final) is not bool or len(raw) != (1081 if final else 951):
+        raise ValueError("Unexpected teaching backup")
+    if hashlib.sha256(raw).hexdigest() != expected[int(final)]:
+        raise ValueError("Unexpected teaching backup")
+    return raw
+
+
+def transfer_node(container, handoff, move, *, remap):
+    """One clean installation. The second must replay the first return."""
+    assert move in (0, 1)
     raw, backup, report, grants, requests, winner, expected = handoff
     loser, = [uid for uid in requests if uid != winner]
-    original_entries = backup["entries"]
-    source_sha = backup["sha256"]
+    former = set(requests)
+    if remap and move:
+        former.update(MOVE_UIDS[0])
     warehouse = backup["warehouse"]
     cancel = dict(warehouse=warehouse, request_id="AFTER-RACE",
                   command=dict(op="cancel", document=expected["document"], expected_revision=3, lines=[]))
+    incoming, exported = f"{PRIVATE}/incoming.json", f"{PRIVATE}/exported.json"
+    def guest(*args, data=b""):
+        return subprocess.check_output(command(container, OWNER, *args), input=data, timeout=TIMEOUT)
+    def owner(action, *args, body=b""):
+        return success(invoke(container, OWNER, action, STOCK, *args, body=body))
+    def peer(uid, request):
+        return invoke(container, uid, "call", LINK, str(OWNER), "-", body=request)
+    def call(uid, request):
+        return peer(mapping[uid], request)
+    def grant(revision, policy):
+        members = sorted((dict(uid=mapping[uid], **role) for uid, role in policy.items()),
+                         key=lambda row: row["uid"])
+        base = initial["revision"] + revision
+        installed = owner("access", str(base), "-", body=dict(warehouse=warehouse, members=members))
+        assert installed == owner("permissions") == dict(initial, revision=base + 1, members=members)
+
+    assert guest("chmod", "0700", PRIVATE) == b""
+    assert guest("ls", "-A", PRIVATE) == b""
+    assert guest("sh", "-ecu", 'umask 077; set -C; cat > "$1"', "receive", incoming, data=raw) == b""
+    assert guest("stat", "-c", "%u:%g:%a:%h", incoming) == f"{OWNER}:{GROUP}:600:1\n".encode()
+    pin = backup["sha256"]
+    wrong = ("1" if pin[0] == "0" else "0") + pin[1:]
+    refused(invoke(container, OWNER, "restore", STOCK, incoming, wrong), "BACKUP_MISMATCH")
+    assert guest("ls", "-A", PRIVATE) == b"incoming.json\n"
+    assert owner("restore", incoming, pin) == owner("report") == report
+    check_directories(container, OWNER, "700")
+    refused(invoke(container, OWNER, "permissions", STOCK), "NO_ACCESS_POLICY")
+    refused(invoke(container, OWNER, "serve", STOCK, LINK, "1"), "NO_ACCESS_POLICY")
+    frozen = history_stamp(container, STOCK)
+    refused(invoke(container, OWNER, "restore", STOCK, incoming, pin), "ALREADY_EXISTS")
+    initial = dict(schema="rentgen.expense.access/1", warehouse=warehouse, revision=0, members=[])
+    mapping = {uid: uid for uid in requests}
+    if remap:
+        # Both hosts use new accounts. The second reverses numeric order.
+        mapping = dict(zip((ALICE, BOB), MOVE_UIDS[move]))
+        assert set(mapping) == set(requests)
+        assert set(mapping.values()).isdisjoint(set(mapping) | former)
+        initial = bind_transfer_users(container, owner, backup, mapping, winner, wrong)
+        with serve(container, 2):
+            for uid, request in requests.items():
+                refused(call(uid, request))
+    grant(0, grants)
+    if remap:
+        with serve(container, len(former) + 3):
+            for uid in sorted(former):
+                refused(peer(uid, requests[winner]))
+            refused(call(winner, dict(requests[winner], history_uid=winner)), "INVALID_REQUEST")
+            for reserved in ("history-users", "bind-users"):
+                refused(call(winner, dict(action=reserved)), "INVALID_REQUEST")
+    altered = dict(requests[winner], new_milli=requests[winner]["new_milli"] - 1)
+    with serve(container, 4):
+        exact_reply(call(winner, requests[winner]), expected)
+        refused(call(loser, requests[loser]), "STALE_REVISION")
+        # Even after reauthorizing the different amount, the same ID
+        # cannot stand for two distinct operations by the same UID.
+        grant(1, {**grants, winner: dict(grants[winner], new_milli=altered["new_milli"])})
+        refused(call(winner, requests[winner]))
+        refused(call(winner, altered), "REQUEST_CONFLICT")
+    grant(2, grants)
+    if remap:
+        with serve(container, 2):
+            grant(3, {})
+            refused(call(winner, requests[winner]))
+            grant(4, grants)
+            exact_reply(call(winner, requests[winner]), expected)
+        assert owner("permissions")["identities"] == initial["identities"]
+    assert history_stamp(container, STOCK) == frozen
+    assert owner("backup", f"{PRIVATE}/unchanged.json") == backup
+    assert transfer_bytes(container, incoming, backup) == raw
+
+    # The second node writes once. Its successor must replay exactly
+    # that cancellation, with no duplicate return or replacement.
+    result = owner("apply", "-", body=cancel)
+    current = owner("report")
+    saved = history_stamp(container, STOCK)
+    assert result == receipt(cancel["request_id"], 4, current["trace"]["steps"][-1])
+    if move == 0:
+        assert current["scenario"] == dict(report["scenario"], commands=[
+            *report["scenario"]["commands"], cancel["command"]])
+        assert current["trace"]["steps"][:-1] == report["trace"]["steps"]
+        assert result["step"] == dict(document=expected["document"], op="cancel", revision=4,
+            posted=False, status="OK", balances=report["scenario"]["opening"],
+            movements=[dict(sku="CABLE", delta_milli=7500 + expected["new_milli"]),
+                       dict(sku="SOCKET", delta_milli=4000)])
+    else:
+        assert frozen == saved and current == report
+    with serve(container, 2):
+        refused(call(loser, requests[loser]), "STALE_REVISION")
+        exact_reply(call(winner, requests[winner]), expected)
+    assert owner("apply", "-", body=cancel) == result
+    assert history_stamp(container, STOCK) == saved
+    assert owner("report") == current
+    output = owner("backup", exported)
+    assert output["entries"] == 4 and output["warehouse"] == warehouse
+    next_bytes = transfer_bytes(container, exported, output)
+    if move == 0:
+        assert output["sha256"] != backup["sha256"]
+    else:
+        assert next_bytes == raw and output == backup
+    next_handoff = (next_bytes, output, current, grants, requests, winner, expected)
+    return next_handoff, result, [mapping[ALICE], mapping[BOB]]
+
+
+def transfer_race(origin, handoff, *, remap=False):
+    """Recover the disputed line, cancel on the new node, recover that result again."""
+    original_entries = handoff[1]["entries"]
+    source_sha = handoff[1]["sha256"]
     previous = {origin}
-    targets, former = [], set(requests)
+    targets = []
     for move in range(2):
         with sandbox() as container:
             assert container not in previous
             previous.add(container)
-            incoming, exported = f"{PRIVATE}/incoming.json", f"{PRIVATE}/exported.json"
-            def guest(*args, data=b""):
-                return subprocess.check_output(command(container, OWNER, *args), input=data, timeout=TIMEOUT)
-            def owner(action, *args, body=b""):
-                return success(invoke(container, OWNER, action, STOCK, *args, body=body))
-            def peer(uid, request):
-                return invoke(container, uid, "call", LINK, str(OWNER), "-", body=request)
-            def call(uid, request):
-                return peer(mapping[uid], request)
-            def grant(revision, policy):
-                members = sorted((dict(uid=mapping[uid], **role) for uid, role in policy.items()),
-                                 key=lambda row: row["uid"])
-                base = initial["revision"] + revision
-                installed = owner("access", str(base), "-", body=dict(warehouse=warehouse, members=members))
-                assert installed == owner("permissions") == dict(initial, revision=base + 1, members=members)
-
-            assert guest("chmod", "0700", PRIVATE) == b""
-            assert guest("ls", "-A", PRIVATE) == b""
-            assert guest("sh", "-ecu", 'umask 077; set -C; cat > "$1"', "receive", incoming, data=raw) == b""
-            assert guest("stat", "-c", "%u:%g:%a:%h", incoming) == f"{OWNER}:{GROUP}:600:1\n".encode()
-            pin = backup["sha256"]
-            wrong = ("1" if pin[0] == "0" else "0") + pin[1:]
-            refused(invoke(container, OWNER, "restore", STOCK, incoming, wrong), "BACKUP_MISMATCH")
-            assert guest("ls", "-A", PRIVATE) == b"incoming.json\n"
-            assert owner("restore", incoming, pin) == owner("report") == report
-            check_directories(container, OWNER, "700")
-            refused(invoke(container, OWNER, "permissions", STOCK), "NO_ACCESS_POLICY")
-            refused(invoke(container, OWNER, "serve", STOCK, LINK, "1"), "NO_ACCESS_POLICY")
-            frozen = history_stamp(container, STOCK)
-            refused(invoke(container, OWNER, "restore", STOCK, incoming, pin), "ALREADY_EXISTS")
-            initial = dict(schema="rentgen.expense.access/1", warehouse=warehouse, revision=0, members=[])
-            mapping = {uid: uid for uid in requests}
-            if remap:
-                # Both hosts use new accounts. The second reverses numeric order.
-                mapping = dict(zip((ALICE, BOB), [(23102, 23103), (24103, 24102)][move]))
-                assert set(mapping) == set(requests)
-                assert set(mapping.values()).isdisjoint(set(mapping) | former)
-                initial = bind_transfer_users(container, owner, backup, mapping, winner, wrong)
-                with serve(container, 2):
-                    for uid, request in requests.items():
-                        refused(call(uid, request))
-            grant(0, grants)
-            if remap:
-                with serve(container, len(former) + 3):
-                    for uid in sorted(former):
-                        refused(peer(uid, requests[winner]))
-                    refused(call(winner, dict(requests[winner], history_uid=winner)), "INVALID_REQUEST")
-                    for reserved in ("history-users", "bind-users"):
-                        refused(call(winner, dict(action=reserved)), "INVALID_REQUEST")
-                former.update(mapping.values())
-                targets.append([mapping[ALICE], mapping[BOB]])
-            altered = dict(requests[winner], new_milli=requests[winner]["new_milli"] - 1)
-            with serve(container, 4):
-                exact_reply(call(winner, requests[winner]), expected)
-                refused(call(loser, requests[loser]), "STALE_REVISION")
-                # Even after reauthorizing the different amount, the same ID
-                # cannot stand for two distinct operations by the same UID.
-                grant(1, {**grants, winner: dict(grants[winner], new_milli=altered["new_milli"])})
-                refused(call(winner, requests[winner]))
-                refused(call(winner, altered), "REQUEST_CONFLICT")
-            grant(2, grants)
-            if remap:
-                with serve(container, 2):
-                    grant(3, {})
-                    refused(call(winner, requests[winner]))
-                    grant(4, grants)
-                    exact_reply(call(winner, requests[winner]), expected)
-                assert owner("permissions")["identities"] == initial["identities"]
-            assert history_stamp(container, STOCK) == frozen
-            assert owner("backup", f"{PRIVATE}/unchanged.json") == backup
-            assert transfer_bytes(container, incoming, backup) == raw
-
-            # The second node writes once. Its successor must replay exactly
-            # that cancellation, with no duplicate return or replacement.
-            result = owner("apply", "-", body=cancel)
-            current = owner("report")
-            saved = history_stamp(container, STOCK)
-            assert result == receipt(cancel["request_id"], 4, current["trace"]["steps"][-1])
-            if move == 0:
-                assert current["scenario"] == dict(report["scenario"], commands=[
-                    *report["scenario"]["commands"], cancel["command"]])
-                assert current["trace"]["steps"][:-1] == report["trace"]["steps"]
-                assert result["step"] == dict(document=expected["document"], op="cancel", revision=4,
-                    posted=False, status="OK", balances=report["scenario"]["opening"],
-                    movements=[dict(sku="CABLE", delta_milli=7500 + expected["new_milli"]),
-                               dict(sku="SOCKET", delta_milli=4000)])
-            else:
-                assert frozen == saved and current == report
-            with serve(container, 2):
-                refused(call(loser, requests[loser]), "STALE_REVISION")
-                exact_reply(call(winner, requests[winner]), expected)
-            assert owner("apply", "-", body=cancel) == result
-            assert history_stamp(container, STOCK) == saved
-            assert owner("report") == current
-            output = owner("backup", exported)
-            assert output["entries"] == 4 and output["warehouse"] == warehouse
-            next_bytes = transfer_bytes(container, exported, output)
-            if move == 0:
-                assert output["sha256"] != source_sha
-            else:
-                assert next_bytes == raw and output == backup
-            report, backup, raw = current, output, next_bytes
+            handoff, result, users = transfer_node(container, handoff, move, remap=remap)
+            targets.append(users)
+    backup = handoff[1]
     result_row = dict(containers=len(previous), moves=2, original_entries=original_entries,
                 final_entries=backup["entries"], final_revision=result["step"]["revision"],
                 original_sha256=source_sha, final_sha256=backup["sha256"],
@@ -1143,6 +1180,10 @@ def main():
     moved = transfer_race(container, handoff, remap=True)
     assert {k: moved[k] for k in original} == dict(original, preserved_uids=False)
     controls["quantity_rebind"] = moved
+    raw, backup, _, _, _, winner, _ = handoff
+    assert (backup["sha256"], moved["final_sha256"]) == MOVE_SHA256[winner]
+    with (OUT / "move-input.json").open("xb") as stream:
+        stream.write(checked_move(raw, winner, final=False))
     del handoff
     assert hashlib.sha256(CLI.read_bytes()).hexdigest() == digest
     assert hashlib.sha256(PEER_CUT.read_bytes()).hexdigest() == peer_digest

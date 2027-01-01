@@ -283,6 +283,7 @@ function tracker(state) {
       if (cmd === 'stackTrace' && state.stops.length === 1 && args?.threadId === 1 &&
           (args.startFrame ?? 0) === 0 && args.levels === 1) stop.entryRequest ??= seq;
       pending.set(seq, {cmd, args, stop});
+      observeKey(state, cmd);
     },
     onDidSendMessage(message) {
       try { receive(message); } catch {
@@ -524,6 +525,70 @@ async function inspect(state, index, line, reason, product) {
     frame:top.id, reference:values.reference};
 }
 
+// Only the second installed Linux run uses keyboard input. The driver has a
+// dedicated Xvfb display and a random title for its sole development window.
+// Never fall back to executeCommand if focus, the key or the DAP request fails.
+const shortcuts = [
+  ['workbench.action.debug.stepOver', 'F10', 67, 'next'],
+  ['editor.debug.action.toggleBreakpoint', 'F9', 93, 'setBreakpoints'],
+  ['workbench.action.debug.continue', 'F5', 71, 'continue']
+];
+
+function windowId(text) {
+  check(/^[1-9][0-9]{0,9}\n$/.test(text) && Number(text) <= 0xffffffff);
+  return text.trim();
+}
+
+async function keyTarget(base, env, xdo, executable) {
+  const {DISPLAY, XAUTHORITY, RENTGEN_EXPENSE_KEY_TITLE:title} = env;
+  check(process.platform === 'linux' && /^:[1-9][0-9]{1,4}$/.test(DISPLAY) &&
+    typeof title === 'string' && /^Rentgen-[0-9a-f]{32}$/.test(title));
+  samePath(XAUTHORITY, path.join(path.dirname(base), 'expense-screen', 'Xauthority'));
+  const id = windowId(await xdo('search', '--onlyvisible', '--name', title));
+  const pid = windowId(await xdo('getwindowpid', id));
+  samePath(await executable('/proc/' + pid + '/exe'), path.join(base, 'editor', 'codium'));
+  return id;
+}
+
+async function pressShortcut(state, id) {
+  const expected = shortcuts[state.keys.length];
+  check(expected && id === expected[0] && !state.waitingForKey);
+  const [, key, line, request] = expected;
+  const original = stage;
+  stage = 'KEY_WINDOW';
+  const base = path.dirname(__dirname);
+  const exec = require('node:util').promisify(require('node:child_process').execFile);
+  const xdo = async (...args) => {
+    live(state);
+    const {stdout} = await exec('/usr/bin/xdotool', args, {timeout:2000, maxBuffer:256,
+      env:{DISPLAY:process.env.DISPLAY, XAUTHORITY:process.env.XAUTHORITY, LC_ALL:'C'}});
+    return stdout;
+  };
+  const target = () => keyTarget(base, process.env, xdo, fs.realpath);
+  const owned = await target();
+  if (state.keyWindow) check(state.keyWindow === owned);
+  state.keyWindow = owned;
+  stage = 'KEY_FOCUS';
+  await xdo('windowfocus', '--sync', owned);
+  await wait(state, () => window.state?.focused === true, 1500);
+  check(await target() === owned && windowId(await xdo('getwindowfocus', '-f')) === owned);
+  live(state);
+  check(window.state?.focused === true && active(state, state.stops.at(-1).frames[0]) &&
+    visible(state, line) === state.doc && !state.doc.isDirty && state.doc.version === state.version);
+  stage = 'KEY_' + key;
+  state.waitingForKey = {key, line, request};
+  await xdo('key', '--window', owned, key);
+  await wait(state, () => !state.waitingForKey);
+  stage = original;
+}
+
+function observeKey(state, command) {
+  if (state.waitingForKey && state.waitingForKey.request === command) {
+    state.keys.push(state.waitingForKey);
+    state.waitingForKey = undefined;
+  }
+}
+
 async function setBreakpoint(state, command) {
   stage = 'BREAKPOINT';
   live(state);
@@ -628,9 +693,11 @@ async function run(state, subscriptions, previous) {
   await installed(product);
   live(state);
   check(!debug.activeDebugSession && !debug.breakpoints.length);
+  if (previous && !windows) state.keys = [];
   function command(id) {
     live(state);
     check(state.session ? debug.activeDebugSession?.id === state.id : !debug.activeDebugSession);
+    if (state.keys && shortcuts.some(row => row[0] === id)) return pressShortcut(state, id);
     return vscode.commands.executeCommand(id);
   }
   function bind(session) {
@@ -704,6 +771,7 @@ async function run(state, subscriptions, previous) {
   stage = 'END';
   check(!debug.activeDebugSession);
   await clearDemoPoint(state, owned);
+  if (state.keys) check(state.keys.length === shortcuts.length && !state.waitingForKey);
   const last = seen[2].locals;
   return {schema:1, installed:true, command:launchCommand, second_start_refused:true, model_before_entry:state.modelReady,
     language:state.doc.languageId, breakpoint_command:'editor.debug.action.toggleBreakpoint',
@@ -775,7 +843,8 @@ async function observe(context) {
       const first = result;
       state = {stops:[], refused:new Set()};
       const second = await record(state, previous);
-      result = second.error ? second : {...first, schema:2, restart:{
+      result = second.error ? second : {...first, schema:windows ? 2 : 3, restart:{
+        ...(windows ? {} : {shortcuts:state.keys}),
         fresh_session:true, fresh_source_uri:true, points_cleared:true, reused_numbers:true,
         old_requests_rejected:state.rejected, current_requests_verified:true, observation:second}};
     }
