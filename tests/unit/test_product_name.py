@@ -43,7 +43,7 @@ SURFACES = (
     "scripts/verification/verify_owned_linux_delivery.py", "scripts/verification/owned_linux_sdk_probe.py",
     "scripts/verification/verify_metadata_migration.py",
     "scripts/verification/editor_workbench/fixture.py", "scripts/verification/editor_workbench/README.md",
-    "rust/posting-core/TRANSFER.md",
+    "rust/posting-core/TRANSFER.md", "rust/input-core/PROTOCOL.md", "rust/workbench-runtime/SEMANTIC.md",
     "docs/product/INDEPENDENT-RUNTIME.md", "docs/product/PLATFORM-ACCEPTANCE.md",
     "docs/product/IDE-DEVELOPMENT-PLAN.md", "docs/product/BREAKPOINTS.md",
     "docs/product/EDT-COMMAND-BOUNDARY.md", "docs/product/EDT-METADATA-DESIGN.md",
@@ -221,18 +221,56 @@ def test_companion_vsix_labels():
     assert not violations, violations
 
 
+# Dated session evidence, release records and a comparison naming third-party
+# products. Keep these exact pages as history. A date or version in a new
+# filename does not exempt it from the naming check.
+HISTORICAL_PAGES = {
+    "AUDIT-20260912.md",
+    "COMPETITOR-MATRIX.md",
+    "DEV15-LOCAL-CANDIDATE-20260928.md",
+    "DEV15-RELEASE-QUALIFICATION-20260928.md",
+    "EDITOR-NATIVE-DEV14-20260927.md",
+    "EDITOR-RUNTIME-PIN-DEV11.md",
+    "EDT-LIVE-NATIVE-DEV10.md",
+    "EDT-LIVE-NATIVE-DEV13-20260927.md",
+    "METADATA-LIVE-NATIVE-DEV10.md",
+    "METADATA-LIVE-NATIVE-DEV13-20260927.md",
+    "NATIVE-BUSINESS-ROUNDTRIP-20260913.md",
+    "NATIVE-DEV13-20260927.md",
+    "RELEASE-PLAN-20261015.md",
+    "SERVICE-CONSOLE-NATIVE-DEV10.md",
+}
+
+
+def _current_pages(directory):
+    return {page for page in directory.glob("*.md") if page.name not in HISTORICAL_PAGES}
+
+
+def test_new_product_pages_are_covered_even_with_a_date(tmp_path):
+    old = tmp_path / "AUDIT-20260912.md"
+    new = tmp_path / "AUDIT-20270912.md"
+    for page in (old, new):
+        page.write_text("# Рентген для 1С", encoding="utf-8")
+    assert _current_pages(tmp_path) == {new}
+    assert _has_platform_name(new.read_text("utf-8"))
+
+
 @skipUnless((ROOT / ".git").exists(), "Requires the full source checkout")
 def test_active_product_labels():
-    violations = []
+    # Keep explicit coverage mandatory for the entry points, including the
+    # existing plans. Also pick up every new product page automatically.
+    paths = _current_pages(ROOT / "docs/product")
     for pattern in SURFACES:
-        files = sorted(ROOT.glob(pattern))
+        files = set(ROOT.glob(pattern))
         assert files, pattern
-        for path in files:
-            allowed = WIRE_VALUES.get(path.relative_to(ROOT).as_posix())
-            for number, line in enumerate(path.read_text("utf-8").splitlines(), 1):
-                if allowed is not None and line.strip() == allowed:
-                    allowed = None
-                    continue
-                if _has_platform_name(line):
-                    violations.append(f"{path.relative_to(ROOT)}:{number}")
+        paths.update(files)
+    violations = []
+    for path in sorted(paths):
+        allowed = WIRE_VALUES.get(path.relative_to(ROOT).as_posix())
+        for number, line in enumerate(path.read_text("utf-8").splitlines(), 1):
+            if allowed is not None and line.strip() == allowed:
+                allowed = None
+                continue
+            if _has_platform_name(line):
+                violations.append(f"{path.relative_to(ROOT)}:{number}")
     assert not violations, violations
