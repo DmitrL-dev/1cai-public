@@ -38,8 +38,8 @@ async function fixture(t, options = {}) {
   const cli = path.join(root, 'bin', windows ? 'rentgen-expense.exe' : 'rentgen-expense');
   const input = path.join(root, 'data', 'expense.json');
   const manifest = path.join(root, 'inputs.json');
-  const second = path.join(root, 'bin', 'rentgen-expense-2');
-  const pair = options.paired ? {schema:2, platform:'linux-x64', second_cli_sha256:sha('second bytes'),
+  const second = path.join(root, 'bin', windows ? 'rentgen-expense-2.exe' : 'rentgen-expense-2');
+  const pair = options.paired ? {schema:2, second_cli_sha256:sha('second bytes'),
     build_inputs_id:sha('first'), second_build_inputs_id:sha('second')} : {};
   const pins = {schema:1, platform:system + '-x64', cli_sha256:sha('test bytes'),
     scenario_sha256:sha('scenario'), source_sha256:sha('\uFEFF' + entryText), ...pair, ...options.pins};
@@ -150,14 +150,8 @@ async function fixture(t, options = {}) {
   return Object.assign(f, {api, workspace, debug});
 }
 
-test('the Linux package binds both fixed commands to distinct saves of identical module bytes', async t => {
+test('the native package binds both fixed commands to distinct saves of identical module bytes', async t => {
   const f = await fixture(t, {paired:true});
-  if (windows) {
-    assert.equal(await f.saves[0](), false);
-    assert.equal(await f.saves[1](), false);
-    assert.equal(f.adapters.length, 0);
-    return;
-  }
   const ids = [f.pins.build_inputs_id, f.pins.second_build_inputs_id];
   assert.equal(await f.saves[1]({buildInputsId:ids[0]}), false);
   assert.equal(f.requests.length, 0);
@@ -187,6 +181,7 @@ test('the Linux package binds both fixed commands to distinct saves of identical
 
 test('a pair needs a closed manifest, two executable hashes and two save identities', async t => {
   for (const options of [{duplicate:true}, {pins:{schema:1}}, {pins:{second_build_inputs_id:sha('first')}},
+    {pins:{platform:windows ? 'linux-x64' : 'win32-x64'}},
     {pins:{second_cli_sha256:sha('test bytes')}}, {pins:{build_inputs_id:'0'.repeat(63)}},
     {pins:{second_build_inputs_id:null}}, {pins:{path:'other'}}, {pins:{second_cli_sha256:sha('absent')}}]) {
     const f = await fixture(t, {paired:true, ...options});

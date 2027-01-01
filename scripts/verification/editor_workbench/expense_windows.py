@@ -2,6 +2,7 @@
 from io import BytesIO
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import re
 import secrets
 import shutil
@@ -67,7 +68,7 @@ def location_matches(location, extension):
             isinstance(location.get("path"), str) and location["path"].casefold() == path.casefold())
 
 
-def verify_install(extensions, raw, pins):
+def verify_install(extensions, raw, pins, *, paired=False):
     archive._plain_directory(extensions)
     extension = extensions / common.DIRECTORY
     archive._plain_directory(extension)
@@ -89,14 +90,31 @@ def verify_install(extensions, raw, pins):
                 and item.get("relativeLocation", extension.name) == extension.name
                 and ("location" not in item or location_matches(item["location"], extension)), "INDEX")
     files = workbench.companion_files(extension, BytesIO(raw))
+    expected = {"cli_sha256", "source_sha256", "scenario_sha256"}
+    if paired:
+        expected.update(("build_inputs_id", "second_cli_sha256", "second_build_inputs_id"))
+    require(set(pins) == expected and all(isinstance(v, str) and re.fullmatch("[a-f0-9]{64}", v)
+                                          for v in pins.values()), "PINS")
     require(files["bin/rentgen-expense.exe"]["sha256"] == pins["cli_sha256"] and
             files["data/expense.json"]["sha256"] == pins["scenario_sha256"], "PAYLOAD")
+    second = "bin/rentgen-expense-2.exe"
+    if paired:
+        require(pins["second_cli_sha256"] != pins["cli_sha256"]
+                and pins["second_build_inputs_id"] != pins["build_inputs_id"]
+                and files.get(second, {}).get("sha256") == pins["second_cli_sha256"], "PAIR")
+    else:
+        require(second not in files, "PAIR")
     installed = binding.decoded(read(extension / "inputs.json", 4096))
-    require(binding.encoded(installed) == binding.encoded(dict(schema=1, platform=TARGET, **pins)), "PINS")
+    wanted = dict(schema=2 if paired else 1, platform=TARGET, **pins)
+    require(binding.encoded(installed) == binding.encoded(wanted), "PINS")
     return receipt(files)
 
 
-def launch(root, pins=None):
+def package_path(root, paired):
+    return root / "expense-two-saves.vsix" if paired else PACKAGE
+
+
+def launch(root, pins=None, *, paired=False):
     system = Path(os.environ["SYSTEMROOT"])
     env = {key.upper(): value for key, value in os.environ.items() if key.upper() in {
         "SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "NUMBER_OF_PROCESSORS",
@@ -109,7 +127,7 @@ def launch(root, pins=None):
     editor = str(root / "editor/VSCodium.exe")
     if pins is None:
         env["ELECTRON_RUN_AS_NODE"] = "1"
-        return supervisor.editor_command(dict(editor=editor, vsix=str(PACKAGE)), root, "install"), env
+        return supervisor.editor_command(dict(editor=editor, vsix=str(package_path(root, paired))), root, "install"), env
     env.update(RENTGEN_EXPENSE_PROFILE=str(root / "profile"),
                RENTGEN_EXPENSE_RUNNER_TEMP=str(root.parent),
                RENTGEN_EXPENSE_EXTENSION=str(root / "extensions" / common.DIRECTORY))
@@ -121,8 +139,8 @@ def launch(root, pins=None):
             "--disable-updates", "--disable-telemetry"], env
 
 
-def run_owned(root, owned_process, pins=None):
-    command, env = launch(root, pins)
+def run_owned(root, owned_process, pins=None, *, paired=False):
+    command, env = launch(root, pins, paired=paired)
     # OwnedProcess attaches the child to a kill-on-close Job Object at creation.
     # Its CreateProcessW inherits this single-threaded launcher's environment.
     original = dict(os.environ)
@@ -143,7 +161,7 @@ def run_owned(root, owned_process, pins=None):
     return dict(exit_code=status, active_before_owned_cleanup=active, cleanup_complete=True)
 
 
-def exercise(root, raw, observer, pins):
+def exercise(root, raw, observer, pins, *, paired=False):
     # Only the CI controller needs the Windows process owner. Nothing from
     # the Python checkout or the runner environment goes into the editor.
     sys.path.insert(0, str(ROOT))
@@ -175,21 +193,25 @@ def exercise(root, raw, observer, pins):
                     for label in ("license", "thirdpartynotices")), "EDITOR")
     commit = binding.decoded(read(editor / "resources/app/product.json", 4 * binding.MIB))["commit"]
     require(re.fullmatch("[0-9a-f]{40}", commit), "EDITOR_COMMIT")
-    require(read(PACKAGE, len(raw)) == raw, "PACKAGE")
-    install_job = run_owned(root, OwnedProcess)
-    installed = verify_install(root / "extensions", raw, pins)
+    package = package_path(root, paired)
+    if paired:
+        with package.open("xb") as out:
+            out.write(raw)
+    require(read(package, len(raw)) == raw, "PACKAGE")
+    install_job = run_owned(root, OwnedProcess, paired=paired)
+    installed = verify_install(root / "extensions", raw, pins, paired=paired)
     require(workbench.tree(editor) == entries and workbench.tree(root / "observer") == bundle, "INSTALL")
     profile = root / "profile"
     archive._plain_directory(profile)
     require(not any(profile.iterdir()), "PROFILE")
-    window_job = run_owned(root, OwnedProcess, pins)
+    window_job = run_owned(root, OwnedProcess, pins, paired=paired)
     archive._plain_directory(profile)
     require([entry.name for entry in profile.iterdir()] == ["observation.json"], "NO_OBSERVATION")
     observation = common.verify_closed_window(binding.decoded(read(profile / "observation.json", 4096)),
-                                               PIN["api_version"], pins, root / "editor-user")
+                                               PIN["api_version"], pins, root / "editor-user", paired=paired)
     require(workbench.tree(editor) == entries and workbench.tree(root / "observer") == bundle, "EDITOR")
-    require(verify_install(root / "extensions", raw, pins) == installed
-            and read(PACKAGE, len(raw)) == raw, "INSTALLED")
+    require(verify_install(root / "extensions", raw, pins, paired=paired) == installed
+            and read(package, len(raw)) == raw, "INSTALLED")
     install = dict(version=PIN["version"], api_version=PIN["api_version"], commit=commit,
                    archive_sha256=PIN["sha256"], editor_exe_sha256=entries["VSCodium.exe"]["sha256"],
                    editor_tree_sha256=receipt(entries), extension_id=common.IDENTITY,
@@ -199,8 +221,76 @@ def exercise(root, raw, observer, pins):
                 process_tree_closed=True, installed_bytes_rechecked=True)
 
 
+def installed_window(temp, raw, observer, pins, *, paired=False):
+    root = temp / ("rg-ed-" + secrets.token_hex(6))
+    archive._new_destination(root)
+    root.mkdir(mode=0o700)
+    owned = root.lstat()
+    try:
+        return exercise(root, raw, observer, pins, paired=paired)
+    finally:
+        archive._plain_directory(root)
+        require(os.path.samestat(owned, root.lstat()), "TEMP_CHANGED")
+        shutil.rmtree(root)
+
+
+def saved_pins(replay, original, scenario):
+    require(replay["scope"] == "replayed-saves-windows-owned-dap"
+            and replay["scenario_sha256"] == scenario, "SAVED_REPLAY")
+    baseline, first, second = replay["builds"]
+    require(all(type(row["revision"]) is int and row["revision"] == i
+                for i, row in enumerate((baseline, first, second))), "SAVED_ORDER")
+    require(baseline["source_sha256"] == original != first["source_sha256"] == second["source_sha256"],
+            "SAVED_SOURCE")
+    require(first["build_inputs_id"] == second["other_build_inputs_id"]
+            != second["build_inputs_id"] == first["other_build_inputs_id"]
+            and first["executable_sha256"] != second["executable_sha256"], "SAVED_PAIR")
+    return dict(cli_sha256=first["executable_sha256"], second_cli_sha256=second["executable_sha256"],
+                build_inputs_id=first["build_inputs_id"], second_build_inputs_id=second["build_inputs_id"],
+                scenario_sha256=scenario, source_sha256=first["source_sha256"])
+
+
+def saved_window(temp, context, tree, checkout, observer, support, builder, destination):
+    require(__debug__ and sys.version_info[:3] == (3, 12, 10) and Path.cwd() == ROOT
+            and os.environ["GITHUB_REF"] == "refs/heads/main" and os.environ["GITHUB_EVENT_NAME"] == "push",
+            "SAVED_HOST")
+    script = "scripts/verification/expense_saved_build.py"
+    support[script] = binding.digest(checkout(script))
+    driver = inputs.load(ROOT / script, "expense_saved_windows")
+    original, scenario = (binding.digest(checkout(p)) for p in (common.MODULE, common.SCENARIO))
+    notices = OUTPUT / "NOTICES.txt"
+    notice_pin = binding.digest(read(notices, 4 * binding.MIB))
+    # Nothing built on Linux is launched here. Its receipt only pins the
+    # source identities and the expected direct exchanges for a clean rebuild.
+    with TemporaryDirectory(dir=temp, prefix="rg-saves-") as stage:
+        folder = Path(stage)
+        replay = driver.replay_in(folder, context["source"], tree)
+        require(replay["verifier_sha256"] == support[script], "SAVED_VERIFIER")
+        pins = saved_pins(replay, original, scenario)
+        programs = (folder / "program-1.exe", folder / "program-2.exe")
+        records = replay["builds"][1:]
+
+        def package():
+            for path, row in zip(programs, records, strict=True):
+                require(binding.digest(read(path, 64 * binding.MIB)) == row["executable_sha256"], "SAVED_EXE")
+            require(binding.digest(read(notices, 4 * binding.MIB)) == notice_pin, "SAVED_NOTICES")
+            return builder.build_saved_bytes(*programs, notices, records, platform=TARGET)
+
+        raw = package()
+        print("SAVED_WINDOWS_INPUTS_MATCH", flush=True)
+        result = installed_window(temp, raw, observer, pins, paired=True)
+        require(raw == package(), "SAVED_PACKAGE")
+        print("SAVED_WINDOWS_OUTPUTS_MATCH", flush=True)
+    inputs.save(destination, dict(schema=1, **context, tree=tree, native_session=False,
+                                  scope="expense-saved-installed-vscodium-windows-x64",
+                                  release_authority=False, database_applied=False, replay=replay,
+                                  observer_sha256=binding.digest(observer), verifier_sha256=support,
+                                  notices_sha256=notice_pin, **result))
+
+
 def main():
-    require(sys.platform == "win32" and sys.maxsize > 2**32 and not sys.argv[1:]
+    paired = sys.argv[1:] == ["--saved"]
+    require(sys.platform == "win32" and sys.maxsize > 2**32 and (paired or not sys.argv[1:])
             and os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_OS") == "Windows"
             and os.environ.get("RUNNER_ARCH") == "X64"
             and os.environ.get("RUNNER_ENVIRONMENT", "github-hosted") == "github-hosted", "HOST")
@@ -213,7 +303,7 @@ def main():
     temp = Path(os.environ["RUNNER_TEMP"])
     require(temp.is_absolute() and re.fullmatch("[a-zA-Z]:", temp.drive) and temp.resolve(strict=True) == temp
             and shutil.disk_usage(temp).free >= 3 * 1024**3, "TEMP")
-    destination = OUTPUT / "expense-window-windows.json"
+    destination = OUTPUT / ("saved-editor-windows.json" if paired else "expense-window-windows.json")
     archive._new_destination(destination)
 
     def checkout(name):
@@ -230,6 +320,9 @@ def main():
         "integrations/expense-debug/package.json", "integrations/expense-debug/extension.cjs",
         "integrations/expense-debug/README.md", "rust/posting-core/Cargo.lock", "LICENSE",
     )}
+    builder = inputs.load(ROOT / "integrations/expense-debug/build.py", "expense_windows_build")
+    if paired:
+        return saved_window(temp, context, tree, checkout, observer, support, builder, destination)
     # Cargo may hard-link the release binary to its own deps directory.
     for parent in CLI.parents:
         archive._plain_directory(parent)
@@ -242,19 +335,9 @@ def main():
     verify_provenance(binding.decoded(cli), binding.decoded(dap), context, pins,
                       binding.digest(read(notices, 4 * binding.MIB)))
     raw = read(PACKAGE, 70 * binding.MIB)
-    builder = inputs.load(ROOT / "integrations/expense-debug/build.py", "expense_windows_build")
     require(raw == read(temp / "second.vsix", len(raw))
             and raw == builder.build_bytes(CLI, notices, TARGET, pins["cli_sha256"]), "PACKAGE")
-    root = temp / ("rg-ed-" + secrets.token_hex(6))
-    archive._new_destination(root)
-    root.mkdir(mode=0o700)
-    owned = root.lstat()
-    try:
-        result = exercise(root, raw, observer, pins)
-    finally:
-        archive._plain_directory(root)
-        require(os.path.samestat(owned, root.lstat()), "TEMP_CHANGED")
-        shutil.rmtree(root)
+    result = installed_window(temp, raw, observer, pins)
     inputs.save(destination, dict(schema=1, **context, tree=tree, native_session=False,
                                   scope="expense-dap-installed-vscodium-windows-x64",
                                   observer_sha256=binding.digest(observer), verifier_sha256=support,

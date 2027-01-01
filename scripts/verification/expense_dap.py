@@ -27,11 +27,11 @@ def pipe():
 
 
 @contextmanager
-def child(argv, error=b""):
+def child(argv, error=b"", *, cwd=None, env=None):
     # Keep both readers outside Popen so even communicate() cannot buffer
     # unlimited output. The watchdog also covers blocked reads and writes.
     with pipe() as (out, stdout), pipe() as (err, stderr), subprocess.Popen(
-        argv, stdin=subprocess.PIPE, stdout=stdout, stderr=stderr
+        argv, stdin=subprocess.PIPE, stdout=stdout, stderr=stderr, cwd=cwd, env=env
     ) as process:
         stdout.close()
         stderr.close()
@@ -368,6 +368,69 @@ def exercise(argv, module, events, hits, pins):
     ):
         with child(argv, error) as (process, _):
             process.communicate(packet, timeout=5)
+
+
+def start_saved(streams, build, scenario_sha256, events, index, point):
+    client = Client(*streams, source_sha256=build["source_sha256"])
+    client.source["adapterData"] = dict(buildInputsId=build["build_inputs_id"])
+    client.call("initialize", adapterID="rentgen-expense")
+    launch = client.send("launch", stopOnEntry=True, sourceSha256=build["source_sha256"],
+                         scenarioSha256=scenario_sha256, buildInputsId=build["build_inputs_id"])
+    client.event("initialized")
+    assert client.event("loadedSource") == dict(reason="new", source=client.source)
+    line = point["line"]
+    result = client.call("setBreakpoints", source=client.source, breakpoints=[point])
+    assert result["breakpoints"] == [dict(verified=True, id=line, line=line, source=client.source)]
+    client.breakpoints[line] = line
+    client.call("configurationDone")
+    client.response("launch", launch)
+    client.stop(events[0], "entry")
+    client.stop(events[index], "breakpoint", "continue")
+    return client
+
+
+def live_stack(client, other, module):
+    # Frame and variable handles are local to one adapter. Only a source
+    # carries a build identity, including when the two texts are identical.
+    assert client.call("source", sourceReference=1, source=other.source, error="DAP_STALE_REFERENCE") is None
+    assert client.call("source", sourceReference=1, source=client.source)["content"].encode("utf-8") == module
+    frames = client.call("stackTrace", threadId=1)["stackFrames"]
+    top, caller, ref = client.previous
+    assert [integer(frame, "id") for frame in frames] == [top, caller]
+    for frame in frames:
+        client.check_source(frame["source"])
+    scope, = client.call("scopes", frameId=top)["scopes"]
+    assert integer(scope, "variablesReference") == ref
+    values = client.call("variables", variablesReference=ref)["variables"]
+    return frames, values
+
+
+def overlap(programs, saved, scenario, raw, events, cwd, env):
+    first, second = programs
+    one, two = saved
+    assert one["build_inputs_id"] != two["build_inputs_id"]
+    assert one["source_sha256"] == two["source_sha256"] == hashlib.sha256(raw).hexdigest()
+    pin = digest(scenario)
+    with child([second, "dap", scenario, "6"], cwd=cwd, env=env) as outer:
+        survivor = start_saved(outer, two, pin, events, 24, dict(line=94))
+        with child([first, "dap", scenario, "6"], cwd=cwd, env=env) as inner:
+            assert outer[0].pid != inner[0].pid
+            earlier = start_saved(inner, one, pin, events, 16, dict(line=90, condition='Позиция.sku = "CABLE"'))
+            a = live_stack(earlier, survivor, raw)
+            b = live_stack(survivor, earlier, raw)
+            assert outer[0].poll() is inner[0].poll() is None
+            earlier.call("disconnect")
+        # The inner pipe reached EOF and its process exited successfully.
+        assert live_stack(survivor, earlier, raw) == b
+        survivor.stop(events[23], "step", "stepBack")
+        survivor.stop(events[24], "breakpoint", "next")
+        survivor.call("disconnect")
+    stacks = [[integer(frame, "line") for frame in frames] for frames, _ in (a, b)]
+    return dict(stacks=stacks, disconnected_revision=one["revision"], survivor_revision=two["revision"],
+                survivor_lines=[events[i]["line"] for i in (24, 23, 24)], foreign_source_refusals=3,
+                position_milli=events[16]["locals"]["Позиция.milli"],
+                requested_milli=events[24]["locals"]["Пара.Значение"],
+                available_milli=events[24]["locals"]["Остатки[Пара.Ключ]"])
 
 
 def digest(path):

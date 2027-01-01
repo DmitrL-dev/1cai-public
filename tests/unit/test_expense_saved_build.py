@@ -57,6 +57,37 @@ def test_workflow_validates_direct_report_before_launching_a_separate_window():
     assert upload["with"]["path"].splitlines() == ["output/saved-replay.json", "output/saved-editor.json"]
 
 
+def test_windows_rebuild_consumes_only_the_direct_receipt_and_exports_no_programs():
+    jobs = yaml.safe_load(Path(".github/workflows/portable-ci.yml").read_bytes())["jobs"]
+    windows = jobs["saved-windows"]
+    assert windows["runs-on"] == "windows-2022" and windows["needs"] == "linux"
+    assert windows["if"] == jobs["saved-editor"]["if"]
+    assert windows["env"]["RENTGEN_DIRECT_REPORT_SHA256"] == "${{ needs.linux.outputs.saved_report }}"
+    steps = windows["steps"]
+    download, = [s for s in steps if "download-artifact@" in s.get("uses", "")]
+    upload, = [s for s in steps if "upload-artifact@" in s.get("uses", "")]
+    assert download["with"] == {"artifact-ids": "${{ needs.linux.outputs.saved_archive }}",
+                                "merge-multiple": True, "path": "output/direct"}
+    assert upload["with"]["path"] == "output/saved-editor-windows.json"
+    assert upload["with"]["if-no-files-found"] == "error" and steps[-1] is upload
+    assert "if" not in upload and all("continue-on-error" not in s for s in steps)
+    build, = [s for s in steps if "cargo +1.92.0" in s.get("run", "")]
+    window, = [s for s in steps if "expense_windows.py --saved" in s.get("run", "")]
+    assert window["env"]["CARGO_NET_OFFLINE"] == "true"
+    assert steps.index(download) < steps.index(build) < steps.index(window) < len(steps) - 2
+    assert build["run"].index("RENTGEN_DIRECT_REPORT_SHA256") < build["run"].index("cargo +1.92.0")
+    assert "build_inputs_id" in steps[-2]["run"] and "executable_sha256" in steps[-2]["run"]
+
+
+def test_windows_execution_does_not_inherit_the_build_profile(monkeypatch):
+    monkeypatch.setenv("SYSTEMROOT", r"D:\Windows")
+    monkeypatch.setenv(saved.STAMP, "foreign")
+    monkeypatch.setattr(saved, "sys", type("Host", (), {"platform": "win32"}))
+    assert saved.runtime_env() == dict(LANG="C.UTF-8", TZ="UTC", SYSTEMROOT=r"D:\Windows")
+    assert saved.native_filename("rentgen-expense") == "rentgen-expense.exe"
+    assert saved.native_filename("program-2") == "program-2.exe"
+
+
 def test_replay_restores_only_the_three_public_fixture_inputs():
     snapshot = dict(project_id="e45628fd-d440-493d-a082-d1b4019a285f", snapshot_id="c" * 64, manifest_hash="f" * 64)
     expected = saved.expected_inputs(Path.cwd(), snapshot)
@@ -101,11 +132,37 @@ def test_second_host_may_only_change_binary_digests():
             saved.verify_replay(first, [second[0], dict(second[1], **mutation), second[2]])
 
 
+def overlap():
+    return dict(overlap=dict(stacks=[[90, 49], [94, 49]], disconnected_revision=1, survivor_revision=2,
+                             survivor_lines=[94, 93, 94], foreign_source_refusals=3,
+                             position_milli=60000, requested_milli=110002, available_milli=107498),
+                client_sha256=saved.file_hash(Path(saved.__file__).with_name("expense_dap.py")),
+                recording_sha256="8" * 64)
+
+
+def test_overlap_requires_live_frames_and_the_same_survivor_after_disconnect():
+    saved.verify_overlap(overlap())
+    for field in overlap()["overlap"]:
+        record = overlap()
+        del record["overlap"][field]
+        with pytest.raises(AssertionError):
+            saved.verify_overlap(record)
+    for change in (dict(disconnected_revision=True), dict(survivor_revision=1), dict(survivor_lines=[94, 94]),
+                   dict(stacks=[[90, 49], [90, 49]]), dict(foreign_source_refusals=2), dict(available_milli=107500)):
+        record = overlap()
+        record["overlap"].update(change)
+        with pytest.raises(AssertionError):
+            saved.verify_overlap(record)
+    for change in (dict(recording_sha256="0" * 63), dict(client_sha256="f" * 64)):
+        with pytest.raises(AssertionError):
+            saved.verify_overlap(dict(overlap(), **change))
+
+
 @pytest.fixture
 def handoff(tmp_path, monkeypatch):
     monkeypatch.setenv("RENTGEN_DIRECT_REPORT_SHA256", "d" * 64)
     if sys.platform != "linux":
-        pytest.skip("Only the Linux window receives these two private programs")
+        pytest.skip("Only the Linux runner uses a two-step file handoff")
     folder = tmp_path / "expense-saves"
     folder.mkdir(mode=0o700)
     rows = [dict(revision=0, source_sha256=saved.file_hash(saved.MODULE))]
@@ -116,7 +173,7 @@ def handoff(tmp_path, monkeypatch):
         rows.append(dict(revision=number, build_inputs_id=str(number) * 64,
                          source_sha256="c" * 64, executable_sha256=saved.file_hash(path)))
     report = tmp_path / "saved-replay.json"
-    document = dict(schema="rentgen.expense.saved-replay/1", source_commit="a" * 40,
+    document = dict(schema="rentgen.expense.saved-replay/2", source_commit="a" * 40, **overlap(),
                     scope="replayed-saves-linux-owned-dap", direct_sha256="d" * 64,
                     source_tree="b" * 40, run="42/1", verifier_sha256=saved.file_hash(Path(saved.__file__)),
                     lock_sha256=saved.file_hash(saved.PRODUCT / "Cargo.lock"),

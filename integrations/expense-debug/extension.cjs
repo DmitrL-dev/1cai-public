@@ -15,7 +15,7 @@ const TYPE = 'rentgen-expense';
 const PLATFORM = process.platform + '-' + process.arch;
 const WINDOWS = PLATFORM === 'win32-x64';
 const CLI = path.join(__dirname, 'bin', WINDOWS ? 'rentgen-expense.exe' : 'rentgen-expense');
-const SECOND = path.join(__dirname, 'bin', 'rentgen-expense-2');
+const SECOND = path.join(__dirname, 'bin', WINDOWS ? 'rentgen-expense-2.exe' : 'rentgen-expense-2');
 const SCENARIO = path.join(__dirname, 'data', 'expense.json');
 const HASH = /^[a-f0-9]{64}$/;
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -89,7 +89,7 @@ async function manifest(paired) {
   check(value?.schema === (paired ? 2 : 1) && typeof value.platform === 'string' &&
     Object.keys(value).length === fields.length + 2 && text.split(':').length === fields.length + 3 &&
     fields.every(key => typeof value[key] === 'string' && value[key].length === 64 && HASH.test(value[key])));
-  if (paired) check(PLATFORM === 'linux-x64' && value.platform === PLATFORM &&
+  if (paired) check((WINDOWS || PLATFORM === 'linux-x64') && value.platform === PLATFORM &&
     value.cli_sha256 !== value.second_cli_sha256 && value.build_inputs_id !== value.second_build_inputs_id);
   return Object.freeze({...value, digest:sha(bytes)});
 }
@@ -102,7 +102,7 @@ async function verify(pins) {
   if (!WINDOWS) await fs.access(CLI, constants.X_OK);
   check(sha(await read(CLI, 64 * 1024 * 1024)) === pins.cli_sha256);
   if (pins.schema === 2) {
-    await fs.access(SECOND, constants.X_OK);
+    if (!WINDOWS) await fs.access(SECOND, constants.X_OK);
     check(sha(await read(SECOND, 64 * 1024 * 1024)) === pins.second_cli_sha256);
   }
 }

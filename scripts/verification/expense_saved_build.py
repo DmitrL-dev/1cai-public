@@ -154,10 +154,21 @@ def transcript(wire):
     return messages
 
 
+def runtime_env():
+    env = {"LANG": "C.UTF-8", "TZ": "UTC"}
+    if sys.platform == "win32":
+        env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+    return env
+
+
+def native_filename(name):
+    return name + ".exe" if sys.platform == "win32" else name
+
+
 def execute(binary, args, temp, *, expected=0, data=b""):
     # Run a new process without Cargo's build environment or the original project.
     result = subprocess.run([binary, *args], input=data, capture_output=True, timeout=20,
-                            cwd=temp, env={"LANG": "C.UTF-8", "TZ": "UTC"})
+                            cwd=temp, env=runtime_env())
     assert result.returncode == expected and not result.stderr, (args[0], result.returncode)
     return result.stdout
 
@@ -242,7 +253,7 @@ def cargo(stage, target, stamp):
     assert rows[-1] == {"reason": "build-finished", "success": True}
     built, = [r for r in rows if r["reason"] == "compiler-artifact"
               and r["target"]["name"] == "rentgen-expense" and r.get("executable")]
-    binary = target / "debug/rentgen-expense"
+    binary = target / "debug" / native_filename("rentgen-expense")
     assert built["fresh"] is False and Path(built["executable"]) == binary
     return binary
 
@@ -290,10 +301,11 @@ def observe(stage, temp, inputs, *, editor=False):
         if editor and i:
             # Only retain the exact binaries tested here. The next Cargo invocation
             # replaces its output, even when the text of the source does not change.
-            program = temp / f"program-{i}"
+            program = temp / native_filename(f"program-{i}")
             with program.open("xb") as file:
                 file.write(binary.read_bytes())
-                os.fchmod(file.fileno(), 0o500)
+                if sys.platform != "win32":
+                    os.fchmod(file.fileno(), 0o500)
             assert file_hash(program) == executable
         other = inputs[2 if i == 1 else 1]["proof"]["build_inputs_id"]
         observation = inspect_stack(binary, scenario, pin, other, raw, temp)
@@ -309,7 +321,7 @@ def observe(stage, temp, inputs, *, editor=False):
     wrong = f"v1:{builds[2]['build_inputs_id']}:{builds[0]['source_sha256']}"
     mismatch = cargo(stage, target, wrong)
     result = subprocess.run([mismatch, "dap", scenario, "1"], input=b"", capture_output=True,
-                            cwd=temp, timeout=15, env={"LANG": "C.UTF-8", "TZ": "UTC"})
+                            cwd=temp, timeout=15, env=runtime_env())
     assert result.returncode == 2 and result.stdout == b"" and result.stderr == b"DAP_INPUT_MISMATCH\n"
     return builds, file_hash(mismatch)
 
@@ -355,7 +367,7 @@ def replay_inputs(record, root):
 
 
 def verify_replay(direct, replay):
-    # The two GNU/Linux toolchains can legitimately emit different ELF files.
+    # Fresh builds on different hosts can emit different ELF or PE files.
     # The complete direct DAP responses (including every refusal) must agree.
     def observations(rows):
         assert len(rows) == 3
@@ -366,13 +378,47 @@ def verify_replay(direct, replay):
     assert canonical(observations(direct)) == canonical(observations(replay))
 
 
+def verify_overlap(record):
+    expected = dict(stacks=[[90, 49], [94, 49]], disconnected_revision=1, survivor_revision=2,
+                    survivor_lines=[94, 93, 94], foreign_source_refusals=3,
+                    position_milli=60000, requested_milli=110002, available_milli=107498)
+    assert canonical(record["overlap"]) == canonical(expected)
+    assert record["client_sha256"] == file_hash(Path(__file__).with_name("expense_dap.py"))
+    assert re.fullmatch("[0-9a-f]{64}", record["recording_sha256"])
+
+
+def compare_live(temp, saved, raw):
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import expense_dap as dap
+    finally:
+        sys.path.pop(0)
+    client = Path(__file__).resolve().with_name("expense_dap.py")
+    assert Path(dap.__file__).resolve() == client
+    scenario = (PRODUCT / "fixtures/expense.json").resolve()
+    programs = [temp / native_filename(f"program-{i}") for i in (1, 2)]
+    hashes = [row["executable_sha256"] for row in saved]
+    assert [file_hash(p) for p in programs] == hashes
+    left, right = [execute(p, ["debug-bsl", scenario, "6"], temp) for p in programs]
+    assert left == right and len(left) <= dap.MAX_BYTES
+    trace = json.loads(left.decode("utf-8"), object_pairs_hook=dap.unique_object)
+    assert trace["source"]["sha256"] == digest(raw)
+    assert trace["step"] == 6 and trace["decision"] == 94 and len(trace["events"]) == 25
+    overlap = dap.overlap(programs, saved, scenario, raw, trace["events"], temp, runtime_env())
+    assert [file_hash(p) for p in programs] == hashes
+    result = dict(client_sha256=file_hash(client), recording_sha256=digest(left), overlap=overlap)
+    verify_overlap(result)
+    return result
+
+
 def retained_builds(folder, report, commit, tree, run, expected):
     # The two commands share only a same-job, non-exported directory. The
     # digest comes from the step which checked the complete direct DAP trace.
     folder_stat = folder.lstat()
     assert stat.S_ISDIR(folder_stat.st_mode) and stat.S_IMODE(folder_stat.st_mode) == 0o700
     assert folder_stat.st_uid == os.getuid()
-    record = checked_report(report, commit, tree, run, expected, "rentgen.expense.saved-replay/1")
+    record = checked_report(report, commit, tree, run, expected, "rentgen.expense.saved-replay/2")
+    verify_overlap(record)
     assert record["scope"] == "replayed-saves-linux-owned-dap"
     assert record["direct_sha256"] == os.environ["RENTGEN_DIRECT_REPORT_SHA256"]
     baseline, first, second = record["builds"]
@@ -414,37 +460,47 @@ def compare_editor(folder, commit, tree):
 
 def checkout(stage, commit):
     stage.mkdir(mode=0o700)
-    raw = subprocess.check_output(["git", "archive", commit, PRODUCT / "Cargo.lock", PRODUCT / "Cargo.toml",
-                                   PRODUCT / "src", PRODUCT / "fixtures", MODULE,
-                                   "LICENSE", PRODUCT / "examples/notices.rs"])
-    subprocess.run(["tar", "-x", "-C", stage], input=raw, check=True)
+    files = [PRODUCT / "Cargo.lock", PRODUCT / "Cargo.toml", PRODUCT / "src", PRODUCT / "fixtures",
+             MODULE, Path("LICENSE"), PRODUCT / "examples/notices.rs"]
+    raw = subprocess.check_output(["git", "archive", commit, "--", *(p.as_posix() for p in files)])
+    subprocess.run(["tar", "-xf", "-"], cwd=stage, input=raw, check=True)
     assert (stage / MODULE).read_bytes() == MODULE.read_bytes()
 
 
-def replay_builds(folder, commit, tree):
+def replay_in(temp, commit, tree):
+    if not __debug__:
+        raise RuntimeError("The saved build check needs enabled assertions")
+    assert sys.platform in {"linux", "win32"} and STAMP not in os.environ
     run = f"{os.environ['GITHUB_RUN_ID']}/{os.environ['GITHUB_RUN_ATTEMPT']}"
     expected = os.environ["RENTGEN_DIRECT_REPORT_SHA256"]
     direct = checked_report(Path("output/direct/saved-expense.json"), commit, tree, run, expected,
                             "rentgen.expense.saved-build/1")
     entries = replay_inputs(direct, Path.cwd())
+    stage = temp / "builder"
+    checkout(stage, commit)
+    (temp / "project").mkdir(mode=0o700)
+    for i, (_, raw) in enumerate(entries):
+        (temp / f"project/saved-{i}.bsl").write_bytes(raw)
+    builds, mismatch = observe(stage, temp, [row for row, _ in entries], editor=True)
+    verify_replay(direct["builds"], builds)
+    live = compare_live(temp, builds[1:], entries[1][1])
+    platform = "windows" if sys.platform == "win32" else "linux"
+    return dict(schema="rentgen.expense.saved-replay/2", scope=f"replayed-saves-{platform}-owned-dap",
+                **live,
+                source_commit=commit, source_tree=tree, run=run, direct_sha256=expected,
+                verifier_sha256=file_hash(Path(__file__)), lock_sha256=file_hash(PRODUCT / "Cargo.lock"),
+                scenario_sha256=file_hash(PRODUCT / "fixtures/expense.json"), rust="1.92.0", profile="dev",
+                builds=builds, invalid_executable_sha256=mismatch, mismatched_module_refused=True,
+                native_session=False, database_applied=False, release_authority=False)
+
+
+def replay_builds(folder, commit, tree):
     with TemporaryDirectory(dir=os.environ["RUNNER_TEMP"], prefix="saved-expense-") as dest:
         temp = Path(dest)
-        stage = temp / "builder"
-        checkout(stage, commit)
-        (temp / "project").mkdir(mode=0o700)
-        for i, (_, raw) in enumerate(entries):
-            (temp / f"project/saved-{i}.bsl").write_bytes(raw)
-        builds, mismatch = observe(stage, temp, [row for row, _ in entries], editor=True)
-        verify_replay(direct["builds"], builds)
+        result = replay_in(temp, commit, tree)
         folder.mkdir(mode=0o700)
         for name in ("program-1", "program-2"):
             (temp / name).rename(folder / name)
-    result = dict(schema="rentgen.expense.saved-replay/1", scope="replayed-saves-linux-owned-dap",
-                  source_commit=commit, source_tree=tree, run=run, direct_sha256=expected,
-                  verifier_sha256=file_hash(Path(__file__)), lock_sha256=file_hash(PRODUCT / "Cargo.lock"),
-                  scenario_sha256=file_hash(PRODUCT / "fixtures/expense.json"), rust="1.92.0", profile="dev",
-                  builds=builds, invalid_executable_sha256=mismatch, mismatched_module_refused=True,
-                  native_session=False, database_applied=False, release_authority=False)
     print(canonical(result).decode())
 
 

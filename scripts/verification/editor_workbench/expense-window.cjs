@@ -143,7 +143,7 @@ function savedBuild(second) {
   const pair = [process.env.RENTGEN_EXPENSE_BUILD_INPUTS_ID, process.env.RENTGEN_EXPENSE_SECOND_BUILD_INPUTS_ID];
   const otherCli = process.env.RENTGEN_EXPENSE_SECOND_CLI_SHA256;
   if ([...pair, otherCli].every(value => value === undefined)) return;
-  check(!windows && pair[0] !== pair[1] && otherCli !== cli &&
+  check(pair[0] !== pair[1] && otherCli !== cli &&
     [...pair, otherCli].every(value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)));
   const index = second ? 1 : 0;
   return {id:pair[index], other:pair[1-index], cli:second ? otherCli : cli,

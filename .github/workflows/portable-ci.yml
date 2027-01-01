@@ -831,6 +831,105 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  saved-windows:
+    name: Rebuild both saves for a single Windows VSCodium window
+    needs: linux
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() &&
+      (needs.linux.result == 'success' || (needs.linux.outputs.saved_archive != '' && needs.linux.outputs.saved_report != ''))
+    runs-on: windows-2022
+    timeout-minutes: 22
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_BUILD_JOBS: '2'
+      RENTGEN_DIRECT_REPORT_SHA256: ${{ needs.linux.outputs.saved_report }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12.10'
+      - name: Require the exact direct report from this run
+        env:
+          DIRECT_ARCHIVE: ${{ needs.linux.outputs.saved_archive }}
+        run: |
+          set -euo pipefail
+          [[ "$DIRECT_ARCHIVE" =~ ^[1-9][0-9]*$ ]]
+          [[ "$RENTGEN_DIRECT_REPORT_SHA256" =~ ^[a-f0-9]{64}$ ]]
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          artifact-ids: ${{ needs.linux.outputs.saved_archive }}
+          merge-multiple: true
+          path: output/direct
+      - name: Compile the native examples from this checkout
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code HEAD
+          test "$(sha256sum output/direct/saved-expense.json | cut -d' ' -f1)" = "$RENTGEN_DIRECT_REPORT_SHA256"
+          rustup toolchain install 1.92.0 --profile minimal
+          cargo +1.92.0 fetch --locked --manifest-path rust/posting-core/Cargo.toml
+          cargo +1.92.0 run --locked --offline --manifest-path rust/posting-core/Cargo.toml \
+            --example notices -- output/NOTICES.txt
+      - name: Check all Windows DAP exchanges and both installed programs
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        timeout-minutes: 14
+        run: |
+          set -euo pipefail
+          python -I -B scripts/verification/editor_workbench/expense_windows.py --saved
+          git diff --exit-code HEAD
+      - name: Match the two stopped frames to the new Windows binaries and the Linux build IDs
+        run: |
+          set -euo pipefail
+          python -I -B - <<'PY'
+          from hashlib import sha256
+          import json, os
+          from pathlib import Path
+          direct = Path("output/direct/saved-expense.json").read_bytes()
+          report = json.loads(Path("output/saved-editor-windows.json").read_bytes())
+          replay, baseline = report["replay"], json.loads(direct)
+          assert sha256(direct).hexdigest() == replay["direct_sha256"] == os.environ["RENTGEN_DIRECT_REPORT_SHA256"]
+          assert report["source"] == baseline["source_commit"] == replay["source_commit"] == os.environ["GITHUB_SHA"]
+          assert report["tree"] == baseline["source_tree"] == replay["source_tree"]
+          assert report["run"] == os.environ["GITHUB_RUN_ID"] and report["attempt"] == os.environ["GITHUB_RUN_ATTEMPT"]
+          assert report["run"] + "/" + report["attempt"] == replay["run"] == baseline["run"]
+          assert report["scope"] == "expense-saved-installed-vscodium-windows-x64"
+          assert replay["schema"] == "rentgen.expense.saved-replay/2"
+          assert replay["scope"] == "replayed-saves-windows-owned-dap"
+          assert replay["client_sha256"] == report["verifier_sha256"]["scripts/verification/expense_dap.py"]
+          assert replay["overlap"] == dict(stacks=[[90, 49], [94, 49]], disconnected_revision=1,
+                                           survivor_revision=2, survivor_lines=[94, 93, 94],
+                                           foreign_source_refusals=3, position_milli=60000,
+                                           requested_milli=110002, available_milli=107498)
+          assert replay["mismatched_module_refused"] is True
+          assert report["process_tree_closed"] is report["installed_bytes_rechecked"] is True
+          for record in (report, replay):
+              assert record["native_session"] is record["database_applied"] is record["release_authority"] is False
+          assert len(replay["builds"]) == len(baseline["builds"]) == 3
+          one = report["observation"]
+          two = one["restart"]["observation"]
+          for n, (old, new) in enumerate(zip(baseline["builds"], replay["builds"], strict=True)):
+              assert old["executable_sha256"] != new["executable_sha256"]
+              assert dict(old, executable_sha256=new["executable_sha256"]) == new
+              if n:
+                  stop = (one, two)[n - 1]
+                  assert stop["build_inputs_id"] == old["build_inputs_id"] and stop["cli_sha256"] == new["executable_sha256"]
+                  assert stop["source_sha256"] == old["source_sha256"] and stop["lines"] == [68, 72, 94, 93]
+                  assert stop["foreign_refused"] == ["source", "setBreakpoints"] and stop["callers"] == [49] * 4
+                  assert (stop["requested"], stop["available"], stop["movements"]) == (110002, 107498, 0)
+          assert one["build_inputs_id"] != two["build_inputs_id"] and one["source_sha256"] == two["source_sha256"]
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: saved-editor-windows-x64
+          path: output/saved-editor-windows.json
+          if-no-files-found: error
+          retention-days: 14
+
   saved-editor:
     name: Replay the three builds and debug both saves in one installed window
     needs: linux
@@ -885,7 +984,11 @@ jobs:
           jq -e --slurpfile direct "$direct" --arg report "$RENTGEN_DIRECT_REPORT_SHA256" '
             def digest: type=="string" and length==64 and test("^[a-f0-9]+$");
             def exchanges: [.builds[] | del(.executable_sha256)];
-            .schema=="rentgen.expense.saved-replay/1" and .scope=="replayed-saves-linux-owned-dap" and
+            .schema=="rentgen.expense.saved-replay/2" and .scope=="replayed-saves-linux-owned-dap" and
+            (.client_sha256|digest) and (.recording_sha256|digest) and
+            .overlap=={stacks:[[90,49],[94,49]], disconnected_revision:1, survivor_revision:2,
+              survivor_lines:[94,93,94], foreign_source_refusals:3,
+              position_milli:60000, requested_milli:110002, available_milli:107498} and
             .direct_sha256==$report and .source_commit==$direct[0].source_commit and
             .source_tree==$direct[0].source_tree and .run==$direct[0].run and
             .verifier_sha256==$direct[0].verifier_sha256 and .lock_sha256==$direct[0].lock_sha256 and

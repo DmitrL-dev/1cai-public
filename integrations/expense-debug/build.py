@@ -149,8 +149,11 @@ def build_bytes(cli: Path, notices: Path, platform: str, sha256: str) -> bytes:
                     hashlib.sha256(_read(MODULE)).hexdigest())
 
 
-def build_saved_bytes(first: Path, second: Path, notices: Path, records: list[dict]) -> bytes:
-    """Internal Linux comparison. No arbitrary filenames or steps in the VSIX."""
+def build_saved_bytes(first: Path, second: Path, notices: Path, records: list[dict], *,
+                      platform: str = "linux-x64") -> bytes:
+    """Internal comparison. No arbitrary filenames or steps in the VSIX."""
+    if platform not in BINARIES:
+        raise ValueError("Unsupported target platform")
     if len(records) != 2 or any(not isinstance(r, dict) or type(r.get("revision")) is not int or r["revision"] != i or
                                 any(not isinstance(r.get(k), str) or not re.fullmatch("[a-f0-9]{64}", r[k])
                                     for k in ("build_inputs_id", "executable_sha256", "source_sha256"))
@@ -160,12 +163,16 @@ def build_saved_bytes(first: Path, second: Path, notices: Path, records: list[di
     if (a["source_sha256"] != b["source_sha256"] or a["build_inputs_id"] == b["build_inputs_id"]
             or a["executable_sha256"] == b["executable_sha256"]):
         raise ValueError("Expected distinct builds of one source")
-    platform = "linux-x64"
     binary = "extension/bin/" + BINARIES[platform]
     files = {binary: _executable(first, platform, a["executable_sha256"]),
-             binary + "-2": _executable(second, platform, b["executable_sha256"])}
+             _second(platform): _executable(second, platform, b["executable_sha256"])}
     return _archive(notices, platform, files, a["source_sha256"],
                     (a["build_inputs_id"], b["build_inputs_id"]))
+
+
+def _second(platform):
+    name = "rentgen-expense-2.exe" if platform == "win32-x64" else "rentgen-expense-2"
+    return "extension/bin/" + name
 
 
 def _archive(notices, platform, binaries, source, saves=None):
@@ -180,7 +187,7 @@ def _archive(notices, platform, binaries, source, saves=None):
                   source_sha256=source)
     if saves:
         inputs.update(schema=2, build_inputs_id=saves[0], second_build_inputs_id=saves[1],
-                      second_cli_sha256=hashlib.sha256(binaries[binary + "-2"]).hexdigest())
+                      second_cli_sha256=hashlib.sha256(binaries[_second(platform)]).hexdigest())
         doc = json.loads(package)
         doc["displayName"] = "Рентген. Два сохранения накладной"
         doc["description"] = "Учебная проверка двух сборок одного текста. Обе команды открывают шестой шаг."
