@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / 'site'
 # Pin the unmodified expense-offline and expense-debug-linux images from
-# the runs named by each caption. The trial is from expense-offline 53091231843.
+# the runs named by each caption. The trial is from expense-offline 53096630692.
 CAPTURES = {
     'assets/expense-a3a0226.png': ((1440, 950), 'a571d1940ed35087fad97d580f46d0d7613827b517b09e5150ce31da5e34e26e'),
     'assets/expense-correction-ada1959.png': ((1280, 1024), 'ceb631ba56093e7f3f18331f6cb52d78ad98522ef20fb2e897029eda4ad989d6'),
@@ -111,17 +111,17 @@ def validate() -> None:
             assert 'Новая среда ещё не входит' in markup
             assert 'id="expense"' in markup and 'СНИМОК РАБОТАЮЩЕЙ ФОРМЫ' in markup
             expense = markup.split('id="expense"', 1)[1].split('</section>', 1)[0].replace('\xa0', ' ')
-            assert re.findall(r'Снимок сборки ([a-f0-9]{7})\.', expense) == ['a3a0226', 'ada1959', 'ada1959', '3fefeef', '6839a2d', 'dc5b45c']
-            evidence = 'docs/product/evidence/expense-dc5b45c.json'
+            assert re.findall(r'Снимок сборки ([a-f0-9]{7})\.', expense) == ['a3a0226', 'ada1959', 'ada1959', '3fefeef', '6839a2d', '2753688']
+            evidence = 'docs/product/evidence/expense-2753688.json'
             receipt = json.loads((ROOT / evidence).read_text(encoding='utf-8'))
-            assert receipt['source'] == 'dc5b45cf45b31669b55926df6a8e1dfe0b89e527'
-            assert receipt['tree'] == '8df78a11eaa1b62623421480dbd6c40ae1edc11d'
-            assert (receipt['schema'], receipt['run'], receipt['attempt']) == (3, 53091231843, 1)
+            assert receipt['source'] == '27536886de17c09bdf6e8dfc727f381f3476a45b'
+            assert receipt['tree'] == '2bed9bf66b9d37b334dfd700bd25a111be5abfbb'
+            assert (receipt['schema'], receipt['run'], receipt['attempt']) == (4, 53096630692, 1)
             assert receipt['workflow_passed'] is True and receipt['release_authority'] is False
             assert receipt['native_session'] is False
             replay = receipt['local']
-            assert replay['html'] == '84fadca5954e5c006d6ca5230853d2ff9de15cc564f0d7a45bac5e3e62646ea6'
-            assert replay['wasm'] == '9e08bcda77c0f92051f746e97cd57a5f29c21a3c11ce54baf3e2c31139bb5236'
+            assert replay['html'] == '0156a06b1a73c548c5bb021b8b60a9193ed1ec40e4bc1cca78cc88df25cd6e25'
+            assert replay['wasm'] == 'ebcd1f8423b48897d93ce8f7e50f6f688e56efff1003e52225191307e5fc4891'
             preview = receipt['browser_details']['print']
             pdf, transfer, warehouse = receipt['print_pdf'], receipt['transfer'], receipt['warehouse']
             portable = receipt['portable']
@@ -222,8 +222,8 @@ def validate() -> None:
                                                         'restored_retries_identical', 'policy_absent'))
             assert len(upgrade['comparison']['register']['movements']) == 4
             assert receipt['unresolved'] == [] and len(receipt['jobs']) == len(set(receipt['jobs'].values())) == 14
-            assert receipt['jobs']['independent (window)'] == 164403676481
-            assert receipt['jobs']['portable (windows-2022, cli)'] == 164403676547
+            assert receipt['jobs']['independent (window)'] == 164420631089
+            assert receipt['jobs']['portable (windows-2022, cli)'] == 164420631112
             for os_name in ('linux', 'windows'):
                 result = receipt['windows'][os_name]
                 assert (result['source'], result['tree'], result['run'], result['attempt']) == (
@@ -252,14 +252,25 @@ def validate() -> None:
             assert [trial['steps'][-1][k]['reverses_step'] for k in ('before', 'after')] == [7, 6]
             assert all(row['before_milli'] == row['after_milli'] for row in trial['balances'])
             view, = [item for item in replay['reports'] if item['name'] == 'trial']
-            trial_image = 'docs/product/evidence/expense-trial-dc5b45c.png'
+            trial_image = 'docs/product/evidence/expense-trial-2753688.png'
             image = (ROOT / trial_image).read_bytes()
             assert image.startswith(b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR') and unpack('>II', image[16:24]) == (1280, 960)
-            assert sha256(image).hexdigest() == view['screenshot'] == 'ea4df8df61d8ec8060220c0ffaa25d4ed7f4b22856528617d5d077cd30654b7e'
-            assert f'blob/main/{trial_image}">Снимок сборки dc5b45c.</a>' in expense
+            assert sha256(image).hexdigest() == view['screenshot'] == '67c38c433c10c153fb310cef9cab3b8475950aea218fb3fede06bd8750793aae'
+            assert f'blob/main/{trial_image}">Снимок сборки 2753688.</a>' in expense
             assert view['affected'] == [6, 7, 10] and view['boundary_milli'] == [47500, 47501]
             assert all(view[key] is True for key in ('offline', 'history_intact', 'draft_intact'))
             assert all(x['checks']['trial_matched'] and x['checks']['trial_history_intact'] for x in portable.values())
+            variant = json.loads((ROOT / 'rust/posting-core/fixtures/expense.json').read_text(encoding='utf-8'))
+            variant['commands'][5]['lines'][2]['milli'] = 47500
+            copied = json.dumps(variant, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            pin = sha256(copied).hexdigest()
+            assert len(copied) == 1341 and pin == trial['trial_sha256'] == receipt['trial_copy_sha256']
+            assert replay['trial_copy'] == receipt['windows_cli']['trial_copy'] == view['trial_copy'] == pin
+            assert all(x['checks']['trial_copy_matched'] is True and x['trial_copy'] == pin for x in portable.values())
+            reopened, = [item for item in replay['reports'] if item['name'] == 'trial-reopened']
+            assert reopened['trial_copy'] == pin and reopened['offline'] is True and not reopened['requests']
+            assert (reopened['steps'], reopened['selected'], reopened['next'], reopened['reverses']) == (
+                10, 'OK', 'STALE_REVISION', [6, 6])
             for expected in (
                 'Наша цель — полностью заменить исходную платформу в работе предприятия',
                 'Форма не входит в опубликованные пакеты', 'Снимки получены в Chromium на Linux',
@@ -292,17 +303,18 @@ def validate() -> None:
                 'обе копии восстановили в разные каталоги', 'Подлинность самих копий браузер не проверяет',
                 'Из двух вариантов, 102,5 и 107,5 м, сохранился один', 'связь оборвалась до получения ответа',
                 'После восстановления повтор вернул прежнюю квитанцию', 'В журнале осталось три записи',
-                'В сборке dc5b45c', 'actions/runs/53091231843">прошли 14 из 14 заданий</a>',
+                'В сборке 2753688', 'actions/runs/53096630692">прошли 14 из 14 заданий</a>',
                 'Что изменится, если выдать на 2,5 м меньше?', 'В третьей строке подставьте 47,5 м',
                 'Отмена коснётся шага 6 вместо шага 7', 'Конечные остатки совпадут',
+                'Нажмите «Сохранить копию»', 'все десять шагов',
                 'журнал дважды перенесли между тремя контейнерами без сети', 'Права выдали заново',
                 'Автономную накладную проверили без сети в Chromium на macOS 26 (Apple Silicon), macOS 15 (Intel)',
                 'Linux и Windows, а также в Firefox и WebKit под Linux',
-                'В установленном VSCodium на', 'runs/53091231843/job/164403676481">Linux</a>',
-                'runs/53091231843/job/164403676547">Windows</a> отладчик прошёл по строкам 67, 71, 93 и 92',
+                'В установленном VSCodium на', 'runs/53096630692/job/164420631089">Linux</a>',
+                'runs/53096630692/job/164420631112">Windows</a> отладчик прошёл по строкам 67, 71, 93 и 92',
                 'Запрошено 110 м, доступно 107,5 м, движений нет',
                 'Клиент исходной платформы не запускали',
-                f'blob/main/{evidence}">Проверки и ограничения dc5b45c</a>',
+                f'blob/main/{evidence}">Проверки и ограничения 2753688</a>',
                 'INDEPENDENT-RUNTIME.md', 'rust/posting-core/README.md',
             ):
                 assert expected in expense, f'Missing expense example or qualification: {expected}'
