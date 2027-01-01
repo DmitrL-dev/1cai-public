@@ -492,6 +492,24 @@ await openOffline("workbook-html", 1280, 970, async page => {
   await expect(page.locator("iframe")).toHaveAttribute("sandbox", "allow-scripts");
   await expect(frame.locator("#lines tr")).toHaveCount(2);
   await expect(frame.locator("form, [type=submit], [autofocus]")).toHaveCount(0);
+  await frame.locator("#lines input").first().fill("17,25");
+  await frame.locator("#example-refusal").press("Enter");
+  await expect(frame.locator("#replace-cancel")).toBeFocused();
+  await expect(frame.locator("#advance-history")).toBeHidden();
+  await frame.locator("#replace-cancel").click();
+  await expect(frame.locator("#lines input").first()).toHaveValue("17,25");
+  await frame.locator("#example-refusal").click();
+  await frame.locator("#replace-confirm").click();
+  await expect(frame.locator("#debug-event")).toHaveValue("24");
+  await expect(frame.locator("#debug-line")).toHaveText("92");
+  await expect(frame.locator("#debug-feedback")).toContainText("Не хватает 2,5 м.");
+  await frame.locator("#inspect-close").click();
+  await frame.locator("#copy-open").click();
+  assert.deepEqual(JSON.parse(await frame.locator("#scenario-json").inputValue()), expected.scenario);
+  await frame.locator("#copy-close").click();
+  await frame.locator("#new").click();
+  await frame.locator("#confirm-new").click();
+  await expect(frame.locator("#history button")).toHaveCount(0);
   await frame.locator("#new").click();
   await frame.locator("#new-warehouse").fill("TEST-ENTER");
   await frame.locator("#new-warehouse").press("Enter");
@@ -579,7 +597,7 @@ await openOffline("workbook-html", 1280, 970, async page => {
   await frame.locator("#compare-close").click();
   await frame.locator("#lines input").first().fill("2,125");
   const work = await pasteWorkspace(frame, workspace, advanced, true);
-  return {...work, workspace: hash(workspace), steps: 10, text_transfer: true, native_session: false, html: hash(unpacked),
+  return {...work, example: true, example_cancelled: true, workspace: hash(workspace), steps: 10, text_transfer: true, native_session: false, html: hash(unpacked),
     sandbox: "allow-scripts", focus_checked: ["replace", "inspect", "register", "impact", "trial", "compare"],
     trial_history_intact: true, trial_copy: hash(trialCopy), local_actions: ["new-key", "post-key", "new-click", "post-click"]};
 });

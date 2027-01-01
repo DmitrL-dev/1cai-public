@@ -1398,7 +1398,7 @@
     sourceArea.replaceChildren();
   });
 
-  byId("inspect-open").addEventListener("click", () => {
+  function openInspection() {
     const selected = report.trace.steps[inspected];
     if (!selected) return;
     fragment = null;
@@ -1441,17 +1441,22 @@
     match.dataset.matched = result.matched;
     match.textContent = result.matched ? "Весь сценарий совпадает с эталонным расчётом." :
       "Первое расхождение с эталоном — " + result.path + ". Эталонный статус этого шага — " + selected.status + ".";
-    trialOpen.hidden = !result.matched || step.status !== "INSUFFICIENT_STOCK" || selected.status !== step.status;
+    const stockRefusal = result.matched && step.status === "INSUFFICIENT_STOCK" && selected.status === step.status;
+    trialOpen.hidden = !stockRefusal;
     byId("inspect-line").textContent = decision;
     byId("inspect-sha256").textContent = result.source.sha256;
     byId("inspect-result").hidden = false;
-    fragment = { parts, first, count, index, source: result.source };
+    fragment = { parts, first, count, index, source: result.source, stockRefusal };
     displaySource(false);
     byId("debug-open").hidden = false;
-  });
+  }
+  byId("inspect-open").addEventListener("click", openInspection);
 
   const eventChoice = byId("debug-event");
   const debugTarget = byId("debug-target");
+  const debugCondition = byId("debug-condition");
+  const debugShortage = byId("debug-shortage");
+  const shortageCondition = "Пара.Значение > Остатки[Пара.Ключ]";
   const debugFeedback = byId("debug-feedback");
   let recording = null;
 
@@ -1465,6 +1470,8 @@
     byId("debug-error").hidden = true;
     byId("debug-error").textContent = "";
     debugTarget.value = "";
+    debugCondition.value = "";
+    debugShortage.hidden = true;
     debugFeedback.textContent = "";
     for (const id of ["debug-event", "debug-line", "debug-source", "debug-stack", "debug-locals"]) {
       byId(id).replaceChildren();
@@ -1526,9 +1533,10 @@
       row.append(element("dt", name), element("dd", localValue(event.locals[name])));
       return row;
     }));
+    byId("debug-locals").scrollTop = 0;
   }
 
-  byId("debug-open").addEventListener("click", () => {
+  function openRecording() {
     if (!fragment) return;
     const error = byId("debug-error");
     let result;
@@ -1544,7 +1552,12 @@
       return;
     }
     error.hidden = true;
-    recording = { events: result.events, index: 0 };
+    // A stock refusal returns immediately after the failed comparison.
+    const check = result.events.at(-2);
+    const shortage = fragment.stockRefusal && typeof check?.locals["Пара.Ключ"] === "string" &&
+      Number.isSafeInteger(check.locals["Пара.Значение"]) && Number.isSafeInteger(check.locals["Остатки[Пара.Ключ]"]);
+    recording = { events: result.events, index: 0, shortageLine: shortage ? check.line : null };
+    debugShortage.hidden = !shortage;
     eventChoice.replaceChildren(...result.events.map((_, i) => new Option((i + 1) + " из " + result.events.length, i + 1)));
     byId("inspect-result").hidden = true;
     byId("inspect-info").hidden = true;
@@ -1554,7 +1567,8 @@
     showEvent(0);
     inspection.scrollTop = 0;
     eventChoice.focus({ preventScroll: true });
-  });
+  }
+  byId("debug-open").addEventListener("click", openRecording);
   byId("debug-back").addEventListener("click", () => {
     resetDebug();
     byId("debug-open").focus();
@@ -1564,25 +1578,89 @@
   byId("debug-next").addEventListener("click", () => showEvent(recording.index + 1));
   byId("debug-return").addEventListener("click", () => showEvent(recording.events.length - 1));
 
-  function nextVisit() {
+  function matchingVisits(line, condition) {
+    const { events } = recording;
+    if (!condition) {
+      return events.flatMap((event, index) => event.line === line ? [index + 1] : []);
+    }
+    let result;
+    try {
+      result = window.expenseDebugMatches(report.scenario, inspected + 1, line, condition);
+    } catch {
+      result = null;
+    }
+    if (result?.ok === false && result.error === "INVALID_CONDITION") {
+      debugFeedback.textContent = "Проверьте имена и типы значений на всех проходах строки. " +
+        "Пример условия — Сумма > 0. Предел — 256 байт UTF-8.";
+      return null;
+    }
+    if (result?.ok === false && result.error === "LINE_NOT_REACHED") {
+      debugFeedback.textContent = "Строка " + line + " на этом шаге не выполнялась.";
+      return null;
+    }
+    const hits = result?.hits;
+    if (result?.ok !== true || hits?.step !== inspected + 1 || hits.line !== line ||
+        hits.source_sha256 !== fragment.source.sha256 || hits.events !== events.length ||
+        !Array.isArray(hits.visits) || hits.visits.length > events.length ||
+        !hits.visits.every((n, i, all) => Number.isInteger(n) && n > (i ? all[i - 1] : 0) && events[n - 1]?.line === line)) {
+      debugFeedback.textContent = "Не удалось сверить результат поиска с записью исполнения.";
+      return null;
+    }
+    return hits.visits;
+  }
+
+  function findVisit(backward, fromStart = false) {
     const raw = debugTarget.value.trim();
     const line = Number(raw);
     if (!/^\d+$/.test(raw) || line < fragment.first || line >= fragment.first + fragment.count) {
       debugFeedback.textContent = "Укажите строку от " + fragment.first + " до " + (fragment.first + fragment.count - 1) + ".";
       return;
     }
-    const index = recording.events.findIndex((event, i) => i > recording.index && event.line === line);
-    if (index >= 0) showEvent(index);
-    else debugFeedback.textContent = "Дальше строка " + line + " не выполняется.";
-  }
-  byId("debug-go").addEventListener("click", nextVisit);
-  debugTarget.addEventListener("input", () => { debugFeedback.textContent = ""; });
-  debugTarget.addEventListener("keydown", event => {
-    if (event.key === "Enter" && !event.repeat && !event.isComposing) {
-      event.preventDefault();
-      nextVisit();
+    const condition = debugCondition.value;
+    const visits = matchingVisits(line, condition);
+    if (visits === null) return;
+    const current = fromStart ? 0 : recording.index + 1;
+    const next = backward ? visits.findLast(n => n < current) : visits.find(n => n > current);
+    if (!next) {
+      const direction = backward ? "Раньше" : "Дальше";
+      if (condition) debugFeedback.textContent = visits.length ? direction + " совпадений нет." :
+        "На строке " + line + " нет совпадений.";
+      else debugFeedback.textContent = direction + " строка " + line + " не выполняется.";
+      return;
     }
-  });
+    showEvent(next - 1);
+    if (!condition) return;
+    let message = "Совпадение " + (visits.indexOf(next) + 1) + " из " + visits.length + ".";
+    if (line === recording.shortageLine && condition === shortageCondition) {
+      const locals = recording.events[next - 1].locals;
+      const sku = locals["Пара.Ключ"];
+      const unit = " " + product(sku).unit;
+      const endUnit = unit.endsWith(".") ? unit : unit + ".";
+      const requested = locals["Пара.Значение"];
+      const available = locals["Остатки[Пара.Ключ]"];
+      message += " " + sku + " · нужно " + quantity(requested) + unit + ", есть " +
+        quantity(available) + endUnit + " Не хватает " + quantity(requested - available) + endUnit;
+    }
+    debugFeedback.textContent = message;
+  }
+  function findShortage() {
+    if (!recording?.shortageLine) return;
+    debugTarget.value = String(recording.shortageLine);
+    debugCondition.value = shortageCondition;
+    findVisit(false, true);
+  }
+  debugShortage.addEventListener("click", findShortage);
+  byId("debug-go").addEventListener("click", () => findVisit(false));
+  byId("debug-earlier").addEventListener("click", () => findVisit(true));
+  for (const input of [debugTarget, debugCondition]) {
+    input.addEventListener("input", () => { debugFeedback.textContent = ""; });
+    input.addEventListener("keydown", event => {
+      if (event.key === "Enter" && !event.repeat && !event.isComposing) {
+        event.preventDefault();
+        findVisit(event.shiftKey);
+      }
+    });
+  }
 
   function readLines() {
     const items = [];
@@ -1796,9 +1874,20 @@
   const pasteResult = byId("paste-result");
   let replacement = null;
 
-  function openValidated(result) {
+  function openValidated(result, refusal = -1) {
     if (exchange.open) exchange.close();
     load(result);
+    if (refusal >= 0) {
+      inspect(refusal);
+      notice("Открыт учебный пример. Выбран шаг " + (refusal + 1) + " из " + report.trace.steps.length + ".");
+      byId("inspect-open").focus({preventScroll: true});
+      openInspection();
+      if (!fragment) return;
+      openRecording();
+      findShortage();
+      debugFeedback.scrollIntoView({block: "nearest"});
+      return;
+    }
     if (result.workspace) {
       notice("Рабочая копия открыта. Черновиков — " + drafts.size +
         (correction ? ". Исправление не применено." : ".") + " Новых движений нет.");
@@ -1863,9 +1952,31 @@
       }
     }
     if (canReplaceDirectly()) return openValidated(result);
-    const advance = result.workspace ? null : prepareAdvance(result, raw);
-    replacement = { result, advance };
-    byId("replace-title").textContent = result.workspace ? "Открыть рабочую копию?" : "Как открыть историю?";
+    offerReplacement(result, result.workspace ? null : prepareAdvance(result, raw));
+  }
+
+  byId("example-refusal").addEventListener("click", () => {
+    if (report.trace.steps.length) return;
+    let example;
+    try {
+      const bytes = Uint8Array.from(atob(byId("example-refusal").dataset.scenario), c => c.charCodeAt(0));
+      example = window.expenseRunText(new TextDecoder("utf-8", {fatal: true}).decode(bytes));
+    } catch {
+      example = null;
+    }
+    const refusal = example?.ok === true
+      ? example.report.trace.steps.findIndex(step => step.status === "INSUFFICIENT_STOCK") : -1;
+    if (refusal < 0) return notice("Не удалось проверить учебный пример. Ввод сохранён в форме.", true);
+    if (canReplaceDirectly()) return openValidated(example, refusal);
+    // A tutorial can only replace a workspace after confirmation. It must
+    // never be offered as a continuation of the user's warehouse history.
+    offerReplacement(example, null, refusal);
+  });
+
+  function offerReplacement(result, advance, refusal = -1) {
+    replacement = { result, advance, refusal };
+    byId("replace-title").textContent = refusal >= 0 ? "Открыть пример вместо текущего ввода?" :
+      result.workspace ? "Открыть рабочую копию?" : "Как открыть историю?";
     byId("advance-info").hidden = !advance;
     byId("advance-info").textContent = advance?.message || "";
     byId("advance-history").hidden = !advance?.work;
@@ -1896,9 +2007,9 @@
       ". Черновиков в форме — " + drafts.size + "." + (correction ? " Исправление не применено." : ""));
   });
   byId("replace-confirm").addEventListener("click", () => {
-    const result = replacement?.result;
+    const selected = replacement;
     replaceDialog.close();
-    if (result) openValidated(result);
+    if (selected) openValidated(selected.result, selected.refusal);
   });
 
   // A delayed read cannot replace a newer edit, import or dialog.

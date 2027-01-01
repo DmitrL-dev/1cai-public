@@ -119,7 +119,10 @@
           <button type="button" class="link" id="impact-open" aria-haspopup="dialog">Что изменится при возврате?</button>
           <button class="link" id="replay"><svg aria-hidden="true"><use href="#repeat"></use></svg>Повторить сценарий</button>
         </div>
-        <p id="empty" class="hint">Здесь появятся проведения, отмены и отказы.</p>
+        <div id="empty" class="hint">
+          <p>Здесь появятся проведения, отмены и отказы.</p>
+          <button type="button" id="example-refusal" data-scenario="/*EXPENSE_EXAMPLE*/" aria-haspopup="dialog">Открыть пример с отказом</button>
+        </div>
         <ol id="history" reversed></ol>
       </section>
     </div>
@@ -413,12 +416,21 @@
           <button type="button" id="debug-next" class="primary">Вперёд</button>
           <button type="button" id="debug-return">К возврату</button>
         </div>
+        <button type="button" id="debug-shortage" hidden>Показать нехватку</button>
         <div class="debug-jump">
-          <label for="debug-target">Строка</label>
-          <input id="debug-target" type="text" inputmode="numeric" autocomplete="off" placeholder="№" aria-describedby="debug-feedback">
-          <button type="button" id="debug-go">Найти далее</button>
+          <label>Строка
+            <input id="debug-target" type="text" inputmode="numeric" autocomplete="off" placeholder="№" aria-describedby="debug-feedback">
+          </label>
+          <label class="debug-filter">Условие
+            <input id="debug-condition" type="text" spellcheck="false" autocomplete="off" placeholder="Например, Сумма > 0" aria-describedby="debug-hint debug-feedback">
+          </label>
+          <div class="debug-buttons">
+            <button type="button" id="debug-earlier">Найти ранее</button>
+            <button type="button" id="debug-go">Найти далее</button>
+          </div>
         </div>
       </div>
+      <p id="debug-hint">Оставьте условие пустым для поиска по строке. Enter ищет вперёд, Shift + Enter — назад.</p>
       <p id="debug-feedback" role="status"></p>
       <div class="debug-grid">
         <div>

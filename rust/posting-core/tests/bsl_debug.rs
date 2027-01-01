@@ -188,3 +188,73 @@ fn invalid_indices_and_scenarios_never_return_partial_events() {
     );
     assert_eq!(debug(b"{}", 1).unwrap_err(), "INVALID_SCENARIO");
 }
+
+#[test]
+fn conditional_visits_use_real_values_and_one_based_ordinals() {
+    use rentgen_posting_core::bsl::condition::matching_visits;
+    let trace = debug(INPUT, 6).unwrap();
+    for (line, condition, expected) in [
+        (89, r#"Позиция.sku = "CABLE""#, vec![17, 21]),
+        (89, "Сумма > 0", vec![21]),
+        (89, "Сумма < 0", vec![]),
+        (92, "Пара.Значение > Остатки[Пара.Ключ]", vec![24]),
+        (92, "Пара.Значение <= Остатки[Пара.Ключ]", vec![23]),
+        (93, "Движения.Количество() = 0", vec![25]),
+    ] {
+        let request = json!({"step":6,"line":line,"condition":condition});
+        let found = matching_visits(INPUT, request.to_string().as_bytes()).unwrap();
+        assert_eq!(found.step, trace.step);
+        assert_eq!(found.line, line);
+        assert_eq!(found.source_sha256, trace.source.sha256);
+        assert_eq!(found.events, trace.events.len());
+        assert_eq!(found.visits, expected);
+    }
+}
+
+#[test]
+fn conditional_visits_refuse_unknown_data_and_out_of_range_steps() {
+    use rentgen_posting_core::bsl::condition::matching_visits;
+    let request = |step, line, condition: &str| {
+        json!({
+            "step":step,"line":line,"condition":condition
+        })
+        .to_string()
+    };
+    let rejected = |raw: &str| matching_visits(INPUT, raw.as_bytes()).unwrap_err();
+    for bad in [
+        r#"[6,89,"Сумма = 0"]"#,
+        r#"{"step":6,"step":6,"line":89,"condition":"Сумма = 0"}"#,
+        r#"{"step":6,"line":89,"condition":"Сумма = 0","locals":{"Сумма":0}}"#,
+        r#"{"step":6,"line":89,"condition":true}"#,
+    ] {
+        assert_eq!(rejected(bad), "INVALID_CONDITION");
+    }
+    for expr in [
+        "",
+        "Сумма",
+        "Пара.Ключ = 1",
+        "Сумма = Истина",
+        "Сумма > 1\n",
+    ] {
+        assert_eq!(rejected(&request(6, 89, expr)), "INVALID_CONDITION");
+    }
+    let expr = "Сумма = 0";
+    let limit = format!("{}{}", expr, " ".repeat(256 - expr.len()));
+    assert!(matching_visits(INPUT, request(6, 89, &limit).as_bytes()).is_ok());
+    assert_eq!(
+        rejected(&request(6, 89, &(limit + " "))),
+        "INVALID_CONDITION"
+    );
+    assert_eq!(
+        rejected(&(" ".repeat(2048) + &request(6, 89, expr))),
+        "INVALID_CONDITION"
+    );
+    assert_eq!(rejected(&request(6, 112, expr)), "LINE_NOT_REACHED");
+    for step in [0, 65] {
+        assert_eq!(rejected(&request(step, 89, expr)), "INVALID_STEP");
+    }
+    assert_eq!(
+        matching_visits(b"{}", request(6, 89, expr).as_bytes()).unwrap_err(),
+        "INVALID_SCENARIO"
+    );
+}

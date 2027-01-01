@@ -2,6 +2,7 @@
 //! No caller can supply a program, load a library or access a file through this VM.
 //! Syntax and data limits apply even to our own inputs. No fallback to the Rust ledger.
 
+pub mod condition;
 mod debugger;
 mod eval;
 mod parser;

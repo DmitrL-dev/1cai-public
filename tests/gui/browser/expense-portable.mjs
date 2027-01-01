@@ -401,6 +401,17 @@ async function exercise(page) {
   await expect(selected).toHaveAttribute("data-line", String(decision));
   assert.equal(await selected.textContent(), lines[decision - 1]);
   const toggle = page.locator("#source-toggle");
+  await page.click("#debug-open");
+  await page.click("#debug-shortage");
+  await expect(page.locator("#debug-target")).toHaveValue("92");
+  await expect(page.locator("#debug-event")).toHaveValue("24");
+  await expect(page.locator("#debug-feedback")).toContainText("CABLE · нужно 110 м, есть 107,5 м. Не хватает 2,5 м.");
+  await page.fill("#debug-target", "89");
+  await page.fill("#debug-condition", 'Позиция.sku = "CABLE"');
+  await page.click("#debug-earlier");
+  await expect(page.locator("#debug-event")).toHaveValue("21");
+  await expect(page.locator("#debug-feedback")).toHaveText("Совпадение 2 из 2.");
+  await page.click("#debug-back");
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
@@ -472,6 +483,7 @@ async function exercise(page) {
     text_steps: steps.length, rejection_step: rejection, rejection_line: decision, full_fragment: true,
     latest_step: steps.length, trace_matched: true, reopened_steps: saved.commands.length,
     receipt_verified: true, changed_decision_refused: true,
+    example: true, conditional_shortage: true, conditional_reverse: true,
     ...printChecks, ...queryChecks, trial_matched: true, trial_copy_matched: true, trial_history_intact: true,
     correction_matched: true, correction_refused: true, invalid_utf8_preserved: true, file_reopens: fileReopens,
     replayed: true, posted_revision: 3, cable_milli: 119999,
@@ -526,6 +538,17 @@ try {
   assert.equal(page.url(), url);
   if (!kernelOffline) assert.equal(await page.evaluate(() => navigator.onLine), false);
   verifyNetwork();
+  await page.click("#example-refusal");
+  await expect(page.locator("#debug-event")).toHaveValue("24");
+  await expect(page.locator("#debug-line")).toHaveText("92");
+  await expect(page.locator("#debug-feedback")).toContainText("Не хватает 2,5 м.");
+  await page.click("#inspect-close");
+  await expect(page.locator("#history button[data-step='6']")).toHaveAttribute("aria-current", "step");
+  await page.click("#copy-open");
+  assert.deepEqual(JSON.parse(await page.inputValue("#scenario-json")), expected.scenario);
+  await page.click("#copy-close");
+  await page.reload();
+  assert.equal(page.url(), url);
   const checks = await exercise(page);
   verifyNetwork();
   if (macProfile) {

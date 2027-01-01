@@ -87,6 +87,8 @@ pub extern "C" fn expense_execute(kind: u32, split: usize) -> usize {
                 .map(|(text, trace)| json!({"ok":true, "workspace_json":text, "trace":trace})),
             15 => crate::workspace::advance(scenario, report)
                 .map(|(text, trace)| json!({"ok":true, "workspace_json":text, "trace":trace})),
+            16 => bsl::condition::matching_visits(scenario, report)
+                .map(|hits| json!({"ok":true, "hits":hits})),
             _ => Err("INVALID_SCENARIO"),
         }
     } else {

@@ -1,13 +1,13 @@
 //! Conditional stops over the finite, recorded event list. Keys are exact
 //! names in the Locals view; even a name ending in () is only a map lookup.
 //! Prepare the hit set once so forward and reverse execution always agree.
-use rentgen_posting_core::bsl::DebugEvent;
+use super::DebugEvent;
 use serde_json::Value;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 #[derive(Debug)]
-pub(super) enum Rule {
+pub enum Rule {
     Always,
     Events(BTreeSet<usize>),
 }
@@ -85,11 +85,7 @@ impl<'a> Test<'a> {
 }
 
 impl Rule {
-    pub(super) fn prepare(
-        events: &[DebugEvent],
-        line: usize,
-        condition: Option<&Value>,
-    ) -> Option<Self> {
+    pub fn prepare(events: &[DebugEvent], line: usize, condition: Option<&Value>) -> Option<Self> {
         let Some(condition) = condition else {
             return Some(Self::Always);
         };
@@ -103,10 +99,58 @@ impl Rule {
         Some(Self::Events(hits))
     }
 
-    pub(super) fn hit(&self, index: usize) -> bool {
+    pub fn hit(&self, index: usize) -> bool {
         match self {
             Self::Always => true,
             Self::Events(hits) => hits.contains(&index),
         }
     }
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Filter {
+    step: usize,
+    line: usize,
+    condition: String,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct Visits {
+    pub step: usize,
+    pub line: usize,
+    pub source_sha256: String,
+    pub events: usize,
+    /// One-based ordinals in the complete recording shown in the form.
+    pub visits: Vec<usize>,
+}
+
+/// Record the selected command again. Never take locals, events or executable
+/// source from the browser. A line with no visits cannot validate its operands.
+pub fn matching_visits(input: &[u8], request: &[u8]) -> Result<Visits, &'static str> {
+    let Filter {
+        step,
+        line,
+        condition,
+    } = crate::decode(request, 2048).ok_or("INVALID_CONDITION")?;
+    let report = super::debug(input, step)?;
+    if !report.events.iter().any(|event| event.line == line) {
+        return Err("LINE_NOT_REACHED");
+    }
+    let rule = Rule::prepare(&report.events, line, Some(&Value::String(condition)))
+        .ok_or("INVALID_CONDITION")?;
+    let visits = report
+        .events
+        .iter()
+        .enumerate()
+        .filter(|(i, event)| event.line == line && rule.hit(*i))
+        .map(|(i, _)| i + 1)
+        .collect();
+    Ok(Visits {
+        step,
+        line,
+        source_sha256: report.source.sha256,
+        events: report.events.len(),
+        visits,
+    })
 }

@@ -2,13 +2,12 @@
 //! The process fixes the scenario and module before reading any client bytes.
 //! The client can select stops, never a path, program, formula or executable.
 mod binding;
-mod condition;
 mod cursor;
 mod query;
 mod wire;
 
 use cursor::{Cursor, Stop};
-use rentgen_posting_core::bsl;
+use rentgen_posting_core::bsl::{self, condition};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::io::{self, BufRead, Write};

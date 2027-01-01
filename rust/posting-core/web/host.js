@@ -42,7 +42,7 @@
     if (action === 15 && (typeof observed !== "string" || observed.length > 262144))
       return {ok: false, error: "INVALID_SCENARIO"};
     let report = new Uint8Array();
-    if ([1, 6, 7, 8, 10, 12, 13, 15].includes(action))
+    if ([1, 6, 7, 8, 10, 12, 13, 15, 16].includes(action))
       report = encode.encode(observed);
     if (action === 15 && report.length > 262144) return {ok: false, error: "INVALID_SCENARIO"};
     if (action === 7 && report.length > 16384) return {ok: false, error: "INVALID_CORRECTION"};
@@ -72,6 +72,13 @@
   window.expenseRun = scenario => call(JSON.stringify(scenario), null, 0);
   window.expenseInspect = scenario => call(JSON.stringify(scenario), null, 2);
   window.expenseDebug = (scenario, step) => call(JSON.stringify(scenario), step, 3);
+  window.expenseDebugMatches = (scenario, step, line, condition) => {
+    if (!Number.isInteger(step) || step < 1 || step > 64)
+      return {ok: false, error: "INVALID_STEP"};
+    if (!Number.isSafeInteger(line) || line < 1 || typeof condition !== "string" || condition.length > 256)
+      return {ok: false, error: "INVALID_CONDITION"};
+    return call(JSON.stringify(scenario), JSON.stringify({step, line, condition}), 16);
+  };
   window.expenseRegister = (scenario, after, through) => call(JSON.stringify(scenario), [after, through], 4);
   window.expensePrintForm = (scenario, step) => call(JSON.stringify(scenario), step, 9);
   window.expenseQuery = (scenario, raw) => call(JSON.stringify(scenario), raw, 8);

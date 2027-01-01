@@ -36,6 +36,77 @@ const target = element("#debug-target");
 const variable = name => element('#debug-locals [data-name="' + name + '"] dd');
 const history = number => element("#history button[data-step='" + number + "']");
 const panel = element("#debug-panel");
+const condition = element("#debug-condition");
+const feedback = element("#debug-feedback");
+const shortage = element("#debug-shortage");
+const lack = "Пара.Значение > Остатки[Пара.Ключ]";
+
+async function checkShortage() {
+  await shortage.click();
+  await expect(target).toHaveValue("92");
+  await expect(condition).toHaveValue(lack);
+  await checkPosition(92);
+  await expect(choice).toHaveValue("24");
+  await expect(feedback).toHaveText("Совпадение 1 из 1. CABLE · нужно 110 м, есть 107,5 м. Не хватает 2,5 м.");
+  await expect(variable("Пара.Ключ")).toHaveText("CABLE");
+  await expect(variable("Пара.Значение")).toHaveText("110000");
+  await expect(variable("Остатки[Пара.Ключ]")).toHaveText("107500");
+}
+
+async function checkConditions() {
+  await choice.selectOption("1");
+  await target.fill("89");
+  const cable = 'Позиция.sku = "CABLE"';
+  await condition.fill(cable);
+  const hits = [];
+  for (const [key, visit, number] of [
+    ["Enter", 17, 1], ["Enter", 21, 2], ["Shift+Enter", 17, 1],
+  ]) {
+    await condition.press(key);
+    await checkPosition(89);
+    await expect(choice).toHaveValue(String(visit));
+    await expect(variable("Позиция.sku")).toHaveText("CABLE");
+    await expect(feedback).toHaveText("Совпадение " + number + " из 2.");
+    hits.push(Number(await choice.inputValue()));
+  }
+  await page.click("#debug-earlier");
+  await expect(feedback).toHaveText("Раньше совпадений нет.");
+  await expect(choice).toHaveValue("17");
+  await condition.fill("Сумма > 0");
+  await expect(feedback).toBeEmpty();
+  await page.click("#debug-go");
+  await expect(choice).toHaveValue("21");
+  await expect(variable("Сумма")).toHaveText("60000");
+  await expect(feedback).toHaveText("Совпадение 1 из 1.");
+  await target.press("Enter");
+  await expect(feedback).toHaveText("Дальше совпадений нет.");
+  await condition.fill("Сумма < 0");
+  await condition.press("Shift+Enter");
+  await expect(feedback).toHaveText("На строке 89 нет совпадений.");
+  await expect(choice).toHaveValue("21");
+  const invalid = ["Сумма = Истина", "Нет = 1", "Сумма > 0" + " ".repeat(243)];
+  for (const expression of invalid) {
+    await condition.fill(expression);
+    await condition.press("Enter");
+    await expect(feedback).toContainText("Проверьте имена");
+    await expect(choice).toHaveValue("21");
+    await checkPosition(89);
+  }
+  await target.fill("112");
+  await condition.fill("Сумма >= 0");
+  await target.press("Enter");
+  await expect(feedback).toHaveText("Строка 112 на этом шаге не выполнялась.");
+  await expect(choice).toHaveValue("21");
+  await condition.fill("");
+  await target.fill("89");
+  await target.press("Shift+Enter");
+  await expect(choice).toHaveValue("17");
+  await page.click("#debug-earlier");
+  await expect(variable("Позиция.sku")).toHaveText("SWITCH");
+  await expect(feedback).toBeEmpty();
+  return {hits, invalid: invalid.length, no_wrap: true, unchanged_on_error: true, reverse_plain: true};
+}
+
 
 async function checkPosition(line) {
   await expect(element("#debug-line")).toHaveText(String(line));
@@ -51,7 +122,7 @@ async function checkPosition(line) {
   await expect(element("#debug-stack span")).toHaveText(["стр. " + line, "стр. 48"]);
 }
 
-async function openRecording(step) {
+async function openRecording(step, input = scenario) {
   await history(step).click();
   await page.click("#inspect-open");
   await expect(element("#inspect-sha256")).toHaveText(hash(moduleFile));
@@ -61,13 +132,15 @@ async function openRecording(step) {
   await expect(choice).toHaveValue("1");
   await expect(element("#debug-prev")).toBeDisabled();
   await expect(target).toHaveValue("");
+  await expect(condition).toHaveValue("");
+  await expect(feedback).toBeEmpty();
   await checkPosition(67);
-  await expect(variable("Действие.document")).toHaveText(scenario.commands[step - 1].document);
+  await expect(variable("Действие.document")).toHaveText(input.commands[step - 1].document);
 }
 
 async function checkWidth(width) {
   const dimensions = await page.evaluate(() => [
-    document.documentElement, ...document.querySelectorAll("#inspect-dialog, #debug-panel, .debug-heading, #debug-source, #debug-locals, #debug-stack"),
+    document.documentElement, ...document.querySelectorAll("#inspect-dialog, #debug-panel, .debug-heading, .debug-tools, .debug-jump, .debug-filter, .debug-buttons, #debug-source, #debug-locals, #debug-stack"),
   ].map(node => [node.id, node.clientWidth, node.scrollWidth]));
   assert.equal(dimensions[0][1], width);
   for (const [id, client, scroll] of dimensions) {
@@ -92,6 +165,28 @@ try {
   await page.goto(url);
   assert.equal(await page.evaluate(() => navigator.onLine), false);
   await expect(element("#inspect-open")).toBeHidden();
+  const example = element("#example-refusal");
+  const qty = element("#lines input").first();
+  assert.deepEqual(Buffer.from(await example.getAttribute("data-scenario"), "base64"), readFileSync(fixture));
+  await qty.fill("17,25");
+  await example.press("Enter");
+  await expect(element("#replace-cancel")).toBeFocused();
+  await expect(element("#advance-history")).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(qty).toHaveValue("17,25");
+  await expect(element("#history button")).toHaveCount(0);
+  await example.click();
+  await page.click("#replace-confirm");
+  await expect(example).toBeHidden();
+  await expect(choice).toHaveValue("24");
+  await checkPosition(92);
+  await expect(feedback).toContainText("Не хватает 2,5 м.");
+  await page.keyboard.press("Escape");
+  await expect(element("#inspect-open")).toBeFocused();
+  await expect(history(6)).toHaveAttribute("aria-current", "step");
+  await page.click("#copy-open");
+  assert.deepEqual(JSON.parse(await page.inputValue("#scenario-json")), scenario);
+  await page.click("#copy-close");
   await page.setInputFiles("#file", fixture);
   await expect(element("#history button")).toHaveCount(10);
   for (const step of [0, 11, 65]) {
@@ -140,8 +235,11 @@ try {
     await checkPosition(92);
     await expect(variable("Пара.Ключ")).toHaveText(key);
   }
-  await target.fill("");
+  const conditions = await checkConditions();
   await checkReturn();
+  await checkShortage();
+  await checkShortage();
+  conditions.shortage = Number(await choice.inputValue());
   await checkWidth(widths[0]);
   await element("#inspect-dialog").screenshot({path: output("debug.png")});
   await page.click("#debug-back");
@@ -156,7 +254,11 @@ try {
   await expect(history(6)).toHaveAttribute("aria-current", "step");
   await expect(element("#status")).toHaveAttribute("data-status", "INSUFFICIENT_STOCK");
 
+  await openRecording(5);
+  await expect(shortage).toBeHidden();
+  await page.click("#inspect-close");
   await openRecording(1);
+  await expect(shortage).toBeHidden();
   await page.click("#debug-return");
   await checkPosition(112);
   await expect(variable("Состояние.Ревизия")).toHaveText("1");
@@ -167,9 +269,34 @@ try {
   await checkWidth(widths[1]);
   await checkReturn();
   await checkWidth(widths[1]);
+  await checkShortage();
+  await checkWidth(widths[1]);
+  await feedback.scrollIntoViewIfNeeded();
+  await expect(feedback).toBeInViewport({ratio: 0.95});
+  await page.screenshot({path: output("debug-narrow.png")});
   await page.click("#inspect-close");
   await page.click("#copy-open");
   assert.deepEqual(JSON.parse(await page.inputValue("#scenario-json")), scenario);
+  await page.click("#copy-close");
+  // The shortage can also be the first and only stock check, in pieces.
+  const single = {...scenario, commands: [{...scenario.commands[0], lines: [{sku: "SOCKET", milli: 41000}]}]};
+  await page.setInputFiles("#file", {
+    name: "single.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(single)),
+  });
+  await expect(element("#history button")).toHaveCount(1);
+  await openRecording(1, single);
+  await shortage.click();
+  await checkPosition(92);
+  const first = Number(await choice.inputValue());
+  assert.ok(first > 1 && first < 24 && first + 1 === await choice.locator("option").count());
+  await expect(variable("Пара.Ключ")).toHaveText("SOCKET");
+  await expect(variable("Пара.Значение")).toHaveText("41000");
+  await expect(variable("Остатки[Пара.Ключ]")).toHaveText("40000");
+  await expect(feedback).toHaveText("Совпадение 1 из 1. SOCKET · нужно 41 шт., есть 40 шт. Не хватает 1 шт.");
+  await checkWidth(widths[1]);
+  await page.click("#inspect-close");
+  await page.click("#copy-open");
+  assert.deepEqual(JSON.parse(await page.inputValue("#scenario-json")), single);
   await page.click("#copy-close");
   assert.deepEqual(errors, []);
   assert.deepEqual(requests, []);
@@ -177,8 +304,9 @@ try {
     schema: 1, scope: "expense-browser-debug", source: process.env.GITHUB_SHA,
     run: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT,
     html: hash(file), client_module: hash(moduleFile), scenario: hash(fixture), screenshot: hash(output("debug.png")),
+    narrow: hash(output("debug-narrow.png")), example: true, example_cancelled: true,
     browser: browser.version(), widths, offline: true, requests, native_session: false,
-    step: 6, events, visits_at_89: visits, decision: 93, stack_depth: 2, scenario_unchanged: true,
+    step: 6, events, conditions, single_shortage: {sku: "SOCKET", event: first}, visits_at_89: visits, decision: 93, stack_depth: 2, scenario_unchanged: true,
   };
   writeFileSync(output("debug-browser.json"), JSON.stringify(receipt, null, 2) + "\n", {flag: "wx"});
 } catch (error) {

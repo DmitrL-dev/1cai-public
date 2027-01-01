@@ -728,7 +728,17 @@ jobs:
           fi
       - name: Inspect the actual trace and variables in a sandboxed browser
         if: matrix.engine == 'chromium' && runner.os == 'Linux'
-        run: node tests/gui/browser/expense-debug.mjs
+        run: |
+          node tests/gui/browser/expense-debug.mjs
+          jq -e '
+            .source == env.GITHUB_SHA and .offline and .requests == [] and
+            .scenario_unchanged and .example and .example_cancelled and .step == 6 and .events == 25 and
+            .single_shortage.sku == "SOCKET" and
+            (.single_shortage.event > 1 and .single_shortage.event < 24) and
+            .conditions == {
+              hits: [17,21,17], invalid: 3, no_wrap: true, unchanged_on_error: true,
+              reverse_plain: true, shortage: 24
+            }' output/expense/debug-browser.json
       - name: Reconcile turnover, reversals and the visible warehouse ledger
         if: ${{ !cancelled() && matrix.engine == 'chromium' && runner.os == 'Linux' }}
         run: node tests/gui/browser/expense-register.mjs
@@ -810,6 +820,7 @@ jobs:
           name: expense-debug-linux
           path: |
             output/expense/debug.png
+            output/expense/debug-narrow.png
             output/expense/debug-browser.json
             output/expense/register.png
             output/expense/register-browser.json

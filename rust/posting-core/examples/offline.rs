@@ -83,6 +83,10 @@ fn main() -> std::io::Result<()> {
             format!("{} {}", inline_hash(&host), inline_hash(&app)),
         ),
         ("/*STYLE_HASH*/", inline_hash(&style)),
+        (
+            "/*EXPENSE_EXAMPLE*/",
+            STANDARD.encode(include_str!("../fixtures/expense.json").replace("\r\n", "\n")),
+        ),
         ("/*RENTGEN_STYLE*/", style),
         ("/*RENTGEN_HOST*/", host),
         ("/*RENTGEN_APP*/", app),

@@ -136,6 +136,8 @@ header { background: white; border-bottom: 1px solid var(--line); }
 .count, .index, .unit, .sku, .hint, footer { color: var(--muted); }
 .count { font-size: 13px; }
 .hint { padding: 0 var(--pad) 22px; font-size: 14px; }
+#empty p { margin: 0 0 12px; }
+#example-refusal { max-width: 100%; color: var(--blue); }
 #limit, #correction-limit { padding-top: 12px; }
 #correction-error:not(:empty) {
   margin: 0 var(--pad) 16px;
@@ -696,6 +698,11 @@ dialog .actions { justify-content: flex-end; padding: 18px 0 0; border: 0; }
 .debug-tools label { color: var(--muted); font-size: 14px; }
 #debug-event { width: 128px; color: var(--ink); }
 #debug-target { width: 68px; }
+.debug-jump { flex: 1 0 100%; min-width: 0; flex-wrap: wrap; }
+.debug-filter { flex: 1 1 300px; min-width: 0; }
+#debug-condition { flex: 1; min-width: 0; font: 13px/1.5 var(--mono); }
+#debug-shortage { color: var(--blue); }
+#debug-hint { margin: 6px 0 10px; font-size: 13px; color: var(--muted); }
 #debug-feedback:empty { display: none; }
 #debug-feedback { background: var(--tint); color: #244588; padding: 8px 12px; border-radius: 6px; }
 .debug-grid {
@@ -733,8 +740,10 @@ dialog .actions { justify-content: flex-end; padding: 18px 0 0; border: 0; }
   #debug-locals { max-height: max(220px, 40vh); }
 }
 @media (max-width: 520px) {
-  .debug-buttons, .debug-jump, .debug-tools > label { width: 100%; justify-content: space-between; }
-  .debug-buttons button, .debug-jump button { flex: auto; }
+  .debug-buttons, .debug-jump label, .debug-tools > label { width: 100%; justify-content: space-between; }
+  .debug-buttons button, #debug-shortage { flex: auto; }
+  .debug-tools .debug-filter { flex-direction: column; align-items: stretch; gap: 4px; }
+  #debug-condition { width: 100%; flex: auto; }
   .debug-tools button { font-size: 13px; padding-inline: 6px; }
   #debug-title { font-size: 15px; }
   #debug-target { width: 56px; }
