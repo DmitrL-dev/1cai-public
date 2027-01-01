@@ -1,0 +1,161 @@
+{
+  "schema": 1,
+  "source": "771782c2b3203a8005521695d5388fca8921a7ca",
+  "tree": "acadd76a4d07b70430d67bee7f77dc90eb4dfa43",
+  "run": 53101930653,
+  "attempt": 1,
+  "job": 164436636870,
+  "workflow_passed": false,
+  "scope": "Linux x86_64 only. A separate diagnostic process per pair of components. No cross-platform result.",
+  "artifact": {
+    "id": 18385809577,
+    "name": "snapshot-1024-Linux-X64",
+    "bytes": 10580,
+    "sha256": "a322599a7b117fb759a122b5122c4cb09c3a6bd5daeb9be14394850c824874d6"
+  },
+  "hits": {
+    "before": {
+      "sessions": 1,
+      "split": 0,
+      "depth": 0
+    },
+    "compat": {
+      "sessions": 1,
+      "split": 0,
+      "depth": 0
+    },
+    "after": {
+      "sessions": 1,
+      "split": 1028,
+      "depth": 3114
+    }
+  },
+  "directories": {
+    "before": {
+      "copy": {
+        "calls": 1028,
+        "checks": 7196,
+        "chain_entries": 93499,
+        "private_entries": 43127,
+        "native_chain": 7196,
+        "native_private": 7196,
+        "verify_ns": 194527127,
+        "span_ns": 336716994
+      },
+      "first": {
+        "calls": 1,
+        "checks": 2119,
+        "chain_entries": 27488,
+        "private_entries": 12655,
+        "native_chain": 2119,
+        "native_private": 2119,
+        "verify_ns": 57876232,
+        "span_ns": 69965621
+      },
+      "second": {
+        "calls": 1,
+        "checks": 2109,
+        "chain_entries": 27369,
+        "private_entries": 12606,
+        "native_chain": 2109,
+        "native_private": 2109,
+        "verify_ns": 57475493,
+        "span_ns": 68057662
+      },
+      "close": {
+        "calls": 1,
+        "checks": 2109,
+        "chain_entries": 27369,
+        "private_entries": 12606,
+        "native_chain": 2109,
+        "native_private": 2109,
+        "verify_ns": 56691535,
+        "span_ns": 67064880
+      }
+    },
+    "compat": {
+      "copy": {
+        "calls": 1028,
+        "checks": 7196,
+        "chain_entries": 93499,
+        "private_entries": 43127,
+        "native_chain": 7196,
+        "native_private": 7196,
+        "verify_ns": 190277836,
+        "span_ns": 330113016
+      },
+      "first": {
+        "calls": 1,
+        "checks": 2119,
+        "chain_entries": 27488,
+        "private_entries": 12655,
+        "native_chain": 2119,
+        "native_private": 2119,
+        "verify_ns": 55691993,
+        "span_ns": 67414158
+      },
+      "second": {
+        "calls": 1,
+        "checks": 2109,
+        "chain_entries": 27369,
+        "private_entries": 12606,
+        "native_chain": 2109,
+        "native_private": 2109,
+        "verify_ns": 55248235,
+        "span_ns": 65738261
+      },
+      "close": {
+        "calls": 1,
+        "checks": 2109,
+        "chain_entries": 27369,
+        "private_entries": 12606,
+        "native_chain": 2109,
+        "native_private": 2109,
+        "verify_ns": 56196805,
+        "span_ns": 66835993
+      }
+    },
+    "after": {
+      "copy": {
+        "calls": 1028,
+        "checks": 7196,
+        "chain_entries": 93499,
+        "private_entries": 43127,
+        "native_chain": 7196,
+        "native_private": 7196,
+        "verify_ns": 191694644,
+        "span_ns": 327305337
+      },
+      "first": {
+        "calls": 1,
+        "checks": 2119,
+        "chain_entries": 27488,
+        "private_entries": 12655,
+        "native_chain": 2119,
+        "native_private": 2119,
+        "verify_ns": 56018471,
+        "span_ns": 65340830
+      },
+      "second": {
+        "calls": 1,
+        "checks": 2109,
+        "chain_entries": 27369,
+        "private_entries": 12606,
+        "native_chain": 2109,
+        "native_private": 2109,
+        "verify_ns": 55293961,
+        "span_ns": 63467004
+      },
+      "close": {
+        "calls": 1,
+        "checks": 2109,
+        "chain_entries": 27369,
+        "private_entries": 12606,
+        "native_chain": 2109,
+        "native_private": 2109,
+        "verify_ns": 55870647,
+        "span_ns": 63995974
+      }
+    }
+  }
+}

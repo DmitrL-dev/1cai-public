@@ -15,20 +15,36 @@ COUNTS = """import json, runpy, sys
 sys.path.insert(0, sys.argv[1])
 from rentgen_core._posix_snapshot_session import _PosixSnapshotSession as Session
 from time import perf_counter_ns
-from rentgen_core._posix_source_tree import Directory
+from rentgen_core import _posix_source_tree as tree
+Directory = tree.Directory
 
 # Only count checks on retained generation directories. Never record their
 # paths, owners or descriptor numbers. Leave the real verification intact.
 active = None
 verify = Directory.verify
+original_private = tree._private
+in_verify = None
+
+def private(fd, info, *, directory):
+    result = original_private(fd, info, directory=directory)
+    if in_verify is not None:
+        assert directory
+        in_verify["host_private_entries"] += 1
+    return result
 
 def counted(directory):
+    global in_verify
     if active is None or not any(directory is cap for cap in active[0]._directories.values()):
         return verify(directory)
     row = active[1]
-    start = perf_counter_ns()
-    result = verify(directory)
-    row["verify_ns"] += perf_counter_ns() - start
+    assert in_verify is None
+    in_verify = row
+    try:
+        start = perf_counter_ns()
+        result = verify(directory)
+        row["verify_ns"] += perf_counter_ns() - start
+    finally:
+        in_verify = None
     row["checks"] += 1
     row["chain_entries"] += len(directory._chain)
     row["private_entries"] += len(directory._private_ancestors)
@@ -44,7 +60,7 @@ def grouped(method, copy):
                                      "first" if kwargs["entering"] else "second")
         row = counts.setdefault("directories", {}).setdefault(label,
             dict(calls=0, checks=0, chain_entries=0, private_entries=0,
-                 native_chain=0, native_private=0, verify_ns=0, span_ns=0))
+                 native_chain=0, native_private=0, host_private_entries=0, verify_ns=0, span_ns=0))
         active = (self, row)
         row["calls"] += 1
         start = perf_counter_ns()
@@ -55,6 +71,7 @@ def grouped(method, copy):
             active = None
     return measure
 
+tree._private = private
 Directory.verify = counted
 Session._copy = grouped(Session._copy, True)
 Session._inventory = grouped(Session._inventory, False)
@@ -85,18 +102,24 @@ finally:
 """
 
 
-def _directory_counts(rows, copies):
+def _directory_counts(rows, copies, platform):
     """Compare counts only. The clock belongs to an instrumented process."""
+    assert platform in {"linux", "darwin"}
     assert set(rows) == {"copy", "first", "second", "close"}
     comparable = {}
     for name, item in rows.items():
         assert set(item) == {"calls", "checks", "chain_entries", "private_entries",
-                             "native_chain", "native_private", "verify_ns", "span_ns"}
-        assert all(type(value) is int and value > 0 for value in item.values())
+                             "native_chain", "native_private", "host_private_entries", "verify_ns", "span_ns"}
+        assert all(type(value) is int and value >= 0 for value in item.values())
         assert item["calls"] == (copies if name == "copy" else 1)
-        assert item["native_chain"] == item["native_private"] == item["checks"]
+        assert item["native_chain"] == item["checks"]
+        # Linux verifies the private suffix in Rust once per chain. On
+        # Darwin the host must actually inspect every private ancestor.
+        observed = item["native_private"], item["host_private_entries"]
+        expected = (item["checks"], 0) if platform == "linux" else (0, item["private_entries"])
+        assert observed == expected, (name, platform, observed, expected)
         assert item["chain_entries"] >= item["private_entries"] >= item["checks"] >= 2 * copies
-        assert item["verify_ns"] < item["span_ns"]
+        assert 0 < item["verify_ns"] < item["span_ns"]
         comparable[name] = {key: value for key, value in item.items() if not key.endswith("_ns")}
     return comparable
 
@@ -179,7 +202,7 @@ def path_pairs(tmp_path, generation, runtime, expected, *, before, after, stagin
         assert set(directories) == set(builds)
         copies = hits["after"]["split"]
         assert all(row["parts"]["copy"]["calls"] == copies for row in phases)
-        controls = [_directory_counts(directories[name], copies) for name in builds]
+        controls = [_directory_counts(directories[name], copies, sys.platform) for name in builds]
         assert controls[0] == controls[1] == controls[2]
     assert runtime.head(generation.principal, snapshot.project_id) == head
     for _, flags in (before, after):

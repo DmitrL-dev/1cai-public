@@ -460,14 +460,17 @@ jobs:
             baseline="$(shasum -a 256 "$RENTGEN_PATH_MODULE" | cut -d ' ' -f 1)"
             older="$(shasum -a 256 ../path-control/rentgen_core/_posix_snapshot_session.py | cut -d ' ' -f 1)"
             newer="$(shasum -a 256 rentgen_core/_posix_snapshot_session.py | cut -d ' ' -f 1)"
-            jq -e --arg ctrl "$PATH_CONTROL" --arg a "$baseline" --arg b "$digest" --arg x "$older" --arg y "$newer" '
+            jq -e --arg os "$RUNNER_OS" --arg ctrl "$PATH_CONTROL" --arg a "$baseline" --arg b "$digest" --arg x "$older" --arg y "$newer" '
               def positive: type=="number" and .>0 and floor==.;
               def directories($copies):
                 keys==["close","copy","first","second"] and
                 .copy.calls==$copies and all((.first,.second,.close); .calls==1) and
-                all(.[]; keys==["calls","chain_entries","checks","native_chain","native_private",
-                                 "private_entries","span_ns","verify_ns"] and
-                  all(.[];positive) and .native_chain==.checks and .native_private==.checks and
+                all(.[]; keys==["calls","chain_entries","checks","host_private_entries","native_chain",
+                                 "native_private","private_entries","span_ns","verify_ns"] and
+                  (del(.native_private,.host_private_entries) | all(.[];positive)) and .native_chain==.checks and
+                  (if $os=="Linux" then .native_private==.checks and .host_private_entries==0
+                   elif $os=="macOS" then .native_private==0 and .host_private_entries==.private_entries
+                   else false end) and
                   .chain_entries>=.private_entries and .private_entries>=.checks and
                   .checks>=2*$copies and .verify_ns<.span_ns);
               def counts: map_values(del(.span_ns,.verify_ns));
