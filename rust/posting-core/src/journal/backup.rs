@@ -1,6 +1,6 @@
 //! Canonical, separately verifiable copies of the full request journal.
 use super::*;
-use rentgen_posting_core::model::Report;
+use rentgen_posting_core::model::{Balance, Report};
 use std::os::unix::fs::PermissionsExt;
 
 pub(super) mod compare;
@@ -134,9 +134,60 @@ fn verified(path: &Path, trusted: &OsStr) -> Result<(History, Report)> {
     Ok((history, report))
 }
 
-pub(super) fn restore(dir: &Path, path: &Path, trusted: &OsStr) -> Result<Report> {
+/// A verified replay for the owner, without creating a live journal. Historical
+/// request namespaces are counted, never interpreted as current permissions.
+#[derive(Serialize)]
+pub(super) struct Check {
+    schema: &'static str,
+    backup_sha256: String,
+    report_sha256: String,
+    warehouse: String,
+    history_schema: String,
+    entries: usize,
+    accepted: usize,
+    rejected: usize,
+    movements: usize,
+    peer_accounts: usize,
+    access_included: bool,
+    closing: Vec<Balance>,
+}
+
+fn restorable(path: &Path, trusted: &OsStr) -> Result<(History, Report)> {
     let (history, report) = verified(path, trusted)?;
     delta::check_pairs(&history, &report, 0).map_err(|_| CORRUPT_BACKUP)?;
+    Ok((history, report))
+}
+
+pub(super) fn check(path: &Path, trusted: &OsStr) -> Result<Check> {
+    let (history, report) = restorable(path, trusted)?;
+    let steps = &report.trace.steps;
+    let accepted = steps.iter().filter(|step| step.status == "OK").count();
+    let mut peers = std::collections::BTreeSet::new();
+    for entry in &history.entries {
+        if let Some(uid) = entry.history_uid().map_err(|_| CORRUPT_BACKUP)? {
+            peers.insert(uid);
+        }
+    }
+    Ok(Check {
+        schema: "rentgen.expense.backup-check/1",
+        backup_sha256: trusted.to_str().ok_or("INVALID_SHA256")?.to_owned(),
+        report_sha256: digest(&crate::json_line(&report)?),
+        warehouse: history.initial.warehouse,
+        history_schema: history.schema,
+        entries: steps.len(),
+        accepted,
+        rejected: steps.len() - accepted,
+        movements: steps.iter().map(|step| step.movements.len()).sum(),
+        peer_accounts: peers.len(),
+        access_included: false,
+        closing: steps
+            .last()
+            .map_or(history.initial.opening, |step| step.balances.clone()),
+    })
+}
+
+pub(super) fn restore(dir: &Path, path: &Path, trusted: &OsStr) -> Result<Report> {
+    let (history, report) = restorable(path, trusted)?;
     init(dir, history)?;
     Ok(report)
 }

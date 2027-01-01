@@ -37,9 +37,15 @@ fn read(path: &OsStr, limit: usize, invalid: &'static str) -> Result<Vec<u8>, &'
     Ok(bytes)
 }
 
-fn print(value: impl serde::Serialize) -> Result<(), &'static str> {
-    let mut bytes = serde_json::to_vec(&value).map_err(|_| "WRITE_FAILED")?;
+// The backup preflight commits to exactly what "journal report" writes.
+fn json_line(value: &impl serde::Serialize) -> Result<Vec<u8>, &'static str> {
+    let mut bytes = serde_json::to_vec(value).map_err(|_| "WRITE_FAILED")?;
     bytes.push(b'\n');
+    Ok(bytes)
+}
+
+fn print(value: impl serde::Serialize) -> Result<(), &'static str> {
+    let bytes = json_line(&value)?;
     io::stdout()
         .lock()
         .write_all(&bytes)
@@ -229,7 +235,7 @@ fn execute() -> Result<bool, &'static str> {
             #[cfg(target_os = "linux")]
             println!("rentgen-expense journal query DIR <query.json|->\nrentgen-expense journal print-form DIR STEP");
             #[cfg(target_os = "linux")]
-            println!("rentgen-expense journal compare-backups BASE_FILE BASE_SHA256 CURRENT_FILE CURRENT_SHA256");
+            println!("rentgen-expense journal check-backup FILE TRUSTED_SHA256\nrentgen-expense journal compare-backups BASE_FILE BASE_SHA256 CURRENT_FILE CURRENT_SHA256");
             #[cfg(target_os = "linux")]
             println!("rentgen-expense journal backup-delta DIR BASE_FILE BASE_SHA256 DELTA_FILE\nrentgen-expense journal restore-delta NEW_DIR BASE_FILE BASE_SHA256 DELTA_FILE DELTA_SHA256");
             #[cfg(target_os = "linux")]

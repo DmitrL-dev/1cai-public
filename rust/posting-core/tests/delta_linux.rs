@@ -341,3 +341,115 @@ fn input_links_and_occupied_output_paths_are_never_followed() {
         "UNSAFE_BACKUP",
     );
 }
+
+#[test]
+fn a_backup_can_be_checked_without_a_live_directory_or_any_new_files() {
+    let case = Case::new();
+    let opening = parse(include_bytes!("../fixtures/opening.json"));
+    let empty = case.backup("live", "empty");
+    let empty_report = case.ok(&["report", "live"]);
+    case.ok(&["apply", "live", "issue"]);
+    let mut duplicate = parse(include_bytes!("../fixtures/issue.json"));
+    duplicate["request_id"] = json!("REJECTED");
+    case.write("repeat", &serde_json::to_vec(&duplicate).unwrap());
+    let refusal = case.ok(&["apply", "live", "repeat"]);
+    assert_ne!(parse(&refusal)["step"]["status"], "OK");
+    let full = case.backup("live", "full");
+    let report = case.ok(&["report", "live"]);
+    // Only the two files and their externally retained digests are needed.
+    fs::remove_dir_all(case.0.join("live")).unwrap();
+    let before = fingerprint(&case.0);
+    assert_eq!(
+        parse(&case.ok(&["check-backup", "empty", &empty])),
+        json!({
+            "schema":"rentgen.expense.backup-check/1","backup_sha256":empty,
+            "report_sha256":digest(&empty_report),"warehouse":"SKLAD-01",
+            "history_schema":"rentgen.expense.history/1","entries":0,"accepted":0,
+            "rejected":0,"movements":0,"peer_accounts":0,"access_included":false,
+            "closing":opening["opening"]
+        })
+    );
+    let checked = case.ok(&["check-backup", "full", &full]);
+    assert_eq!(
+        parse(&checked),
+        json!({
+            "schema":"rentgen.expense.backup-check/1","backup_sha256":full,
+            "report_sha256":digest(&report),"warehouse":"SKLAD-01",
+            "history_schema":"rentgen.expense.history/1","entries":2,"accepted":1,
+            "rejected":1,"movements":2,"peer_accounts":0,"access_included":false,
+            "closing":[{"sku":"CABLE","milli":107500},{"sku":"SOCKET","milli":36000},
+                        {"sku":"SWITCH","milli":24000},{"sku":"DUCT","milli":75000}]
+        })
+    );
+    assert_eq!(checked, case.ok(&["check-backup", "full", &full]));
+    assert_eq!(fingerprint(&case.0), before);
+    assert_eq!(case.ok(&["restore", "copy", "full", &full]), report);
+    assert_eq!(case.ok(&["report", "copy"]), report);
+    case.reject(&["permissions", "copy"], "NO_ACCESS_POLICY");
+}
+
+#[test]
+fn check_and_restore_validate_the_same_request_boundaries_and_permissions() {
+    use rentgen_posting_core::history::{History, Operation};
+    let case = Case::new();
+    let mut first: Operation =
+        serde_json::from_slice(include_bytes!("../fixtures/issue.json")).unwrap();
+    let mut cancel: Operation =
+        serde_json::from_slice(include_bytes!("../fixtures/cancel.json")).unwrap();
+    first.request_id = "U22102:ORIGINAL".into();
+    cancel.request_id = "U22103:EDIT-C".into();
+    let mut post = first.clone();
+    post.request_id = "U22103:EDIT-P".into();
+    post.command.expected_revision = 2;
+    let mut history = History {
+        schema: "rentgen.expense.history/2".into(),
+        initial: serde_json::from_slice(include_bytes!("../fixtures/opening.json")).unwrap(),
+        entries: vec![first, cancel, post],
+    };
+    // Encode even damaged histories with a correct internal and external pin.
+    let save = |file: &str, history: &History| {
+        let inner = serde_json::to_string(history).unwrap();
+        let pin = digest(inner.as_bytes());
+        let text=format!("{{\"schema\":\"rentgen.expense.backup/1\",\"history\":{inner},\"sha256\":\"{pin}\"}}\n");
+        case.write(file, text.as_bytes());
+        digest(text.as_bytes())
+    };
+    let good = save("good", &history);
+    let before = fingerprint(&case.0);
+    let result = case.ok(&["check-backup", "good", &good]);
+    assert_eq!(fingerprint(&case.0), before);
+    let checked = parse(&result);
+    assert_eq!(checked["peer_accounts"], 2);
+    assert_eq!(checked["accepted"], 3);
+    assert_eq!(checked["movements"], 6);
+    assert_eq!(checked["access_included"], false);
+    let text = std::str::from_utf8(&result).unwrap();
+    assert!(!text.contains("U2210") && !text.contains("EDIT") && !text.contains("RN-001"));
+    assert_eq!(
+        checked["report_sha256"],
+        digest(&case.ok(&["restore", "ok", "good", &good]))
+    );
+    let reject = |name: &str, pin: &str, diagnostic: &str| {
+        case.reject(&["check-backup", name, pin], diagnostic);
+        case.reject(&["restore", "absent", name, pin], diagnostic);
+    };
+    reject("good", &"A".repeat(64), "INVALID_SHA256");
+    reject("good", &"f".repeat(64), "BACKUP_MISMATCH");
+    symlink("good", case.0.join("alias")).unwrap();
+    reject("alias", &good, "UNSAFE_BACKUP");
+    fs::set_permissions(case.0.join("good"), fs::Permissions::from_mode(0o644)).unwrap();
+    reject("good", &good, "UNSAFE_BACKUP");
+    history.entries.pop();
+    assert!(history.report().is_ok()); // valid operations, half an atomic correction
+    reject("split", &save("split", &history), "CORRUPT_BACKUP");
+    history.entries[1].request_id = history.entries[0].request_id.clone();
+    reject("reused", &save("reused", &history), "CORRUPT_BACKUP");
+    history.schema = "rentgen.expense.history/99".into();
+    history.entries.pop();
+    reject("unknown", &save("unknown", &history), "CORRUPT_BACKUP");
+    let mut broken = case.private("split");
+    let i = broken.len() - 4;
+    broken[i] = if broken[i] == b'0' { b'1' } else { b'0' };
+    case.write("broken", &broken);
+    reject("broken", &digest(&broken), "CORRUPT_BACKUP");
+}
