@@ -8,6 +8,44 @@
 
 ## Статус разработки 1 января 2027, UTC
 
+### Проверка на 78a9417
+
+Без ошибок завершились пять из восьми процессов CI. В [Core](https://github.com/DmitrL-dev/1cai-public/actions/runs/53149463172)
+прошли восемь заданий из девяти. В двух установленных редакторах
+проверили [сравнение собственных библиотек](INDEX-MEASUREMENTS.md#открытие-сравнения-на-78a9417).
+
+[Пакет расширения](evidence/selected-vsix-78a9417.json) собран в
+[задании Windows](https://github.com/DmitrL-dev/1cai-public/actions/runs/53149463172).
+В двух VSIX по 75 файлов, изменились пять. [В установленном VSCodium](https://github.com/DmitrL-dev/1cai-public/actions/runs/53149463172/job/164586348972)
+сверили [переход по выделению](WORKBENCH.md#от-выделения-к-вызову), отмену,
+перезапуск и смену снимка. При [260 повторных чтениях](INDEX-MEASUREMENTS.md#редакторы-на-78a9417)
+в VSCodium и Theia выделение сохранилось. Хеши обоих пакетов закреплены
+для [парного запуска](../../scripts/verification/editor_workbench/README.md).
+
+На [Linux с Python 3.11](https://github.com/DmitrL-dev/1cai-public/actions/runs/53149463152/job/164585117798)
+и [3.12](https://github.com/DmitrL-dev/1cai-public/actions/runs/53149463152/job/164585117485)
+pytest включил содержимое двух учебных программ в идентификаторы
+вариантов `test_two_saves_are_ordered_distinct_and_keep_one_source`.
+Длины 4 671 и 4 675 единиц UTF-16 превысили предел 1 024. Сбор тестов
+прервался. В [Windows](https://github.com/DmitrL-dev/1cai-public/actions/runs/53149463172/job/164585117705)
+завершились все процессы pytest-xdist. Проверки Python нужно повторить.
+В [тесте пакета](../../tests/unit/test_expense_debug_package.py) заданы имена
+`linux` и `windows`. Оба входа и лимит сохранены.
+
+Прошли [пять заданий проверки снимков](https://github.com/DmitrL-dev/1cai-public/actions/runs/53149463109).
+При [преобразовании выбранных хешей](INDEX-MEASUREMENTS.md#выборочные-хеши-на-78a9417)
+быстрее оказались 14 из 18 вызовов Rust и 8 из 18 полных команд.
+В [проверке закрытия модулей](evidence/bsl-closed-78a9417.json) сохранились
+четыре расхождения с сервером языка.
+
+Из [22 заданий накладной](https://github.com/DmitrL-dev/1cai-public/actions/runs/53149463126)
+прошли 20. [CLI](https://github.com/DmitrL-dev/1cai-public/actions/runs/53149463126/job/164585980347)
+и [Chromium](https://github.com/DmitrL-dev/1cai-public/actions/runs/53149463126/job/164585980368)
+на macOS 26 не получили машину за 15 минут. В обоих заданиях выполнено
+ноль шагов. [Сверены 29 архивов](evidence/expense-partial-78a9417.json),
+в том числе два установленных отладчика, CLI на Intel Mac и пять профилей
+браузеров. Проверки одновременных сборок зависят от тестов Python.
+
 ### Проверка на 35cbba5
 
 На [`35cbba5`](https://github.com/DmitrL-dev/1cai-public/commit/35cbba5c60248c63f420ee2ff201b80f9c1437ce)
