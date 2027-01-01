@@ -8,6 +8,52 @@
 
 ## Статус разработки 1 января 2027, UTC
 
+### Проверка на 0527f01
+
+На [этой версии](https://github.com/DmitrL-dev/1cai-public/commit/0527f01a24ef603956a7860a8521c55723465244)
+прошли все семь процессов CI. По одной попытке потребовалось для
+[Core](https://github.com/DmitrL-dev/1cai-public/actions/runs/53181113194),
+[установки и отладки](https://github.com/DmitrL-dev/1cai-public/actions/runs/53181113249),
+[снимков](https://github.com/DmitrL-dev/1cai-public/actions/runs/53181113179),
+[браузера](https://github.com/DmitrL-dev/1cai-public/actions/runs/53181113157),
+[страниц](https://github.com/DmitrL-dev/1cai-public/actions/runs/53181113168)
+и [диагностики](https://github.com/DmitrL-dev/1cai-public/actions/runs/53181113230).
+
+**Накладная.** В первой попытке прошли 20 заданий из 21. Для
+[macOS 26](https://github.com/DmitrL-dev/1cai-public/actions/runs/53181113212/job/164686010458)
+не выделили машину. Во [второй попытке](https://github.com/DmitrL-dev/1cai-public/actions/runs/53181113212/attempts/2)
+прошли все 21 задание. Сверили [33 архива](evidence/expense-0527f01.json).
+У [обеих сборок](evidence/expense-attempts-0527f01.json) одинаковые HTML
+и WebAssembly. В [узком окне](evidence/expense-stock-links-narrow-0527f01.png)
+отмена загрузки сохранила ввод. При подтверждении открылись обе выдачи
+по 8 м. Работа внутри исходного клиента ждёт стенда.
+
+**Проверка установки.** В трёх полных отчётах Python нашли успешный
+`test_workflow_keeps_scm_separate_and_retains_failure_evidence`, который
+[упал в предыдущей серии](#проверка-на-d2ada15). Пропущенные случаи
+показаны отдельно.
+
+| Система | Прошло | Пропущено | Ошибок |
+| --- | ---: | ---: | ---: |
+| [Windows, Python 3.11](https://github.com/DmitrL-dev/1cai-public/actions/runs/53181113194/job/164684828909) | 5 809 | 1 635 | 0 |
+| [Linux, Python 3.11](https://github.com/DmitrL-dev/1cai-public/actions/runs/53181113249/job/164684833975) | 6 317 | 1 128 | 0 |
+| [Linux, Python 3.12](https://github.com/DmitrL-dev/1cai-public/actions/runs/53181113249/job/164684833615) | 6 316 | 1 129 | 0 |
+
+**Отладка.** В установленном VSCodium на [Linux](evidence/saved-editor-0527f01.json)
+и [Windows](evidence/saved-windows-0527f01.json) после двух сохранений
+снова открыли исходный модуль. В [прямых запусках](BREAKPOINTS.md#две-остановки-на-одной-строке)
+оба адаптера остановились на строке 93, вызывающие строки 48 и 49 различались.
+Проверили отказ по чужим ссылкам и продолжение работы второго адаптера.
+
+**Индекс и редакторы.** На Linux [в двух профилях](evidence/installed-editor-peers-0527f01.json)
+одного пользователя ОС проверили семь состояний и три отказа в чтении.
+[Один запрос на 32 файла](INDEX-MEASUREMENTS.md#одна-команда-или-четыре-на-0527f01)
+быстрее четырёх во всех 18 парах. При [позднем вводе в Theia](INDEX-MEASUREMENTS.md#редакторы-на-0527f01)
+сохранились правка и выделение. В Zword [чтение после отзыва прав](INDEX-MEASUREMENTS.md#открытие-сравнения-на-0527f01)
+проверили на собственных библиотеках. У внешнего сервера BSL в
+[24 состояниях](evidence/bsl-reopen-0527f01.json) по-прежнему четыре
+расхождения до повторного открытия сохранённого модуля.
+
 ### Проверка на d2ada15
 
 На этой версии прошли пять из семи процессов CI. В [Core](https://github.com/DmitrL-dev/1cai-public/actions/runs/53174355009)
@@ -40,7 +86,7 @@
 По 11 ранних проверок окна и CLI прошли на всех трёх исполнителях.
 Полная серия Python на Windows и три запуска отладчика в одном
 установленном окне не состоялись. Вернули путь в команду, сохранили
-все восемь аргументов выбора тестов. Нужен повтор на новом коде.
+все восемь аргументов выбора тестов. [Повтор](#проверка-на-0527f01) прошёл.
 
 **Пакетное чтение.** На трёх системах [одна команда на 32 файла](INDEX-MEASUREMENTS.md#одна-команда-или-четыре-на-d2ada15)
 выиграла у четырёх по восемь в 18 из 18 пар. На Linux пик RSS вырос.
