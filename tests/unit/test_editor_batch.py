@@ -62,18 +62,38 @@ def test_untrusted_measurements_never_choose_process_arguments_or_publish_privat
             batch.checked_observation(broken, state, images, 123)
 
 
-def test_one_process_per_cli_replay_and_only_its_exact_payload():
+@pytest.mark.parametrize("count", [1, 2, 4])
+def test_one_job_per_cli_replay_and_only_its_exact_payload(count):
     state, images, _ = inputs()
     pages = list(batch.requests(state, images, "split"))
     expected = pages[0][1]
     envelope = dict(request_id="d35cc38f-60d4-4ea2-bf81-22e38c003a77", result=expected)
-    clean = dict(peak_job_bytes=1234, elapsed_us=15, processes=1, payload=envelope)
-    assert batch.peak(clean, expected) == 1234
-    for change in (dict(peak_job_bytes=0), dict(processes=True), dict(processes=2), dict(elapsed_us=-1),
-                   dict(payload={**envelope, "result": pages[1][1]}), dict(refused="active_job"),
+    clean = dict(peak_job_bytes=1234, elapsed_us=15, processes=count, payload=envelope)
+    assert batch.checked_job(clean, expected) == {"peak_job_bytes": 1234, "processes": count}
+    for change in (dict(peak_job_bytes=0), dict(processes=True), dict(processes=0), dict(processes=1.5),
+                   dict(processes=2**32), dict(elapsed_us=-1), dict(refused="active_job")):
+        with pytest.raises(batch.ReplayFailure) as err:
+            batch.checked_job({**clean, **change}, expected)
+        assert err.value.args == (46,)
+    for change in (dict(payload={**envelope, "result": pages[1][1]}),
                    dict(payload={**envelope, "request_id": "-" * 36})):
-        with pytest.raises(RuntimeError):
-            batch.peak({**clean, **change}, expected)
+        with pytest.raises(batch.ReplayFailure) as err:
+            batch.checked_job({**clean, **change}, expected)
+        assert err.value.args == (47,)
+
+
+def test_diagnostic_stage_retains_the_first_failure_and_omits_private_data():
+    with pytest.raises(batch.ReplayFailure) as err:
+        with batch.stage(43), batch.stage(45):
+            raise RuntimeError("private command")
+    assert err.value.args == (45,) and "private" not in str(err.value)
+    assert batch.REPLAY_STAGES[45] == "Job launch and drain"
+    assert set(batch.REPLAY_STAGES) == set(range(41, 50))
+    state, images, observed = inputs()
+    observed["samples"][-1]["requests"][-1]["arguments_sha256"] = "0" * 64
+    with pytest.raises(batch.ReplayFailure) as err:
+        batch.checked_observation(observed, state, images, 123)
+    assert err.value.args == (43,)
 
 
 def test_each_sample_uses_the_sum_of_latencies_and_largest_replayed_peak(tmp_path):
@@ -81,17 +101,25 @@ def test_each_sample_uses_the_sum_of_latencies_and_largest_replayed_peak(tmp_pat
     batch.save(tmp_path / "inputs.json", state)
     batch.save(tmp_path / "observed.json", observed)
     pin = batch.sha((tmp_path / "inputs.json").read_bytes())
-    peaks = tmp_path / "peaks.json"
-    batch.save(peaks, list(range(1, 31)))
+    jobs = tmp_path / "jobs.json"
+    replay = [dict(peak_job_bytes=i, processes=2) for i in range(1, 31)]
+    batch.save(jobs, replay)
     public = batch.report(tmp_path, pin, 123)
     assert [r["ns"] for r in public["samples"]] == [120, 30, 30, 120] * 3
     assert [r["peak_job_bytes"] for r in public["samples"]] == [4, 5, 6, 10, 14, 15, 16, 20, 24, 25, 26, 30]
     assert all(k not in json.dumps(public) for k in ["arguments_sha256", "registry", "project_id", "profile"])
     with pytest.raises(RuntimeError):
         batch.report(tmp_path, "0" * 64, 123)
-    peaks.write_bytes(b"[1, 2]")
-    with pytest.raises(RuntimeError):
-        batch.report(tmp_path, pin, 123)
+    assert public["schema"] == 2
+    assert public["inputs_sha256"] == "49a6d86a2379c4546eb813a2156c9d17edeb98bdd79b47fe06c34e43416928b9"
+    assert [r["total_processes"] for r in public["samples"]] == [8, 2, 2, 8] * 3
+    assert [count for row in public["samples"] for count in row["replay_processes"]] == [2] * 30
+    for value in (replay[:-1], replay + replay[:1], [1, 2],
+                  replay[:-1] + [dict(replay[-1], processes=True)],
+                  replay[:-1] + [dict(replay[-1], argv="private")]):
+        jobs.write_text(json.dumps(value), encoding="utf-8")
+        with pytest.raises(RuntimeError):
+            batch.report(tmp_path, pin, 123)
 
 
 def test_real_installed_windows_observer_is_conditional_on_main_and_only_uploads_reduced_output():

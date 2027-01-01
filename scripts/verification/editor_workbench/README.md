@@ -595,8 +595,11 @@ text in order, reject a stale final hash and repeat a good request.
 
 After exit, [batch.py](batch.py) rebuilds all 30 argument vectors from the
 pinned inputs. Match each digest to the timed call before running any replay.
-Each call runs in a separate Windows Job with exactly one process. Check the
-entire response and the immutable index. Report summed durations in the Host
-and maximum Job peak per arm in `editor-batch.json`. This peak covers a
-separate CLI replay. It excludes the editor and cannot describe the memory
-of the timed run. Keep private profiles, commands and raw replies local.
+Run each call in a fresh Windows Job. Wait for the entire process tree to
+exit and record the positive process count returned by the Job. The launcher
+and interpreter can both contribute to that count. Check the entire response
+and the immutable index. Schema 2 of `editor-batch.json` records the Host
+durations, each replay's Job peak and process count, the maximum peak per
+arm and the total processes per arm. These peaks exclude the editor and
+describe only the replay. The public error identifies the failed stage.
+Keep private profiles, commands and raw replies local.

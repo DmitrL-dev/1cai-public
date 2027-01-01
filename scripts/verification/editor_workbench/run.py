@@ -70,10 +70,12 @@ def clean_env():
     return {k: v for k, v in os.environ.items() if k.upper() in allowed} | {"PYTHONUTF8": "1", "PIP_CONFIG_FILE": os.devnull}
 
 
-def command(args, cwd, evidence, name, timeout=180, env=None):
+def command(args, cwd, evidence, name, timeout=180, env=None, stages=None):
     with (evidence / (name + ".log")).open("xb") as stream:
         result = subprocess.run(list(map(str, args)), cwd=cwd, env=clean_env() if env is None else env,
                                 stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT, timeout=timeout)
+    if result.returncode and stages and result.returncode in stages:
+        raise RuntimeError(name + " failed at " + stages[result.returncode])
     require(result.returncode == 0, name + " failed; inspect private CI log")
 
 
@@ -535,7 +537,7 @@ def verify(args):
         if args.batch_inventory:
             pid = phases["restart"]["process_id"]
             command([python, "-I", "-B", HERE / "batch.py", "collect", prepared, str(pid)],
-                    output, evidence, "replay-batches", timeout=240)
+                    output, evidence, "replay-batches", timeout=240, stages=batch.REPLAY_STAGES)
             observed = batch.report(folder, prepared, pid)
         require(digest(profile / "workbench.wasm") == wasm_hash, "Rust runtime changed")
         require(tree(git_dir) == git_before and digest(Path(git_pin["executable"])) == git_pin["sha256"],

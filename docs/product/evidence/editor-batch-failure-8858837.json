@@ -1,0 +1,416 @@
+{
+  "schema": 1,
+  "source": "8858837f06cfd8e048ad900c9567b8e7f665d8b9",
+  "tree": "051bb4484b9f1e3df8154d27fa7b597367f91956",
+  "run": 53194565493,
+  "job": 164728879683,
+  "attempt": 1,
+  "artifact": {
+    "id": 18423793437,
+    "name": "native-editor-workbench-evidence",
+    "bytes": 4905,
+    "sha256": "f2bd6dbdebb5d29de4fda7e7156a9fb80e079215d758c4c90908f83f3e6ee78b"
+  },
+  "stage": "replay-batches",
+  "log_time_utc": "2027-01-01T20:34:38.0996081Z",
+  "driver_sha256": "11ebe8ba7042c7fd51d122367da26d5cebd8001eebbe754fb713ce0ee2b44d53",
+  "reader_sha256": "593528ff6e0241dd6fbedaeb3b34385dd0e977dbd63e0d876e955ff1529c7c61",
+  "driver_line": 537,
+  "receipt": {
+    "schema": 1,
+    "accepted": false,
+    "source_commit": "8858837f06cfd8e048ad900c9567b8e7f665d8b9",
+    "trigger_head": "8858837f06cfd8e048ad900c9567b8e7f665d8b9",
+    "scope": "installed Windows editor API workbench slice",
+    "human_gui_accessibility": "NOT_RUN",
+    "full_product_ready": false,
+    "model_calls": 0,
+    "live_1c_apply": false,
+    "fault_model": "durable_intent_commit_unobserved",
+    "companion_inventory": {
+      "installed": {
+        "schema": 1,
+        "scope": "owned synthetic editor attempt; relative filenames and hashes only",
+        "accepted": true,
+        "expected_files": 74,
+        "actual_files": 74,
+        "entry_limit_per_category": 32,
+        "missing": {
+          "count": 0,
+          "truncated": false,
+          "entries": []
+        },
+        "unexpected": {
+          "count": 0,
+          "truncated": false,
+          "entries": []
+        },
+        "content_changed": {
+          "count": 1,
+          "truncated": false,
+          "entries": [
+            {
+              "relative_path": "package.json",
+              "expected": {
+                "sha256": "62e5ba12e746cfcc5c10260eb56960132eb9f86ac66693e4c8f918264102dff9",
+                "size_bytes": 19147
+              },
+              "actual": {
+                "sha256": "d54ce237c9bbdfe44e2ccffd18743e24951892b47d731bfac507234a720f0343",
+                "size_bytes": 21435
+              },
+              "allowed_package_json_rewrite": true
+            }
+          ]
+        }
+      }
+    },
+    "phases": {
+      "first": {
+        "schema": 1,
+        "accepted": true,
+        "phase": "first",
+        "runtime": "actual_windows_electron_extension_host",
+        "process_id": 1712,
+        "editor_api_version": "1.135.0",
+        "app_name": "VSCodium",
+        "scope": "automated real editor API execution; no human GUI/accessibility acceptance",
+        "fault_model": "durable_intent_commit_unobserved",
+        "model_calls": 0,
+        "live_1c_apply": false,
+        "checkpoint": "complete",
+        "selection_opened": true,
+        "selection_cancelled": true,
+        "unlinked_opened": true,
+        "semantic_cold": true,
+        "text_index": true,
+        "metadata_pick_opened": true,
+        "opened_project": true,
+        "metadata_search": true,
+        "forged_handle_refused": true,
+        "open_us": [
+          277836,
+          266629,
+          266884,
+          266238,
+          258897
+        ],
+        "rust_navigation": true,
+        "cancelled_before_edit": true,
+        "verified_set_id": "f45646e7e920363952a82681bdd39ed4664aff3790ea5f289d39567a56a30f36",
+        "metadata_pick_cancelled": true,
+        "snapshot_restore_undone": true,
+        "manual_draft_saved": true,
+        "bsl": {
+          "candidate_sha256": "d6fd1152e005d595d2d9034ad49f2effb6d18b637c083682c14ce1679f89c0ad",
+          "diagnostics": 1,
+          "profile_id": "bsl-ls-1.0.5-temurin21.0.12.1-win64-bmp-default-v1",
+          "report_sha256": "9a284ae4cf4615de08579fd83ad81558d6524a49ca2ef7df3230808f2595aa2c",
+          "runtime_manifest_sha256": "2835e1a268e67be020e99ecd8d2a64c7b390e3752ed99c89d71a5340eb792ca5"
+        },
+        "real_bsl": true,
+        "problems_exact_revision": true,
+        "bsl_cancel_requested": true,
+        "descriptor_identity": true,
+        "retained_inputs_checked": true,
+        "draft_restore_undone": true,
+        "module_input_bound": true,
+        "revision_states": true,
+        "concurrent_cli": true,
+        "stale_refused": true,
+        "revoked_write_refused": true,
+        "rust_reused": true,
+        "crash_stage_committed": true,
+        "snapshot_pinned_before_restart": true,
+        "owned_process_cleanup": true
+      },
+      "peer": {
+        "schema": 1,
+        "accepted": true,
+        "phase": "peer",
+        "runtime": "actual_windows_electron_extension_host",
+        "process_id": 8356,
+        "editor_api_version": "1.135.0",
+        "app_name": "VSCodium",
+        "scope": "automated real editor API execution; no human GUI/accessibility acceptance",
+        "fault_model": "durable_intent_commit_unobserved",
+        "model_calls": 0,
+        "live_1c_apply": false,
+        "checkpoint": "complete",
+        "rust_navigation": true,
+        "peer_overlap": true,
+        "stale_refused": true,
+        "owned_process_cleanup": true
+      },
+      "restart": {
+        "schema": 1,
+        "accepted": true,
+        "phase": "restart",
+        "runtime": "actual_windows_electron_extension_host",
+        "process_id": 7924,
+        "editor_api_version": "1.135.0",
+        "app_name": "VSCodium",
+        "scope": "automated real editor API execution; no human GUI/accessibility acceptance",
+        "fault_model": "durable_intent_commit_unobserved",
+        "model_calls": 0,
+        "live_1c_apply": false,
+        "checkpoint": "complete",
+        "fresh_extension_host": true,
+        "persisted_context_restored": true,
+        "pinned_snapshot_restored": true,
+        "verified_set_id": "f45646e7e920363952a82681bdd39ed4664aff3790ea5f289d39567a56a30f36",
+        "retained_inputs": {
+          "base": "f56f6ebd0eeddb2b333ba28d3f32bef672a32e4e194d25bd453f8dc903dc75b2",
+          "draft": "39c16e83f0f86450dbe2003f7d3135dfefcb4001f243e44a4c36b06be3a39c9b",
+          "upstream": "04b3b553f5ebbf957655d8c55e1d848523c991a7ff6623a50ad851ac71e59eaa",
+          "addon": "bbe2d076d4dfb53e9e4f7f595463eed876b3d3dca452ee82172c0ae3b69bc4c0",
+          "addon_upstream": "c6e5d54117906418d49e9ea5d78d05e2f5b73d9edf1ecf2246c9dd48b81671e0"
+        },
+        "module_input_reopened": true,
+        "revision_reopened": true,
+        "historical_draft_restored": true,
+        "reconciled_unobserved_commit": true,
+        "inspect_did_not_repeat_save": true,
+        "bsl_unknown_reopened": true,
+        "bsl": {
+          "candidate_sha256": "d6fd1152e005d595d2d9034ad49f2effb6d18b637c083682c14ce1679f89c0ad",
+          "diagnostics": 1,
+          "profile_id": "bsl-ls-1.0.5-temurin21.0.12.1-win64-bmp-default-v1",
+          "report_sha256": "9a284ae4cf4615de08579fd83ad81558d6524a49ca2ef7df3230808f2595aa2c",
+          "runtime_manifest_sha256": "2835e1a268e67be020e99ecd8d2a64c7b390e3752ed99c89d71a5340eb792ca5"
+        },
+        "historical_bsl_bound": true,
+        "source_unchanged": true,
+        "selection_reopened": true,
+        "unlinked_reopened": true,
+        "semantic_reopen": true,
+        "selection_delta": true,
+        "unlinked_delta": true,
+        "semantic_delta": true,
+        "source_batch_compare": true,
+        "retained_inputs_reopened": true,
+        "descriptor_reopened": true,
+        "text_index": true,
+        "rust_delta": true,
+        "metadata_index": true,
+        "edt_identity": true,
+        "edt_navigation": true,
+        "git_return_dirty": true,
+        "bsl_update_preview": true,
+        "git_proof": {
+          "plan_id": "cc67b1f01d5be95aeb44b5b9e2d4628a84a99fe4665e84a024b73b2489d5befd",
+          "comparison_id": "ee88b29af0d9fdbcffe4b650915e08af9c9cfb8006a339c425a8df715a92cd49",
+          "evidence_id": "3500158584e4f4025060d0a6634ea66902f7ca1c7ed4f6853bae4e772d99e6d2",
+          "file_plan_id": "e7ae446c896fcbe97acdd66867998a154f135636154cd47057e3a29884ec4007",
+          "file_evidence_id": "7b6e028d6977117050e6a054e69ec313d5c21c32683caae329ec0d6803441441",
+          "common_review_id": "9b60b2ddaa1315388e9f6b8a8b0e77a1c54355aaa5e18779eed8271d88fd375a",
+          "form_review_id": "dfb1d119d729755acc8095575a649bce9b3448aaf8339ff13a1a52af66440d98",
+          "renamed_plan_id": "aa6ee3c0f0d1d51d500e80666e74af3d37843ab6913c23b70da138b842c0712b",
+          "renamed_evidence_id": "c6570dfda0deec262f75b6ae06569b89dcb75145439fdfb8bf912609e516727d",
+          "move_review_id": "89790189e54606b53c0ca6eb5b3eda9337f96c4d63da6081bdbcb0b0e72b0d9e",
+          "xml_review_id": "ce27f19c3f5a90a767e3606c228f7abedf2d26e09d4027409811ff6ed433e77b",
+          "edt_review_id": "302999b1510536ddfad5e25174d5efb068049a492e3b7d70913285f97d1ac446",
+          "layer_review_id": "dfb0b44b7438d7f8547fd87fd9833a8c56286459c8b4aa6314b6f0499fe9afc8",
+          "selection_id": "1451f1fd4f548ee77dedc7dfdca93b694427663b551da2c9f1ee6216adfae4cd",
+          "selection_evidence_id": "cfe3de7147d3bc21488ce9dd702fdae3d3032081c09216e0b4c093e8dc64a3e0",
+          "merge_evidence_id": "519935453a231ab69147b566fa54082ec8d8678e171cd93a2dfeed7544bb4083",
+          "merge_comparison_id": "bedecacfe97370e35c84a06c400261e6c4079f47dcc5e5a80d90529859528cf8",
+          "resolution_id": "85448f33ac9b4f754aec446cd0b62f698b21ec643c73c1f939c82bb189644216",
+          "resolution_comparison_id": "6e59873e23eccb4c62b67de742ad66c2e5e8ae7cd03252f9099535a04cbbf579",
+          "merge_resolution_evidence_id": "faf488aaa8c4de46506e0107d8d228233555d38ab05425a96fe22e3f0c2b0283",
+          "merge_resolution_comparison_id": "0113fef29a5737c3c21cc111131d421c04992cf9dbb8fa312dc560258d166b9d"
+        },
+        "bsl_update_conflict": true,
+        "bsl_update_resolution": true,
+        "git_verified": true,
+        "bsl_update_read_only": true,
+        "second_window_ready": true,
+        "fixture_source_redacted": true,
+        "fixture_draft_redacted": true,
+        "fixture_bsl_update_redacted": true,
+        "fixture_read_revoked": true,
+        "first_project_still_blocked": true,
+        "fixture_dirty_preserved": true,
+        "fixture_stale_views_blocked": true,
+        "fixture_read_reopened": true,
+        "both_projects_reopened": true,
+        "owned_process_cleanup": true
+      },
+      "project-peer": {
+        "schema": 1,
+        "accepted": true,
+        "phase": "project-peer",
+        "runtime": "actual_windows_electron_extension_host",
+        "process_id": 7668,
+        "editor_api_version": "1.135.0",
+        "app_name": "VSCodium",
+        "scope": "automated real editor API execution; no human GUI/accessibility acceptance",
+        "fault_model": "durable_intent_commit_unobserved",
+        "model_calls": 0,
+        "live_1c_apply": false,
+        "checkpoint": "complete",
+        "second_project_opened": true,
+        "second_project_retained": true,
+        "foreign_project_refused": true,
+        "second_project_rechecked": true,
+        "owned_process_cleanup": true
+      }
+    },
+    "project_pair": {
+      "schema": 1,
+      "common_registry": true,
+      "relative_path_sha256": "6fcd0f7835ff3298fe401ffb1293159f71097d557cb06b9c91a8b0b88ee88a4a",
+      "primary_sha256": "9daa30260a18a79916140e585e3dd5bbd3003d48099a4d132c4f73bd961a0b59",
+      "second_sha256": "7948ede664ecb560abea93940de34a6b8032640c085cf6fb23cfacffc0ae5c87"
+    },
+    "error": {
+      "type": "RuntimeError"
+    }
+  },
+  "supervisors": {
+    "install": {
+      "schema": 1,
+      "mode": "install",
+      "accepted": true,
+      "cleanup_complete": true,
+      "credential_environment": "explicit_allowlist",
+      "runtime": "actual_windows_process_tree",
+      "editor_process_id": 3000,
+      "exit_code": 0,
+      "active_before_owned_cleanup": 0
+    },
+    "first": {
+      "schema": 1,
+      "mode": "first",
+      "accepted": true,
+      "cleanup_complete": true,
+      "credential_environment": "explicit_allowlist",
+      "runtime": "actual_windows_process_tree",
+      "editor_process_id": 4204,
+      "exit_code": 0,
+      "active_before_owned_cleanup": 0
+    },
+    "peer": {
+      "schema": 1,
+      "mode": "peer",
+      "accepted": true,
+      "cleanup_complete": true,
+      "credential_environment": "explicit_allowlist",
+      "runtime": "actual_windows_process_tree",
+      "editor_process_id": 3616,
+      "exit_code": 0,
+      "active_before_owned_cleanup": 0
+    },
+    "restart": {
+      "schema": 1,
+      "mode": "restart",
+      "accepted": true,
+      "cleanup_complete": true,
+      "credential_environment": "explicit_allowlist",
+      "runtime": "actual_windows_process_tree",
+      "editor_process_id": 8184,
+      "exit_code": 0,
+      "active_before_owned_cleanup": 0
+    },
+    "project-peer": {
+      "schema": 1,
+      "mode": "project-peer",
+      "accepted": true,
+      "cleanup_complete": true,
+      "credential_environment": "explicit_allowlist",
+      "runtime": "actual_windows_process_tree",
+      "editor_process_id": 7024,
+      "exit_code": 0,
+      "active_before_owned_cleanup": 0
+    }
+  },
+  "accepted": false,
+  "batch_report_present": false,
+  "failed_replay_check": null,
+  "request_timings": null,
+  "job_peaks": null,
+  "previous_job_counts": [
+    {
+      "source": "d2ada1563d158afe9c3f73b6701fbe0f7c2ed0c8",
+      "artifact": {
+        "id": 18415907248,
+        "name": "native-editor-workbench-evidence",
+        "bytes": 14220,
+        "sha256": "a41fa81d19e03bb51004b2acd78c267f4fffe22b754472ca39151a19cf95df18"
+      },
+      "processes": {
+        "before": [
+          4,
+          4,
+          4,
+          4,
+          4,
+          4
+        ],
+        "after": [
+          2,
+          2,
+          2,
+          2,
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "source": "0527f01a24ef603956a7860a8521c55723465244",
+      "artifact": {
+        "id": 18419335527,
+        "name": "native-editor-workbench-evidence",
+        "bytes": 14257,
+        "sha256": "3bcaeccf02411c111bb7be9c2263b7ed37c20c9bd747cd3074961cfc1d3e26f9"
+      },
+      "processes": {
+        "before": [
+          4,
+          4,
+          4,
+          4,
+          4,
+          4
+        ],
+        "after": [
+          2,
+          2,
+          2,
+          2,
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "source": "9719fbdf28b17826927607685d39c6dc7c192893",
+      "artifact": {
+        "id": 18422175951,
+        "name": "native-editor-workbench-evidence",
+        "bytes": 14244,
+        "sha256": "5b55455ffb169011e85b613b25c65f84a960fd4090587ed03e3577e25b11d02a"
+      },
+      "processes": {
+        "before": [
+          4,
+          4,
+          4,
+          4,
+          4,
+          4
+        ],
+        "after": [
+          2,
+          2,
+          2,
+          2,
+          2,
+          2
+        ]
+      }
+    }
+  ],
+  "scope": "Installed Windows Extension Host. Replay failed after four completed editor phases. No private log available. Requiring exactly one process per Job contradicts prior accounting. Exact cause on this commit is unobserved."
+}

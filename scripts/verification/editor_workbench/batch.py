@@ -5,6 +5,7 @@ the same CLI requests in clean Jobs, after the editor has exited. The private
 observer never supplies an executable, a file name or arguments to replay.
 """
 import base64
+from contextlib import contextmanager
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -176,36 +177,83 @@ def checked_observation(observed, state, images, pid):
           observed["snapshot"] == state["head"]["snapshot"]["snapshot_id"] and
           observed["payload_sha256"] == payload_hash(images) and observed["stale_last"] is True and
           observed["recovered"] is True and type(observed["warm_reads"]) is int and observed["warm_reads"] == 2)
-    check(sum(1 for _ in checked_samples(observed["samples"], state, images)) == 30)
+    with stage(43):
+        check(sum(1 for _ in checked_samples(observed["samples"], state, images)) == 30)
 
 
-def peak(row, expected):
-    check(set(row) == {"elapsed_us", "peak_job_bytes", "processes", "payload"} and
-          positive(row["elapsed_us"]) and positive(row["peak_job_bytes"]) and
-          positive(row["processes"]) and row["processes"] == 1)
-    envelope = row["payload"]
-    check(envelope.keys() == {"request_id", "result"} and
-          re.fullmatch("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", envelope["request_id"]) and
-          envelope["result"] == expected)
-    return row["peak_job_bytes"]
+# The supervisor may log a fixed stage name. Keep all exceptions, commands,
+# local paths and raw replies in its private log.
+REPLAY_STAGES = {
+    41: "prepared inputs",
+    42: "extension observation",
+    43: "reconstructed arguments",
+    44: "index before replay",
+    45: "Job launch and drain",
+    46: "Job accounting",
+    47: "CLI response",
+    48: "index after replay",
+    49: "save measurements",
+}
+
+
+class ReplayFailure(RuntimeError):
+    pass
+
+
+@contextmanager
+def stage(number):
+    try:
+        yield
+    except ReplayFailure:
+        raise
+    except Exception as error:
+        raise ReplayFailure(number) from error
+
+
+def valid_job(item):
+    # JobObjectBasicAccountingInformation.TotalProcesses is cumulative
+    # (DWORD). A single CLI launch can account for several processes.
+    return (type(item) is dict and set(item) == {"peak_job_bytes", "processes"} and
+            positive(item["peak_job_bytes"]) and positive(item["processes"]) and item["processes"] < 2**32)
+
+
+def checked_job(row, expected):
+    with stage(46):
+        check(set(row) == {"elapsed_us", "peak_job_bytes", "processes", "payload"} and positive(row["elapsed_us"]))
+        job = dict(peak_job_bytes=row["peak_job_bytes"], processes=row["processes"])
+        check(valid_job(job))
+    with stage(47):
+        envelope = row["payload"]
+        check(envelope.keys() == {"request_id", "result"} and
+              re.fullmatch("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", envelope["request_id"]) and
+              envelope["result"] == expected)
+    return job
 
 
 def collect(folder, expected_sha, pid, cli, measure):
     # Never trust private process arguments from the observer. The preparation
     # hash comes from the supervisor before starting any editor.
-    path = folder / "inputs.json"
-    state = load(path)
-    check(sha(compact(state).encode()) == expected_sha == sha(path.read_bytes()))
-    images = fixture()
-    observed = load(folder / "observed.json")
-    checked_observation(observed, state, images, pid)
-    check(inspect(folder, state, images, cli) == state["cache_sha256"])
-    peaks = []
-    for _, args, expected in checked_samples(observed["samples"], state, images):
-        check(Path(args[0]) == Path(sys.executable))
-        peaks.append(peak(measure(args), expected))
-    check(inspect(folder, state, images, cli) == state["cache_sha256"])
-    save(folder / "peaks.json", peaks)
+    with stage(41):
+        path = folder / "inputs.json"
+        state = load(path)
+        check(sha(compact(state).encode()) == expected_sha == sha(path.read_bytes()))
+        images = fixture()
+    with stage(42):
+        observed = load(folder / "observed.json")
+        checked_observation(observed, state, images, pid)
+    with stage(44):
+        check(inspect(folder, state, images, cli) == state["cache_sha256"])
+    jobs = []
+    with stage(43):
+        for _, args, expected in checked_samples(observed["samples"], state, images):
+            check(Path(args[0]) == Path(sys.executable))
+            with stage(45):
+                row = measure(args)
+            jobs.append(checked_job(row, expected))
+    with stage(48):
+        check(inspect(folder, state, images, cli) == state["cache_sha256"])
+    with stage(49):
+        save(folder / "jobs.json", jobs)
 
 
 def report(folder, expected_sha, pid):
@@ -214,16 +262,21 @@ def report(folder, expected_sha, pid):
     images = fixture()
     observed = load(folder / "observed.json")
     checked_observation(observed, state, images, pid)
-    peaks = load(folder / "peaks.json")
-    check(type(peaks) is list and len(peaks) == 30 and all(positive(v) for v in peaks))
+    replay = load(folder / "jobs.json")
+    check(type(replay) is list and len(replay) == 30 and all(valid_job(v) for v in replay))
     offset, samples = 0, []
     for sample in observed["samples"]:
         request_ns = [v["ns"] for v in sample["requests"]]
-        jobs = peaks[offset:offset + len(request_ns)]
+        jobs = replay[offset:offset + len(request_ns)]
+        peaks = [v["peak_job_bytes"] for v in jobs]
+        processes = [v["processes"] for v in jobs]
         offset += len(jobs)
         samples.append(dict(trial=sample["trial"], kind=sample["kind"], requests_ns=request_ns,
-                            ns=sum(request_ns), replay_peaks=jobs, peak_job_bytes=max(jobs)))
-    return dict(schema=1, scope="installed-windows-companion-batch", timer="extension-host-sourceBatch-hrtime-ns",
+                            ns=sum(request_ns), replay_peaks=peaks, peak_job_bytes=max(peaks),
+                            replay_processes=processes, total_processes=sum(processes)))
+    inventory = sorted(("base", name, sha(raw)) for name, raw in images.items())
+    return dict(schema=2, scope="installed-windows-companion-batch", timer="extension-host-sourceBatch-hrtime-ns",
+                inputs_sha256=sha(compact(inventory).encode()),
                 memory="separate-cli-replay-peak-job-bytes", files=FILES, selected=len(SELECTED), payload_bytes=PAYLOAD,
                 payload_sha256=payload_hash(images), snapshot=observed["snapshot"], warm_reads=2,
                 stale_last="SOURCE_REF_MISMATCH", recovered=True, index_bytes_unchanged=True, detached=True,
@@ -252,4 +305,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except ReplayFailure as failure:
+        import traceback
+
+        traceback.print_exc()
+        raise SystemExit(failure.args[0]) from None
