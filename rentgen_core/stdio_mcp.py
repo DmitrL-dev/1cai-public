@@ -1941,15 +1941,28 @@ def main(argv=None) -> int:
     parser.add_argument("--semantic-sha256")
     parser.add_argument("--semantic-cache", type=Path)
     parser.add_argument("--native-snapshot-reads", action="store_true")
+    parser.add_argument("--native-capture-checkpoints", action="store_true",
+                        help="Use a pinned Rust reader only during explicitly scoped Linux capture")
     args = parser.parse_args(argv)
     if args.project is not None and len(args.project) != 1:
         parser.error("--project must be supplied exactly once")
     try:
+        capture_core = None
         semantic = args.semantic_module, args.semantic_sha256, args.semantic_cache
+        if args.native_capture_checkpoints:
+            # A read-only launch must never implicitly enable capture, or vice versa.
+            tools = set(args.allow_tool or ())
+            if (sys.platform != "linux" or not args.project or "rentgen_capture" not in tools
+                    or not tools <= {"rentgen_capture", "rentgen_project_head"}
+                    or args.native_snapshot_reads or args.semantic_cache is not None
+                    or None in (args.scanner, args.scanner_sha256, *semantic[:2])):
+                raise ValueError("Capture checkpoints require one Linux project, capture tools and both pins")
+            capture_core = semantic[:2]
+            semantic = None
         scope = McpScope(
             project_id=args.project[0] if args.project else None,
             allowed_tools=args.allow_tool,
-            semantic=semantic if any(v is not None for v in semantic) else None,
+            semantic=semantic if semantic and any(v is not None for v in semantic) else None,
             native_snapshot_reads=args.native_snapshot_reads,
         )
     except ValueError as exc:
@@ -1967,7 +1980,7 @@ def main(argv=None) -> int:
         if sys.platform == "linux":
             from ._linux_capture import LinuxCaptureBackend
 
-            builder = LinuxCaptureBackend(args.scanner, args.scanner_sha256)
+            builder = LinuxCaptureBackend(args.scanner, args.scanner_sha256, checkpoint_core=capture_core)
         else:
             if args.scanner_sha256 is not None:
                 raise CoreError("INVALID_ARGUMENT", "Scanner SHA-256 configuration requires Linux")

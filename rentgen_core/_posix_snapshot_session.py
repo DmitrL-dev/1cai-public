@@ -9,7 +9,7 @@ import sys
 from threading import get_ident
 from time import monotonic
 
-from . import _posix_source_tree as retained, _sqlite
+from . import _posix_source_tree as retained
 from ._read_operation_budget import ReadOperationBudget
 from ._verified_graph import VerifiedGraphLimits
 from .context import Principal, SnapshotRef
@@ -105,12 +105,7 @@ class _PosixSnapshotSession:
         self._deadline_check()
         self._authorize_read()
         self._deadline_check()
-        if self._checkpoints is None:
-            context = self._state.transaction(self._principal)
-        else:
-            unit = _sqlite.transaction(self._state.path, checkpoints=self._checkpoints)
-            context = self._state._checked_transaction(self._principal, False, unit)
-        with context as tx:
+        with self._state._checkpoint_read(self._principal, self._checkpoints) as tx:
             tx.require_all({"project:read"})
             if self._same_catalog is None:
                 catalog = tx.get_snapshot(self.snapshot.snapshot_id)

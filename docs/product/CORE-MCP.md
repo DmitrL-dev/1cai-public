@@ -93,6 +93,29 @@ This limits this MCP process, not other processes running as the same OS
 account. It is separate from Cline's UI approval settings and from protected
 output permission checks. State schema 4 is unchanged.
 
+## Development capture checkpoints on Linux
+
+For a dedicated Linux x64 development process, enable the Rust reader
+only for creating a snapshot. The operator must supply both trusted hashes,
+an absolute scanner path, an absolute module path and a single project.
+The SDK client cannot select these values. This example allows the client
+to read the current head and request publication.
+
+~~~sh
+python -I -B -X utf8 -m rentgen_core.stdio_mcp \
+  --registry "$REGISTRY" --identity-profile "$PROFILE" --project "$PROJECT" \
+  --allow-tool rentgen_project_head --allow-tool rentgen_capture \
+  --scanner "$SCANNER" --scanner-sha256 "$SCANNER_SHA256" \
+  --native-capture-checkpoints --semantic-module "$MODULE" --semantic-sha256 "$MODULE_SHA256"
+~~~
+
+`rentgen_capture` is required in this mode. `rentgen_project_head` is the
+only optional tool. Other tools, `--semantic-cache` and `--native-snapshot-reads`
+require a separate process. The operator still grants `analysis:run` through
+project membership. [Each check reads the current state](../../rentgen_core/LINUX-CAPTURE-BACKEND.md#optional-rust-reader-for-linux-x64-development-captures)
+before publication. Omit the new switch and module settings to use the
+original capture backend. The offline kit omits the development module.
+
 ## Development snapshot reads on Linux
 
 For a process dedicated to one project, the administrator can enable Rust

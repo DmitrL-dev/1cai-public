@@ -50,6 +50,28 @@ bounds, not a hard process RSS limit. Go's memory target is independently soft.
 Source count, total bytes, file size, paths, inventory, graph VM work and output
 sizes have independent bounds; their maxima are not a throughput qualification.
 
+## Optional Rust reader for Linux x64 development captures
+
+An operator can pin `_rentgen_semantic.so` with an absolute path and its
+SHA-256. The backend looks for a committed, authorized operation receipt
+first. New captures authenticate the current head before loading the reader.
+An absent or mismatched pin in an explicitly enabled configuration, or a
+module without `Checkpoints`, fails the operation.
+
+One owner shares a read-only SQLite connection across the live-tree copy,
+candidate, copied sources and generation. On WAL databases the reader binds
+the directory, database, WAL and shared-memory identities. Reserve three
+descriptors from each phase's tree allowance. Non-WAL databases still open
+a separate connection at every check. Every checkpoint begins a new
+transaction and verifies project identity, membership, permissions, head and
+source configuration. No transaction spans scanner, tree or graph work.
+The reader closes before deduplication and publication. A close failure
+prevents this attempt from publishing. All deadlines remain in force.
+See [CLI](../docs/product/PORTABLE-CORE.md) and
+[dedicated MCP startup](../docs/product/CORE-MCP.md#development-capture-checkpoints-on-linux).
+
+## Publication and recovery
+
 The final cancellation callback runs immediately before entering the bounded
 write transaction. Inside it, only a pure owner/deadline check runs in addition
 to current SQL authorization and exact state comparisons. No arbitrary caller
@@ -74,6 +96,12 @@ owner cleanup, not a revocable file lease or a security boundary against code
 running as the same OS user. Private POSIX paths and repeated mutation checks do
 not prove a filesystem-wide atomic snapshot or exclude post-verification
 same-user mutation. No stronger files-plus-SQL atomicity claim is made.
+
+## Checks
+
+`test_native_capture_checkpoints.py` runs with the pinned Rust module and
+real scanner to check fresh reads, revocation, cancellation, close failure
+and receipt replay. The installed SDK job measures the server separately.
 
 `test_linux_capture.py` distinguishes actual Linux/amd64 full-process capture
 from native POSIX storage/CAS controls using real F2, generation and SQLite with

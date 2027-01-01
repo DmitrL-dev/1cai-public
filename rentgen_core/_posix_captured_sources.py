@@ -41,7 +41,7 @@ class PosixCapturedLimits:
 
 def capture_posix_sources(*, state, principal, source_root, expected_head,
                           candidate_limits, live_limits, limits, authorize_capture,
-                          candidate_id=None):
+                          candidate_id=None, checkpoints=None):
     """Own F2 completely. Its failed exit can never disclose an admitted owner.
 
     Aliases are immutable bytes, not new reads of the live or staged pathname.
@@ -69,7 +69,7 @@ def capture_posix_sources(*, state, principal, source_root, expected_head,
             max_manifest_bytes=min(candidate_limits.max_manifest_bytes, limits.max_manifest_bytes))
         candidate = open_posix_capture_candidate(state=state, principal=principal,
             source_root=source_root, expected_head=expected_head, limits=effective,
-            live_limits=live_limits, authorize_capture=authorize, candidate_id=candidate_id)
+            live_limits=live_limits, authorize_capture=authorize, candidate_id=candidate_id, checkpoints=checkpoints)
         with candidate:
             entries, document = candidate.entries, candidate.source_document
             total = sum(entry.size_bytes for entry in entries)
@@ -95,7 +95,7 @@ def capture_posix_sources(*, state, principal, source_root, expected_head,
                 or receipt["source_revision"] != expected_head.source_revision):
             raise CoreError("SOURCE_REF_MISMATCH", "F2 terminal source receipt differs")
         result = _CapturedSources(_ADMITTED, state, principal, expected_head, configuration,
-                                  limits, authorize, deadline, entries, document, buffers, receipt)
+                                  limits, authorize, deadline, entries, document, buffers, receipt, checkpoints)
         buffers = {}
         return result
     finally:
@@ -106,12 +106,13 @@ def capture_posix_sources(*, state, principal, source_root, expected_head,
 
 class _CapturedSources:
     def __init__(self, admission, state, principal, head, configuration, limits,
-                 authorize, deadline, entries, document, buffers, receipt):
+                 authorize, deadline, entries, document, buffers, receipt, checkpoints):
         if admission is not _ADMITTED:
             raise _invalid()
         self.project_id = state.project_id
         self._state, self._principal, self._head = state, principal, head
         self._configuration, self._limits, self._authorize = configuration, limits, authorize
+        self._checkpoints = checkpoints
         self._deadline, self._entries, self._document = deadline, entries, document
         self._buffers, self._receipt = buffers, dict(receipt)
         self._index = {(entry.layer_id, entry.relative_path): entry for entry in entries}
@@ -123,7 +124,7 @@ class _CapturedSources:
         if monotonic() >= self._deadline:
             raise CoreError("SOURCE_READ_DEADLINE_EXCEEDED", "Copied source deadline exceeded")
         self._authorize()
-        with self._state.transaction(self._principal) as tx:
+        with self._state._checkpoint_read(self._principal, self._checkpoints) as tx:
             tx.require_all({"analysis:run"})
             head, configuration = tx.get_project_head(), tx.get_source_configuration()
         if head != self._head:
@@ -201,7 +202,7 @@ class _CapturedSources:
         self._phase = "closed"
         self._buffers.clear(); self._index.clear()
         self._entries, self._document, self._receipt = (), None, None
-        self._state = self._principal = self._configuration = self._authorize = None
+        self._state = self._principal = self._configuration = self._authorize = self._checkpoints = None
 
     def __exit__(self, kind, value, traceback):
         if self._owner != (os.getpid(), get_ident()) or self._busy or self._phase not in {"active", "closed"}:

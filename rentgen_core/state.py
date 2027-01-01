@@ -257,6 +257,13 @@ class ProjectState:
         """
         return self._checked_transaction(principal, write, _sqlite.transaction(self.path, write=write))
 
+    def _checkpoint_read(self, principal, checkpoints):
+        """Share a private connection only. Recheck this principal in a fresh transaction."""
+        if checkpoints is None:
+            return self.transaction(principal)
+        unit = _sqlite.transaction(self.path, checkpoints=checkpoints)
+        return self._checked_transaction(principal, False, unit)
+
     @contextmanager
     def _checked_transaction(self, principal, write, unit):
         with unit as connection:

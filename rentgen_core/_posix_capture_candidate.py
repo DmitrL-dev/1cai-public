@@ -78,14 +78,15 @@ class PosixCandidateLimits:
 
 
 def open_posix_capture_candidate(*, state, principal, source_root, expected_head,
-                                  limits, live_limits, authorize_capture, candidate_id=None):
+                                  limits, live_limits, authorize_capture, candidate_id=None, checkpoints=None):
     """Trusted internal factory. Every attempt gets an exclusive staging UUID."""
     return _PosixCaptureCandidate(state, principal, source_root, expected_head,
-                                 limits, live_limits, authorize_capture, candidate_id)
+                                 limits, live_limits, authorize_capture, candidate_id, checkpoints)
 
 
 class _PosixCaptureCandidate:
-    def __init__(self, state, principal, source_root, expected_head, limits, live_limits, authorize, identifier):
+    def __init__(self, state, principal, source_root, expected_head, limits, live_limits,
+                 authorize, identifier, checkpoints):
         if (type(state) is not ProjectState or type(principal) is not Principal
                 or type(expected_head) is not ProjectHead or expected_head.project_id != state.project_id
                 or type(limits) is not PosixCandidateLimits or type(live_limits) is not PosixLiveLimits
@@ -95,7 +96,7 @@ class _PosixCaptureCandidate:
         self.candidate_id = validate_operation_id(str(uuid4()) if identifier is None else identifier)
         self._state, self._principal, self._expected_head = state, principal, expected_head
         self._source_root, self._limits, self._live_limits = Path(source_root).absolute(), limits, live_limits
-        self._authorize = authorize
+        self._authorize, self._checkpoints = authorize, checkpoints
         self._phase, self._owner, self._busy = "new", None, False
         self._stack, self._live, self._root, self._staging = None, None, None, None
         self._dirs, self._files, self._buffers, self._index = {}, {}, {}, {}
@@ -118,7 +119,7 @@ class _PosixCaptureCandidate:
         self._deadline_check()
         self._authorize()
         self._deadline_check()
-        with self._state.transaction(self._principal) as tx:
+        with self._state._checkpoint_read(self._principal, self._checkpoints) as tx:
             tx.require_all({"analysis:run"})
             head, configuration = tx.get_project_head(), tx.get_source_configuration()
         if head != self._expected_head:
@@ -416,7 +417,7 @@ class _PosixCaptureCandidate:
                 failure = failure or sys.exc_info()
         self._phase = "closed"
         self._dirs.clear(); self._files.clear(); self._buffers.clear(); self._index.clear()
-        self._root = self._staging = self._configuration = self._source_document = self._authorize = None
+        self._root = self._staging = self._configuration = self._source_document = self._authorize = self._checkpoints = None
         self._state = self._principal = None
         self._entries = ()
         # Files are deliberately retained on every outcome; never delete by path.

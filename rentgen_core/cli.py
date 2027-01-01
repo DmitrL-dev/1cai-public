@@ -426,6 +426,9 @@ def _parser():
                 )
         elif name == "capture":
             command.add_argument("--scanner", type=Path, action=_Once)
+            command.add_argument("--semantic-module", type=Path, action=_Once,
+                                 help="Optional pinned Linux x64 checkpoint reader for this capture")
+            command.add_argument("--semantic-sha256", action=_Once)
             command.add_argument(
                 "--scanner-sha256", action=_Once,
                 help="Trusted SHA-256 of the static Linux x64 scanner",
@@ -688,16 +691,21 @@ def _capture(args, runtime, ctx):
         stream=sys.stderr,
     )
     scanner_sha256 = getattr(args, "scanner_sha256", None)
+    pin = getattr(args, "semantic_module", None), getattr(args, "semantic_sha256", None)
+    if pin == (None, None):
+        pin = None
+    elif sys.platform != "linux" or None in pin:
+        raise CoreError("INVALID_ARGUMENT", "Capture checkpoints require Linux and both semantic module options")
     if sys.platform == "linux":
         from ._linux_capture import LinuxCaptureBackend
 
         if runtime.graph_builder is not None and (
-            args.scanner is not None or scanner_sha256 is not None
+            args.scanner is not None or scanner_sha256 is not None or pin is not None
         ):
             raise CoreError(
                 "INVALID_ARGUMENT", "Choose runtime or command-line scanner configuration"
             )
-        builder = runtime.graph_builder or LinuxCaptureBackend(args.scanner, scanner_sha256)
+        builder = runtime.graph_builder or LinuxCaptureBackend(args.scanner, scanner_sha256, checkpoint_core=pin)
     else:
         if scanner_sha256 is not None:
             raise CoreError("INVALID_ARGUMENT", "Scanner SHA-256 configuration requires Linux")

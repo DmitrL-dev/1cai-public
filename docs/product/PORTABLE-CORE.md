@@ -152,6 +152,16 @@ CLI `capture --scanner <absolute-executable> --scanner-sha256 <trusted-sha256>`
 write transaction; если короткий commit уже выиграл гонку, исход восстанавливается
 по durable receipt, а не объявляется отменённым задним числом.
 
+Для сборки разработки Linux x64 команда `capture` дополнительно принимает
+пару `--semantic-module /absolute/_rentgen_semantic.so --semantic-sha256 HASH`.
+Модуль и доверенный хеш поставляются отдельно. Подключать его можно только
+по решению оператора. В режиме WAL [одно соединение](../../rentgen_core/LINUX-CAPTURE-BACKEND.md#optional-rust-reader-for-linux-x64-development-captures)
+служит до конца сборки снимка. Каждая проверка читает состояние проекта
+заново. Перед публикацией соединение закрывается. Ошибка при закрытии
+останавливает публикацию. Для [MCP](CORE-MCP.md#development-capture-checkpoints-on-linux)
+требуются отдельный процесс, явный список инструментов и один проект.
+При запуске без этих настроек прежний режим сохраняется.
+
 Capability contract остаётся v1. Новый узкий alias `snapshot.source.read` и
 `source.capture` допускают только этот source/graph маршрут на Linux. Старая
 широкая группа `snapshot.retained.read` сохраняет Windows-совместимость и остаётся

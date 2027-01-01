@@ -8,6 +8,7 @@ import sys
 from threading import get_ident
 from time import monotonic
 
+from . import _sqlite
 from ._linux_scanner import LinuxScannerLimits, open_linux_scanner
 from ._posix_capture_candidate import PosixCandidateLimits
 from ._posix_captured_sources import PosixCapturedLimits, capture_posix_sources
@@ -72,10 +73,17 @@ class LinuxCaptureBackend:
     scanner_executable: Path | None = None
     scanner_sha256: str | None = None
     limits: LinuxCaptureLimits = field(default_factory=LinuxCaptureLimits)
+    checkpoint_core: tuple[Path, str] | None = field(default=None, repr=False, kw_only=True)
 
     def __post_init__(self):
         if type(self.limits) is not LinuxCaptureLimits:
             raise CoreError("INVALID_QUERY_OPTIONS", "Typed Linux capture limits required")
+        pin = self.checkpoint_core
+        if pin is not None and (type(pin) is not tuple or len(pin) != 2
+                or not isinstance(pin[0], Path) or not pin[0].is_absolute()
+                or ".." in pin[0].parts or len(pin[0].parts) > 128
+                or type(pin[1]) is not str or re.fullmatch("[0-9a-f]{64}", pin[1]) is None):
+            raise CoreError("INVALID_QUERY_OPTIONS", "Absolute checkpoint module and exact SHA-256 required")
         executable, digest = self.scanner_executable, self.scanner_sha256
         if executable is None and digest is None:
             return  # Receipt replay needs no installed scanner.
@@ -99,7 +107,19 @@ class LinuxCaptureBackend:
             raise CoreError("GRAPH_ADAPTER_UNAVAILABLE", "An owned Linux scanner is required for new capture")
         gate = _CaptureGate(ctx, expected_head, self.limits, authorize_capture, cancelled, deadline=deadline)
         gate.check()
-        complete, configuration = _capture_complete(self, ctx, expected_head, gate)
+        if self.checkpoint_core is not None:
+            from .local import _semantic_module
+            reader = getattr(_semantic_module(*self.checkpoint_core), "Checkpoints", None)
+            if not callable(reader):
+                raise CoreError("SEMANTIC_MODULE_UNAVAILABLE", "Expected the pinned Rust checkpoint reader")
+            gate.checkpoints = reader(ctx.state.path)
+        try:
+            complete, configuration = _capture_complete(self, ctx, expected_head, gate)
+        finally:
+            # No read handle or transaction may survive into the publication CAS.
+            checkpoints, gate.checkpoints = gate.checkpoints, None
+            if checkpoints is not None:
+                _sqlite.close_checkpoints(checkpoints)
         # Both copied and complete-generation owners are now closed. Nothing
         # checking the old head remains around the state-changing transaction.
         return _commit_complete(ctx, complete, configuration=configuration,
@@ -123,7 +143,7 @@ class _CaptureGate:
         self.ctx, self.head = ctx, head
         self.deadline = monotonic() + limits.operation_deadline_seconds if deadline is None else deadline
         self.authorize, self.cancelled = authorize, cancelled
-        self.configuration = None
+        self.configuration = self.checkpoints = None
         self.owner, self.busy = (os.getpid(), get_ident()), False
 
     def tick(self):
@@ -145,7 +165,7 @@ class _CaptureGate:
         self.busy = True
         try:
             self.tick(); self.authorize(); self.tick()
-            with self.ctx.state.transaction(self.ctx.principal) as tx:
+            with self.ctx.state._checkpoint_read(self.ctx.principal, self.checkpoints) as tx:
                 tx.require_all({"analysis:run"})
                 current, configuration = tx.get_project_head(), tx.get_source_configuration()
             if current.source_revision != self.head.source_revision:
@@ -164,6 +184,12 @@ def _capture_complete(backend, ctx, head, gate):
     from rentgen_graph.posix_snapshot_adapter import PosixGraphLimits, build_posix_graph_bundle
     from rentgen_graph.snapshot_adapter import RentgenGraphReaderFactory
     limits = backend.limits
+    if gate.checkpoints is not None:
+        # Reserve the database, WAL and shared memory alongside either tree.
+        available = limits.max_retained_descriptors - 3
+        if available < 1:
+            raise _limit()
+        limits = replace(limits, max_retained_descriptors=available)
     captured = generation = scanner = active_scanner = scanner_output = bundle = None
     complete = configuration = None
     try:
@@ -185,7 +211,7 @@ def _capture_complete(backend, ctx, head, gate):
                 max_source_bytes=limits.max_source_bytes, max_source_entries=limits.max_source_entries,
                 max_read_bytes=2*limits.max_source_bytes, max_manifest_bytes=limits.max_manifest_bytes,
                 deadline_seconds=limits.operation_deadline_seconds),
-            authorize_capture=gate.check)
+            authorize_capture=gate.check, checkpoints=gate.checkpoints)
         with captured:
             configuration = captured._configuration
             source_total = sum(entry.size_bytes for entry in captured.entries)
