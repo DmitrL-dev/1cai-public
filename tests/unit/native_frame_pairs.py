@@ -18,8 +18,8 @@ REQUEST_ID = "00000000-0000-4000-8000-000000000001"
 FRAME_LIMIT = 2 * 1024**2
 
 
-def _launcher(directory):
-    launcher = private_launcher(directory)
+def _launcher(directory, *, root=None):
+    launcher = private_launcher(directory, root=root)
     setup, _, invoke = launcher.read_text(encoding="utf-8").rstrip().rpartition("\n")
     if invoke != "raise SystemExit(entry.main(sys.argv[1:]))":
         raise AssertionError("Unexpected fixture CLI entry point")

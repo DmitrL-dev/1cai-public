@@ -46,6 +46,21 @@ impl Inventory {
 
 #[pymethods]
 impl Inventory {
+    // Lexical helpers only. Never resolve names against the filesystem, strip
+    // components or normalize case/Unicode. Other spellings stay with pathlib.
+    #[staticmethod]
+    fn path_depth(path: &str) -> Option<usize> {
+        path.split('/').try_fold(0, |depth, part| {
+            (!matches!(part, "" | "." | "..") && !part.contains('\0')).then_some(depth + 1)
+        })
+    }
+
+    #[staticmethod]
+    fn split_leaf(path: &str) -> Option<(&str, &str)> {
+        Self::path_depth(path)?;
+        Some(path.rsplit_once('/').unwrap_or(("", path)))
+    }
+
     // Compatibility with the standalone stamp API. Copies, directory
     // checks and the first manifest read do not count as walk visits.
     fn observe(&mut self, path: &str, stamp: Stamp) -> bool {

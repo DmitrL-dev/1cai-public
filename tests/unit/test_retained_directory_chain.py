@@ -3,7 +3,7 @@ from contextlib import ExitStack
 import errno
 import hashlib
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import sys
 
 import pytest
@@ -25,6 +25,22 @@ def reader(tmp_path):
 @pytest.fixture
 def factory(reader):
     return reader.bind_directory
+
+
+def test_native_lexical_parts_match_posix_without_changing_the_inventory(reader):
+    table = reader.snapshot_inventory()
+    assert table.expect_file("manifest.json") and table.begin_files()
+    for leaf in ("manifest.json", ".module", "…", "...", "a\\b", "é", "e\u0301", "Я", "я", "📦", "x "):
+        for depth in (1, 2, 3, 127, 128, 129):
+            raw = "sources/" * (depth - 1) + leaf
+            expected = PurePosixPath(raw)
+            assert table.path_depth(raw) == len(expected.parts) == depth
+            parent = "" if depth == 1 else str(expected.parent)
+            assert table.split_leaf(raw) == (parent, expected.name)
+    for raw in ("", ".", "..", "/", "/a", "//a", "a//b", "a/.", "./a", "../b", "a/../b", "a/", "a\0b"):
+        assert table.path_depth(raw) is None and table.split_leaf(raw) is None
+    assert len(table) == 0 and table.file_count() == 1
+    assert table.visit_file("manifest.json", (1,) * 10) and table.finish_files()
 
 
 def test_first_stamp_is_exact_for_all_ten_fields_and_never_replaced(reader):

@@ -79,6 +79,8 @@ class _PosixSnapshotSession:
         self._directories, self._buffers = {}, {}
         self._stamps = getattr(checkpoints, "snapshot_inventory", dict)()
         self._observe = getattr(self._stamps, "observe", None)
+        self._split_leaf = getattr(self._stamps, "split_leaf", None)
+        self._path_depth = getattr(self._stamps, "path_depth", None)
         self._inventory_dirs = None
         self._manifest = self._document = None
         self._entries, self._index = (), {}
@@ -141,8 +143,15 @@ class _PosixSnapshotSession:
         raw = None
         try:
             self._checkpoint()
-            parent, name = str(PurePosixPath(relative).parent), PurePosixPath(relative).name
-            directory = self._directories["" if parent == "." else parent]
+            parts = self._split_leaf(relative) if self._split_leaf is not None else None
+            if parts is None:
+                path = PurePosixPath(relative)
+                parent, name = str(path.parent), path.name
+                if parent == ".":
+                    parent = ""
+            else:
+                parent, name = parts
+            directory = self._directories[parent]
             with directory.file(name) as stream:
                 before = os.fstat(stream.fileno())
                 stamp = retained._stamp(before)
@@ -254,7 +263,15 @@ class _PosixSnapshotSession:
                 if count > (self._limits.max_inventory_items if maximum is None else maximum):
                     raise _limit()
                 child = relative + "/" + name if relative else name
-                if len(PurePosixPath(child).parts) > self._limits.max_relative_components:
+                try:
+                    depth = self._path_depth(child) if self._path_depth is not None else None
+                except UnicodeEncodeError:
+                    # scandir on POSIX can return a surrogate-escaped name.
+                    # Keep the original order of the depth and inventory checks.
+                    depth = None
+                if depth is None:
+                    depth = len(PurePosixPath(child).parts)
+                if depth > self._limits.max_relative_components:
                     raise _limit()
                 info = directory.stat(name)
                 stamp = retained._stamp(info)

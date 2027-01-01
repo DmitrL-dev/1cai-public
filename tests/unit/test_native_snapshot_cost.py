@@ -537,6 +537,23 @@ def test_same_cli_read_and_saved_bytes_on_a_full_snapshot(tmp_path, monkeypatch,
             batch=frame_pairs(tmp_path, g, runtime, paths, outputs["batch"], **builds),
             limit=frame_pairs(large_dir, large, other, paths, outputs["limit"], **builds),
         )
+    if os.getenv("MEASURE_PATHS") == "true":
+        from native_path_pairs import path_pairs
+
+        assert previous_digest and large_snapshot
+        baseline = Path(os.environ["RENTGEN_PATH_MODULE"]).resolve(strict=True)
+        earlier = Path(os.environ["RENTGEN_PATH_ROOT"]).resolve(strict=True)
+        path_digest = sha256(baseline.read_bytes()).hexdigest()
+        assert len({digest, path_digest, previous_digest}) == 3
+        options = dict(before=(earlier, ["--semantic-module", baseline, "--semantic-sha256", path_digest]),
+                       after=(roots["after"], apps["after"][1]), staging=staged_module, clock=SESSION_CLOCK)
+        session = "rentgen_core/_posix_snapshot_session.py"
+        result["path_pairs"] = dict(
+            control=os.environ["PATH_CONTROL"], before=path_digest, after=digest,
+            hosts=[sha256((folder / session).read_bytes()).hexdigest() for folder in (earlier, roots["after"])],
+            batch=path_pairs(tmp_path, g, runtime, outputs["batch"], diagnose=True, **options),
+            limit=path_pairs(large_dir, large, other, outputs["limit"], diagnose=False, **options),
+        )
     if os.getenv("MEASURE_WIDTH") == "true":
         from native_frame_width import frame_width
 

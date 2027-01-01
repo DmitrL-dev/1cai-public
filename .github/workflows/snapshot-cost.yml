@@ -9,6 +9,7 @@ on:
       - tests/unit/test_native_snapshot_cost.py
       - tests/unit/native_frame_pairs.py
       - tests/unit/native_frame_width.py
+      - tests/unit/native_path_pairs.py
       - scripts/verification/verify_linux_capture_delivery.py
       - tests/unit/test_native_snapshot_facade.py
       - tests/unit/test_native_owned_component.py
@@ -158,7 +159,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: 40
     env:
       CONTROL: f73f274d98509ef25e152fe04df1ec26f4736d3a
       # Verified unified inventory, two sessions per direct read and no bound review.
@@ -168,6 +169,9 @@ jobs:
       MEASURE_FRAMES: ${{ contains(github.event.head_commit.message, '[batch-frame]') }}
       # One current build and one snapshot, independent of the historical transport comparison.
       MEASURE_WIDTH: ${{ contains(github.event.head_commit.message, '[batch-width]') }}
+      # Last unmodified CLI and native paths, on the same dependency graph.
+      PATH_CONTROL: 54136ba2b0cd96f7144c60e2ec4d95e00b8c8ddd
+      MEASURE_PATHS: ${{ contains(github.event.head_commit.message, '[batch-paths]') }}
       # Last reader with archive support but no two-snapshot review. Never timed.
       LEGACY: 8b8015288ad246685d3255c616c3f07899d0c1ea
       PYTHONUTF8: '1'
@@ -186,6 +190,12 @@ jobs:
         with:
           path: previous
           ref: ${{ env.PREVIOUS }}
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: env.MEASURE_PATHS == 'true'
+        with:
+          path: path-control
+          ref: ${{ env.PATH_CONTROL }}
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         if: env.MEASURE_FRAMES == 'true'
@@ -253,6 +263,42 @@ jobs:
           echo "RENTGEN_CHECKPOINT_PREVIOUS_ROOT=$GITHUB_WORKSPACE/previous" >> "$GITHUB_ENV"
           echo "RENTGEN_SEMANTIC_MODULE=$RUNNER_TEMP/_rentgen_semantic.so" >> "$GITHUB_ENV"
           echo "RENTGEN_CHECKPOINT_CONTROL_ROOT=$GITHUB_WORKSPACE/control" >> "$GITHUB_ENV"
+      - name: Pin the previous POSIX host and build its matching inventory
+        if: env.MEASURE_PATHS == 'true'
+        working-directory: current
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C ../path-control rev-parse HEAD)" = "$PATH_CONTROL"
+          python -I -B - <<'PY'
+          import subprocess
+          def sources(root):
+              git = ["git", "-C", root]
+              crates = ("semantic-core", "input-core", "platform-research", "workbench-index", "workbench-runtime")
+              files = [f"rust/{crate}/{part}" for crate in crates for part in ("src", "Cargo.toml", "build.rs")]
+              files += ["rust/semantic-core/Cargo.lock", "rust/semantic-core/ci", "rentgen_core"]
+              subprocess.run([*git, "diff", "--quiet", "HEAD", "--", *files], check=True)
+              assert not subprocess.check_output([*git, "ls-files", "-oz", "--", *files])
+              raw = subprocess.check_output([*git, "ls-tree", "-r", "-z", "HEAD", "--", *files])
+              return {key: value for row in raw.split(b"\0") if row for value, key in [row.split(b"\t", 1)]}
+          old, new = sources("../path-control"), sources(".")
+          assert old.keys() == new.keys()
+          assert {f for f in old if old[f] != new[f]} == {
+              b"rust/semantic-core/src/inventory.rs", b"rentgen_core/_posix_snapshot_session.py"}
+          PY
+          export PYO3_PYTHON="$(command -v python)"
+          target="$RUNNER_TEMP/path-control-target"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            (cd ../path-control && "$RUNNER_TEMP/linux_build" "$target")
+            binary="$target/release/lib_rentgen_semantic.so"
+            echo "e9ddf59ed626b39ec51d37a5917d937ffe64f4b284d595a5a5faa50bacc68dc7  $binary" | sha256sum -c -
+          else
+            cargo +1.92.0 build --release --locked --manifest-path ../path-control/rust/semantic-core/Cargo.toml --target-dir "$target"
+            binary="$target/release/lib_rentgen_semantic.dylib"
+          fi
+          install -m 700 "$binary" "$target/_rentgen_semantic.so"
+          echo "RENTGEN_PATH_MODULE=$target/_rentgen_semantic.so" >> "$GITHUB_ENV"
+          echo "RENTGEN_PATH_ROOT=$GITHUB_WORKSPACE/path-control" >> "$GITHUB_ENV"
       - name: Build the last source-batch transport against matching dependencies
         if: env.MEASURE_FRAMES == 'true'
         working-directory: current
@@ -348,6 +394,9 @@ jobs:
           # The harness imports the candidate. -B on child CLI processes alone
           # still permits them to read bytecode written by the harness.
           check_sources() {
+            if [[ "$MEASURE_PATHS" == true ]]; then
+              test -z "$(find ../path-control/rentgen_core -name '*.pyc' -print -quit)"
+            fi
             test -z "$(find rentgen_core ../previous/rentgen_core ../control/rentgen_core -name '*.pyc' -print -quit)"
           }
           check_sources
@@ -405,6 +454,38 @@ jobs:
                 .written_bytes==$frames[.width|tostring].frame_bytes and
                 all((.enter_ns,.active_ns,.read_ns,.exit_ns,.post_close_ns,.stdout_ns); positive) and
                 .read_ns<.active_ns and .enter_ns+.active_ns+.exit_ns+.post_close_ns+.stdout_ns<.ns)
+            ' "$report"
+          fi
+          if [[ "$MEASURE_PATHS" == true ]]; then
+            baseline="$(shasum -a 256 "$RENTGEN_PATH_MODULE" | cut -d ' ' -f 1)"
+            older="$(shasum -a 256 ../path-control/rentgen_core/_posix_snapshot_session.py | cut -d ' ' -f 1)"
+            newer="$(shasum -a 256 rentgen_core/_posix_snapshot_session.py | cut -d ' ' -f 1)"
+            jq -e --arg ctrl "$PATH_CONTROL" --arg a "$baseline" --arg b "$digest" --arg x "$older" --arg y "$newer" '
+              def positive: type=="number" and .>0 and floor==.;
+              def series($sha):
+                ([.[].trial]==[range(1;7)|.,.,.]) and
+                ([group_by(.trial)[]|map(.name)]|unique|length==6) and
+                all(group_by(.trial)[]; map(.name)|sort==["after","before","compat"]) and
+                all(.[]; .frame_sha256==$sha and (.ns|positive));
+              def exact($size):
+                .frame_sha256 as $sha |
+                .request_id=="00000000-0000-4000-8000-000000000001" and
+                ($sha|test("^[0-9a-f]{64}$")) and (.frame_bytes|positive) and
+                .frame_bytes>($size*4/3) and .frame_bytes<=2097152 and
+                (.samples|series($sha)) and all(.samples[]; .rss_bytes|positive);
+              .batch_bytes as $sizes | .path_pairs |
+              .control==$ctrl and .before==$a and .after==$b and $a!=$b and
+              .hosts==[$x,$y] and $x!=$y and all((.before,.after,.hosts[]);test("^[0-9a-f]{64}$")) and
+              (.batch|exact($sizes.batch)) and (.limit|exact($sizes.limit)) and
+              .batch.frame_sha256!=.limit.frame_sha256 and .batch.frame_bytes<.limit.frame_bytes and
+              .limit.phases==[] and .limit.hits=={} and (.batch.frame_sha256 as $sha | .batch.phases|series($sha)) and
+              all(.batch.phases[]; .parts.copy.calls>=1026 and .parts.inventory.calls==2 and
+                (.other_ns|positive) and all(.parts[]; (.ns|positive) and (.calls|positive)) and
+                ([.parts[].ns]|add)+.other_ns==.enter_ns and
+                (.exit_ns|positive) and (.active_ns|positive) and .enter_ns+.active_ns+.exit_ns<.ns) and
+              .batch.hits.before=={sessions:1,split:0,depth:0} and .batch.hits.compat==.batch.hits.before and
+              (.batch.hits.after | .sessions==1 and (.split|positive) and .split>=1026 and
+                (.depth|positive) and .depth>=3*.split)
             ' "$report"
           fi
           previous_digest="$(shasum -a 256 "$RENTGEN_CHECKPOINT_PREVIOUS_MODULE" | cut -d ' ' -f 1)"
