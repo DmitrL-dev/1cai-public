@@ -1,0 +1,152 @@
+name: Synthetic expense version rollback
+
+on:
+  workflow_call:
+    inputs:
+      stage:
+        type: string
+        required: true
+      archive:
+        type: string
+        required: true
+      cli:
+        type: string
+        required: true
+      incoming:
+        type: string
+        default: ''
+    outputs:
+      handoff:
+        value: ${{ jobs.transition.outputs.handoff }}
+
+permissions:
+  contents: read
+
+jobs:
+  transition:
+    runs-on: ${{ (inputs.stage == 'seed' || inputs.stage == 'return') && 'ubuntu-22.04' || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    outputs:
+      handoff: ${{ steps.send.outputs.artifact-id }}
+    env:
+      STAGE: ${{ inputs.stage }}
+      PRIOR_SOURCE: ed3e296ac3fe83f2879a6c7e920005d425a677a5
+      PRIOR_CLI: f6aef5217888acfa90bd9adaf51db102ef3efa82c740c37703e41b5250b04a9e
+      CURRENT_CLI: ${{ inputs.cli }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12.10'
+      - name: Check the hosted stage and both expected executable hashes
+        env:
+          HOST_KIND: ${{ runner.environment }}
+          ARCHIVE: ${{ inputs.archive }}
+          INCOMING: ${{ inputs.incoming }}
+        run: |
+          set -euo pipefail
+          test "$HOST_KIND" = github-hosted
+          test "$(id -u)" -ne 0
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          [[ "$ARCHIVE" =~ ^[1-9][0-9]*$ ]]
+          [[ "$CURRENT_CLI" =~ ^[a-f0-9]{64}$ && "$CURRENT_CLI" != "$PRIOR_CLI" ]]
+          jq -e '.source==env.PRIOR_SOURCE and .local.cli==env.PRIOR_CLI and .workflow_passed==true' \
+            docs/product/evidence/expense-ed3e296.json
+          case "$STAGE" in
+            seed) test -z "$INCOMING" ;;
+            update|return|verify) [[ "$INCOMING" =~ ^[1-9][0-9]*$ && "$INCOMING" != "$ARCHIVE" ]] ;;
+            *) exit 1 ;;
+          esac
+      - if: inputs.stage == 'seed' || inputs.stage == 'return'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ env.PRIOR_SOURCE }}
+          path: expense-previous
+          persist-credentials: false
+      - name: Rebuild the pinned v3 reader on each old installation
+        if: inputs.stage == 'seed' || inputs.stage == 'return'
+        env:
+          MANIFEST: rust/posting-core/Cargo.toml
+          CARGO_BUILD_JOBS: '2'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          set -euo pipefail
+          cd expense-previous
+          test "$(git rev-parse HEAD)" = "$PRIOR_SOURCE"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/expense-target"
+          rustup toolchain install 1.92.0 --profile minimal
+          cargo +1.92.0 fetch --locked --manifest-path "$MANIFEST"
+          cargo +1.92.0 build --locked --offline --manifest-path "$MANIFEST" --release \
+            --bin rentgen-expense --example offline --example notices --example peer_cut
+          git diff --exit-code HEAD
+      - if: inputs.stage == 'update' || inputs.stage == 'verify'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          artifact-ids: ${{ inputs.archive }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/expense-package
+      - if: inputs.stage != 'seed'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          artifact-ids: ${{ inputs.incoming }}
+          merge-multiple: true
+          path: output/received
+      - name: Install exactly one CLI and replay both teaching histories offline
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          case "$STAGE" in
+            seed|return) cli="$RUNNER_TEMP/expense-target/release/rentgen-expense"; pin="$PRIOR_CLI" ;;
+            update|verify) cli="$RUNNER_TEMP/expense-package/rentgen-expense"; pin="$CURRENT_CLI" ;;
+            *) exit 1 ;;
+          esac
+          test -f "$cli" && test ! -L "$cli" || exit 1
+          printf '%s  %s\n' "$pin" "$cli" | sha256sum -c -
+          mkdir -p output
+          mkdir -m 700 output/expense
+          install -m 555 "$cli" output/expense/rentgen-expense
+          docker pull ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+          python -I -B scripts/verification/expense_rollback.py "$STAGE"
+          jq -e --arg pin "$pin" '
+            def hash: type=="string" and test("^[a-f0-9]{64}$");
+            .schema==1 and .scope=="synthetic-expense-version-rollback" and
+            .stage==env.STAGE and .source==env.GITHUB_SHA and .run==env.GITHUB_RUN_ID and
+            .attempt==env.GITHUB_RUN_ATTEMPT and .previous_source==env.PRIOR_SOURCE and
+            .previous_cli==env.PRIOR_CLI and .current_cli==env.CURRENT_CLI and .installed_cli==$pin and
+            .isolated==true and .release_authority==false and .native_session==false and
+            (.cases|type=="array" and length==2) and [.cases[].case]==["short","long"] and
+            all(.cases[];
+              (.closing_milli|type=="object") and
+              .closing_milli.SWITCH==24000 and .closing_milli.DUCT==75000 and
+              (.report_sha256|hash) and (.output_sha256|hash) and
+              ((env.STAGE=="seed" and .input_sha256==null and .cancel_receipt_sha256==null)
+               or (env.STAGE!="seed" and (.input_sha256|hash) and (.cancel_receipt_sha256|hash))) and
+              (.check_sha256|type=="array") and
+              (.check_sha256|length)==(if env.STAGE=="update" or env.STAGE=="verify" then 2 else 0 end) and
+              all(.check_sha256[]; hash) and
+              (if env.STAGE=="seed" then
+                 .entries==3 and .issue_receipt_sha256==null and .closing_milli.SOCKET==36000 and
+                 .closing_milli.CABLE==(if .case=="short" then 10000 else 5000 end)
+               elif env.STAGE=="update" then
+                 .entries==4 and .issue_receipt_sha256==null and .closing_milli.CABLE==120000 and .closing_milli.SOCKET==40000
+               else
+                 .entries==5 and .closing_milli.CABLE==107500 and .closing_milli.SOCKET==36000 and
+                 (.issue_receipt_sha256|hash) and
+                 ((.input_sha256==.output_sha256)==(env.STAGE=="verify"))
+               end))
+          ' output/rollback.json
+      - if: inputs.stage != 'verify'
+        id: send
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: expense-rollback-input-${{ inputs.stage }}
+          path: output/rollback/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: expense-rollback-${{ inputs.stage }}
+          path: output/rollback.json
+          if-no-files-found: error

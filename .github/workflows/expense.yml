@@ -9,6 +9,9 @@ on:
       - .github/workflows/expense-restore.yml
       - scripts/verification/expense_restore.py
       - tests/unit/test_expense_restore.py
+      - .github/workflows/expense-rollback.yml
+      - scripts/verification/expense_rollback.py
+      - tests/unit/test_expense_rollback.py
       - rust/posting-core/**
       - integrations/expense-bsl/**
       - integrations/expense-debug/**
@@ -57,6 +60,9 @@ on:
       - .github/workflows/expense-restore.yml
       - scripts/verification/expense_restore.py
       - tests/unit/test_expense_restore.py
+      - .github/workflows/expense-rollback.yml
+      - scripts/verification/expense_rollback.py
+      - tests/unit/test_expense_rollback.py
       - rust/posting-core/**
       - integrations/expense-bsl/**
       - integrations/expense-debug/**
@@ -574,6 +580,41 @@ jobs:
                 matrix.check == 'transfer' && 'output/expense-transfer.json' ||
                 'output/expense-window.json' }}
           if-no-files-found: error
+
+  rollback-seed:
+    needs: [replay]
+    uses: ./.github/workflows/expense-rollback.yml
+    with:
+      stage: seed
+      archive: ${{ needs.replay.outputs.artifact_id }}
+      cli: ${{ needs.replay.outputs.cli_sha256 }}
+
+  rollback-update:
+    needs: [replay, rollback-seed]
+    uses: ./.github/workflows/expense-rollback.yml
+    with:
+      stage: update
+      archive: ${{ needs.replay.outputs.artifact_id }}
+      cli: ${{ needs.replay.outputs.cli_sha256 }}
+      incoming: ${{ needs.rollback-seed.outputs.handoff }}
+
+  rollback-return:
+    needs: [replay, rollback-update]
+    uses: ./.github/workflows/expense-rollback.yml
+    with:
+      stage: return
+      archive: ${{ needs.replay.outputs.artifact_id }}
+      cli: ${{ needs.replay.outputs.cli_sha256 }}
+      incoming: ${{ needs.rollback-update.outputs.handoff }}
+
+  rollback-verify:
+    needs: [replay, rollback-return]
+    uses: ./.github/workflows/expense-rollback.yml
+    with:
+      stage: verify
+      archive: ${{ needs.replay.outputs.artifact_id }}
+      cli: ${{ needs.replay.outputs.cli_sha256 }}
+      incoming: ${{ needs.rollback-return.outputs.handoff }}
 
   continue-journal:
     needs: [replay, independent]
