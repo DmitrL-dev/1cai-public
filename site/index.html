@@ -187,12 +187,23 @@
       </figcaption>
     </figure>
   </details>
-  <p class="nextgen-disclosure">Снимки получены в Chromium на Linux. В сборке 8a6e4ed <a href="https://github.com/DmitrL-dev/1cai-public/actions/runs/52866968474">прошли 12 из 14 заданий</a>. Автономную накладную проверили без сети в Chromium на macOS 26 (Apple Silicon), macOS 15 (Intel), Linux и Windows, а также в Firefox и WebKit под Linux.</p>
-  <p class="nextgen-disclosure">Обе проверки отладки в VSCodium на <a href="https://github.com/DmitrL-dev/1cai-public/actions/runs/52866968474/job/163663303848">Linux</a> и <a href="https://github.com/DmitrL-dev/1cai-public/actions/runs/52866968474/job/163663303778">Windows</a> сообщили об ошибке адаптера. Переходы курсора пока не подтверждены. Клиент исходной платформы не запускали.</p>
+  <details class="expense-detail">
+    <summary>Что изменится, если выдать на 2,5 м меньше?</summary>
+    <p class="nextgen-disclosure">На шаге 6 в накладной RN-002 кабель записан дважды. Нужно 60 м и ещё 50 м, а на складе 107,5 м. Откройте «Разобрать шаг», затем «Проверить другое количество». В третьей строке подставьте 47,5 м и нажмите «Пересчитать».</p>
+    <ul class="nextgen-disclosure">
+      <li><strong>Шаг 6.</strong> Вместо отказа склад выдаст 107,5 м кабеля и два выключателя.</li>
+      <li><strong>Шаг 7.</strong> Повторная выдача не пройдёт. Версия документа уже устареет.</li>
+      <li><strong>Шаг 10.</strong> Склад вернёт кабель и выключатели. Отмена коснётся шага 6 вместо шага 7.</li>
+    </ul>
+    <p class="nextgen-disclosure">Конечные остатки совпадут. Исходная история и черновик останутся прежними. <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/evidence/expense-trial-dc5b45c.png">Снимок сборки dc5b45c.</a></p>
+  </details>
+  <p class="nextgen-disclosure"><strong>Что сохранится при переезде?</strong> В проверке на Linux журнал дважды перенесли между тремя контейнерами без сети. У пользователей сохранились числовые идентификаторы. Права выдали заново. После повторных запросов количество товара и ответы остались прежними. Отмена вернула товар ровно один раз.</p>
+  <p class="nextgen-disclosure">Снимки получены в Chromium на Linux. В сборке dc5b45c <a href="https://github.com/DmitrL-dev/1cai-public/actions/runs/53091231843">прошли 14 из 14 заданий</a>. Автономную накладную проверили без сети в Chromium на macOS 26 (Apple Silicon), macOS 15 (Intel), Linux и Windows, а также в Firefox и WebKit под Linux.</p>
+  <p class="nextgen-disclosure">В установленном VSCodium на <a href="https://github.com/DmitrL-dev/1cai-public/actions/runs/53091231843/job/164403676481">Linux</a> и <a href="https://github.com/DmitrL-dev/1cai-public/actions/runs/53091231843/job/164403676547">Windows</a> отладчик прошёл по строкам 67, 71, 93 и 92. На точке останова в строке 93 видно, почему выдача не прошла. Запрошено 110 м, доступно 107,5 м, движений нет. Клиент исходной платформы не запускали.</p>
   <div class="expense-links">
     <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/rust/posting-core/README.md">Как открыть накладную и повторить пример</a>
     <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/INDEPENDENT-RUNTIME.md">План замены платформы</a>
-    <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/evidence/expense-8a6e4ed.json">Проверки и ограничения 8a6e4ed</a>
+    <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/evidence/expense-dc5b45c.json">Проверки и ограничения dc5b45c</a>
   </div>
 </section>
 <section class="nextgen-section shell section" id="nextgen" aria-labelledby="nextgen-title">

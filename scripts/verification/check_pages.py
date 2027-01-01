@@ -11,8 +11,8 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / 'site'
-# Unmodified captures from expense-offline (52706264798) and
-# expense-debug-linux (52750176887, 52778661792), independently pinned per scene.
+# Pin the unmodified expense-offline and expense-debug-linux images from
+# the runs named by each caption. The trial is from expense-offline 53091231843.
 CAPTURES = {
     'assets/expense-a3a0226.png': ((1440, 950), 'a571d1940ed35087fad97d580f46d0d7613827b517b09e5150ce31da5e34e26e'),
     'assets/expense-correction-ada1959.png': ((1280, 1024), 'ceb631ba56093e7f3f18331f6cb52d78ad98522ef20fb2e897029eda4ad989d6'),
@@ -111,17 +111,17 @@ def validate() -> None:
             assert 'Новая среда ещё не входит' in markup
             assert 'id="expense"' in markup and 'СНИМОК РАБОТАЮЩЕЙ ФОРМЫ' in markup
             expense = markup.split('id="expense"', 1)[1].split('</section>', 1)[0].replace('\xa0', ' ')
-            assert re.findall(r'Снимок сборки ([a-f0-9]{7})\.', expense) == ['a3a0226', 'ada1959', 'ada1959', '3fefeef', '6839a2d']
-            evidence = 'docs/product/evidence/expense-8a6e4ed.json'
+            assert re.findall(r'Снимок сборки ([a-f0-9]{7})\.', expense) == ['a3a0226', 'ada1959', 'ada1959', '3fefeef', '6839a2d', 'dc5b45c']
+            evidence = 'docs/product/evidence/expense-dc5b45c.json'
             receipt = json.loads((ROOT / evidence).read_text(encoding='utf-8'))
-            assert receipt['source'] == '8a6e4ed4d62916ec840997eca3f61b1e45418c41'
-            assert receipt['tree'] == '6eae3d83e8c266c127fbd3703f8397f70b68d26f'
-            assert (receipt['schema'], receipt['run'], receipt['attempt']) == (2, 52866968474, 1)
-            assert receipt['workflow_passed'] is False and receipt['release_authority'] is False
+            assert receipt['source'] == 'dc5b45cf45b31669b55926df6a8e1dfe0b89e527'
+            assert receipt['tree'] == '8df78a11eaa1b62623421480dbd6c40ae1edc11d'
+            assert (receipt['schema'], receipt['run'], receipt['attempt']) == (3, 53091231843, 1)
+            assert receipt['workflow_passed'] is True and receipt['release_authority'] is False
             assert receipt['native_session'] is False
             replay = receipt['local']
-            assert replay['html'] == 'f0a4b7c27932da3bf993cee563dc037d70d0738e5cd06621642f96cfe6d4bed4'
-            assert replay['wasm'] == '1d07e1d51e023e7ada208afc94e0b04ebd8272c67c20f3ee929c83a16e5f8da3'
+            assert replay['html'] == '84fadca5954e5c006d6ca5230853d2ff9de15cc564f0d7a45bac5e3e62646ea6'
+            assert replay['wasm'] == '9e08bcda77c0f92051f746e97cd57a5f29c21a3c11ce54baf3e2c31139bb5236'
             preview = receipt['browser_details']['print']
             pdf, transfer, warehouse = receipt['print_pdf'], receipt['transfer'], receipt['warehouse']
             portable = receipt['portable']
@@ -221,10 +221,45 @@ def validate() -> None:
             assert all(old['controls'][key] for key in ('old_restore_identical', 'new_restore_identical',
                                                         'restored_retries_identical', 'policy_absent'))
             assert len(upgrade['comparison']['register']['movements']) == 4
-            assert receipt['unresolved'] == [
-                {'job': 163663303848, 'error': 'EXPENSE_WINDOW_ADAPTER_ERROR'},
-                {'job': 163663303778, 'error': 'EXPENSE_WINDOWS_ADAPTER_ERROR'},
-            ]
+            assert receipt['unresolved'] == [] and len(receipt['jobs']) == len(set(receipt['jobs'].values())) == 14
+            assert receipt['jobs']['independent (window)'] == 164403676481
+            assert receipt['jobs']['portable (windows-2022, cli)'] == 164403676547
+            for os_name in ('linux', 'windows'):
+                result = receipt['windows'][os_name]
+                assert (result['source'], result['tree'], result['run'], result['attempt']) == (
+                    receipt['source'], receipt['tree'], str(receipt['run']), str(receipt['attempt']))
+                assert result['native_session'] is False and result['process_tree_closed'] is True
+                assert result['install']['version'] == '1.135.06055' and result['installed_bytes_rechecked'] is True
+                observation = result['observation']
+                assert observation['lines'] == [67, 71, 93, 92] and observation['callers'] == [48] * 4
+                assert observation['reasons'] == ['entry', 'step', 'breakpoint', 'step']
+                assert (observation['requested'], observation['available'], observation['movements']) == (110000, 107500, 0)
+                assert all(observation[key] is True for key in ('installed', 'disconnect', 'adapter_exit_observed',
+                                                               'stdout_close_observed', 'stale_frame', 'stale_variables',
+                                                               'terminated'))
+            moved = controls['quantity_transfer']
+            assert (moved['containers'], moved['moves'], moved['original_entries'], moved['final_entries']) == (3, 2, 3, 4)
+            assert moved['closing_milli'] == {'CABLE': 120000, 'SOCKET': 40000, 'SWITCH': 24000, 'DUCT': 75000}
+            assert all(moved[key] is True for key in ('preserved_uids', 'policy_absent', 'wrong_pin_refused',
+                                                      'overwrite_refused', 'original_reply_exact', 'stale_refused',
+                                                      'changed_retry_refused', 'denied_before_regrant', 'single_return',
+                                                      'final_backup_identical'))
+            trial = receipt['trial']
+            assert trial == json.loads((ROOT / 'rust/posting-core/fixtures/trial-expected.json').read_text(encoding='utf-8'))
+            assert (trial['step'], trial['line'], trial['old_milli'], trial['new_milli']) == (6, 3, 50000, 47500)
+            assert [s['step'] for s in trial['steps']] == [6, 7, 10]
+            assert [s['after']['status'] for s in trial['steps']] == ['OK', 'STALE_REVISION', 'OK']
+            assert [trial['steps'][-1][k]['reverses_step'] for k in ('before', 'after')] == [7, 6]
+            assert all(row['before_milli'] == row['after_milli'] for row in trial['balances'])
+            view, = [item for item in replay['reports'] if item['name'] == 'trial']
+            trial_image = 'docs/product/evidence/expense-trial-dc5b45c.png'
+            image = (ROOT / trial_image).read_bytes()
+            assert image.startswith(b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR') and unpack('>II', image[16:24]) == (1280, 960)
+            assert sha256(image).hexdigest() == view['screenshot'] == 'ea4df8df61d8ec8060220c0ffaa25d4ed7f4b22856528617d5d077cd30654b7e'
+            assert f'blob/main/{trial_image}">Снимок сборки dc5b45c.</a>' in expense
+            assert view['affected'] == [6, 7, 10] and view['boundary_milli'] == [47500, 47501]
+            assert all(view[key] is True for key in ('offline', 'history_intact', 'draft_intact'))
+            assert all(x['checks']['trial_matched'] and x['checks']['trial_history_intact'] for x in portable.values())
             for expected in (
                 'Наша цель — полностью заменить исходную платформу в работе предприятия',
                 'Форма не входит в опубликованные пакеты', 'Снимки получены в Chromium на Linux',
@@ -257,14 +292,17 @@ def validate() -> None:
                 'обе копии восстановили в разные каталоги', 'Подлинность самих копий браузер не проверяет',
                 'Из двух вариантов, 102,5 и 107,5 м, сохранился один', 'связь оборвалась до получения ответа',
                 'После восстановления повтор вернул прежнюю квитанцию', 'В журнале осталось три записи',
-                'В сборке 8a6e4ed', 'actions/runs/52866968474">прошли 12 из 14 заданий</a>',
+                'В сборке dc5b45c', 'actions/runs/53091231843">прошли 14 из 14 заданий</a>',
+                'Что изменится, если выдать на 2,5 м меньше?', 'В третьей строке подставьте 47,5 м',
+                'Отмена коснётся шага 6 вместо шага 7', 'Конечные остатки совпадут',
+                'журнал дважды перенесли между тремя контейнерами без сети', 'Права выдали заново',
                 'Автономную накладную проверили без сети в Chromium на macOS 26 (Apple Silicon), macOS 15 (Intel)',
                 'Linux и Windows, а также в Firefox и WebKit под Linux',
-                'Обе проверки отладки в VSCodium на', 'runs/52866968474/job/163663303848">Linux</a>',
-                'runs/52866968474/job/163663303778">Windows</a> сообщили об ошибке адаптера',
-                'Переходы курсора пока не подтверждены',
+                'В установленном VSCodium на', 'runs/53091231843/job/164403676481">Linux</a>',
+                'runs/53091231843/job/164403676547">Windows</a> отладчик прошёл по строкам 67, 71, 93 и 92',
+                'Запрошено 110 м, доступно 107,5 м, движений нет',
                 'Клиент исходной платформы не запускали',
-                f'blob/main/{evidence}">Проверки и ограничения 8a6e4ed</a>',
+                f'blob/main/{evidence}">Проверки и ограничения dc5b45c</a>',
                 'INDEPENDENT-RUNTIME.md', 'rust/posting-core/README.md',
             ):
                 assert expected in expense, f'Missing expense example or qualification: {expected}'
