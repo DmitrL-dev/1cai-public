@@ -34,6 +34,8 @@ on:
       - scripts/verification/expense_journal.py
       - scripts/verification/expense_correction.py
       - scripts/verification/expense_dap.py
+      - scripts/verification/expense_portable_cli.py
+      - tests/unit/test_expense_portable_cli.py
       - scripts/verification/expense_query_cost.py
       - scripts/verification/expense_transfer.py
       - tests/unit/test_expense_query_cost.py
@@ -85,6 +87,8 @@ on:
       - scripts/verification/expense_journal.py
       - scripts/verification/expense_correction.py
       - scripts/verification/expense_dap.py
+      - scripts/verification/expense_portable_cli.py
+      - tests/unit/test_expense_portable_cli.py
       - scripts/verification/expense_query_cost.py
       - scripts/verification/expense_transfer.py
       - tests/unit/test_expense_query_cost.py
@@ -655,6 +659,57 @@ jobs:
       archive: ${{ needs.replay.outputs.artifact_id }}
       cli: ${{ needs.replay.outputs.cli_sha256 }}
 
+  mac-cli:
+    needs: replay
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-26
+            target: macos-arm64
+          - os: macos-15-intel
+            target: macos-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12.10'
+      - name: Fetch the exact Linux replay from this run
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          artifact-ids: ${{ needs.replay.outputs.artifact_id }}
+          merge-multiple: true
+          path: output/expense
+      - name: Test the native CLI and drive its conditional debugger over stdio
+        shell: bash
+        working-directory: rust/posting-core
+        env:
+          HOST_LABEL: ${{ matrix.os }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustup toolchain install 1.92.0 --profile minimal
+          cargo +1.92.0 fetch --locked
+          cargo +1.92.0 test --locked --offline --all-targets
+          cargo +1.92.0 build --release --locked --offline --bin rentgen-expense --example notices
+          ./target/release/examples/notices ../../output/NOTICES.txt
+          python -I -B ../../scripts/verification/expense_portable_cli.py "$HOST_LABEL"
+          git diff --exit-code HEAD
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: expense-cli-${{ matrix.target }}
+          path: |
+            rust/posting-core/target/release/rentgen-expense
+            LICENSE
+            output/NOTICES.txt
+            output/${{ matrix.target }}-cli.json
+            output/dap-${{ matrix.target }}.json
+          if-no-files-found: error
+
   portable:
     needs: replay
     strategy:
@@ -841,7 +896,7 @@ jobs:
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12.10'
-      - name: Reproduce the ledger and each BSL decision in the Windows CLI
+      - name: Reproduce all CLI decisions and drive the Windows debugger over stdio
         if: matrix.engine == 'cli'
         shell: pwsh
         working-directory: rust/posting-core
@@ -856,84 +911,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./target/release/examples/notices.exe ../../output/NOTICES.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          @'
-          from pathlib import Path
-          import hashlib, json, os, subprocess
-          out = Path("../../output")
-          golden = out / "expense"
-          exe = Path("target/release/rentgen-expense.exe").resolve(strict=True)
-          def run(action, *rest):
-              proc = subprocess.run([exe, action, "fixtures/expense.json", *rest], capture_output=True,
-                                    check=True, timeout=20)
-              assert not proc.stderr
-              return proc.stdout
-          def sha(path):
-              return hashlib.sha256(path.read_bytes()).hexdigest()
-          assert run("run-bsl") == run("run") == (golden / "actual.json").read_bytes()
-          assert run("explain-bsl") == (golden / "explanation.json").read_bytes()
-          assert run("debug-bsl", "6") == (golden / "debug.json").read_bytes()
-          assert run("register", "0", "10") == (golden / "register.json").read_bytes()
-          trial_input = Path("fixtures/trial.json")
-          trial_path = golden / "trial.json"
-          assert run("trial", trial_input) == trial_path.read_bytes()
-          trial_copy = golden / "trial-copy.json"
-          assert run("trial-copy", trial_path) == trial_copy.read_bytes()
-          assert sha(trial_copy) == json.loads(trial_path.read_bytes())["trial_sha256"]
-          workspace_input = Path("fixtures/workspace.json")
-          workspace = golden / "workspace.json"
-          result = subprocess.run([exe, "workspace", workspace_input], capture_output=True, check=True, timeout=20)
-          assert not result.stderr and result.stdout == workspace.read_bytes()
-          stale = json.loads(result.stdout)
-          stale["correction"]["expected_revision"] = 2
-          refused = subprocess.run([exe, "workspace", "-"], input=json.dumps(stale).encode(), capture_output=True, timeout=20)
-          assert refused.returncode == 2 and not refused.stdout and refused.stderr == b"INVALID_WORKSPACE\n"
-          history = golden / "advance-history.json"
-          advanced = golden / "advanced-workspace.json"
-          command = [exe, "advance-workspace", workspace_input]
-          update = subprocess.run([*command, history], capture_output=True, check=True, timeout=20)
-          assert not update.stderr and update.stdout == advanced.read_bytes()
-          assert json.loads(update.stdout) == dict(json.loads(workspace.read_bytes()), scenario=json.loads(history.read_bytes()))
-          conflict = json.loads(history.read_bytes())
-          conflict["commands"][10]["document"] = "RN-003"
-          refused = subprocess.run([*command, "-"], input=json.dumps(conflict).encode(), capture_output=True, timeout=20)
-          assert refused.returncode == 2 and not refused.stdout and refused.stderr == b"WORKSPACE_REVISION_CHANGED\n"
-          query_input = Path("fixtures/query.json")
-          assert run("query", query_input) == (golden / "query.json").read_bytes()
-          assert run("transfer-plan", "fixtures/expected.json", "SYNTH") == (golden / "transfer-plan.json").read_bytes()
-          app = subprocess.run([exe, "describe"], capture_output=True, check=True, timeout=20)
-          assert app.stdout == (golden / "application.json").read_bytes() and not app.stderr
-          assert run("attest") == (golden / "replay-receipt.json").read_bytes()
-          assert run("print-form", "9") == (golden / "print-form.json").read_bytes()
-          assert json.loads(run("verify-receipt", golden / "replay-receipt.json")) == {"matched": True}
-          change = Path("fixtures/correction.json")
-          before = golden / "before-correction.json"
-          corrected = subprocess.run([exe, "correct", before, change], capture_output=True,
-                                     check=True, timeout=20)
-          assert not corrected.stderr and corrected.stdout == (golden / "corrected.json").read_bytes()
-          large = dict(json.loads(change.read_bytes()), lines=[dict(sku="CABLE", milli=121000)])
-          refused = subprocess.run([exe, "correct", before, "-"], input=json.dumps(large).encode(),
-                                   capture_output=True, timeout=20)
-          assert refused.returncode == 2 and refused.stdout == b"" and refused.stderr == b"INSUFFICIENT_STOCK\n"
-          assert (out / "NOTICES.txt").read_bytes() == (golden / "NOTICES.txt").read_bytes()
-          result = subprocess.run([exe, "journal", "report", "unused"], capture_output=True, timeout=10)
-          assert result.returncode == 2 and result.stdout == b"" and result.stderr == b"LINUX_JOURNAL_REQUIRED\n"
-          assert not Path("unused").exists()
-          doc = dict(schema=1, source=os.environ["GITHUB_SHA"], run=os.environ["GITHUB_RUN_ID"],
-                     attempt=os.environ["GITHUB_RUN_ATTEMPT"], platform="windows-x64",
-                     cli=sha(exe), report=sha(golden/"actual.json"), explanation=sha(golden/"explanation.json"),
-                     notices=sha(out/"NOTICES.txt"), debug=sha(golden/"debug.json"), register=sha(golden/"register.json"),
-                     query_input=sha(query_input), query=sha(golden/"query.json"),
-                     trial_input=sha(trial_input), trial=sha(trial_path), trial_copy=sha(trial_copy),
-                     workspace_input=sha(workspace_input), workspace=sha(workspace),
-                     advance_history=sha(history), advanced_workspace=sha(advanced),
-                     transfer_plan=sha(golden/"transfer-plan.json"), print_form=sha(golden/"print-form.json"),
-                     replay_receipt=sha(golden/"replay-receipt.json"), application=sha(golden/"application.json"),
-                     change_sha256=sha(change), prefix_sha256=sha(before),
-                     corrected_sha256=sha(golden/"corrected.json"), correction_refused=True,
-                     identical=True, journal_refused=True, native_session=False)
-          with (out/"windows-cli.json").open("x", encoding="utf-8") as stream:
-              json.dump(doc, stream)
-          '@ | python -I -B -
+          python -I -B ../../scripts/verification/expense_portable_cli.py windows-2022
       - if: matrix.engine == 'cli'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
@@ -943,12 +921,6 @@ jobs:
             output/windows-cli.json
             output/NOTICES.txt
           if-no-files-found: error
-      - name: Drive the Windows adapter through two pipes and reject invalid requests
-        if: matrix.engine == 'cli'
-        run: >
-          python -I -B scripts/verification/expense_dap.py
-          rust/posting-core/target/release/rentgen-expense.exe
-          rust/posting-core/fixtures/expense.json 6 output/dap-windows.json
       - if: matrix.engine == 'cli'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
