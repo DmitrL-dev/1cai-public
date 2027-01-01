@@ -136,7 +136,7 @@ def test_reject_foreign_pins_notices_and_targets(tmp_path, notices):
 
 @pytest.mark.parametrize("platform, suffix, payload_bytes, other_bytes", [
     ("linux-x64", "", elf(), pe()), ("win32-x64", ".exe", pe(), elf()),
-])
+], ids=["linux", "windows"])
 def test_two_saves_are_ordered_distinct_and_keep_one_source(tmp_path, notices, platform, suffix,
                                                            payload_bytes, other_bytes):
     paths = [tmp_path / "one", tmp_path / "two"]
