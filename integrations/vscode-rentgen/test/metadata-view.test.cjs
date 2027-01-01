@@ -21,6 +21,7 @@ test('metadata pages disclose partial layers and invalidate old page controls on
   assert.equal(f.metadata.indexStats().reused,2);
   const item=panel.treeDataProvider.getTreeItem(next);
   assert.equal(item.command.command,'rentgen.metadataPage');
+  assert.deepEqual(item.accessibilityInformation,{label:'Следующая страница'});
   await assert.rejects(move(group.token),/UNKNOWN_VIEW_HANDLE/);
   const [prev]=await move(...item.command.arguments);
   assert.match(panel.message,/2–2 из 2/);
@@ -33,7 +34,7 @@ test('metadata pages disclose partial layers and invalidate old page controls on
   f.dispose();
 });
 function fixture(options={}){
- const commands=new Map(),panels=new Map(),minted=new Map(),requests=[],events=[],context={subscriptions:[]};
+ const commands=new Map(),panels=new Map(),minted=new Map(),requests=[],events=[],opened=[],context={subscriptions:[]};
  let selected=snapshot('a'),trusted=true,counter=0;
  class EventEmitter{constructor(){this.listeners=new Set();this.event=fn=>{this.listeners.add(fn);return {dispose:()=>this.listeners.delete(fn)};};}fire(){for(const fn of this.listeners)fn();}dispose(){}}
  const changed=new EventEmitter();
@@ -47,10 +48,11 @@ function fixture(options={}){
   requests.push(['object',s,reference]);return {object:{modules:{items:[{source_ref:ref(s,reference.relative_path.replace('.xml','/Ext/Module.bsl'))}],truncated:false,total:1}}};
  }};
  const vscode={EventEmitter,TreeItemCollapsibleState:{Collapsed:1,None:0},TreeItem:class{constructor(label,state){this.label=label;this.collapsibleState=state;}},ThemeIcon:class{},
-  commands:{registerCommand:(name,fn)=>{commands.set(name,fn);return {dispose(){}};}},
+  commands:{registerCommand:(name,fn)=>{commands.set(name,fn);return {dispose(){}};},
+   executeCommand:async(name,token)=>{opened.push([name,token]);return views.selectedSource(token);}},
   window:{createTreeView:(id,value)=>{const panel={...value,dispose(){}};panels.set(id,panel);return panel;},showErrorMessage:message=>events.push(message),showInputBox:async()=>undefined}};
  const metadata=createMetadataView(vscode,client,views,context,{...options,trusted:()=>trusted});
- return {metadata,commands,panels,client,requests,minted,events,
+ return {metadata,commands,panels,client,requests,minted,events,window:vscode.window,opened,
   select:value=>{selected=value;minted.clear();changed.fire();},trust:value=>{trusted=value;},
   dispose:()=>context.subscriptions.slice().reverse().forEach(item=>item.dispose())};
 }
@@ -73,6 +75,9 @@ test('real object grouping leads to exact module source handles, never equal dis
  const provider=f.panels.get('rentgen.metadata').treeDataProvider;
  const item=provider.getTreeItem(modules[0]);assert.equal(item.contextValue,'rentgen.source');
  assert.deepEqual(item.command,{command:'rentgen.openSelection',title:'Открыть сохранённый модуль',arguments:[modules[0].token]});
+ assert.equal(item.accessibilityInformation.label,'Module.bsl, base, Catalogs/Первый/Ext/Module.bsl');
+ assert.equal(provider.getTreeItem(object).accessibilityInformation.label,'Одинаковое имя, Catalog, base, Catalogs/Первый.xml');
+ assert.equal(provider.getTreeItem(groups[0]).accessibilityInformation.label,'Catalog, Объектов 1');
  await assert.rejects(f.metadata.children(object.object.name),/UNKNOWN_VIEW_HANDLE/);
  assert.equal(f.requests.filter(r=>r[0]==='object').length,1);
 });
@@ -143,6 +148,7 @@ test('form events link only to their own module and layer, with one entry per ha
  assert.deepEqual(children[1].ref,module);
  const item=f.panels.get('rentgen.metadata').treeDataProvider.getTreeItem(children[1]);
  assert.match(item.label,/Probe/);
+ assert.equal(item.accessibilityInformation.label,'Событие → Probe, base, '+module.relative_path);
 });
 
 test('EDT handlers are read lazily with new authorization and stay in their own snapshot',async()=>{
@@ -162,7 +168,9 @@ test('EDT handlers are read lazily with new authorization and stay in their own 
  const children=await f.metadata.children(object.token);
  assert.equal(children.length,2);assert.equal(reads,0);
  const node=children[1];assert.equal(node.kind,'metadata-edt-form');
- assert.equal(f.panels.get('rentgen.metadata').treeDataProvider.getTreeItem(node).label,'Item');
+ const item=f.panels.get('rentgen.metadata').treeDataProvider.getTreeItem(node);
+ assert.equal(item.label,'Item');
+ assert.equal(item.accessibilityInformation.label,'Item, Обработчики формы EDT, base, '+form.relative_path);
  for(let i=0;i<2;i++){
    const rows=await f.metadata.children(node.token);
    assert.equal(rows.length,1);assert.equal(rows[0].handler,'WhenChanged');assert.equal(rows[0].ref,module);
@@ -171,4 +179,87 @@ test('EDT handlers are read lazily with new authorization and stay in their own 
  f.client.source=async(file,consume)=>{f.select(snapshot('b'));consume(handle);};
  assert.deepEqual(await f.metadata.children(node.token),[]);assert.equal(parses,2);assert.equal(f.minted.size,0);
  await assert.rejects(f.metadata.children(node.token),/UNKNOWN_VIEW_HANDLE/);
+});
+
+test('the metadata prompt stays with its original generation, even after returning to the same snapshot',async()=>{
+  for (const command of ['rentgen.pickMetadata','rentgen.searchMetadata']) {
+    for (const change of ['switch','newer','cancel','trust','dispose']) {
+      const f=fixture(),waiting=deferred();
+      f.window.showInputBox=()=>waiting.promise;
+      f.window.showQuickPick=()=>assert.fail('obsolete prompt reached object selection');
+      const pending=f.commands.get(command)();
+      if (change==='switch') {f.select(snapshot('b'));f.select(snapshot('a'));}
+      if (change==='newer') await f.metadata.search('latest');
+      if (change==='trust') f.trust(false);
+      if (change==='dispose') f.dispose();
+      waiting.resolve(change==='cancel'?undefined:'old');
+      if (change==='trust' || change==='dispose') await assert.rejects(pending,/TRUST_REQUIRED/);
+      else assert.equal(await pending,null);
+      assert.deepEqual(f.requests.map(row=>row[2]),change==='newer'?['latest']:[]);
+      if (change!=='dispose') f.dispose();
+    }
+  }
+});
+
+test('pick an event through equal names, pages and Back using the exact registered source',async()=>{
+  const f=fixture(), seen=[];
+  const path='Documents/Order/Forms/Item/Ext/Form';
+  const source=(layer,relative_path)=>({...ref(snapshot('a'),relative_path),layer_id:layer});
+  f.window.showInputBox=async options=>{assert.equal(options.value,'');return 'Срок поставки';};
+  f.client.metadataSearch=async(selected,{query,offset})=>{
+    seen.push([selected,query,offset]);
+    const object=layer=>({type:'Document',name:'Order',source_ref:source(layer,'Documents/Order.xml'),
+      matched_field:{name:'DueDate',synonym:'Срок поставки'}});
+    return {objects:offset?[object('base'),object('addon')]:[object('other')],
+      index:{scanned:0,reused:3,partial:[],duplicateOwners:0},returned:offset?2:1,total_matches:3,next_offset:offset?null:1};
+  };
+  f.client.metadataObject=async(s,owner)=>{
+    const layer=owner.layer_id;
+    return {object:{source_ref:owner,modules:{items:[{source_ref:source(layer,path+'/Module.bsl')}]},
+      form_documents:{items:[{source_ref:source(layer,path+'.xml'),events:{items:[layer==='base'?'Probe':'Other']}}]}}};
+  };
+  const sequence=['Следующая страница','Предыдущая страница','Следующая страница','base','Назад','addon','Other'];
+  f.window.showQuickPick=async(options,config)=>{
+    const target=sequence.shift();
+    assert.ok(config.matchOnDescription && config.matchOnDetail);
+    if (target==='base'||target==='addon') {
+      const objects=options.filter(x=>x.label==='Document · Order');
+      assert.equal(objects.length,2);
+      assert.ok(objects.every(x=>x.detail==='Documents/Order.xml' && x.description.includes('Срок поставки')));
+      return objects.find(x=>x.description.startsWith(target+' ·'));
+    }
+    const item=options.find(x=>x.label.includes(target));
+    assert.ok(item);
+    if (target==='Other') assert.equal(item.description,'addon/'+path+'/Module.bsl');
+    return item;
+  };
+  const chosen=await f.commands.get('rentgen.pickMetadata')();
+  assert.deepEqual(sequence,[]);
+  assert.deepEqual(seen,[0,1,0,1].map(n=>[snapshot('a'),'Срок поставки',n]));
+  assert.equal(f.opened.length,1);
+  assert.deepEqual(chosen,source('addon',path+'/Module.bsl'));
+  assert.equal(f.opened[0][0],'rentgen.openSelection');
+  assert.deepEqual(f.opened[0][1],'source-4');
+  f.dispose();
+});
+
+test('a stale keyboard choice cannot reopen a source or a replacement with the same label',async()=>{
+  for (const change of ['switch','refresh','lost','cancel','copy']) {
+    const f=fixture();
+    f.window.showInputBox=async()=> 'Одинаковое имя';
+    let picks=0;
+    f.window.showQuickPick=async items=>{
+      if (++picks===1) return items[1];
+      assert.equal(items[0].description,'base/Documents/Первый/Ext/Module.bsl');
+      if (change==='switch') {f.select(snapshot('b'));f.select(snapshot('a'));}
+      if (change==='refresh') await f.metadata.refresh();
+      if (change==='lost') f.trust(false);
+      if (change==='copy') return {...items[0]};
+      return change==='cancel'?undefined:items[0];
+    };
+    assert.equal(await f.commands.get('rentgen.pickMetadata')(),null);
+    assert.equal(picks,2);
+    assert.deepEqual(f.opened,[]);
+    f.dispose();
+  }
 });

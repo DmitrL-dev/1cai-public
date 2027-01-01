@@ -122,6 +122,7 @@ function createMetadataView(vscode, client, views, context, {enabled = true, rea
     } catch (error) {if (ticket === generation) fail(error); throw error;}
   }
   function treeItem(node) {
+    check();
     if (node.kind === 'metadata-page') {
       const page = handles.get(node.token);
       if (page.kind !== 'metadata-page') throw new Error('UNKNOWN_VIEW_HANDLE');
@@ -130,9 +131,9 @@ function createMetadataView(vscode, client, views, context, {enabled = true, rea
       item.id = 'metadata-page:'+node.token;
       item.iconPath = new vscode.ThemeIcon(page.next === null ? 'arrow-left' : 'arrow-right');
       item.command = {command:'rentgen.metadataPage',title,arguments:[node.token]};
+      item.accessibilityInformation = {label:title};
       return item;
     }
-    check();
     const record = node.kind === 'source' ? {kind:'source', ref:views.selectedSource(node.token)} : handles.get(node.token);
     const expandable = record.kind !== 'source';
     const label = record.kind === 'metadata-edt-form' ? posix.basename(posix.dirname(record.form.relative_path)) :
@@ -160,6 +161,14 @@ function createMetadataView(vscode, client, views, context, {enabled = true, rea
         '\nUUID повторяется в этом слое. Объекты разделены по путям.' : '\nИдентификация по пути. UUID не подтверждён платформой.');
       item.iconPath = new vscode.ThemeIcon('symbol-class');
     } else {item.description = String(record.objects.length); item.iconPath = new vscode.ThemeIcon('symbol-namespace');}
+    const identity = record.kind === 'metadata-object' ? record.object.source_ref :
+      record.kind === 'metadata-edt-form' ? record.form : record.ref;
+    const details = record.kind === 'source' ? [identity.layer_id, identity.relative_path] :
+      record.kind === 'metadata-object' ? [record.object.type, item.description, identity.relative_path,
+        record.object.duplicate_uuid && 'UUID повторяется в слое'] :
+      record.kind === 'metadata-edt-form' ? [item.description, identity.layer_id, identity.relative_path] :
+      ['Объектов ' + record.objects.length];
+    item.accessibilityInformation = {label:[item.label, ...details].filter(Boolean).join(', ')};
     return item;
   }
   subscribe(events);
@@ -168,13 +177,84 @@ function createMetadataView(vscode, client, views, context, {enabled = true, rea
     getChildren:node => !node ? roots() : ['source','metadata-page'].includes(node.kind) ? [] : children(node.token),
   }}));
   const refresh = async () => {check(); invalidate(); events.fire(); return roots();};
-  async function search(value) {
+  // Multiple input boxes can resolve out of order, including after A -> B -> A.
+  // Only a confirmed search in the original context may replace the tree.
+  let request = 0;
+  async function search(value, navigate = false) {
     check();
-    if (value === undefined) value = await vscode.window.showInputBox({title:'Найти объект в выбранном снимке',
-      prompt:'Имя, синоним, реквизит, тип или часть пути.', value:query});
-    if (value === undefined) return null;
+    const attempt = ++request, before = generation, selected = views.selectedSnapshot();
+    if (navigate && !selected) throw new Error('SNAPSHOT_REQUIRED');
+    if (navigate && !enabled) return roots();
+    if (value === undefined) {
+      value = await vscode.window.showInputBox({title:navigate ? 'Открыть модуль или событие' : 'Найти объект в выбранном снимке',
+        prompt:'Имя, синоним, реквизит, тип или часть пути.', value:query});
+      if (value === undefined) return null;
+      check();
+      if (attempt !== request || !current(selected,before)) return null;
+    }
     if (typeof value !== 'string' || [...value].length > 256 || Buffer.byteLength(value, 'utf8') > 1024 || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(value)) throw new Error('INVALID_SEARCH');
-    query = value; return refresh();
+    query = value;
+    const page = refresh();
+    return navigate ? pick(selected, attempt, page) : page;
+  }
+
+  // Keep identity in the private handle table. Never resolve a path or a
+  // command from text displayed by Quick Pick, even for equal object names.
+  const plain = text => String(text).replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, ' ').replaceAll('$(', '\\$(');
+  function option(node) {
+    const item = treeItem(node);
+    const choice = {label:plain(item.label)};
+    if (item.description) choice.description = plain(item.description);
+    if (node.kind === 'metadata-object') {
+      choice.label = plain(node.object.type) + ' · ' + choice.label;
+      choice.detail = plain(node.object.source_ref.relative_path);
+    } else if (node.kind === 'metadata-edt-form') {
+      choice.detail = plain(node.form.layer_id + '/' + node.form.relative_path);
+    } else if (node.kind === 'source') {
+      choice.description = plain(node.ref.layer_id + '/' + node.ref.relative_path);
+    }
+    return choice;
+  }
+  async function pick(selected, attempt, page) {
+    let revision = generation;
+    const active = () => attempt === request && current(selected,revision);
+    const parents = [];
+    for (;;) {
+      const rows = await page;
+      if (!active()) return null;
+      const choices = new Map();
+      for (const row of rows) {
+        const matches = row.kind === 'metadata-type' ? await children(row.token) : [row];
+        if (!active()) return null;
+        for (const match of matches) choices.set(option(match), match);
+      }
+      const options = [...choices.keys()];
+      const back = {label:'Назад', description:parents.at(-1)?.title};
+      if (parents.length) options.push(back);
+      const title = parents.at(-1)?.label || 'Объекты метаданных';
+      if (!options.length) {
+        await vscode.window.showInformationMessage(panel.message || 'Объектов не найдено.');
+        return null;
+      }
+      const selectedItem = await vscode.window.showQuickPick(options, {title,
+        placeHolder:choices.size ? 'Уточните выбор по имени, слою или пути' : 'Нет доступных модулей или событий',
+        matchOnDescription:true, matchOnDetail:true});
+      if (!selectedItem || !active()) return null;
+      if (selectedItem === back) {
+        page = parents.pop().rows;
+        continue;
+      }
+      const node = choices.get(selectedItem);
+      if (!node) return null;
+      if (node.kind === 'source') return vscode.commands.executeCommand('rentgen.openSelection', node.token);
+      if (node.kind === 'metadata-page') {
+        page = move(node.token);
+        revision = generation;
+      } else {
+        parents.push({rows,title,label:selectedItem.label});
+        page = children(node.token);
+      }
+    }
   }
   async function move(token) {
     check();
@@ -184,7 +264,8 @@ function createMetadataView(vscode, client, views, context, {enabled = true, rea
     events.fire();
     return roots();
   }
-  for (const [name, fn] of [['rentgen.refreshMetadata', refresh], ['rentgen.searchMetadata', search], ['rentgen.metadataPage',move]]) {
+  for (const [name, fn] of [['rentgen.refreshMetadata', refresh], ['rentgen.searchMetadata', value => search(value)],
+    ['rentgen.pickMetadata', () => search(undefined,true)], ['rentgen.metadataPage',move]]) {
     subscribe(vscode.commands.registerCommand(name, async (...args) => {
       try {return await fn(...args);} catch (error) {void vscode.window.showErrorMessage('Рентген: ' + error.message); throw error;}
     }));

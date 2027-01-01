@@ -23,7 +23,7 @@ PROJECT_RECOVERY = {"second_window_ready", "first_project_still_blocked", "both_
 PHASE_FLAGS = {
     "project-peer": {"second_project_opened", "second_project_retained", "foreign_project_refused", "second_project_rechecked"},
     "peer": {"rust_navigation", "peer_overlap", "stale_refused"},
-    "first": {"cancelled_before_edit", "rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
+    "first": {"metadata_pick_opened", "metadata_pick_cancelled", "cancelled_before_edit", "rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
               "concurrent_cli", "stale_refused", "revoked_write_refused", "forged_handle_refused",
               "crash_stage_committed", "snapshot_pinned_before_restart", "semantic_cold", "unlinked_opened", "text_index", "descriptor_identity", "module_input_bound", "retained_inputs_checked", "revision_states", "bsl_cancel_requested"},
     "restart": {"bsl_update_preview", "bsl_update_conflict", "bsl_update_resolution", "git_verified", "bsl_update_read_only", "module_input_reopened", "retained_inputs_reopened", "revision_reopened", "text_index", "metadata_index", "source_batch_compare", "semantic_reopen", "semantic_delta", "unlinked_reopened", "unlinked_delta", "rust_delta", "edt_navigation", "edt_identity", "descriptor_reopened", "fresh_extension_host", "persisted_context_restored", "pinned_snapshot_restored",
@@ -186,6 +186,7 @@ def reduce_phase(value):
         require(type(verified) is str and re.fullmatch("[0-9a-f]{64}", verified), "Missing verified source set")
         allowed.add("verified_set_id")
     if value["phase"] == "first":
+        allowed.update({"metadata_pick_opened", "metadata_pick_cancelled"})
         samples = value.get("open_us")
         require(type(samples) is list and len(samples) == 5
                 and all(type(n) is int and 0 < n <= 360_000_000 for n in samples), "Invalid open timings")

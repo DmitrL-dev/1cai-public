@@ -18,6 +18,12 @@ PR HEAD is recorded separately. The VSIX must reproduce that same checkout.
 Every installed product file is compared with the wheel and bound Git bytes.
 No source checkout is placed on the installed interpreter's import path.
 
+The first Windows phase also records `metadata_pick_opened` and
+`metadata_pick_cancelled`. The host invokes the command palette entry for
+metadata and drives the installed quick input using workbench commands.
+It checks the opened source and verifies that cancelling keeps the current
+editor. Physical keys and screen reader output require separate verification.
+
 ## Concurrent editor windows and restart
 
 The job builds the locked Rust WebAssembly library with Rust 1.92.0, copies

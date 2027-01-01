@@ -793,6 +793,59 @@ async function inspectUnlinked(api,scenario) {
   }
 }
 
+// Use the installed Quick Input actions. This does not attest a physical key
+// press or what an assistive technology announced.
+async function metadataInput(action, minimum) {
+  const command=vscode.commands.executeCommand('rentgen.pickMetadata');
+  let presses=0;
+  for (;presses<80;presses++) {
+    const done=await Promise.race([command.then(()=>true),
+      new Promise(resolve=>setTimeout(()=>resolve(false),250))]);
+    if (done) break;
+    await vscode.commands.executeCommand(action);
+  }
+  assert.ok(presses>=minimum && presses<80);
+  return command;
+}
+
+async function openMetadataByInput(api, scenario) {
+  const groups=await api.metadataSearch('Срок поставки');
+  assert.equal(groups.length,1);
+  const objects=await api.metadataChildren(groups[0].token);
+  assert.deepEqual(objects.map(row=>row.object.source_ref.layer_id).sort(),['addon','base']);
+  assert.ok(objects.every(row=>row.object.name==='Order' && row.object.matched_field.name==='DueDate'));
+  const [first]=await api.metadataChildren(objects[0].token);
+  assert.equal(first.kind,'source');
+  assert.equal(first.ref.relative_path,scenario.module);
+  assert.equal(first.ref.layer_id,objects[0].object.source_ref.layer_id);
+  const [uri]=await metadataInput('workbench.action.acceptSelectedQuickOpenItem',3);
+  const doc=vscode.window.activeTextEditor.document;
+  assert.equal(uri.scheme,'rentgen-view');
+  assert.equal(doc.uri.toString(),uri.toString());
+  assert.equal(doc.isDirty,false);
+  assert.equal(sha(Buffer.from(doc.getText())),first.ref.raw_sha256);
+  assert.deepEqual(api.workbenchSnapshot().selection,{kind:'source',ref:first.ref});
+}
+
+async function cancelMetadataByInput(api, scenario) {
+  const editor=vscode.window.activeTextEditor;
+  const doc=editor.document, version=doc.version;
+  assert.equal(doc.isDirty,true);
+  assert.equal(doc.getText(),scenario.edited);
+  const saved=api.workbenchSnapshot();
+  editor.selection=new vscode.Selection(0,9,0,0);
+  assert.equal(doc.getText(editor.selection),'Procedure');
+  assert.equal(await metadataInput('workbench.action.closeQuickOpen',1),null);
+  assert.equal(vscode.window.activeTextEditor,editor);
+  assert.equal(editor.document,doc);
+  assert.equal(doc.version,version);
+  assert.equal(doc.isDirty,true);
+  assert.equal(doc.getText(),scenario.edited);
+  assert.equal(editor.selection.isReversed,true);
+  assert.equal(doc.getText(editor.selection),'Procedure');
+  assert.deepEqual(api.workbenchSnapshot(),saved);
+}
+
 async function phaseOne(api, config, scenario, root, report) {
   const cli = cliFor(config);
   checkpoint(report, 'first.snapshot');
@@ -804,6 +857,8 @@ async function phaseOne(api, config, scenario, root, report) {
   report.semantic_cold = true;
   report.text_index = true;
   checkpoint(report, 'first.metadata');
+  await openMetadataByInput(api, scenario);
+  report.metadata_pick_opened = true;
   const module = await moduleRow(api, scenario);
   report.opened_project = true; report.metadata_search = true;
   checkpoint(report, 'first.forged-handle');
@@ -850,6 +905,8 @@ async function phaseOne(api, config, scenario, root, report) {
     const proof=await checkedInputs(api,dirty,sourceBefore.length);
     assert.equal(proof.module_bytes,sourceBefore.length);
     report.verified_set_id=proof.source_set_id;
+    await cancelMetadataByInput(api, scenario);
+    report.metadata_pick_cancelled = true;
   });
   const modified = await revision(api, 'snapshot', 'modified', scenario.original_sha256);
   assert.equal(modified.module_input_id,first.module_input_id);
