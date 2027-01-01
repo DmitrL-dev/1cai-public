@@ -462,23 +462,29 @@ the candidate VSIX digest changed. Only the packaged
 `test/owned-review.test.cjs` changed among the 75 entries compared
 with `c57655e`. The paired run stopped before the first measurement.
 The new digest comes from the verified archive for that commit.
-The control and allowed inventory differences stay fixed.
+On [`c3c2221`](../../../docs/product/evidence/workbench-c3c2221.json) installed
+navigation passed. Paired startup stopped before the first observation.
+The candidate was bound to the package from `0871056`. The metadata picker
+changed four out of 75 archive entries. This ends the series comparing
+ordinary startup with the private Windows review channel inactive against
+`3fefeef`.
 
-On a push to `main` with `[editor-pairs]`, the Windows job runs
-`window_trial` in `pairs` mode after the installed navigation checks.
-Each of three series runs six pairs with fresh editor profiles. VSCodium
-and Theia start normally, then Theia starts with a visible file. Each
-pair alternates which version runs first. The installed control from
-`3fefeef` predates the private Windows review channel. The comparison measures
-ordinary startup with that feature inactive. Both sides use the same Core,
-WASM, editor, durable selection and workspace. Verify both VSIX digests and
-both installed inventories. Only `extension.cjs`, `lib/rust-index.cjs` and
-`lib/owned-review.cjs` plus the two packaged tests `owned-review.test.cjs`
-and `workbench-activation.test.cjs` may change. All five must change. The installer
-may add its usual metadata to `package.json`. Its payload is verified against
-each archive before this comparison. The observer rechecks the four entry
-hashes in this order: activation, views, Rust adapter, review. Previous runs
-against `988653d` used three hashes and measured a different package change.
+On a push to `main` with `[editor-pairs]`, Windows runs `window_trial` in
+`pairs` mode after navigation. Each of three series runs six alternating
+pairs with fresh profiles. VSCodium and Theia start normally, then Theia
+starts with a visible file. Compare the installed `0871056` control with
+the package first verified on `c3c2221`. Both sides use this job's Core,
+WASM, editor, durable selection and workspace. Leave the picker closed.
+This measures startup of the changed package. Measure interaction separately.
+
+Inspect `reload-pairs-packages.json` even if startup stops at the digest
+check. Match each installation against its own archive. Require differences
+in exactly `README.md`, `package.json`, `lib/metadata-view.cjs` and
+`test/metadata-view.test.cjs`. Ignore only installer metadata in the
+manifest and require the sole addition of `rentgen.pickMetadata`. The
+observer reads five entry hashes in order, covering activation, views,
+the Rust adapter, owned review and metadata. Every trial rechecks the
+installed inventories. A new package requires an explicit comparison.
 
 Both sides report `source_overlap_ms` and `source_remaining_ms`. VSCodium
 requires zero for both. Only the ordinary Theia series records the full

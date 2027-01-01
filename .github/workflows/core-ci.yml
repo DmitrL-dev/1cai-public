@@ -554,7 +554,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[editor-pairs]')
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: 3fefeef8809b02e8a34654c4d8e2d6af9be6dcc8
+          ref: 08710564c9cbc4f61a645efafdc17ebc00a8621d
           path: output/reload-control
           sparse-checkout: |
             integrations/open-editor
@@ -570,7 +570,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $control = git -C output/reload-control rev-parse HEAD
-          if ($control -cne '3fefeef8809b02e8a34654c4d8e2d6af9be6dcc8') { throw 'Unexpected reload control' }
+          if ($control -cne '08710564c9cbc4f61a645efafdc17ebc00a8621d') { throw 'Unexpected reload control' }
           python -I -B output/reload-control/integrations/vscode-rentgen/build.py --output (Join-Path $env:EDITOR_WORKDIR 'control.vsix')
           $supervisor = (Resolve-Path scripts/verification/editor_workbench/supervisor.py).Path
           cargo +1.92.0 run --locked --offline --manifest-path rust/workbench-runtime/Cargo.toml --example window_trial -- $env:EDITOR_WORKDIR pairs $supervisor $env:GITHUB_SHA

@@ -11,11 +11,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const SOURCE: &str = "3fefeef8809b02e8a34654c4d8e2d6af9be6dcc8";
-const VSIX: &str = "b0076d9f419efe12246f1d49eb098652f0284ef3017d4d50b0c8921fea21be23";
-// The archive includes the regression tests. Against c57655e only
-// test/owned-review.test.cjs changed (see the 6839a2d workbench receipt).
-const CANDIDATE_VSIX: &str = "1040b41e215d04cc876401f1a73a0ea6dff13aed53736f877a83f92945b4a778";
+// Compare the last verified package without the metadata picker with
+// the exact VSIX accepted by the first installed phase on c3c2221.
+const SOURCE: &str = "08710564c9cbc4f61a645efafdc17ebc00a8621d";
+const VSIX: &str = "1040b41e215d04cc876401f1a73a0ea6dff13aed53736f877a83f92945b4a778";
+const CANDIDATE_VSIX: &str = "728e50a83836148c73df29bfd2b1e46c3d6852b1c01db349aaf88cec3a711e5b";
 const SAMPLES: usize = 12;
 
 // Six adjacent pairs alternate which installed version runs first.
@@ -140,73 +140,142 @@ fn copy(source: &Path, to: &Path, files: &BTreeMap<String, String>) {
     assert_eq!(file_hashes(to), *files);
 }
 
-const ENTRY_FILES: [&str; 4] = [
+const ENTRY_FILES: [&str; 5] = [
     "extension.cjs",
     "lib/views.cjs",
     "lib/rust-index.cjs",
     "lib/owned-review.cjs",
+    "lib/metadata-view.cjs",
 ];
 
 fn entries(files: &BTreeMap<String, String>) -> Value {
     json!(ENTRY_FILES.map(|key| &files[key]))
 }
 
-const REVIEW_CHANGES: [&str; 5] = [
-    "extension.cjs",
-    "lib/rust-index.cjs",
-    "lib/owned-review.cjs",
-    "test/owned-review.test.cjs",
-    "test/workbench-activation.test.cjs",
+const PICKER_CHANGES: [&str; 4] = [
+    "README.md",
+    "package.json",
+    "lib/metadata-view.cjs",
+    "test/metadata-view.test.cjs",
 ];
 
-// Both installers have already verified the exact VSIX payload, allowing
-// only their own __metadata in package.json. The two archives have the same
-// manifest. Each installed package is frozen separately throughout the run.
-fn review_only_delta(old: &BTreeMap<String, String>, new: &BTreeMap<String, String>) -> bool {
+fn picker_only_delta(old: &BTreeMap<String, String>, new: &BTreeMap<String, String>) -> bool {
     old.keys().eq(new.keys())
-        && old.contains_key("lib/views.cjs")
-        && old.contains_key("package.json")
-        && REVIEW_CHANGES.iter().all(|key| old.contains_key(*key))
-        && old.iter().all(|(name, hash)| {
-            name == "package.json"
-                || (hash != &new[name]) == REVIEW_CHANGES.contains(&name.as_str())
-        })
+        && ENTRY_FILES
+            .iter()
+            .chain(PICKER_CHANGES.iter())
+            .all(|key| old.contains_key(*key))
+        && old
+            .iter()
+            .all(|(name, hash)| (hash != &new[name]) == PICKER_CHANGES.contains(&name.as_str()))
+}
+
+// Each installed manifest already matches its pinned archive except for
+// installer metadata. Verify the sole permitted command change separately.
+fn picker_manifest(mut old: Value, mut new: Value) -> bool {
+    for package in [&mut old, &mut new] {
+        let Some(fields) = package.as_object_mut() else {
+            return false;
+        };
+        fields.remove("__metadata");
+    }
+    let Some(before) = old
+        .pointer("/contributes/commands")
+        .and_then(Value::as_array)
+    else {
+        return false;
+    };
+    let Some(after) = new
+        .pointer_mut("/contributes/commands")
+        .and_then(Value::as_array_mut)
+    else {
+        return false;
+    };
+    let command = "rentgen.pickMetadata";
+    if before.iter().any(|item| item["command"] == command) {
+        return false;
+    }
+    let Some(index) = after.iter().position(|item| item["command"] == command) else {
+        return false;
+    };
+    let added = after.remove(index);
+    added
+        == json!({"command":command,"title":"Рентген: открыть модуль или событие по метаданным",
+        "enablement":"rentgen.ready && rentgen.metadataAvailable"})
+        && old == new
 }
 
 #[test]
-fn comparison_rejects_an_extra_or_missing_change_and_a_different_layout() {
-    let mut old = BTreeMap::new();
-    for name in REVIEW_CHANGES
+fn comparison_rejects_missing_extra_and_unchanged_files() {
+    let old: BTreeMap<_, _> = ENTRY_FILES
         .into_iter()
-        .chain(["package.json", "lib/views.cjs", "lib/other.cjs"])
-    {
-        old.insert(name.to_owned(), "before".to_owned());
-    }
+        .chain(PICKER_CHANGES)
+        .chain(["lib/other.cjs"])
+        .map(|name| (name.to_owned(), "before".to_owned()))
+        .collect();
     let mut new = old.clone();
-    for name in REVIEW_CHANGES {
+    for name in PICKER_CHANGES {
         new.insert(name.to_owned(), "after".to_owned());
     }
-    assert!(review_only_delta(&old, &new));
-    new.insert("package.json".to_owned(), "metadata".to_owned());
-    assert!(review_only_delta(&old, &new));
-    for name in REVIEW_CHANGES
-        .into_iter()
-        .chain(["lib/views.cjs", "lib/other.cjs"])
-    {
+    assert!(picker_only_delta(&old, &new));
+    for (name, prior) in &old {
         let mut bad = new.clone();
-        let different = if old[name] == new[name] {
+        let different = if prior == &new[name] {
             "after"
         } else {
             "before"
         };
-        bad.insert(name.to_owned(), different.to_owned());
-        assert!(!review_only_delta(&old, &bad));
+        bad.insert(name.clone(), different.to_owned());
+        assert!(!picker_only_delta(&old, &bad));
         bad.remove(name);
-        assert!(!review_only_delta(&old, &bad));
+        assert!(!picker_only_delta(&old, &bad));
+        let mut missing = old.clone();
+        missing.remove(name);
+        if name != "lib/other.cjs" {
+            assert!(!picker_only_delta(&missing, &bad));
+        }
     }
     new.insert("extra.cjs".to_owned(), "extra".to_owned());
-    assert!(!review_only_delta(&old, &new));
-    assert!(!review_only_delta(&BTreeMap::new(), &BTreeMap::new()));
+    assert!(!picker_only_delta(&old, &new));
+    assert!(!picker_only_delta(&BTreeMap::new(), &BTreeMap::new()));
+}
+
+#[test]
+fn comparison_normalizes_installer_metadata_only() {
+    let existing = json!({"command":"rentgen.searchMetadata"});
+    let added = json!({"command":"rentgen.pickMetadata","title":"Рентген: открыть модуль или событие по метаданным",
+        "enablement":"rentgen.ready && rentgen.metadataAvailable"});
+    let package = |commands: Value| json!({"contributes":{"commands":commands},"__metadata":{"source":"installer"}});
+    let old = package(json!([existing]));
+    let mut new = package(json!([existing, added]));
+    new["__metadata"] = json!({"another":"installation"});
+    assert!(picker_manifest(old.clone(), new.clone()));
+    for commands in [
+        json!([]),
+        json!([existing]),
+        json!([added]),
+        json!([existing, added, added]),
+        json!(null),
+    ] {
+        assert!(!picker_manifest(old.clone(), package(commands)));
+    }
+    for (pointer, substitute) in [
+        ("/contributes/commands/1/enablement", json!("true")),
+        ("/contributes/commands/1/title", json!("other")),
+        ("/contributes/commands/0/command", json!("other")),
+    ] {
+        let mut bad = new.clone();
+        *bad.pointer_mut(pointer).unwrap() = substitute;
+        assert!(!picker_manifest(old.clone(), bad));
+    }
+    let mut bad = new.clone();
+    bad["main"] = json!("other.cjs");
+    assert!(!picker_manifest(old.clone(), bad));
+    assert!(!picker_manifest(
+        new,
+        package(json!([existing, added, added]))
+    ));
+    assert!(!picker_manifest(Value::Null, Value::Null));
 }
 
 struct Runner<'a> {
@@ -532,12 +601,31 @@ pub(super) fn run(root: &Path, supervisor: &Path, commit: &str) {
     let bindings = &receipt["artifact_bindings"];
     let main = read(&root.join("launch.json"));
     let current = Path::new(main["extension_path"].as_str().unwrap());
+    let control_digest = digest(&root.join("control.vsix"));
+    let candidate_digest = digest(Path::new(main["vsix"].as_str().unwrap()));
+    // A new archive is never silently accepted. Preserve both actual
+    // digests even when the series stops before its first observation.
+    save(
+        &root.join("evidence/reload-pairs-packages.json"),
+        &json!({
+            "schema":1,"source_commit":commit,"control_source":SOURCE,
+            "expected_control":VSIX,"actual_control":control_digest,
+            "expected_candidate":CANDIDATE_VSIX,"actual_candidate":candidate_digest,
+            "installed_candidate":bindings["vsix_sha256"],"expected_changes":PICKER_CHANGES
+        }),
+    );
+    assert_eq!(control_digest, VSIX);
+    assert_eq!(candidate_digest, CANDIDATE_VSIX);
+    assert_eq!(bindings["vsix_sha256"], CANDIDATE_VSIX);
     let prior = runner.install(&main);
     let old = inventory(&prior);
     let new = inventory(current);
     let probe = probe_files(supervisor.parent().unwrap());
-    assert_eq!(bindings["vsix_sha256"], CANDIDATE_VSIX);
-    assert!(review_only_delta(&old, &new));
+    assert!(picker_only_delta(&old, &new));
+    assert!(picker_manifest(
+        read(&prior.join("package.json")),
+        read(&current.join("package.json"))
+    ));
     for shell in ["codium", "theia"] {
         let base = root.join(format!("{shell}-durable"));
         let profile = base.join("profile");
@@ -592,6 +680,7 @@ pub(super) fn run(root: &Path, supervisor: &Path, commit: &str) {
         let mut report = json!({"schema":1,"scope":"installed-companion-same-core-and-wasm-v1",
             "publication_probe_sha256":probe["publication.cjs"],
             "source_commit":commit,"control_source":SOURCE,"control_vsix_sha256":VSIX,
+            "changed_entries":PICKER_CHANGES,
             "shell":shell,"editor_sha256":nav["editor_sha256"],"wheel_sha256":nav["wheel_sha256"],
             "vsix_sha256":nav["vsix_sha256"],"wasm_sha256":nav["wasm_sha256"],
             "source_sha256":scenario["original_sha256"],"control_entries":entries(&old),
@@ -622,7 +711,12 @@ pub(super) fn run(root: &Path, supervisor: &Path, commit: &str) {
                 .write_all(b"// before switch")
                 .unwrap();
             let original = digest(&input);
-            for field in ["control_entries", "control_source", "control_vsix_sha256"] {
+            for field in [
+                "changed_entries",
+                "control_entries",
+                "control_source",
+                "control_vsix_sha256",
+            ] {
                 report.as_object_mut().unwrap().remove(field);
             }
             for (mode, scope, suffix) in [
