@@ -10,7 +10,7 @@ const path = require('node:path');
 const {compileFunction} = require('node:vm');
 const filename = path.join(__dirname, 'expense-window.cjs');
 const load = compileFunction(readFileSync(filename, 'utf8') +
-  '\nreturn {layout, privateRoot, installed, wait, request, sameFile, observe, moduleSource, moduleUri, tracker, inspect, setBreakpoint};',
+  '\nreturn {layout, privateRoot, installed, wait, request, sameFile, observe, moduleSource, moduleUri, tracker, inspect, setBreakpoint, previousSession, clearDemoPoint};',
   ['exports','require','__dirname','process','Date'], {filename});
 
 function fixture(temp, platform = process.platform, options = {}) {
@@ -395,6 +395,85 @@ test('a transient missing editor never requests product diagnostics', async () =
   };
   await assert.rejects(p.inspect(), {message:'OTHER_EDITOR_67'});
   assert.equal(reads, 0);
+});
+
+function restartProbe() {
+  const {f, state, uri} = entryProbe();
+  const calls = [];
+  const entry = {frame:5, reference:7};
+  uri.toString = () => uri.query;
+  state.doc = {uri, version:1, isDirty:false};
+  Object.assign(state, {entry, version:1, content});
+  const editor = {document:state.doc, selections:[{}], selection:{active:{line:66}},
+    visibleRanges:[{contains:() => true}]};
+  f.api.window.activeTextEditor = editor;
+  f.api.window.visibleTextEditors = [editor];
+  const old = {closed:true, ended:true, cleanExit:true, disconnected:true, id:'gone', entry:{...entry},
+    doc:{uri:{...uri, query:'session=gone&ref=1', toString:() => 'gone'}},
+    session:{id:'gone', async customRequest(cmd, args) {
+      calls.push(['old', cmd, args]);
+      throw new Error('ended');
+    }}};
+  state.session.customRequest = async (cmd, args) => {
+    calls.push(['new', cmd, args]);
+    if (cmd === 'source') return {content};
+    if (cmd === 'scopes') return {scopes:[{variablesReference:7}]};
+    if (cmd === 'variables') return {variables:[{name:'Действие.document', value:'"RN-002"'}]};
+    throw new Error('unexpected');
+  };
+  return {f, old, state, calls};
+}
+
+test('identical DAP numbers belong to separate installed sessions', async () => {
+  const {f, old, state, calls} = restartProbe();
+  assert.deepEqual(await f.previousSession(state, old), ['source','scopes','variables']);
+  const commands = [['source',{sourceReference:1}], ['scopes',{frameId:5}], ['variables',{variablesReference:7}]];
+  assert.deepEqual(calls, commands.flatMap(([cmd,args]) => [['old',cmd,args],['new',cmd,args]]));
+});
+
+test('a reused session, a leaked reply or an unavailable current adapter rejects the restart', async () => {
+  for (const change of ['session','document','uri','frame','scope','active','absent',
+    'source','scopes','variables','current','stale','wrong']) {
+    const {f, old, state} = restartProbe();
+    if (change === 'session') old.id = old.session.id = state.id;
+    if (change === 'document') old.doc = state.doc;
+    if (change === 'uri') old.doc.uri = state.doc.uri;
+    if (change === 'frame') old.entry.frame++;
+    if (change === 'scope') old.entry.reference++;
+    if (change === 'active') old.ended = false;
+    if (change === 'absent') delete old.session.customRequest;
+    if (['source','scopes','variables'].includes(change)) {
+      old.session.customRequest = async cmd => {
+        if (cmd === change) return {};
+        throw new Error('ended');
+      };
+    }
+    if (change === 'current') state.session.customRequest = async () => ({});
+    if (change === 'stale') state.session.customRequest = async () => { throw new Error('ended'); };
+    if (change === 'wrong') f.api.debug.activeStackItem.session = old.session;
+    await assert.rejects(f.previousSession(state, old));
+  }
+});
+
+test('only a single owned point can be cleared between installed sessions', async () => {
+  for (const change of ['ok', 'none', 'foreign', 'id', 'uri', 'live']) {
+    const {f, state} = restartProbe();
+    Object.assign(state, {cleanExit:true, disconnected:true, ended:true});
+    const debug = f.api.debug;
+    debug.activeDebugSession = change === 'live' ? state.session : undefined;
+    debug.activeStackItem = undefined;
+    const point = {id:'point', enabled:true, location:{uri:state.doc.uri, range:{start:{line:92}}}};
+    debug.breakpoints = [point];
+    if (change === 'none') debug.breakpoints = [];
+    if (change === 'foreign') debug.breakpoints.push({...point, id:'extra'});
+    if (change === 'uri') point.location.uri.query = 'session=other&ref=1';
+    if (change === 'id') debug.breakpoints = [{...point,id:'another'}];
+    const removed = [];
+    debug.removeBreakpoints = items => {removed.push(...items); debug.breakpoints = [];};
+    if (['ok','none'].includes(change)) await f.clearDemoPoint(state, point);
+    else await assert.rejects(f.clearDemoPoint(state, point));
+    assert.deepEqual(removed, change === 'ok' ? [point] : []);
+  }
 });
 
 function breakpointProbe() {

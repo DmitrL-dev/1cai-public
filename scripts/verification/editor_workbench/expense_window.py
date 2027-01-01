@@ -23,7 +23,8 @@ ENTRY_STAGES = (
     "LOST_EDITOR", "LOST_EDITOR_AWAY", "LOST_EDITOR_VISIBLE", "LOST_EDITOR_BLUR", "NATIVE", "REVEALED", "GONE", "FAILED",
 )
 STAGES = {
-    "PROFILE", "ENV", "EXTENSION", "BUSY", "SESSION",
+    "PROFILE", "ENV", "EXTENSION", "BUSY", "SESSION", "CLEAR_POINT",
+    "RESTART_SESSION", "RESTART_SOURCE", "RESTART_SCOPES", "RESTART_VARIABLES",
     "MODEL_REQUEST", "MODEL_REPLY", "MODEL_CHECK", "MODEL_READY",
     "WORKSPACE", "START", "STEP_OVER", "BREAKPOINT", "BREAKPOINT_RETURN", "CONTINUE", "BACK", "STALE",
     "ENTRY_STACK_REQUEST_67", "ENTRY_STACK_REPLY_67", "ENTRY_COLUMN_67",
@@ -56,6 +57,22 @@ def require(condition, stage):
         raise Rejected(stage)
 
 
+def _session(doc, api_version, pins, schema):
+    require(type(doc) is dict, "OBSERVATION")
+    variables = doc.get("variables")
+    require(type(variables) is list and len(variables) == 4 and
+            all(method in ("ide", "custom") for method in variables) and doc.get("breakpoint") == "ide"
+            and doc.get("adapter_exit_observed") is True and type(doc.get("stdout_close_observed")) is bool, "METHOD")
+    return dict(schema=schema, api_version=api_version, **pins, source_reference=1,
+                installed=True, command="rentgenExpense.debugDemo", second_start_refused=True, model_before_entry=True,
+                language="rentgen-expense-bsl", breakpoint_command="editor.debug.action.toggleBreakpoint",
+                disconnect=True, adapter_exit_observed=True, stdout_close_observed=doc["stdout_close_observed"],
+                lines=[67, 71, 93, 92], callers=[48] * 4, reasons=["entry", "step", "breakpoint", "step"],
+                variables=variables, breakpoint="ide", document="RN-002", expected_revision=0,
+                revision=0, sku="CABLE", requested=110000, available=107500, movements=0,
+                stale_frame=True, stale_variables=True, terminated=True)
+
+
 def verify_observation(doc, api_version, pins):
     import json
 
@@ -64,18 +81,13 @@ def verify_observation(doc, api_version, pins):
         label = doc["error"]
         require(isinstance(label, str) and label.removeprefix("TIMEOUT_") in STAGES, "OBSERVER")
         raise Rejected(label)
-    variables = doc.get("variables")
-    require(type(variables) is list and len(variables) == 4 and
-            all(method in ("ide", "custom") for method in variables) and doc.get("breakpoint") == "ide"
-            and doc.get("adapter_exit_observed") is True and type(doc.get("stdout_close_observed")) is bool, "METHOD")
-    expected = dict(schema=1, api_version=api_version, **pins, source_reference=1,
-                    installed=True, command="rentgenExpense.debugDemo", second_start_refused=True, model_before_entry=True,
-                    language="rentgen-expense-bsl", breakpoint_command="editor.debug.action.toggleBreakpoint",
-                    disconnect=True, adapter_exit_observed=True, stdout_close_observed=doc["stdout_close_observed"],
-                    lines=[67, 71, 93, 92], callers=[48] * 4, reasons=["entry", "step", "breakpoint", "step"],
-                    variables=variables, breakpoint="ide", document="RN-002", expected_revision=0,
-                    revision=0, sku="CABLE", requested=110000, available=107500, movements=0,
-                    stale_frame=True, stale_variables=True, terminated=True)
+    expected = _session(doc, api_version, pins, 2)
+    again = doc.get("restart")
+    require(type(again) is dict, "OBSERVATION")
+    expected["restart"] = dict(fresh_session=True, fresh_source_uri=True, points_cleared=True,
+                               reused_numbers=True, old_requests_rejected=["source", "scopes", "variables"],
+                               current_requests_verified=True,
+                               observation=_session(again.get("observation"), api_version, pins, 1))
     # Distinguish booleans from numbers, reject extra fields and all payloads
     # which could smuggle source text, paths or arbitrary variable values.
     require(json.dumps(doc, sort_keys=True) == json.dumps(expected, sort_keys=True), "OBSERVATION")

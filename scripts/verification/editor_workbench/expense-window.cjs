@@ -571,7 +571,55 @@ async function setBreakpoint(state, command) {
   return 'ide';
 }
 
-async function run(state, subscriptions) {
+// Frame, variable and source references are local to the adapter process.
+// At its first stop the second adapter deliberately reuses all three numbers.
+// The host must not route a terminated session's request to the new process.
+async function previousSession(state, old) {
+  stage = 'RESTART_SESSION';
+  live(state);
+  check(old.closed && old.ended && old.disconnected && old.cleanExit && !old.failure && !old.foreign &&
+    old.session.id === old.id && state.session.id === state.id && old.id !== state.id &&
+    old.doc !== state.doc && moduleUri(old.doc.uri, old.id) && moduleUri(state.doc.uri, state.id) &&
+    old.doc.uri.toString() !== state.doc.uri.toString() && old.entry.frame === state.entry.frame &&
+    old.entry.reference === state.entry.reference);
+  const rejected = [];
+  for (const [cmd, args] of [['source',{sourceReference:1}], ['scopes',{frameId:old.entry.frame}],
+    ['variables',{variablesReference:old.entry.reference}]]) {
+    stage = 'RESTART_' + cmd.toUpperCase();
+    live(state);
+    check(debug.activeDebugSession?.id === state.id && typeof old.session.customRequest === 'function');
+    const refused = await old.session.customRequest(cmd, args).then(() => false, () => true);
+    check(refused);
+    rejected.push(cmd);
+    // Pair every refusal with a successful request through the current handle.
+    const result = await request(state, cmd, args);
+    if (cmd === 'source') check(result?.content === state.content);
+    if (cmd === 'scopes') check(result?.scopes?.length === 1 &&
+      result.scopes[0].variablesReference === state.entry.reference);
+    if (cmd === 'variables') check(result?.variables?.some(item =>
+      item.name === 'Действие.document' && JSON.parse(item.value) === 'RN-002'));
+    live(state);
+    check(state.stops.length === 1 && active(state, state.stops[0].frames[0]) &&
+      visible(state, 67) === state.doc && !state.doc.isDirty && state.doc.version === state.version);
+  }
+  return rejected;
+}
+
+async function clearDemoPoint(state, owned) {
+  stage = 'CLEAR_POINT';
+  live(state);
+  check(state.cleanExit && state.disconnected && state.ended && !debug.activeDebugSession);
+  const items = debug.breakpoints;
+  if (items.length) {
+    const [point] = items;
+    check(items.length === 1 && point.id === owned.id && point.enabled &&
+      point.location?.range.start.line === 92 && moduleUri(point.location.uri, state.id));
+    debug.removeBreakpoints([point]);
+  }
+  await wait(state, () => !debug.breakpoints.length && !debug.activeDebugSession && !debug.activeStackItem);
+}
+
+async function run(state, subscriptions, previous) {
   stage = 'ENV';
   check(emptyWindow() && !debug.activeDebugSession && !debug.breakpoints.length && vscode.version === '1.135.0');
   check([cli,scenario,source].every(value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)));
@@ -621,12 +669,17 @@ async function run(state, subscriptions) {
   check(started === true && state.modelReady);
   await wait(state, () => product.isActive && state.session);
   const seen = [await inspect(state, 0, 67, 'entry', product)];
+  state.entry = {frame:seen[0].frame, reference:seen[0].reference};
+  if (previous) state.rejected = await previousSession(state, previous);
   stage = 'BUSY';
   check(await command(launchCommand) === false && debug.activeDebugSession?.id === state.id);
   stage = 'STEP_OVER';
   await command('workbench.action.debug.stepOver');
   seen.push(await inspect(state, 1, 71, 'step'));
   const breakpoint = await setBreakpoint(state, command);
+  const [owned] = debug.breakpoints;
+  check(debug.breakpoints.length === 1 && typeof owned.id === 'string' && owned.id.length > 0 &&
+    owned.enabled && owned.location?.range.start.line === 92 && moduleUri(owned.location.uri, state.id));
   stage = 'CONTINUE';
   await command('workbench.action.debug.continue');
   seen.push(await inspect(state, 2, 93, 'breakpoint'));
@@ -650,6 +703,7 @@ async function run(state, subscriptions) {
   await wait(state, () => state.cleanExit === true);
   stage = 'END';
   check(!debug.activeDebugSession);
+  await clearDemoPoint(state, owned);
   const last = seen[2].locals;
   return {schema:1, installed:true, command:launchCommand, second_start_refused:true, model_before_entry:state.modelReady,
     language:state.doc.languageId, breakpoint_command:'editor.debug.action.toggleBreakpoint',
@@ -673,14 +727,14 @@ async function boundedCleanup(operation) {
   }
 }
 
-async function record(state) {
+async function record(state, previous) {
   const subscriptions = [];
   let timer, result;
   try {
     const timeout = new Promise(resolve => {
-      timer = setTimeout(() => resolve({error:state.failure ?? 'TIMEOUT_' + stage}), 60000);
+      timer = setTimeout(() => resolve({error:state.failure ?? 'TIMEOUT_' + stage}), previous ? 30000 : 60000);
     });
-    result = await Promise.race([run(state, subscriptions), timeout]);
+    result = await Promise.race([run(state, subscriptions, previous), timeout]);
   } catch {
     result = {error:state.failure ?? stage};
   } finally {
@@ -706,7 +760,7 @@ function mayQuit(state) {
 }
 
 async function observe(context) {
-  const state = {stops:[], refused:new Set()};
+  let state = {stops:[], refused:new Set()};
   const owner = await privateWindow(context);
   try {
     if (!mayQuit(state)) {
@@ -714,7 +768,17 @@ async function observe(context) {
       return;
     }
     const profile = await privateRoot(context, owner);
-    const result = await record(state);
+    let result = await record(state);
+    if (!result.error && !state.failure && !state.foreign) {
+      await privateRoot(context, profile);
+      const previous = state;
+      const first = result;
+      state = {stops:[], refused:new Set()};
+      const second = await record(state, previous);
+      result = second.error ? second : {...first, schema:2, restart:{
+        fresh_session:true, fresh_source_uri:true, points_cleared:true, reused_numbers:true,
+        old_requests_rejected:state.rejected, current_requests_verified:true, observation:second}};
+    }
     await privateRoot(context, profile);
     if (!emptyWindow()) state.failure ??= 'WORKSPACE';
     if (debug.activeDebugSession) state.failure ??= 'SESSION';

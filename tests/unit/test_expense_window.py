@@ -15,7 +15,7 @@ PINS = dict(cli_sha256="a" * 64, scenario_sha256="b" * 64, source_sha256="c" * 6
 API = "1.135.0"
 
 
-def observed():
+def session():
     return dict(schema=1, api_version=API, **PINS, source_reference=1, lines=[67, 71, 93, 92],
                 callers=[48] * 4, reasons=["entry", "step", "breakpoint", "step"],
                 variables=["ide", "custom", "ide", "ide"], breakpoint="ide", document="RN-002",
@@ -24,6 +24,38 @@ def observed():
                 disconnect=True, adapter_exit_observed=True, stdout_close_observed=True,
                 expected_revision=0, revision=0, sku="CABLE", requested=110000, available=107500,
                 movements=0, stale_frame=True, stale_variables=True, terminated=True)
+
+
+def observed():
+    result = session()
+    result.update(schema=2, restart=dict(fresh_session=True, fresh_source_uri=True, points_cleared=True,
+                                        reused_numbers=True, old_requests_rejected=["source", "scopes", "variables"],
+                                        current_requests_verified=True, observation=session()))
+    return result
+
+
+@pytest.mark.parametrize("field", [
+    "fresh_session", "fresh_source_uri", "points_cleared", "reused_numbers",
+    "old_requests_rejected", "current_requests_verified", "observation",
+])
+def test_second_session_cannot_be_substituted_or_omitted(field):
+    for value in (None, 1, False, ["source", "scopes"]):
+        receipt = observed()
+        receipt["restart"][field] = value
+        with pytest.raises(window.Rejected):
+            window.verify_observation(receipt, API, PINS)
+
+
+@pytest.mark.parametrize("change", [
+    dict(source_sha256="d" * 64), dict(lines=[67]), dict(stale_variables=False),
+    dict(variables=["custom"] * 3), dict(installed=1), dict(terminated=False),
+    dict(breakpoint="custom"), dict(path="private"), dict(schema=2),
+])
+def test_second_run_requires_all_original_evidence(change):
+    receipt = observed()
+    receipt["restart"]["observation"].update(change)
+    with pytest.raises(window.Rejected):
+        window.verify_observation(receipt, API, PINS)
 
 
 def test_renderer_hints_are_bounded_separate_and_cannot_accept_a_tab(tmp_path, capsys):
@@ -93,6 +125,9 @@ def test_reject_false_or_unbound_dap_receipt(change):
 
 
 @pytest.mark.parametrize("label, code", [
+    ("RESTART_SESSION", "RESTART_SESSION"), ("TIMEOUT_CLEAR_POINT", "TIMEOUT_CLEAR_POINT"),
+    ("RESTART_SOURCE", "RESTART_SOURCE"), ("RESTART_SCOPES", "RESTART_SCOPES"),
+    ("RESTART_VARIABLES", "RESTART_VARIABLES"), ("RESTART_SESSION_private", "OBSERVER"),
     ("ADAPTER_NO_EXIT", "ADAPTER_NO_EXIT"), ("ADAPTER_CLOSE_ENTRY", "ADAPTER_CLOSE_ENTRY"),
     ("ADAPTER_EXIT2_MODEL_CHECK", "ADAPTER_EXIT2_MODEL_CHECK"), ("ADAPTER_EXIT_0", "OBSERVER"),
     ("ADAPTER_SIGNAL_END", "ADAPTER_SIGNAL_END"), ("ADAPTER_ERROR_/tmp", "OBSERVER"),
