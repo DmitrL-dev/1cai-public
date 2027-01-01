@@ -1292,6 +1292,81 @@
     return card;
   }
 
+  function stepPath(path, rule) {
+    const {comparison:pair, original_lines:left, edited_lines:right, common, split} = path;
+    const text = fragment.source.text.split("\n");
+    const statement = (key, line) => key === "edited" && line === rule.line
+      ? rule.edited : text[line - fragment.source.first_line].trim();
+    for (const [lines, run] of [[left, pair.original], [right, pair.edited]]) {
+      if (!Array.isArray(lines) || !lines.length || lines.length > 768 ||
+          lines.at(-1) !== run.decision || lines.filter(line => line === rule.line).length !== run.checks.length ||
+          lines.some(line => !Number.isInteger(line) || !text[line - fragment.source.first_line]?.trim()))
+        throw new Error("Unexpected stock path");
+    }
+    let shared = 0;
+    while (shared < left.length && left[shared] === right[shared]) shared++;
+    if (!shared || common !== shared || (split === null
+        ? shared !== left.length || shared !== right.length
+        : shared >= Math.min(left.length, right.length) || split.line !== left[shared - 1] ||
+          split.visit !== left.slice(0, shared).filter(line => line === split.line).length ||
+          split.original_next !== left[shared] || split.edited_next !== right[shared]))
+      throw new Error("Unexpected transition");
+
+    const box = element("details", "", "step-path");
+    const summary = element("summary", split ? "Где разошлись пути · строка " + split.line : "Путь по строкам совпал");
+    box.append(summary);
+    if (split) {
+      const condition = split.condition;
+      const title = {revision:"Ревизия документа", stock:"Остаток товара", movement:"Движение товара", other:"Условие BSL"}[condition.kind];
+      if (!title || (split.line === rule.line) !== (condition.kind === "stock")) throw new Error("Unknown condition");
+      box.append(element("div", title + " · проход " + split.visit, "path-intro"));
+      const cards = element("div", "", "path-columns");
+      for (const [key, label, next] of [["original", "Исходный код", split.original_next], ["edited", "Копия", split.edited_next]]) {
+        const run = pair[key];
+        const card = element("div", "", "path-side");
+        card.append(element("strong", label + " · " + split.line + " → " + next));
+        const note = value => card.append(element("div", value, "path-value"));
+        if (condition.kind === "revision") {
+          note("Ожидали " + pair.expected_revision + ", в документе " + run.revision_before +
+            (run.revision_before === pair.expected_revision ? ". Ревизия совпала." : ". Ревизия изменилась."));
+        } else if (condition.kind === "stock") {
+          const row = run.checks[split.visit - 1];
+          const unit = " " + product(row.sku).unit;
+          note(row.sku + " · нужно " + quantity(row.requested_milli) + unit +
+            ", есть " + quantity(row.available_milli) + unit);
+        } else if (condition.kind === "movement") {
+          const sku = condition.sku;
+          const row = run.result.movements.find(move => move.sku === sku);
+          const amount = condition[key + "_milli"];
+          if (amount !== (row ? Math.abs(row.delta_milli) : null)) throw new Error("Movement mismatch");
+          note(sku + " · " + (amount === null ? "нет движения" :
+            (row.delta_milli > 0 ? "возврат " : "выдача ") + quantity(amount) + " " + product(sku).unit));
+        }
+        for (const line of [split.line, next]) {
+          const source = element("div", "", "path-source");
+          source.append(element("span", String(line)), element("code", statement(key, line)));
+          card.append(source);
+        }
+        cards.append(card);
+      }
+      box.append(cards);
+    } else {
+      const first = pair.original.reverses_step, second = pair.edited.reverses_step;
+      box.append(element("div", first && second && first !== second
+        ? "Обе версии выполнили одни и те же строки. Исходный код отменил выдачу с шага " + first +
+          ", копия — с шага " + second + "."
+        : "Обе версии выполнили одни и те же строки в одном порядке. Значения на них могут отличаться.", "path-intro"));
+    }
+    const all = element("details", "", "path-all");
+    all.append(element("summary", "Все выполненные строки BSL"));
+    for (const [label, lines] of split ? [["Исходный код", left], ["Копия", right]] : [["Обе версии", left]]) {
+      all.append(element("small", label + " · выполнено строк с повторами " + lines.length),
+        element("div", lines.join(" → "), "path-lines"));
+    }
+    box.append(all);
+    return box;
+  }
+
   // The selection is always evaluated on the verified trial copy. In the
   // active history the same command number may describe a rejected issue.
   function stepPicker(comparison, scenario, change) {
@@ -1324,15 +1399,17 @@
       heading.tabIndex = -1;
       panel.append(heading);
       try {
-        const response = window.expenseStockStep(raw, step);
-        const pair = response.comparison;
-        if (!response.ok || pair.schema !== "rentgen.expense.stock-step/1" || pair.step !== step ||
+        const response = window.expenseStockPath(raw, step);
+        const pair = response.path?.comparison;
+        if (!response.ok || response.path.schema !== "rentgen.expense.stock-path/1" ||
+            pair.schema !== "rentgen.expense.stock-step/1" || pair.step !== step ||
             pair.line !== comparison.rule.line || pair.scenario_sha256 !== comparison.rule.scenario_sha256 ||
             pair.expected_revision !== command.expected_revision) throw new Error("Stock step mismatch");
         const runs = element("div", "", "rule-sides");
         runs.append(stepSide(comparison, pair, "original", "Исходный код", command),
           stepSide(comparison, pair, "edited", "Копия", command));
-        panel.append(element("div", "Ожидаемая ревизия · " + pair.expected_revision), runs);
+        panel.append(element("div", "Ожидаемая ревизия · " + pair.expected_revision), runs,
+          stepPath(response.path, comparison.rule));
       } catch {
         const error = element("div", "Не удалось сверить шаг. Пересчитайте вариант. История не изменилась.");
         error.setAttribute("role", "alert");

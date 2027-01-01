@@ -3,8 +3,38 @@ import {expect} from "@playwright/test";
 import assert from "node:assert/strict";
 import {resolve} from "node:path";
 
+async function checkPath(panel, line, visit, headings, notes, paths, capture) {
+  const box = panel.locator(".step-path");
+  const open = box.locator(":scope > summary");
+  await expect(open).toHaveText("Где разошлись пути · строка " + line);
+  await expect(box).toHaveJSProperty("open", false);
+  await open.press("Enter");
+  await expect(box).toHaveJSProperty("open", true);
+  await expect(box.locator(".path-intro")).toHaveText(visit);
+  const sides = box.locator(".path-side");
+  await expect(sides.locator("strong")).toHaveText(headings);
+  await expect(sides.locator(".path-value")).toHaveText(notes);
+  await expect(box.locator(".path-source code")).toHaveCount(4);
+  assert.ok(await box.evaluate(node => [node, ...node.querySelectorAll(".path-side,.path-source")]
+    .every(part => part.scrollWidth <= part.clientWidth + 1)));
+  if (capture) {
+    await box.evaluate(node => node.scrollIntoView({block:"start"}));
+    await capture();
+  }
+  await box.locator(".path-all summary").press("Enter");
+  if (paths) {
+    await expect(box.locator(".path-lines")).toHaveText([paths.original_lines.join(" → "), paths.edited_lines.join(" → ")]);
+  } else {
+    await expect(box.locator(".path-lines")).toHaveCount(2);
+  }
+  assert.ok(await box.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+  await open.press("Enter");
+  await expect(box).toHaveJSProperty("open", false);
+  return box;
+}
+
 // Reuse the same visible check in the saved page and the Workbook frame.
-export async function checkStockRule(target, expected, comparison, raw, executions) {
+export async function checkStockRule(target, expected, comparison, raw, executions, paths) {
   const panel = target.locator("#stock-rule");
   const result = panel.locator("#stock-rule-result");
   await expect(panel.locator(":scope > summary")).toBeVisible();
@@ -61,9 +91,19 @@ export async function checkStockRule(target, expected, comparison, raw, executio
     assert.deepEqual(await panel.evaluate((node, args) =>
       node.ownerDocument.defaultView.expenseStockStep(...args), [raw, comparison.step]), {ok:true, comparison});
   }
+  assert.deepEqual(paths.map(path => path.comparison), executions);
+  for (const path of paths) {
+    assert.equal(path.schema, "rentgen.expense.stock-path/1");
+    assert.deepEqual(await panel.evaluate((node, args) =>
+      node.ownerDocument.defaultView.expenseStockPath(...args), [raw, path.comparison.step]), {ok:true, path});
+  }
+  assert.deepEqual(await panel.evaluate((node, value) =>
+    node.ownerDocument.defaultView.expenseStockPath(value, 6), JSON.stringify(paths[0])), {ok:false, error:"INVALID_SCENARIO"});
   for (const value of [0, -1, 6.5, "6", 11, 65, 262]) {
     assert.deepEqual(await panel.evaluate((node, args) =>
       node.ownerDocument.defaultView.expenseStockStep(...args), [raw, value]), {ok:false, error:"INVALID_STEP"});
+    assert.deepEqual(await panel.evaluate((node, args) =>
+      node.ownerDocument.defaultView.expenseStockPath(...args), [raw, value]), {ok:false, error:"INVALID_STEP"});
   }
   const selector = result.locator(".step-actions select");
   const details = result.locator("#stock-step-all");
@@ -76,6 +116,12 @@ export async function checkStockRule(target, expected, comparison, raw, executio
     "SWITCH · нужно 2 шт., есть 24 шт.", "CABLE · нужно 107,5 м, есть 107,5 м",
   ]);
   await expect(details.locator(".step-side [data-ok] strong")).toHaveText(["Проведено", "Недостаточно товара на складе"]);
+  const secondGuard = await checkPath(details, 92, "Остаток товара · проход 2",
+    ["Исходный код · 92 → 101", "Копия · 92 → 93"],
+    ["CABLE · нужно 107,5 м, есть 107,5 м", "CABLE · нужно 107,5 м, есть 107,5 м"], paths[0]);
+  await expect(secondGuard.locator(".path-source code")).toHaveText([
+    expected.original, "Для Каждого Позиция Из НачальныеОстатки Цикл", expected.edited, 'Возврат "INSUFFICIENT_STOCK";',
+  ]);
   await selector.selectOption("7");
   await expect(details).toBeEmpty();
   await expect(details).toBeHidden();
@@ -86,10 +132,16 @@ export async function checkStockRule(target, expected, comparison, raw, executio
     "DUCT · нужно 15 м, есть 75 м", "SWITCH · нужно 3 шт., есть 24 шт.", "CABLE · нужно 7,5 м, есть 107,5 м",
   ]);
   await expect(details.locator(".step-side [data-ok] strong")).toHaveText(["Ревизия документа устарела", "Проведено"]);
+  await checkPath(details, 67, "Ревизия документа · проход 1",
+    ["Исходный код · 67 → 68", "Копия · 67 → 71"],
+    ["Ожидали 0, в документе 1. Ревизия изменилась.", "Ожидали 0, в документе 0. Ревизия совпала."], paths[1]);
   await selector.selectOption("10");
   await action.press("Enter");
   await expect(details.locator(".step-side [data-ok] strong")).toHaveText(["Отменяет шаг 6", "Отменяет шаг 7"]);
   await expect(details.locator(".step-side li")).toHaveCount(0);
+  await checkPath(details, 103, "Движение товара · проход 4",
+    ["Исходный код · 103 → 109", "Копия · 103 → 104"],
+    ["DUCT · нет движения", "DUCT · возврат 15 м"], paths[2]);
   await details.locator("button").press("Enter");
   await expect(action).toBeFocused();
   await expect(details).toBeEmpty();
@@ -125,7 +177,7 @@ export async function checkReturnLinks(page, input, copy, expected) {
 
 // Use the embedded teaching example with no file picker. Both saved-page
 // and isolated Workbook checks must finish on the untouched rejection.
-export async function checkReturnExample(root, input, copy, {confirm = false, capture, captureStep} = {}) {
+export async function checkReturnExample(root, input, copy, {confirm = false, capture, captureStep, capturePath} = {}) {
   const el = selector => root.locator(selector);
   const open = el("#example-returns");
   await expect(open).toHaveText("Сравнить возврат 8 м");
@@ -151,10 +203,10 @@ export async function checkReturnExample(root, input, copy, {confirm = false, ca
   await expect(el("#history button")).toHaveCount(9);
   await expect(open).toBeHidden();
   if (capture) await capture();
-  await verifyReturns(el, input, copy, captureStep);
+  await verifyReturns(el, input, copy, captureStep, capturePath);
 }
 
-async function verifyReturns(el, input, copy, captureStep) {
+async function verifyReturns(el, input, copy, captureStep, capturePath) {
   const changes = el("#stock-rule-result .rule-return");
   await expect(changes.locator("h3")).toHaveText([
     "Шаг 5 · Отмена RN-002", "Шаг 8 · Отмена RN-004", "Шаг 9 · Отмена RN-003",
@@ -192,6 +244,9 @@ async function verifyReturns(el, input, copy, captureStep) {
     "CABLE · нужно 8 м, есть 8 м", "CABLE · нужно 8 м, есть 8 м",
   ]);
   await expect(panel.locator("[data-ok] strong")).toHaveText(["Проведено", "Недостаточно товара на складе"]);
+  await checkPath(panel, 92, "Остаток товара · проход 1",
+    ["Исходный код · 92 → 101", "Копия · 92 → 93"],
+    ["CABLE · нужно 8 м, есть 8 м", "CABLE · нужно 8 м, есть 8 м"]);
   await links.nth(1).press("Enter");
   await expect(links.first()).toHaveAttribute("aria-expanded", "false");
   await expect(links.nth(1)).toHaveAttribute("aria-expanded", "true");
@@ -210,9 +265,25 @@ async function verifyReturns(el, input, copy, captureStep) {
   ]);
   assert.ok(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
   if (captureStep) await captureStep();
+  const mismatch = await checkPath(panel, 67, "Ревизия документа · проход 1",
+    ["Исходный код · 67 → 68", "Копия · 67 → 71"],
+    ["Ожидали 0, в документе 1. Ревизия изменилась.", "Ожидали 0, в документе 0. Ревизия совпала."], null, capturePath);
+  const revisionGuard = "Если Действие.expected_revision <> Состояние.Ревизия Тогда";
+  await expect(mismatch.locator(".path-source code")).toHaveText([
+    revisionGuard, 'Возврат "STALE_REVISION";', revisionGuard, 'Проведение = Действие.op = "post";',
+  ]);
   await links.last().press("Enter");
   await expect(panel.locator("[data-ok] strong")).toHaveText(["Отменяет шаг 2", "Отменяет шаг 4"]);
   await expect(panel.locator("li")).toHaveCount(0);
+  const same = panel.locator(".step-path");
+  await expect(same.locator(":scope > summary")).toHaveText("Путь по строкам совпал");
+  await same.locator(":scope > summary").press("Enter");
+  await expect(same.locator(".path-side")).toHaveCount(0);
+  await expect(same.locator(".path-intro")).toHaveText(
+    "Обе версии выполнили одни и те же строки. Исходный код отменил выдачу с шага 2, копия — с шага 4.");
+  await same.locator(".path-all summary").press("Enter");
+  await expect(same.locator(".path-lines")).toHaveText(
+    "67 → 71 → 72 → 74 → 78 → 97 → 101 → 102 → 103 → 104 → 105 → 106 → 109 → 110 → 111 → 112");
   await panel.locator("button").press("Enter");
   await expect(links.last()).toBeFocused();
   await expect(panel).toBeEmpty();
@@ -228,7 +299,7 @@ async function verifyReturns(el, input, copy, captureStep) {
   await el("#copy-close").click();
 }
 
-export async function checkTrial(page, {fits, scenario, expected, copyBytes, rule, stockRegister, stockSteps, output, narrow}) {
+export async function checkTrial(page, {fits, scenario, expected, copyBytes, rule, stockRegister, stockSteps, stockPaths, output, narrow}) {
   const el = selector => page.locator(selector);
   const inspect = el("#inspect-open");
   const inspection = el("#inspect-dialog");
@@ -394,7 +465,7 @@ export async function checkTrial(page, {fits, scenario, expected, copyBytes, rul
   await page.screenshot({path: resolve(output, narrow ? "trial-narrow.png" : "trial.png"), animations: "disabled"});
 
   await expect(save).toBeVisible();
-  await checkStockRule(page, rule, stockRegister, copy.scenario_json, stockSteps);
+  await checkStockRule(page, rule, stockRegister, copy.scenario_json, stockSteps, stockPaths);
   await checkWidth(dialog);
   assert.deepEqual(await snapshot(), before);
   await el("#stock-rule").evaluate(node => node.scrollIntoView({block: "start", behavior: "instant"}));

@@ -661,6 +661,16 @@ dialog .actions { justify-content: flex-end; padding: 18px 0 0; border: 0; }
 .step-side [data-ok="true"] strong { color: var(--green); }
 .step-side [data-ok] small { display: block; margin: 3px 0; }
 .step-comparison [role="alert"] { color: var(--red); margin-top: 8px; }
+.step-path { margin-top: 9px; padding: 3px 12px; border-radius: 7px; background: white; scroll-margin-block: 12px; }
+.path-intro { margin-block: 2px 10px; }
+.path-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(268px, 100%), 1fr)); gap: 14px; }
+.path-side { min-width: 0; display: grid; align-content: start; gap: 6px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.path-source { display: grid; grid-template-columns: 3ch minmax(0, 1fr); gap: 8px; font: 13px/1.55 var(--mono); }
+.path-source span { text-align: right; color: var(--muted); }
+.path-source code { font: inherit; white-space: normal; }
+.path-source:last-child { background: var(--tint); color: var(--blue); border-radius: 5px; margin-inline: -5px; padding: 4px 5px; }
+.path-all { margin-top: 10px; padding: 3px 0; border-top: 1px solid var(--line); }
+.path-lines { margin: 4px 0 12px; font: 13px/1.6 var(--mono); }
 .rule-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(292px, 100%), 1fr)); gap: 8px; }
 .rule-side { font-size: 14px; padding: 10px 12px; border-radius: 7px; background: white; font-variant-numeric: tabular-nums; }
 .rule-side > span { font-size: 13px; color: var(--muted); }

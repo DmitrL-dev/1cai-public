@@ -171,6 +171,35 @@ fn compare_stock_step_matches_the_selected_trial_without_reusing_a_report() {
 }
 
 #[test]
+fn compare_stock_path_accepts_only_a_scenario_and_one_absolute_command_number() {
+    let cmd = "compare-stock-path";
+    let baseline = cli(&[cmd, INPUT_FILE, "6"], b"", 0, "");
+    assert_eq!(baseline, cli(&[cmd, "-", "6"], INPUT, 0, ""));
+    assert!(parse(&baseline)["split"].is_null());
+    let mut value = parse(INPUT);
+    value["commands"][5]["lines"][2]["milli"] = json!(47500);
+    let raw = serde_json::to_vec(&value).unwrap();
+    let path = parse(&cli(&[cmd, "-", "6"], &raw, 0, ""));
+    assert_eq!(
+        path["comparison"],
+        parse(&cli(&["compare-stock-step", "-", "6"], &raw, 0, ""))
+    );
+    assert_eq!(
+        path["split"],
+        json!({"line":92,"visit":2,"original_next":101,"edited_next":93,"condition":{"kind":"stock"}})
+    );
+    for index in ["0", "06", "-1", " 6", "6.0", "11", "65"] {
+        rejected(&[cmd, INPUT_FILE, index], b"", "INVALID_STEP");
+    }
+    rejected(&[cmd, "-", "6"], &baseline, "INVALID_SCENARIO");
+    rejected(
+        &[cmd, INPUT_FILE, "6", "extra"],
+        b"",
+        "USAGE: rentgen-expense --help",
+    );
+}
+
+#[test]
 fn cli_executes_the_client_source_and_exposes_only_the_embedded_fragment() {
     let bsl = cli(&["run-bsl", INPUT_FILE], b"", 0, "");
     assert_eq!(bsl, cli(&["run-bsl", "-"], INPUT, 0, ""));

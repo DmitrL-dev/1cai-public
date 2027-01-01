@@ -265,6 +265,37 @@ jobs:
             [.[1].edited.checks[].sku]==["DUCT","SWITCH","CABLE"] and
             [.[].original.reverses_step]==[null,null,6] and [.[].edited.reverses_step]==[null,null,7] and
             .[2].original.checks==[] and .[2].edited.checks==[]' "$stock_steps"
+          stock_paths=output/expense/stock-paths.jsonl
+          recordings="$RUNNER_TEMP/stock-recordings.jsonl"
+          for step in 6 7 10; do
+            "$cli" debug-bsl "$copy" "$step"
+          done > "$recordings"
+          # The unchanged 50 m example refuses on step 6 and issues on step 7.
+          # Its line order must match the edited 47.5 m trial for these steps.
+          reference="$RUNNER_TEMP/reference-recordings.jsonl"
+          for step in 6 7 10; do
+            "$cli" debug-bsl "$sample" "$step"
+          done > "$reference"
+          for step in 6 7 10; do
+            "$cli" compare-stock-path "$copy" "$step"
+          done > "$stock_paths"
+          jq -se --slurpfile steps "$stock_steps" --slurpfile recordings "$recordings" --slurpfile reference "$reference" '
+            length==3 and map(.comparison)==$steps and
+            map(.original_lines)==[$recordings[].events|map(.line)] and
+            map(.edited_lines)==[$reference[].events|map(.line)] and
+            map(.split)==[
+              {line:92,visit:2,original_next:101,edited_next:93,condition:{kind:"stock"}},
+              {line:67,visit:1,original_next:68,edited_next:71,condition:{kind:"revision"}},
+              {line:103,visit:4,original_next:109,edited_next:104,
+                condition:{kind:"movement",sku:"DUCT",original_milli:null,edited_milli:15000}}] and
+            all(.[]; . as $p | .common as $n | .split as $s |
+              keys==["common","comparison","edited_lines","original_lines","schema","split"] and
+              .schema=="rentgen.expense.stock-path/1" and ($n|type)=="number" and ($n|floor)==$n and $n>=1 and
+              .original_lines[:$n]==.edited_lines[:$n] and .original_lines[$n-1]==$s.line and
+              .original_lines[$n]==$s.original_next and .edited_lines[$n]==$s.edited_next and
+              ([.original_lines[:$n][]|select(.==$s.line)]|length)==$s.visit and
+              all(.original_lines,.edited_lines; length<=768 and all(.[];type=="number" and .==floor and .>=67 and .<=112)) and
+              .original_lines[-1]==$p.comparison.original.decision and .edited_lines[-1]==$p.comparison.edited.decision)' "$stock_paths"
           jq '.new_milli = 47501' rust/posting-core/fixtures/trial.json | "$cli" trial "$sample" - > "$RUNNER_TEMP/refused.json"
           if "$cli" trial-copy "$sample" "$RUNNER_TEMP/refused.json" > "$RUNNER_TEMP/blocked.json" 2> "$RUNNER_TEMP/refusal.txt"; then exit 1; fi
           test ! -s "$RUNNER_TEMP/blocked.json"

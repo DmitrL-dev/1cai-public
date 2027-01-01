@@ -75,6 +75,7 @@ assert.equal(receipt.trial_copy, trial.trial_sha256);
 const stockRule = JSON.parse(verified(artifact("stock-rule.json"), receipt.stock_rule));
 const stockRegister = JSON.parse(verified(artifact("stock-register.json"), receipt.stock_register));
 const stockSteps = verified(artifact("stock-steps.jsonl"), receipt.stock_steps).trimEnd().split("\n").map(row => JSON.parse(row));
+const stockPaths = verified(artifact("stock-paths.jsonl"), receipt.stock_paths).trimEnd().split("\n").map(row => JSON.parse(row));
 const links = receipt.reports.find(row => row.name === "stock-links");
 const returnInput = verified(artifact("stock-links.json"), links.scenario);
 const returnCopy = JSON.parse(returnInput);
@@ -336,7 +337,7 @@ async function checkTrial(page) {
   assert.deepEqual(await snapshot(), before);
   await expect(page.locator("#trial-save")).toBeVisible();
   assert.deepEqual(await page.evaluate(raw => window.expenseStockRule(raw), trialCopy), {ok: true, rule: stockRule});
-  await checkStockRule(page, stockRule, stockRegister, trialCopy, stockSteps);
+  await checkStockRule(page, stockRule, stockRegister, trialCopy, stockSteps, stockPaths);
   await page.locator("#trial-show").press("Enter");
   await expect(page.locator("#trial-json")).toBeFocused();
   await expect(page.locator("#trial-json")).toHaveValue(trialCopy);
@@ -503,7 +504,7 @@ async function exercise(page) {
     latest_step: steps.length, trace_matched: true, reopened_steps: saved.commands.length,
     receipt_verified: true, changed_decision_refused: true,
     example: true, returns_example: true, conditional_shortage: true, conditional_reverse: true,
-    ...printChecks, ...queryChecks, stock_rule_matched: true, stock_register_matched: true, stock_steps_matched: true,
+    ...printChecks, ...queryChecks, stock_rule_matched: true, stock_register_matched: true, stock_steps_matched: true, stock_paths_matched: true,
     trial_matched: true, trial_copy_matched: true, trial_history_intact: true,
     correction_matched: true, correction_refused: true, invalid_utf8_preserved: true, file_reopens: fileReopens,
     replayed: true, posted_revision: 3, cable_milli: 119999,
@@ -591,7 +592,7 @@ try {
     register: receipt.register, saved: savedHash,
     query_input: receipt.query_input, query: receipt.query, print_form: receipt.print_form,
     trial_input: receipt.trial_input, trial: receipt.trial, trial_copy: receipt.trial_copy, stock_rule: receipt.stock_rule,
-    stock_register: receipt.stock_register, stock_steps: receipt.stock_steps, workspace_input: receipt.workspace_input, workspace: receipt.workspace,
+    stock_register: receipt.stock_register, stock_steps: receipt.stock_steps, stock_paths: receipt.stock_paths, workspace_input: receipt.workspace_input, workspace: receipt.workspace,
     advance_history: receipt.advance_history, advanced_workspace: receipt.advanced_workspace,
     application: receipt.application, replay_receipt: receipt.replay_receipt,
     corrected: receipt.corrected, correction_journal: receipt.correction_journal,

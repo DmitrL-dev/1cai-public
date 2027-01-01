@@ -99,6 +99,11 @@ pub extern "C" fn expense_execute(kind: u32, split: usize) -> usize {
                     .map(|comparison| json!({"ok":true, "comparison":comparison})),
                 _ => Err("INVALID_STEP"),
             },
+            20 => match report {
+                [step] => bsl::stock_rule::compare_path(scenario, usize::from(*step))
+                    .map(|path| json!({"ok":true, "path":path})),
+                _ => Err("INVALID_STEP"),
+            },
             _ => Err("INVALID_SCENARIO"),
         }
     } else {

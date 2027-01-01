@@ -49,6 +49,11 @@ const stockStepsBytes = readFileSync(resolve(output, "stock-steps.jsonl"));
 const stockSteps = stockStepsBytes.toString("utf8").trimEnd().split("\n").map(row => JSON.parse(row));
 assert.deepEqual(stockStepsBytes, Buffer.concat([6, 7, 10].map(step =>
   execFileSync(cli, ["compare-stock-step", "-", String(step)], {input: trialCopy, timeout: 10000}))));
+const stockPathsBytes = readFileSync(resolve(output, "stock-paths.jsonl"));
+const stockPaths = stockPathsBytes.toString("utf8").trimEnd().split("\n").map(row => JSON.parse(row));
+assert.deepEqual(stockPathsBytes, Buffer.concat([6, 7, 10].map(step =>
+  execFileSync(cli, ["compare-stock-path", "-", String(step)], {input: trialCopy, timeout: 10000}))));
+assert.deepEqual(stockPaths.map(p => p.comparison), stockSteps);
 assert.deepEqual(execFileSync(cli, ["compare-stock-register", "-"], {input: trialCopy, timeout: 10000}), stockRegisterBytes);
 assert.deepEqual(stockRegister.rule, stockRule);
 assert.deepEqual(stockRegister.original, JSON.parse(execFileSync(cli, ["register", "-", "0", "10"],
@@ -612,7 +617,7 @@ await openOffline("workbook-html", 1280, 970, async page => {
   await expect(frame.locator('#trial-steps > li[data-step="7"]')).toHaveAttribute("data-after", "STALE_REVISION");
   await expect(frame.locator('#trial-steps > li[data-step="10"]')).toContainText("Отменяет шаг 6");
   await expect(frame.locator("#trial-save")).toBeHidden();
-  await checkStockRule(frame, stockRule, stockRegister, trialCopy.toString("utf8"), stockSteps);
+  await checkStockRule(frame, stockRule, stockRegister, trialCopy.toString("utf8"), stockSteps, stockPaths);
   await frame.locator("#trial-show").press("Enter");
   await expect(frame.locator("#trial-json")).toBeFocused();
   await expect(frame.locator("#trial-json")).toHaveValue(trialCopy.toString("utf8"));
@@ -643,7 +648,7 @@ await openOffline("workbook-html", 1280, 970, async page => {
   return {...work, example: true, example_cancelled: true, returns_example: true, workspace: hash(workspace), steps: 10, text_transfer: true, native_session: false, html: hash(unpacked),
     sandbox: "allow-scripts", focus_checked: ["replace", "inspect", "register", "impact", "trial", "compare"],
     trial_history_intact: true, trial_copy: hash(trialCopy), stock_rule: hash(ruleBytes),
-    stock_register: hash(stockRegisterBytes), stock_steps: hash(stockStepsBytes), local_actions: ["new-key", "post-key", "new-click", "post-click"]};
+    stock_register: hash(stockRegisterBytes), stock_steps: hash(stockStepsBytes), stock_paths: hash(stockPathsBytes), local_actions: ["new-key", "post-key", "new-click", "post-click"]};
 });
 
 await openOffline("narrow", 360, 800, async (page, fits) => {
@@ -690,10 +695,10 @@ let downloadedTrial;
 for (const [name, width, height] of [["trial", 1280, 960], ["trial-narrow", 360, 800]]) {
   await openOffline(name, width, height, async (page, fits) => {
     downloadedTrial = await checkTrial(page, {fits, scenario: expected.scenario, expected: trialExpected,
-      copyBytes: trialCopy, rule: stockRule, stockRegister, stockSteps, output, narrow: width === 360});
+      copyBytes: trialCopy, rule: stockRule, stockRegister, stockSteps, stockPaths, output, narrow: width === 360});
     return {steps: expected.trace.steps.length, affected: trialExpected.steps.map(row => row.step),
       stock_rule: hash(ruleBytes), stock_rule_screen: hash(readFileSync(resolve(output, name.replace("trial", "stock-rule") + ".png"))),
-      stock_register: hash(stockRegisterBytes), stock_steps: hash(stockStepsBytes),
+      stock_register: hash(stockRegisterBytes), stock_steps: hash(stockStepsBytes), stock_paths: hash(stockPathsBytes),
       stock_return_screen: hash(readFileSync(resolve(output, name.replace("trial", "stock-return") + ".png"))),
       trial_copy: hash(downloadedTrial), history_intact: true, draft_intact: true, boundary_milli: [47500, 47501],
       screenshot: hash(readFileSync(resolve(output, name + ".png")))};
@@ -750,7 +755,7 @@ await openOffline("stock-links", 1024, 820, async page => {
 
 await openOffline("stock-links-narrow", 360, 800, async (page, fits) => {
   const {input, copy} = returnExample;
-  let screenshot, stepScreen;
+  let screenshot, stepScreen, pathScreen;
   await checkReturnExample(page, input, copy.toString("utf8"), {confirm: true, capture: async () => {
     await fits();
     const result = page.locator("#stock-rule-result");
@@ -759,9 +764,12 @@ await openOffline("stock-links-narrow", 360, 800, async (page, fits) => {
   }, captureStep: async () => {
     await fits();
     stepScreen = hash(await page.screenshot({path: resolve(output, "stock-step-narrow.png"), animations: "disabled"}));
+  }, capturePath: async () => {
+    await fits();
+    pathScreen = hash(await page.screenshot({path: resolve(output, "stock-path-narrow.png"), animations: "disabled"}));
   }});
-  assert.ok(screenshot && stepScreen);
-  return {scenario: hash(input), trial_copy: hash(copy), screenshot, step_screen:stepScreen, history_intact: true,
+  assert.ok(screenshot && stepScreen && pathScreen && stepScreen !== pathScreen);
+  return {scenario: hash(input), trial_copy: hash(copy), screenshot, step_screen:stepScreen, path_screen:pathScreen, history_intact: true,
     cancelled_intact: true, confirmed: true, focus_on_reversal: true};
 });
 
@@ -802,7 +810,7 @@ const receipt = {
   register: hash(readFileSync(resolve(output, "register.json"))),
   query_input: hash(queryInput), query: hash(queryBytes), print_form: hash(printBytes),
   trial_input: hash(trialInput), trial: hash(trialBytes), trial_copy: hash(trialCopy), stock_rule: hash(ruleBytes),
-  stock_register: hash(stockRegisterBytes), stock_steps: hash(stockStepsBytes), workspace_input: hash(workspaceInput), workspace: hash(workspace),
+  stock_register: hash(stockRegisterBytes), stock_steps: hash(stockStepsBytes), stock_paths: hash(stockPathsBytes), workspace_input: hash(workspaceInput), workspace: hash(workspace),
   advance_history: hash(advanceHistory), advanced_workspace: hash(advanced),
   application: hash(appBytes), replay_receipt: hash(replayBytes),
   correction_journal: hash(correctionBytes), prefix: hash(prefix), change: hash(change), corrected: hash(corrected),

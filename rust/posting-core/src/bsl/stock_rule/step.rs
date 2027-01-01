@@ -55,7 +55,7 @@ pub(super) fn guard_values(event: &DebugEvent) -> Result<StockCheck, &'static st
 }
 
 fn execution(
-    recording: DebugReport,
+    recording: &DebugReport,
     report: &Report,
     line: usize,
 ) -> Result<StepExecution, &'static str> {
@@ -88,7 +88,7 @@ fn execution(
         .collect::<Result<Vec<_>, _>>()?;
     let book = register::from_replay(report, 0, report.trace.steps.len())?;
     Ok(StepExecution {
-        source_sha256: recording.source.sha256,
+        source_sha256: recording.source.sha256.clone(),
         revision_before,
         posted_before,
         checks,
@@ -101,6 +101,13 @@ fn execution(
 /// Select by absolute command number. Each recording and its register come
 /// from one evaluation, even for a refusal that leaves all balances unchanged.
 pub fn compare_step(input: &[u8], step: usize) -> Result<StepComparison, &'static str> {
+    recordings(input, step).map(|(comparison, _, _)| comparison)
+}
+
+pub(super) fn recordings(
+    input: &[u8],
+    step: usize,
+) -> Result<(StepComparison, DebugReport, DebugReport), &'static str> {
     let scenario: Scenario = decode(input, MAX_SCENARIO).ok_or("INVALID_SCENARIO")?;
     let (original, left) = debugger::record_with_report(MODULE, scenario, step)?;
     let scenario = &left.scenario;
@@ -120,11 +127,11 @@ pub fn compare_step(input: &[u8], step: usize) -> Result<StepComparison, &'stati
         step,
         line,
         expected_revision: scenario.commands[step - 1].expected_revision,
-        original: execution(original, &left, line)?,
-        edited: execution(edited, &right, line)?,
+        original: execution(&original, &left, line)?,
+        edited: execution(&edited, &right, line)?,
     };
     if serde_json::to_vec(&comparison).map_err(|_| OUTPUT)?.len() > MAX_REPORT {
         return Err("OUTPUT_TOO_LARGE");
     }
-    Ok(comparison)
+    Ok((comparison, original, edited))
 }

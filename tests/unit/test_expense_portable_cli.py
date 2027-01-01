@@ -46,7 +46,7 @@ def test_same_run_and_attempt_are_required_even_for_the_same_commit():
 
 
 def test_each_compared_artifact_is_bound_to_the_linux_replay():
-    fields = ("explanation debug register query_input query trial_input trial trial_copy stock_rule stock_register stock_steps "
+    fields = ("explanation debug register query_input query trial_input trial trial_copy stock_rule stock_register stock_steps stock_paths "
               "workspace_input workspace advance_history advanced_workspace print_form "
               "replay_receipt application notices change prefix corrected").split()
     pins = {key: f"{n:064x}" for n, key in enumerate(fields)}

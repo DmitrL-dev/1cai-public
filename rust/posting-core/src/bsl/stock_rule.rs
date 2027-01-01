@@ -1,6 +1,8 @@
 //! Compare the bundled BSL stock guard with a one-character edit in memory.
 //! No source, expression, balance or previous result can be supplied by the caller.
+mod path;
 mod step;
+pub use path::{compare_path, Condition, PathComparison, Transition};
 pub use step::{compare_step, StepComparison, StepExecution, StockCheck};
 
 use super::{debugger, evaluate, inspect, ledger, Inspection, Source, INVALID, MODULE, OUTPUT};
