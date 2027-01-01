@@ -1,5 +1,5 @@
 'use strict';
-// One installed demo. Neither the command nor launch.json can choose a file,
+// Only installed demos. Neither the command nor launch.json can choose a file,
 // executable, environment, task, adapter server or debug console expression.
 const vscode = require('vscode');
 const {createHash, randomUUID} = require('node:crypto');
@@ -10,10 +10,12 @@ const {debug, workspace} = vscode;
 
 const ID = 'rentgen.expense-debug';
 const COMMAND = 'rentgenExpense.debugDemo';
+const SAVED = ['rentgenExpense.debugSave1', 'rentgenExpense.debugSave2'];
 const TYPE = 'rentgen-expense';
 const PLATFORM = process.platform + '-' + process.arch;
 const WINDOWS = PLATFORM === 'win32-x64';
 const CLI = path.join(__dirname, 'bin', WINDOWS ? 'rentgen-expense.exe' : 'rentgen-expense');
+const SECOND = path.join(__dirname, 'bin', 'rentgen-expense-2');
 const SCENARIO = path.join(__dirname, 'data', 'expense.json');
 const HASH = /^[a-f0-9]{64}$/;
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -75,26 +77,34 @@ async function read(file, limit) {
   }
 }
 
-async function manifest() {
+async function manifest(paired) {
   await directory(__dirname);
   const bytes = await read(path.join(__dirname, 'inputs.json'), 4096);
   const text = bytes.toString('utf8');
   const value = JSON.parse(text);
   const fields = ['cli_sha256','scenario_sha256','source_sha256'];
-  // The five allowed properties are flat and colon-free. A sixth separator
-  // also catches a duplicate key that JSON.parse would otherwise overwrite.
-  check(value?.schema === 1 && typeof value.platform === 'string' && Object.keys(value).length === 5 &&
-    text.split(':').length === 6 && fields.every(key => typeof value[key] === 'string' && HASH.test(value[key])));
+  // Each variant has a flat, closed set of colon-free values. An extra
+  // separator catches duplicate properties hidden by JSON.parse.
+  if (paired) fields.push('build_inputs_id', 'second_cli_sha256', 'second_build_inputs_id');
+  check(value?.schema === (paired ? 2 : 1) && typeof value.platform === 'string' &&
+    Object.keys(value).length === fields.length + 2 && text.split(':').length === fields.length + 3 &&
+    fields.every(key => typeof value[key] === 'string' && value[key].length === 64 && HASH.test(value[key])));
+  if (paired) check(PLATFORM === 'linux-x64' && value.platform === PLATFORM &&
+    value.cli_sha256 !== value.second_cli_sha256 && value.build_inputs_id !== value.second_build_inputs_id);
   return Object.freeze({...value, digest:sha(bytes)});
 }
 
 async function verify(pins) {
-  check((await manifest()).digest === pins.digest);
+  check((await manifest(pins.schema === 2)).digest === pins.digest);
   await directory(path.dirname(SCENARIO));
   check(sha(await read(SCENARIO, 256 * 1024)) === pins.scenario_sha256);
   await directory(path.dirname(CLI));
   if (!WINDOWS) await fs.access(CLI, constants.X_OK);
   check(sha(await read(CLI, 64 * 1024 * 1024)) === pins.cli_sha256);
+  if (pins.schema === 2) {
+    await fs.access(SECOND, constants.X_OK);
+    check(sha(await read(SECOND, 64 * 1024 * 1024)) === pins.second_cli_sha256);
+  }
 }
 
 // The workbench may attach internal metadata. No user launch options survive
@@ -137,7 +147,10 @@ exports.activate = async context => {
   let pending, running, disposed = false;
   const supported = (WINDOWS || PLATFORM === 'linux-x64') && installed(context);
   // Bind inputs.json once per activation, then recheck it at both boundaries.
-  const pins = supported ? await manifest().catch(() => undefined) : undefined;
+  const commands = context.extension?.packageJSON?.contributes?.commands;
+  const paired = Array.isArray(commands) && commands.length === 2 &&
+    SAVED.every((id, i) => commands[i]?.command === id);
+  const pins = supported ? await manifest(paired).catch(() => undefined) : undefined;
 
   function blocked(ownId) {
     if (!supported || (pins && pins.platform !== PLATFORM) || vscode.env.uiKind !== vscode.UIKind.Desktop)
@@ -345,7 +358,7 @@ exports.activate = async context => {
     const doc = await openEntry(uri, current);
     check(doc && current());
     verifyModel(doc, same);
-    const result = await session.customRequest('rentgenModelReady', {sourceSha256:pins.source_sha256});
+    const result = await session.customRequest('rentgenModelReady', {sourceSha256:pins.source_sha256, ...start.binding});
     check(result && typeof result === 'object' && !Array.isArray(result) && !Object.keys(result).length);
   }
 
@@ -377,7 +390,9 @@ exports.activate = async context => {
     }
     const source = frame?.source;
     check(Array.isArray(stack?.stackFrames) && stack.stackFrames.length === 1 && source?.name === 'Module.bsl' && source.path === '/' + source.name &&
-      source.sourceReference === 1 && Array.isArray(source.checksums) && source.checksums.length === 1 &&
+      source.sourceReference === 1 && (paired ? source.adapterData?.buildInputsId === start.binding.buildInputsId &&
+        Object.keys(source.adapterData).length === 1 : !source.adapterData?.buildInputsId) &&
+      Array.isArray(source.checksums) && source.checksums.length === 1 &&
       source.checksums[0]?.algorithm === 'SHA256' && source.checksums[0].checksum === pins.source_sha256 &&
       Number.isSafeInteger(frame.line) && frame.line > 0 &&
       Number.isSafeInteger(frame.column) && frame.column > 0);
@@ -554,7 +569,8 @@ exports.activate = async context => {
         await verify(pins).catch(() => { throw new Error(INVALID); });
         // Workspace, session and authorization may change while hashing.
         if (pending !== start || !belongs(start, session) || blocked(session.id)) throw new Error(COMMAND_ONLY);
-        const adapter = new vscode.DebugAdapterExecutable(CLI, ['dap', SCENARIO, '6'], {cwd:__dirname});
+        const adapter = new vscode.DebugAdapterExecutable(start.second ? SECOND : CLI,
+          ['dap', SCENARIO, '6'], {cwd:__dirname});
         start.session = session;
         return adapter;
       } finally {
@@ -564,14 +580,16 @@ exports.activate = async context => {
     }
   }));
 
-  add(vscode.commands.registerCommand(COMMAND, async (...args) => {
-    if (args.length) return refused(COMMAND_ONLY);
+  async function launch(second, args) {
+    if (args.length) return refused(paired ? 'Запустите отладку сохранения из палитры команд без параметров.' : COMMAND_ONLY);
     if (pending || running) return refused(BUSY);
     const reason = blocked();
     if (reason) return refused(reason);
-    const start = pending = {ticket:randomUUID(), entryStage:'PENDING', previousEditor:vscode.window.activeTextEditor,
+    const binding = paired ? {buildInputsId:second ? pins.second_build_inputs_id : pins.build_inputs_id} : {};
+    const name = paired ? 'Расходная накладная · шаг 6 · сохранение ' + (second ? 2 : 1) : 'Расходная накладная · шаг 6';
+    const start = pending = {second, binding, ticket:randomUUID(), entryStage:'PENDING', previousEditor:vscode.window.activeTextEditor,
       previousTab:vscode.window.tabGroups?.activeTabGroup.activeTab, config:{
-      type:TYPE, request:'launch', name:'Расходная накладная · шаг 6', stopOnEntry:true, rentgenWaitForModel:true,
+      type:TYPE, request:'launch', name, stopOnEntry:true, rentgenWaitForModel:true, ...binding,
       scenarioSha256:pins.scenario_sha256, sourceSha256:pins.source_sha256
     }};
     try {
@@ -593,7 +611,14 @@ exports.activate = async context => {
       pending = undefined;
       if (running !== start) stopOwned(start);
     }
-  }));
+  }
+
+  // The Linux comparison package declares two fixed commands. A workspace
+  // configuration, command argument or environment variable cannot select a build.
+  if (paired) {
+    for (const [index, id] of SAVED.entries())
+      add(vscode.commands.registerCommand(id, (...args) => launch(index === 1, args)));
+  } else add(vscode.commands.registerCommand(COMMAND, (...args) => launch(false, args)));
 
   // Read-only failure context. No source text, identifiers, host paths or
   // error messages escape. Consumers must observe the actual UI separately.

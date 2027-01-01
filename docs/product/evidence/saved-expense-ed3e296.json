@@ -1,0 +1,129 @@
+{
+  "artifact": {
+    "id": 18392645373,
+    "name": "experimental-linux-python-3.11",
+    "bytes": 7384463,
+    "sha256": "64f5c84fa63f93e9a0f939e437754600fc853e39ec89106e0435e51950bfe8e6"
+  },
+  "member": "output/saved-expense.json",
+  "member_sha256": "17bb0c958a5ef8b55bcc0a80f974d30329d9f0431982a611c24121cf7ef386d7",
+  "report": {
+    "builds": [
+      {
+        "build_inputs_id": "de9fbeaa3866b5e4299e0b30937d39bed2d9f92c21d96033d03a136c3696eb97",
+        "executable_sha256": "3837d8f8b5c4b6cbc549dfac1188766fc1135f198cd034217b24e14ba3d07ee1",
+        "ledger_matches": true,
+        "module_input_id": "8d6911739231be8697e8931fa8d052e650dc08b1de96d6a6a3d34c63c09b2086",
+        "other_build_inputs_id": "dc67e40833050094c5a0935eabd9ebcc7850a90b78a07f0c8e3acc8840ae3976",
+        "refusals": [
+          "DAP_INPUT_MISMATCH",
+          "DAP_INPUT_MISMATCH",
+          "DAP_STALE_REFERENCE",
+          "DAP_STALE_REFERENCE",
+          "DAP_INPUT_MISMATCH"
+        ],
+        "revision": 0,
+        "source_sha256": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496",
+        "stacks": [
+          [
+            67,
+            48
+          ],
+          [
+            89,
+            48
+          ]
+        ],
+        "stock_milli": 107500,
+        "transcript_sha256": "6d473e5d0d8acac3eec15a4a0f9d088e160789b4c16daea098337b931067b2a3"
+      },
+      {
+        "build_inputs_id": "dc67e40833050094c5a0935eabd9ebcc7850a90b78a07f0c8e3acc8840ae3976",
+        "executable_sha256": "03e2aaf7bd65ec5ee469d84afb9d21fc5426740223e4dbdeaacba8016533d1e1",
+        "ledger_matches": false,
+        "module_input_id": "f24f72d814be701025024597dfa2973b7f9341015df78cded113fa3513d9b1ed",
+        "other_build_inputs_id": "0b02bcae771650f4f5b2063bfaf926f62adef88444342afeb4b869ff03fd3cb5",
+        "refusals": [
+          "DAP_INPUT_MISMATCH",
+          "DAP_INPUT_MISMATCH",
+          "DAP_STALE_REFERENCE",
+          "DAP_STALE_REFERENCE",
+          "DAP_INPUT_MISMATCH"
+        ],
+        "revision": 1,
+        "source_sha256": "256882406e461560926c649945b5c07d2886408c3a75301f977db36c50b4b37c",
+        "stacks": [
+          [
+            68,
+            49
+          ],
+          [
+            90,
+            49
+          ]
+        ],
+        "stock_milli": 107498,
+        "transcript_sha256": "d77673d4143805f8b743f397202721bef8f77d5e0d5d9a1db38ef32c61decac5"
+      },
+      {
+        "build_inputs_id": "0b02bcae771650f4f5b2063bfaf926f62adef88444342afeb4b869ff03fd3cb5",
+        "executable_sha256": "bda3f64383dc06d5b4691f93438d02f84990ee3aa208d8d71761ce1047f55781",
+        "ledger_matches": false,
+        "module_input_id": "2a90d7d1ca32fd7aed88a29db10b8d2fcd134e105f2ffa7c2caa6b2f0321745d",
+        "other_build_inputs_id": "dc67e40833050094c5a0935eabd9ebcc7850a90b78a07f0c8e3acc8840ae3976",
+        "refusals": [
+          "DAP_INPUT_MISMATCH",
+          "DAP_INPUT_MISMATCH",
+          "DAP_STALE_REFERENCE",
+          "DAP_STALE_REFERENCE",
+          "DAP_INPUT_MISMATCH"
+        ],
+        "revision": 2,
+        "source_sha256": "256882406e461560926c649945b5c07d2886408c3a75301f977db36c50b4b37c",
+        "stacks": [
+          [
+            68,
+            49
+          ],
+          [
+            90,
+            49
+          ]
+        ],
+        "stock_milli": 107498,
+        "transcript_sha256": "8c209078ea50b387664195ac3d9b5c0f63662908f3925af05c95a8a7fb561272"
+      }
+    ],
+    "database_applied": false,
+    "helper_sha256": "30b99b5ddd19792e9119457b92bfe71a6ccd89348ea7b3e356f2eb6bbb6c3544",
+    "invalid_executable_sha256": "f7120525bb0402f46375bbc3b23ca83aa3f00a5673bec466ec8c0f98c7470d14",
+    "lock_sha256": "cc16692b64afef8179eb83d153e9fd830d04f3247e5980bf41f20b28b9913c1b",
+    "mismatched_module_refused": true,
+    "native_session": false,
+    "original_detached": true,
+    "profile": "dev",
+    "proposal_content_id": "b34a3e8f1c0cde079b7f62ec9d547f2a8dfcef6c72ad07b60c0d4c3c5d4a67dc",
+    "release_authority": false,
+    "retained": {
+      "files": 4,
+      "layers": 1,
+      "other_bytes": 3851,
+      "other_sha256": "c54c61bd9745c0de747a263a91dde04a190113f5f6b1e12fbac6b511bc4b9707",
+      "schema": 1,
+      "scope": "retained-sources-v1",
+      "snapshot_input_id": "8d6911739231be8697e8931fa8d052e650dc08b1de96d6a6a3d34c63c09b2086",
+      "source_set_id": "a370cc8e43f827bd918465ef73230f30e0921f22ed72e7166d509507a791138b"
+    },
+    "run": "53111873025/1",
+    "rust": "1.92.0",
+    "scanner_sha256": "33139ffda2eb53b23484b9e1a81130be696250a0b65bb8bd00f34d439a07f792",
+    "scenario_sha256": "6e4673b617382830fa758cb5a41acf015cde778c9324f0db97740af505081abc",
+    "schema": "rentgen.expense.saved-build/1",
+    "scope": "installed-core-linux-owned-dap",
+    "semantic_sha256": "f1803bff09bae0da1e527f3273b866c2ac130e44b5d61f1ce77351a36bb366e3",
+    "source_commit": "ed3e296ac3fe83f2879a6c7e920005d425a677a5",
+    "source_tree": "cf00d0e0b18b0527df09885f4603d828e45c97f6",
+    "verifier_sha256": "c67bf07e148a61f74e53765b6270b2eb0a73c4afad5bc14d47ddec287cd60e2b",
+    "wheel_sha256": "63c3f34c6a7c196cf440d33fbad5743c65d7a0f66b4869a6ff651f7679189308"
+  }
+}

@@ -23,6 +23,7 @@ fn ready(zero: bool) -> Session {
 fn configure(zero: bool) -> Session {
     let mut s = ready(zero);
     let reply = send(&mut s, "launch", json!({"stopOnEntry":true})).unwrap();
+    assert_eq!(reply.len(), 1);
     assert_eq!(reply[0]["event"], "initialized");
     s
 }
@@ -66,15 +67,23 @@ fn an_embedded_save_requires_both_digests_and_the_same_build_on_every_source() {
         wrong[key] = json!(other);
         assert_eq!(send(&mut s, "launch", wrong), Err(bad));
     }
-    send(&mut s, "launch", launch).unwrap();
+    let announcement = send(&mut s, "launch", launch).unwrap();
+    assert_eq!(announcement.len(), 2);
+    assert_eq!(announcement[0]["event"], "initialized");
+    assert_eq!(announcement[1]["event"], "loadedSource");
     send(&mut s, "configurationDone", json!({})).unwrap();
     let mut sources = send(&mut s, "loadedSources", json!({})).unwrap();
     let source = sources[0]["body"]["sources"][0].take();
     assert_eq!(source["adapterData"], json!({"buildInputsId":saved}));
+    assert_eq!(
+        announcement[1]["body"],
+        json!({"reason":"new","source":source})
+    );
     let mut old = source.clone();
     old["adapterData"]["buildInputsId"] = json!(other);
     for request in [
         json!({"sourceReference":1}),
+        json!({"sourceReference":1,"source":{"path":"/Module.bsl","sourceReference":1}}),
         json!({"sourceReference":1,"source":old}),
     ] {
         assert_eq!(send(&mut s, "source", request), Err(STALE));

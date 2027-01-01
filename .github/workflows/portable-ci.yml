@@ -726,9 +726,11 @@ jobs:
               cost)
           ' "$RUNNER_TEMP/plain-source-cost.json"
           mv "$RUNNER_TEMP/plain-source-cost.json" output/plain-source-cost.json
-      - name: Follow two equal saves from installed Core into Cargo and the running DAP stack
+      - name: Follow two equal saves from installed Core into Cargo, DAP and installed VSCodium
         if: matrix.python == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        timeout-minutes: 9
+        timeout-minutes: 13
+        env:
+          RENTGEN_EXPENSE_SCREEN: ${{ runner.environment }}
         shell: bash
         run: |
           set -euo pipefail
@@ -737,11 +739,20 @@ jobs:
           lock=rust/posting-core/Cargo.lock
           scenario=rust/posting-core/fixtures/expense.json
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          for path in "$script" "$lock" "$scenario" "$form" rust/workbench-runtime/tests/fixtures/expense-owner.xml; do
+          window=scripts/verification/editor_workbench
+          for path in "$script" "$lock" "$scenario" "$form" rust/workbench-runtime/tests/fixtures/expense-owner.xml \
+              rust/posting-core/examples/notices.rs LICENSE integrations/expense-debug/{extension.cjs,package.json,build.py,README.md} \
+              "$window"/{expense-window.cjs,expense_window.py,linux_install.py,linux_tree.py,archive.py,inputs.py,run.py} \
+              scripts/verification/owned_editor_binding.py; do
             git show "$GITHUB_SHA:$path" | cmp - "$path"
           done
-          cargo +1.92.0 fetch --locked --manifest-path rust/posting-core/Cargo.toml --target x86_64-unknown-linux-gnu
-          CARGO_NET_OFFLINE=true python -I -B "$script" > "$RUNNER_TEMP/saved-expense.json"
+          cargo +1.92.0 fetch --locked --manifest-path rust/posting-core/Cargo.toml
+          test "$RENTGEN_EXPENSE_SCREEN" = github-hosted
+          screen="$RUNNER_TEMP/expense-screen"
+          mkdir -m 700 "$screen"
+          install -m 600 /dev/null "$screen/Xauthority"
+          CARGO_NET_OFFLINE=true xvfb-run -a -f "$screen/Xauthority" -s "-screen 0 1600x1000x24 -nolisten tcp" \
+            python -I -B "$script" --compare-editor > "$RUNNER_TEMP/saved-expense.json"
           sha256_of() { sha256sum "$1" | cut -d' ' -f1; }
           jq -e --arg sha "$GITHUB_SHA" --arg tree "$(git rev-parse 'HEAD^{tree}')" --arg run "$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" \
             --arg program "$(sha256_of "$script")" --arg lock "$(sha256_of "$lock")" --arg source "$(sha256_of "$form")" \
@@ -771,6 +782,36 @@ jobs:
                 "DAP_STALE_REFERENCE","DAP_STALE_REFERENCE","DAP_INPUT_MISMATCH"]))
           ' "$RUNNER_TEMP/saved-expense.json"
           mv "$RUNNER_TEMP/saved-expense.json" output/saved-expense.json
+          jq -e --slurpfile direct output/saved-expense.json \
+            --arg observer "$(sha256_of "$window/expense-window.cjs")" \
+            --arg verifier "$(sha256_of "$window/expense_window.py")" \
+            --arg builder "$(sha256_of integrations/expense-debug/build.py)" \
+            --arg extension "$(sha256_of integrations/expense-debug/extension.cjs)" '
+            def digest: type=="string" and length==64 and test("^[a-f0-9]+$");
+            def session($i):
+              ($direct[0].builds[$i]) as $build |
+              .schema==(if $i==1 then 4 else 1 end) and .installed==true and .api_version=="1.135.0" and
+              .command==("rentgenExpense.debugSave"+($i|tostring)) and
+              .source_sha256==$build.source_sha256 and .cli_sha256==$build.executable_sha256 and
+              .build_inputs_id==$build.build_inputs_id and .scenario_sha256==$direct[0].scenario_sha256 and
+              .source_reference==1 and .model_before_entry==true and .loaded_before_model==true and
+              .foreign_refused==["source","setBreakpoints"] and .second_start_refused==true and
+              .lines==[68,72,94,93] and .callers==[49,49,49,49] and .reasons==["entry","step","breakpoint","step"] and
+              .document=="RN-002" and .sku=="CABLE" and .requested==110002 and .available==$build.stock_milli and
+              .movements==0 and .breakpoint=="ide" and .stale_frame==true and .stale_variables==true and
+              .terminated==true and .disconnect==true and .adapter_exit_observed==true;
+            .schema==1 and .scope=="expense-saved-installed-vscodium-linux-x64" and
+            .source==$direct[0].source_commit and .tree==$direct[0].source_tree and
+            (.run+"/"+.attempt)==$direct[0].run and .observer_sha256==$observer and
+            .verifier_sha256["expense_window.py"]==$verifier and .builder_sha256==$builder and .extension_sha256==$extension and
+            .process_tree_closed==true and .installed_bytes_rechecked==true and
+            .native_session==false and .database_applied==false and .release_authority==false and
+            (.install|.version=="1.135.06055" and .extension_id=="rentgen.expense-debug" and
+              (.vsix_sha256|digest) and (.extension_tree_sha256|digest)) and
+            (.observation|session(1) and (.restart|.fresh_session==true and .fresh_source_uri==true and
+              .points_cleared==true and .reused_numbers==true and .current_requests_verified==true and
+              .old_requests_rejected==["source","scopes","variables"] and (.observation|session(2))))
+          ' output/saved-editor.json
       - name: Upload scoped evidence and development artifacts
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
@@ -787,6 +828,7 @@ jobs:
             output/semantic-bytes-cost.json
             output/plain-source-cost.json
             output/saved-expense.json
+            output/saved-editor.json
             output/installed-linux-capture/source-pairs.json
             output/installed-linux-capture/metadata-pairs.json
             output/installed-linux-capture/preview-pairs.json

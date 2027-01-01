@@ -191,10 +191,12 @@ def inspect_stack(binary, scenario, proof, other, raw, cwd):
             assert msg["success"] is True
         replies[index] = msg
     assert list(replies) == [1, 2, 3, 5, 6, 7, 8, 4, 9, 10, 11, 12, 13, 14, 15, 16]
-    assert [event["event"] for event in events] == ["initialized", "stopped", "stopped"]
-    assert events[1]["body"]["reason"] == "entry" and replies[12]["seq"] < events[1]["seq"] < replies[13]["seq"]
-    assert events[2]["body"]["reason"] == "breakpoint" and events[2]["body"]["hitBreakpointIds"] == [point]
-    assert replies[14]["seq"] < events[2]["seq"] < replies[15]["seq"]
+    assert [event["event"] for event in events] == ["initialized", "loadedSource", "stopped", "stopped"]
+    assert events[1]["body"] == {"reason": "new", "source": source}
+    assert replies[3]["seq"] < events[0]["seq"] < events[1]["seq"] < replies[5]["seq"]
+    assert events[2]["body"]["reason"] == "entry" and replies[12]["seq"] < events[2]["seq"] < replies[13]["seq"]
+    assert events[3]["body"]["reason"] == "breakpoint" and events[3]["body"]["hitBreakpointIds"] == [point]
+    assert replies[14]["seq"] < events[3]["seq"] < replies[15]["seq"]
     assert replies[5]["body"]["sources"] == [source]
     assert replies[7]["body"]["breakpoints"] == [dict(verified=True, line=point, id=point, source=source)]
     assert replies[10]["body"]["content"].encode() == raw
@@ -215,9 +217,11 @@ def inspect_stack(binary, scenario, proof, other, raw, cwd):
                 refusals=list(failures.values()), other_build_inputs_id=other, transcript_sha256=digest(canonical(messages)))
 
 
-def cargo(stage, target, stamp):
+def cargo(stage, target, stamp, *, notices=False):
     switches = ["cargo", "+1.92.0", "build", "--offline", "--locked", "--bin", "rentgen-expense",
                 "--message-format=json-render-diagnostics", "--manifest-path", PRODUCT / "Cargo.toml"]
+    if notices:
+        switches.extend(["--example", "notices"])
     env = dict(os.environ, CARGO_TARGET_DIR=str(target), CARGO_INCREMENTAL="0",
                CARGO_NET_OFFLINE="true", CARGO_PROFILE_DEV_DEBUG="0", **{STAMP: stamp})
     output = subprocess.check_output(switches, cwd=stage, timeout=150, env=env)
@@ -227,6 +231,9 @@ def cargo(stage, target, stamp):
               and r["target"]["name"] == "rentgen-expense" and r.get("executable")]
     binary = target / "debug/rentgen-expense"
     assert built["fresh"] is False and Path(built["executable"]) == binary
+    if notices:
+        subprocess.run([target / "debug/examples/notices", target.parent / "NOTICES.txt"],
+                       cwd=stage, timeout=45, env=env, check=True, stdout=subprocess.DEVNULL)
     return binary
 
 
@@ -253,7 +260,7 @@ def from_core(temp, wheel, scanner, library, helper):
     return rows
 
 
-def observe(stage, temp, inputs):
+def observe(stage, temp, inputs, *, editor=False):
     target = temp / "objects"
     slot = stage / MODULE
     scenario = stage / PRODUCT / "fixtures/expense.json"
@@ -268,8 +275,16 @@ def observe(stage, temp, inputs):
             # Same bytes. Cargo must recompile for the new operation alone.
             assert slot.read_bytes() == raw
         stamp = f"v1:{pin['build_inputs_id']}:{digest(raw)}"
-        binary = cargo(stage, target, stamp)
+        binary = cargo(stage, target, stamp, notices=editor and i == 0)
         executable = file_hash(binary)
+        if editor and i:
+            # Only retain the exact binaries tested here. The next Cargo invocation
+            # replaces its output, even when the text of the source does not change.
+            program = temp / f"program-{i}"
+            with program.open("xb") as file:
+                file.write(binary.read_bytes())
+                os.fchmod(file.fileno(), 0o500)
+            assert file_hash(program) == executable
         other = inputs[2 if i == 1 else 1]["proof"]["build_inputs_id"]
         observation = inspect_stack(binary, scenario, pin, other, raw, temp)
         assert slot.read_bytes() == raw and file_hash(binary) == executable
@@ -289,11 +304,27 @@ def observe(stage, temp, inputs):
     return builds, file_hash(mismatch)
 
 
+def compare_editor(temp, records):
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "editor_workbench"))
+    try:
+        import expense_window
+    finally:
+        sys.path.pop(0)
+    try:
+        expense_window.main(saved=(temp, records))
+    except expense_window.Rejected as error:
+        raise SystemExit("SAVED_WINDOW_" + str(error)) from None
+    except Exception as error:
+        raise SystemExit(f"SAVED_WINDOW_FAILED {type(error).__name__} {expense_window.failure_site(error)}") from None
+
+
 def main():
     if not __debug__:
         raise RuntimeError("The saved build check needs enabled assertions")
     assert sys.platform == "linux" and os.uname().machine == "x86_64"
     assert sys.version_info[:3] == (3, 11, 15) and os.getuid() and STAMP not in os.environ
+    assert sys.argv[1:] in ([], ["--compare-editor"])
+    compare = bool(sys.argv[1:])
     root = Path.cwd()
     commit = os.environ["GITHUB_SHA"]
     tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"]).decode().strip()
@@ -317,11 +348,14 @@ def main():
         stage = temp / "builder"
         stage.mkdir(mode=0o700)
         raw = subprocess.check_output(["git", "archive", commit, PRODUCT / "Cargo.lock", PRODUCT / "Cargo.toml",
-                                       PRODUCT / "src", PRODUCT / "fixtures", MODULE])
+                                       PRODUCT / "src", PRODUCT / "fixtures", MODULE,
+                                       "LICENSE", PRODUCT / "examples/notices.rs"])
         subprocess.run(["tar", "-x", "-C", stage], input=raw, check=True)
         assert (stage / MODULE).read_bytes() == MODULE.read_bytes()
         inputs = from_core(temp, wheel, scanner, library, helper)
-        builds, mismatch = observe(stage, temp, inputs)
+        builds, mismatch = observe(stage, temp, inputs, editor=compare)
+        if compare:
+            compare_editor(temp, builds[1:])
         assert pins == [file_hash(p) for p in (wheel, scanner, library, helper)]
     selected = inputs[1]["selection"]
     result = dict(schema="rentgen.expense.saved-build/1", scope="installed-core-linux-owned-dap",

@@ -134,6 +134,47 @@ def test_reject_foreign_pins_notices_and_targets(tmp_path, notices):
         builder.build_bytes(cli, notices, "linux-x64", pin)
 
 
+def test_two_linux_saves_are_ordered_distinct_and_keep_one_source(tmp_path, notices):
+    paths = [tmp_path / "one", tmp_path / "two"]
+    records = []
+    for i, path in enumerate(paths, 1):
+        payload = elf() + bytes([i])
+        path.write_bytes(payload)
+        records.append(dict(revision=i, build_inputs_id=digest(bytes([i])),
+                            executable_sha256=digest(payload), source_sha256=digest(b"same")))
+    build = builder.build_saved_bytes
+    one, two = records
+    raw = build(*paths, notices, records)
+    assert raw == build(*paths, notices, records)
+    names = ["extension/bin/rentgen-expense", "extension/bin/rentgen-expense-2"]
+    with ZipFile(BytesIO(raw)) as reader:
+        assert len(reader.infolist()) == 11
+        assert sorted(i.filename for i in reader.infolist() if i.external_attr >> 16 == 0o100755) == names
+        assert [reader.read(n) for n in names] == [p.read_bytes() for p in paths]
+        types = ElementTree.fromstring(reader.read("[Content_Types].xml"))
+        assert [x.get("PartName") for x in types.findall("{*}Override")] == ["/" + n for n in names]
+        package = json.loads(reader.read("extension/package.json"))
+        commands = ["rentgenExpense.debugSave1", "rentgenExpense.debugSave2"]
+        assert [c["command"] for c in package["contributes"]["commands"]] == commands
+        assert package["activationEvents"] == ["onCommand:" + c for c in commands] + ["onDebug"]
+        assert json.loads(reader.read("extension/inputs.json")) == dict(
+            schema=2, platform="linux-x64", cli_sha256=one["executable_sha256"],
+            second_cli_sha256=two["executable_sha256"], source_sha256=digest(b"same"),
+            build_inputs_id=one["build_inputs_id"], second_build_inputs_id=two["build_inputs_id"],
+            scenario_sha256=digest((CORE / "fixtures/expense.json").read_bytes()))
+    for bad in [[], [one], [two, one], [dict(one, revision=True), two],
+                [one, dict(two, build_inputs_id=one["build_inputs_id"])],
+                [one, dict(two, executable_sha256=one["executable_sha256"])],
+                [one, dict(two, build_inputs_id="F" * 64)], [one, dict(two, source_sha256=digest(b"other"))]]:
+        with pytest.raises(ValueError):
+            build(*paths, notices, bad)
+    with pytest.raises(ValueError, match="SHA-256"):
+        build(*reversed(paths), notices, records)
+    paths[1].write_bytes(pe())
+    with pytest.raises(ValueError, match="executable format"):
+        build(*paths, notices, [one, dict(two, executable_sha256=digest(pe()))])
+
+
 def test_command_writes_only_a_new_verified_output(tmp_path, notices):
     cli = tmp_path / "cli"
     cli.write_bytes(elf())

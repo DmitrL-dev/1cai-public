@@ -21,7 +21,7 @@ fn page(args: &Value, start_key: &str, count_key: &str) -> Result<(usize, usize)
 }
 
 impl Session {
-    fn source(&self) -> Value {
+    pub(super) fn source(&self) -> Value {
         // The editor uses this label for its debug URI. Only sourceReference
         // identifies the embedded bytes, and the label is never opened on disk.
         let mut source = json!({"name":MODULE,"path":VIRTUAL_PATH,"sourceReference":SOURCE,"checksums":[

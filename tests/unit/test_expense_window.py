@@ -34,6 +34,42 @@ def observed():
     return result
 
 
+def test_paired_editor_requires_both_launch_identities_and_each_refusal():
+    pins = dict(PINS, second_cli_sha256="d" * 64, build_inputs_id="e" * 64, second_build_inputs_id="f" * 64)
+    doc = observed()
+    doc["schema"] = 4
+    second = doc["restart"]["observation"]
+    for i, session_doc in enumerate((doc, second), 1):
+        key = "" if i == 1 else "second_"
+        session_doc.update(cli_sha256=pins[key + "cli_sha256"], command="rentgenExpense.debugSave" + str(i),
+                           build_inputs_id=pins[key + "build_inputs_id"], loaded_before_model=True,
+                           foreign_refused=["source", "setBreakpoints"], lines=[68, 72, 94, 93],
+                           callers=[49] * 4, requested=110002, available=107498)
+    assert window.verify_observation(doc, API, pins, paired=True) == doc
+    with pytest.raises(window.Rejected, match="^OBSERVATION$"):
+        window.verify_observation(doc, API, pins, keyboard=True, paired=True)
+    with pytest.raises(window.Rejected, match="^OBSERVATION$"):
+        window.verify_observation(doc, API, PINS)
+    for key in ("cli_sha256", "build_inputs_id"):
+        with pytest.raises(window.Rejected, match="^PINS$"):
+            window.verify_observation(doc, API, {**pins, key: pins["second_" + key]}, paired=True)
+    for entry in (doc, second):
+        for field, bad in (("requested", 110000), ("available", 107500), ("callers", [48] * 4),
+                           ("lines", [67, 71, 93, 92]), ("loaded_before_model", 1), ("build_inputs_id", "a" * 64),
+                           ("foreign_refused", ["source"]), ("command", "rentgenExpense.debugDemo")):
+            saved = entry[field]
+            entry[field] = bad
+            with pytest.raises(window.Rejected, match="^OBSERVATION$"):
+                window.verify_observation(doc, API, pins, paired=True)
+            entry[field] = saved
+    for key in ("command", "cli_sha256", "build_inputs_id"):
+        saved = second[key]
+        second[key] = doc[key]
+        with pytest.raises(window.Rejected, match="^OBSERVATION$"):
+            window.verify_observation(doc, API, pins, paired=True)
+        second[key] = saved
+
+
 def test_keyboard_evidence_is_required_only_on_the_second_linux_launch():
     receipt = observed()
     with pytest.raises(window.Rejected, match="^OBSERVATION$"):
@@ -292,9 +328,18 @@ def test_real_editor_uses_same_run_adapter_without_workspace_program():
     probe = (window.HERE / "expense-window.cjs").read_text("utf-8")
     assert all(name not in probe for name in ("DebugAdapterExecutable", "startDebugging(",
                                                "registerDebugConfigurationProvider", "openTextDocument(",
-                                               "showTextDocument(", "request(state, 'source'",
+                                               "showTextDocument(",
                                                "request(state, 'stackTrace'", "registerTextDocumentContentProvider"))
-    assert "command(launchCommand)" in probe
+    # A saved-build refusal and reread must never prime the workbench's source
+    # provider. First require the visible model and both frames in the live IDE.
+    before, after = probe.split("async function rejectOtherBuild(state) {")
+    checks, rest = after.split("async function previousSession(state, old) {")
+    assert "request(state, 'source'" not in before + rest
+    assert checks.count("request(state, 'source'") == 1
+    assert checks.index("state.modelReady") < checks.index("visible(state,") < checks.index("request(state, 'source'")
+    assert rest.index("command(launchCommand)") < rest.index("await inspect(state, 0") < rest.index(
+        "if (state.save) state.crossed = await rejectOtherBuild(state)")
+    assert "const launchCommand = state.save?.command ?? 'rentgenExpense.debugDemo';" in rest
     root = Path(__file__).resolve().parents[2]
     assert root == window.ROOT
     workflow = yaml.safe_load((root / ".github/workflows/expense.yml").read_text("utf-8"))

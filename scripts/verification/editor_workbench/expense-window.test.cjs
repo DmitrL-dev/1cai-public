@@ -10,7 +10,7 @@ const path = require('node:path');
 const {compileFunction} = require('node:vm');
 const filename = path.join(__dirname, 'expense-window.cjs');
 const load = compileFunction(readFileSync(filename, 'utf8') +
-  '\nreturn {layout, privateRoot, installed, wait, request, sameFile, observe, moduleSource, moduleUri, tracker, inspect, setBreakpoint, previousSession, clearDemoPoint, keyTarget, observeKey};',
+  '\nreturn {savedBuild, layout, privateRoot, installed, wait, request, sameFile, observe, moduleSource, moduleUri, tracker, inspect, setBreakpoint, previousSession, clearDemoPoint, keyTarget, observeKey};',
   ['exports','require','__dirname','process','Date'], {filename});
 
 function fixture(temp, platform = process.platform, options = {}) {
@@ -103,6 +103,58 @@ function sourceProbe(clock) {
         body:{mimeType:'text/x-rentgen-expense-bsl', content, ...change}});
     }};
 }
+
+test('saved sources carry the exact same build from announcement through model readiness', () => {
+  const env = {RENTGEN_EXPENSE_CLI_SHA256:'a'.repeat(64), RENTGEN_EXPENSE_SECOND_CLI_SHA256:'b'.repeat(64),
+    RENTGEN_EXPENSE_BUILD_INPUTS_ID:'c'.repeat(64), RENTGEN_EXPENSE_SECOND_BUILD_INPUTS_ID:'d'.repeat(64),
+    RENTGEN_EXPENSE_SOURCE_SHA256:checksum, RENTGEN_EXPENSE_SCENARIO_SHA256:scenarioHash};
+  const f = fixture('/runner', 'linux', {env});
+  for (const second of [false, true]) {
+    for (const variant of ['ok','missing','repeated','foreign','bare','stale','wrongReady','accepted','wrongError']) {
+      const save = f.savedBuild(second);
+      assert.equal(save.command, second ? 'rentgenExpense.debugSave2' : 'rentgenExpense.debugSave1');
+      assert.equal(save.id, second ? env.RENTGEN_EXPENSE_SECOND_BUILD_INPUTS_ID : env.RENTGEN_EXPENSE_BUILD_INPUTS_ID);
+      const state = {save, stops:[]};
+      const probe = f.tracker(state);
+      const request = (seq, command, args) => probe.onWillReceiveMessage({type:'request', seq, command, arguments:args});
+      const reply = (seq, command, body) => probe.onDidSendMessage({type:'response', request_seq:seq, command, success:true, body});
+      const src = {name:'Module.bsl', path:'/Module.bsl', sourceReference:1,
+        checksums:[{algorithm:'SHA256', checksum}], adapterData:{buildInputsId:save.id}};
+      const other = {...src, adapterData:{buildInputsId:save.other}};
+      request(1, 'launch', save.config);
+      const loaded = {type:'event', event:'loadedSource', body:{reason:'new', source:variant === 'foreign' ? other : src}};
+      if (variant !== 'missing') probe.onDidSendMessage(loaded);
+      if (variant === 'repeated') probe.onDidSendMessage(loaded);
+      reply(1, 'launch', {});
+      request(2, 'source', {sourceReference:1, source:variant === 'bare' ? undefined : variant === 'stale' ? other : src});
+      reply(2, 'source', {mimeType:'text/x-rentgen-expense-bsl', content});
+      request(3, 'rentgenModelReady', {sourceSha256:checksum, buildInputsId:variant === 'wrongReady' ? save.other : save.id});
+      reply(3, 'rentgenModelReady', {});
+      if (!['ok','accepted','wrongError'].includes(variant)) {
+        assert.ok(state.failure, variant);
+        continue;
+      }
+      assert.equal(state.modelReady, true);
+      assert.equal(state.content, content);
+      assert.equal(state.failure, undefined);
+      for (const [i, cmd] of ['source','setBreakpoints'].entries()) {
+        state.foreignProbe = {cmd};
+        request(4+i, cmd, {source:other, ...(i ? {breakpoints:[{line:94}]} : {sourceReference:1})});
+        probe.onDidSendMessage({type:'response', command:cmd, request_seq:4+i, success:variant === 'accepted',
+          message:variant === 'wrongError' ? 'DAP_INVALID_REQUEST' : 'DAP_STALE_REFERENCE'});
+        if (variant === 'ok') {
+          assert.equal(state.foreignProbe.refused, true);
+          assert.equal(state.failure, undefined);
+        } else assert.ok(state.failure, variant);
+      }
+    }
+  }
+  for (const bad of [{RENTGEN_EXPENSE_SECOND_CLI_SHA256:env.RENTGEN_EXPENSE_CLI_SHA256},
+    {RENTGEN_EXPENSE_SECOND_BUILD_INPUTS_ID:env.RENTGEN_EXPENSE_BUILD_INPUTS_ID},
+    {RENTGEN_EXPENSE_BUILD_INPUTS_ID:undefined}]) {
+    assert.throws(() => fixture('/runner', 'linux', {env:{...env,...bad}}).savedBuild(false));
+  }
+});
 
 test('only a verified source followed by one ready reply permits the first stop', () => {
   for (const variant of ['ok', 'early', 'pending', 'wrong', 'missing', 'late', 'repeat', 'denied', 'cleanup']) {

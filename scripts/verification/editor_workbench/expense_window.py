@@ -75,21 +75,51 @@ def _session(doc, api_version, pins, schema):
                 stale_frame=True, stale_variables=True, terminated=True)
 
 
-def verify_observation(doc, api_version, pins, *, keyboard=False):
+def _saved_sessions(doc, api_version, pins):
+    fields = {"cli_sha256", "source_sha256", "scenario_sha256", "build_inputs_id",
+              "second_cli_sha256", "second_build_inputs_id"}
+    require(set(pins) == fields and
+            all(isinstance(v, str) and re.fullmatch("[a-f0-9]{64}", v) for v in pins.values()) and
+            pins["cli_sha256"] != pins["second_cli_sha256"] and
+            pins["build_inputs_id"] != pins["second_build_inputs_id"], "PINS")
+
+    def expected(value, index):
+        prefix = "" if index == 1 else "second_"
+        identity = {"cli_sha256": pins[prefix + "cli_sha256"], "source_sha256": pins["source_sha256"],
+                    "scenario_sha256": pins["scenario_sha256"]}
+        session = _session(value, api_version, identity, 4 if index == 1 else 1)
+        session.update(build_inputs_id=pins[prefix + "build_inputs_id"], loaded_before_model=True,
+                       command="rentgenExpense.debugSave" + str(index), lines=[68, 72, 94, 93],
+                       callers=[49] * 4, requested=110002, available=107498,
+                       foreign_refused=["source", "setBreakpoints"])
+        return session
+
+    return expected(doc, 1), expected(doc["restart"].get("observation"), 2)
+
+
+def verify_observation(doc, api_version, pins, *, keyboard=False, paired=False):
     import json
 
     require(type(doc) is dict, "OBSERVATION")
     if set(doc) == {"error"}:
         label = doc["error"]
-        require(isinstance(label, str) and label.removeprefix("TIMEOUT_") in STAGES, "OBSERVER")
+        labels = STAGES
+        if paired:
+            labels = labels | {"FOREIGN_BUILD", "DAP_LOADEDSOURCE"} | {
+                re.sub(r"_(67|71|92|93)$", lambda m: "_" + str(int(m[1]) + 1), item) for item in STAGES
+            }
+        require(isinstance(label, str) and label.removeprefix("TIMEOUT_") in labels, "OBSERVER")
         raise Rejected(label)
-    expected = _session(doc, api_version, pins, 3 if keyboard else 2)
     again = doc.get("restart")
-    require(type(again) is dict, "OBSERVATION")
+    require(type(again) is dict and not (paired and keyboard), "OBSERVATION")
+    if paired:
+        expected, restart = _saved_sessions(doc, api_version, pins)
+    else:
+        expected = _session(doc, api_version, pins, 3 if keyboard else 2)
+        restart = _session(again.get("observation"), api_version, pins, 1)
     expected["restart"] = dict(fresh_session=True, fresh_source_uri=True, points_cleared=True,
                                reused_numbers=True, old_requests_rejected=["source", "scopes", "variables"],
-                               current_requests_verified=True,
-                               observation=_session(again.get("observation"), api_version, pins, 1))
+                               current_requests_verified=True, observation=restart)
     if keyboard:
         expected["restart"]["shortcuts"] = [
             dict(key="F10", line=67, request="next"),
@@ -161,12 +191,12 @@ def renderer_hints(user_data):
     return ",".join(name for name, marker in markers if marker in errors) or "UNCLASSIFIED"
 
 
-def verify_closed_window(doc, api_version, pins, user_data, *, keyboard=False):
+def verify_closed_window(doc, api_version, pins, user_data, *, keyboard=False, paired=False):
     try:
-        return verify_observation(doc, api_version, pins, keyboard=keyboard)
+        return verify_observation(doc, api_version, pins, keyboard=keyboard, paired=paired)
     except Rejected as error:
         if str(error).removeprefix("TIMEOUT_").startswith(("TAB_", "NO_EDITOR_", "MODEL_", "ADAPTER_")):
-            print("EXPENSE_RENDERER_HINTS=" + renderer_hints(user_data), flush=True)
+            print("EXPENSE_RENDERER_HINTS=" + renderer_hints(user_data), file=sys.stderr if paired else sys.stdout, flush=True)
         raise
 
 
@@ -254,9 +284,11 @@ def observation_path(profile, original, status):
     return profile / "observation.json"
 
 
-def main():
+def main(*, saved=None):
+    paired = saved is not None
     require(sys.platform == "linux" and os.uname().machine == "x86_64" and os.getuid() != 0
-            and os.environ.get("GITHUB_ACTIONS") == "true" and not sys.argv[1:], "HOST")
+            and os.environ.get("GITHUB_ACTIONS") == "true" and
+            sys.argv[1:] == (["--compare-editor"] if paired else []), "HOST")
     sys.path.insert(0, str(HERE))
     try:
         import linux_install as editor
@@ -274,18 +306,11 @@ def main():
         require(binding.git("show", sha + ":" + name) == raw, "CHECKOUT")
         return raw
 
-    cli = ROOT / "output/expense/rentgen-expense"
-    editor._plain(cli.parent)
-    editor._regular(cli)
-    binary = binding.read(cli, 64 * binding.MIB)
-    require(binding.digest(binary) == os.environ["RENTGEN_CLI_SHA256"], "CLI")
     module = checkout(MODULE)
     scenario = checkout(SCENARIO)
     observer = checkout(VERIFIERS + "/expense-window.cjs")
     support = {name: binding.digest(checkout(VERIFIERS + "/" + name)) for name in
                ("expense_window.py", "linux_install.py", "linux_tree.py", "archive.py", "inputs.py")}
-    pins = dict(cli_sha256=binding.digest(binary), scenario_sha256=binding.digest(scenario),
-                source_sha256=binding.digest(module))
     temp = Path(os.environ["RUNNER_TEMP"])
     editor._plain(temp)
     root = temp / "expense-codium"
@@ -301,12 +326,33 @@ def main():
     }
     for path, (raw, mode) in bundle.items():
         private(path, raw, mode)
-    package = ROOT / "output/expense-debug-linux-x64.vsix"
-    editor._regular(package)
-    raw = binding.read(package, 70 * binding.MIB)
     builder = inputs.load(ROOT / "integrations/expense-debug/build.py", "expense_build")
-    rebuilt = builder.build_bytes(cli, cli.with_name("NOTICES.txt"), TARGET, pins["cli_sha256"])
-    require(raw == rebuilt, "PACKAGE")
+    if paired:
+        folder, records = saved
+        editor._plain(folder)
+        first, second = records
+        package = folder / "expense-two-saves.vsix"
+        pins = dict(cli_sha256=first["executable_sha256"], second_cli_sha256=second["executable_sha256"],
+                    build_inputs_id=first["build_inputs_id"], second_build_inputs_id=second["build_inputs_id"],
+                    scenario_sha256=binding.digest(scenario), source_sha256=first["source_sha256"])
+        require(pins["source_sha256"] != binding.digest(module), "SOURCE")
+        parts = (folder / "program-1", folder / "program-2", folder / "NOTICES.txt", records)
+        private(package, builder.build_saved_bytes(*parts), 0o400)
+        raw = binding.read(package, 134 * binding.MIB)
+        require(raw == builder.build_saved_bytes(*parts), "PACKAGE")
+    else:
+        cli = ROOT / "output/expense/rentgen-expense"
+        editor._plain(cli.parent)
+        editor._regular(cli)
+        binary = binding.read(cli, 64 * binding.MIB)
+        require(binding.digest(binary) == os.environ["RENTGEN_CLI_SHA256"], "CLI")
+        pins = dict(cli_sha256=binding.digest(binary), scenario_sha256=binding.digest(scenario),
+                    source_sha256=binding.digest(module))
+        package = ROOT / "output/expense-debug-linux-x64.vsix"
+        editor._regular(package)
+        raw = binding.read(package, 70 * binding.MIB)
+        rebuilt = builder.build_bytes(cli, cli.with_name("NOTICES.txt"), TARGET, pins["cli_sha256"])
+        require(raw == rebuilt, "PACKAGE")
     archive = root / "editor.tar.gz"
     editor._download(archive)
     entries = editor._inventory(archive, root / "editor")
@@ -320,18 +366,23 @@ def main():
                 files["data/expense.json"]["sha256"] == pins["scenario_sha256"], "PAYLOAD")
         extension = root / "extensions" / DIRECTORY
         require(os.access(extension / "bin/rentgen-expense", os.X_OK), "EXECUTE")
+        if paired:
+            require(files["bin/rentgen-expense-2"]["sha256"] == pins["second_cli_sha256"] and
+                    os.access(extension / "bin/rentgen-expense-2", os.X_OK), "PAYLOAD")
         require(binding.decoded(binding.read(extension / "inputs.json", 4096))
-                == dict(schema=1, platform=TARGET, **pins), "PINS")
+                == dict(schema=2 if paired else 1, platform=TARGET, **pins), "PINS")
         return editor._receipt(files)
 
     installed_tree = verify_install()
     keyboard = Path("/usr/bin/xdotool")
-    driver_sha256 = binding.digest(binding.read(keyboard, 2 * binding.MIB))
+    driver_sha256 = None if paired else binding.digest(binding.read(keyboard, 2 * binding.MIB))
     status = run_editor(root, profile, pins, title)
-    require(driver_sha256 == binding.digest(binding.read(keyboard, 2 * binding.MIB)), "KEY_WINDOW")
+    if not paired:
+        require(driver_sha256 == binding.digest(binding.read(keyboard, 2 * binding.MIB)), "KEY_WINDOW")
     result = observation_path(profile, original, status)
     observation = verify_closed_window(binding.decoded(checked(binding, result, 0o600, 4096)),
-                                       editor.PIN["api_version"], pins, root / "user-data", keyboard=True)
+                                       editor.PIN["api_version"], pins, root / "user-data",
+                                       keyboard=not paired, paired=paired)
     require(commit == editor._editor(root / "editor", entries), "EDITOR")
     require(installed_tree == verify_install() and raw == binding.read(package, len(raw)), "INSTALLED")
     for path, (expected, mode) in bundle.items():
@@ -341,13 +392,18 @@ def main():
                    editor_tree_sha256=editor._receipt(entries), extension_id=IDENTITY,
                    extension_version=VERSION, extension_tree_sha256=installed_tree,
                    vsix_sha256=binding.digest(raw))
-    inputs.save(ROOT / "output/expense-window.json",
-                dict(schema=1, source=sha, tree=tree, run=run, attempt=attempt,
-                     scope="expense-dap-installed-vscodium-linux-x64", install=install,
-                     xdotool_sha256=driver_sha256,
-                     observer_sha256=binding.digest(observer), verifier_sha256=support,
-                     observation=observation, process_tree_closed=True, installed_bytes_rechecked=True,
-                     native_session=False))
+    receipt = dict(schema=1, source=sha, tree=tree, run=run, attempt=attempt, install=install,
+                   observer_sha256=binding.digest(observer), verifier_sha256=support,
+                   observation=observation, process_tree_closed=True, installed_bytes_rechecked=True,
+                   native_session=False)
+    if paired:
+        receipt.update(scope="expense-saved-installed-vscodium-linux-x64", release_authority=False,
+                       database_applied=False, builder_sha256=binding.digest(checkout("integrations/expense-debug/build.py")),
+                       extension_sha256=binding.digest(checkout("integrations/expense-debug/extension.cjs")))
+        inputs.save(ROOT / "output/saved-editor.json", receipt)
+    else:
+        receipt.update(scope="expense-dap-installed-vscodium-linux-x64", xdotool_sha256=driver_sha256)
+        inputs.save(ROOT / "output/expense-window.json", receipt)
 
 
 def failure_site(error):

@@ -17,6 +17,7 @@ const windows = process.platform === 'win32';
 const system = windows ? 'win32' : 'linux';
 const type = 'rentgen-expense';
 const command = 'rentgenExpense.debugDemo';
+const savedCommands = ['rentgenExpense.debugSave1', 'rentgenExpense.debugSave2'];
 const registration = () => ({dispose() {}});
 
 function event(f, name) {
@@ -37,15 +38,19 @@ async function fixture(t, options = {}) {
   const cli = path.join(root, 'bin', windows ? 'rentgen-expense.exe' : 'rentgen-expense');
   const input = path.join(root, 'data', 'expense.json');
   const manifest = path.join(root, 'inputs.json');
+  const second = path.join(root, 'bin', 'rentgen-expense-2');
+  const pair = options.paired ? {schema:2, platform:'linux-x64', second_cli_sha256:sha('second bytes'),
+    build_inputs_id:sha('first'), second_build_inputs_id:sha('second')} : {};
   const pins = {schema:1, platform:system + '-x64', cli_sha256:sha('test bytes'),
-    scenario_sha256:sha('scenario'), source_sha256:sha('\uFEFF' + entryText), ...options.pins};
+    scenario_sha256:sha('scenario'), source_sha256:sha('\uFEFF' + entryText), ...pair, ...options.pins};
   await fs.mkdir(path.dirname(cli));
   await fs.mkdir(path.dirname(input));
   await fs.writeFile(cli, 'test bytes', {mode:options.mode ?? 0o755});
+  if (options.paired) await fs.writeFile(second, 'second bytes', {mode:0o755});
   await fs.writeFile(input, 'scenario');
   const json = JSON.stringify(pins);
   await fs.writeFile(manifest, options.duplicate ? '{"schema":2,' + json.slice(1) : options.raw ?? json);
-  const f = {root, cli, input, manifest, pins, requests:[], adapters:[], messages:[], stopped:[]};
+  const f = {root, cli, input, manifest, pins, requests:[], adapters:[], messages:[], stopped:[], second, saves:[]};
   const workspace = {isTrusted:true, onDidChangeWorkspaceFolders(fn) { f.changed = fn; return registration(); }};
   const debug = {
     onDidChangeActiveStackItem:event(f, 'frameChanged'),
@@ -97,7 +102,8 @@ async function fixture(t, options = {}) {
     session.customRequest = async (name, args) => {
       f.ready.push([name,args]);
       assert.equal(name, 'rentgenModelReady');
-      assert.deepEqual(args, {sourceSha256:pins.source_sha256});
+      const binding = options.paired ? {buildInputsId:session.configuration.buildInputsId} : {};
+      assert.deepEqual(args, {sourceSha256:pins.source_sha256, ...binding});
       await f.beforeReady?.(session);
       return {};
     };
@@ -114,16 +120,23 @@ async function fixture(t, options = {}) {
       }
     },
     commands:{registerCommand(id, run) {
-      assert.equal(id, command);
-      f.run = run;
+      if (options.paired) {
+        assert.equal(id, savedCommands[f.saves.length]);
+        f.saves.push(run);
+      } else {
+        assert.equal(id, command);
+        f.run = run;
+      }
       return registration();
     }},
     DebugAdapterExecutable:class {
       constructor(file, args, opts) { f.adapters.push({file, args, opts}); }
     }
   };
+  const packageJSON = options.paired ? {...pkg, contributes:{...pkg.contributes,
+    commands:savedCommands.map(command => ({command}))}} : pkg;
   const context = {subscriptions:[], extensionMode:1, extensionPath:root,
-    extensionUri:{scheme:'file', fsPath:root}, extension:{id:'rentgen.expense-debug', packageJSON:pkg},
+    extensionUri:{scheme:'file', fsPath:root}, extension:{id:'rentgen.expense-debug', packageJSON},
     ...options.context};
   options.adjustPaths?.(context, root);
   const extension = {};
@@ -136,6 +149,52 @@ async function fixture(t, options = {}) {
   t.after(() => context.subscriptions.reverse().forEach(item => item.dispose()));
   return Object.assign(f, {api, workspace, debug});
 }
+
+test('the Linux package binds both fixed commands to distinct saves of identical module bytes', async t => {
+  const f = await fixture(t, {paired:true});
+  if (windows) {
+    assert.equal(await f.saves[0](), false);
+    assert.equal(await f.saves[1](), false);
+    assert.equal(f.adapters.length, 0);
+    return;
+  }
+  const ids = [f.pins.build_inputs_id, f.pins.second_build_inputs_id];
+  assert.equal(await f.saves[1]({buildInputsId:ids[0]}), false);
+  assert.equal(f.requests.length, 0);
+  for (const i of [0, 1]) {
+    f.beforeResolve = value => {
+      assert.equal(f.resolve(undefined, {...value, buildInputsId:ids[1-i]}), null);
+      const {buildInputsId, ...other} = value;
+      assert.equal(buildInputsId, ids[i]);
+      assert.equal(f.resolve(undefined, other), null);
+    };
+    assert.equal(await f.saves[i](), true);
+    assert.equal(await f.saves[1-i](), false);
+    assert.deepEqual(f.adapters[i], {file:i ? f.second : f.cli, args:['dap', f.input, '6'], opts:{cwd:f.root}});
+    assert.equal(f.session.configuration.buildInputsId, ids[i]);
+    assert.equal(f.session.configuration.sourceSha256, f.pins.source_sha256);
+    assert.deepEqual(f.ready, [['rentgenModelReady',{sourceSha256:f.pins.source_sha256, buildInputsId:ids[i]}]]);
+    f.debug.activeDebugSession = undefined;
+    f.ended(f.session);
+  }
+  assert.equal(f.requests.length, 2);
+  // Changing even the other binary after resolution invalidates the activation.
+  f.beforeResolve = undefined;
+  f.beforeDescriptor = () => fs.writeFile(f.second, 'replacement');
+  assert.equal(await f.saves[0](), false);
+  assert.equal(f.adapters.length, 2);
+});
+
+test('a pair needs a closed manifest, two executable hashes and two save identities', async t => {
+  for (const options of [{duplicate:true}, {pins:{schema:1}}, {pins:{second_build_inputs_id:sha('first')}},
+    {pins:{second_cli_sha256:sha('test bytes')}}, {pins:{build_inputs_id:'0'.repeat(63)}},
+    {pins:{second_build_inputs_id:null}}, {pins:{path:'other'}}, {pins:{second_cli_sha256:sha('absent')}}]) {
+    const f = await fixture(t, {paired:true, ...options});
+    assert.equal(await f.saves[1](), false);
+    assert.equal(f.requests.length, 0);
+    assert.equal(f.adapters.length, 0);
+  }
+});
 
 test('only Windows drive case may differ from the installed directory', async t => {
   const f = await fixture(t, {adjustPaths(context, root) {

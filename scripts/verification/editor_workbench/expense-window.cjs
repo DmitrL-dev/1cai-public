@@ -127,8 +127,6 @@ async function installed(product) {
     process.env.RENTGEN_EXPENSE_EXTENSION, ...extensionPaths(product));
 }
 
-const launchCommand = 'rentgenExpense.debugDemo';
-
 function localBlankWindow() {
   return vscode.env.uiKind === vscode.UIKind.Desktop && !vscode.env.remoteName &&
     !workspace.workspaceFile && !workspace.workspaceFolders?.length;
@@ -138,14 +136,36 @@ function emptyWindow() {
   return localBlankWindow() && workspace.isTrusted === true;
 }
 
-function allowed(value) {
-  return value && Object.keys(config).every(key => Object.hasOwn(value, key) && value[key] === config[key]) &&
-    Object.keys(value).every(key => Object.hasOwn(config, key) ||
+// A separate hosted exercise packages two fixed programs of the same edited
+// module. Only the private verifier supplies the expected digests. The installed
+// debugger gets its build identities exclusively from its own inputs.json.
+function savedBuild(second) {
+  const pair = [process.env.RENTGEN_EXPENSE_BUILD_INPUTS_ID, process.env.RENTGEN_EXPENSE_SECOND_BUILD_INPUTS_ID];
+  const otherCli = process.env.RENTGEN_EXPENSE_SECOND_CLI_SHA256;
+  if ([...pair, otherCli].every(value => value === undefined)) return;
+  check(!windows && pair[0] !== pair[1] && otherCli !== cli &&
+    [...pair, otherCli].every(value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)));
+  const index = second ? 1 : 0;
+  return {id:pair[index], other:pair[1-index], cli:second ? otherCli : cli,
+    command:'rentgenExpense.debugSave' + (index + 1), alternate:'rentgenExpense.debugSave' + (2 - index),
+    config:{...config, name:config.name + ' · сохранение ' + (index + 1), buildInputsId:pair[index]}};
+}
+
+function lineAt(state, original) {
+  return original + (state.save ? 1 : 0);
+}
+
+function allowed(value, state) {
+  const expected = state.save?.config ?? config;
+  return value && Object.keys(expected).every(key => Object.hasOwn(value, key) && value[key] === expected[key]) &&
+    Object.keys(value).every(key => Object.hasOwn(expected, key) ||
       ['__sessionId','__configurationTarget','__origin'].includes(key) ||
       (key === 'noDebug' && value[key] === false));
 }
 
-function moduleSource(value) {
+function moduleSource(value, state) {
+  if (state?.save && (value?.adapterData?.buildInputsId !== state.save.id ||
+      Object.keys(value.adapterData).length !== 1)) return false;
   return value?.name === moduleName && value.path === '/' + moduleName && value.sourceReference === 1 &&
     Array.isArray(value.checksums) && value.checksums.length === 1 && value.checksums[0]?.algorithm === 'SHA256' &&
     value.checksums[0].checksum === source;
@@ -170,12 +190,16 @@ function tracker(state) {
   }
   function receive(message) {
     if (message.type === 'event') {
-      if (message.event === 'stopped') {
+      if (message.event === 'loadedSource') {
+        check(state.save && !state.announced && !state.sourceRequest && !state.stops.length &&
+          message.body?.reason === 'new' && moduleSource(message.body.source, state));
+        state.announced = true;
+      } else if (message.event === 'stopped') {
         const {threadId, reason, hitBreakpointIds} = message.body;
         check(state.stops.length < 4 && movement === ['launch','next','continue','stepBack'][state.stops.length]);
         check(threadId === 1 && message.body.allThreadsStopped === true);
         check(state.modelReady === true);
-        if (reason === 'breakpoint') check(hitBreakpointIds?.length === 1 && hitBreakpointIds[0] === 93);
+        if (reason === 'breakpoint') check(hitBreakpointIds?.length === 1 && hitBreakpointIds[0] === lineAt(state, 93));
         state.stops.push({reason, frames:[], scopes:new Map(), variables:new Map()});
         movement = undefined;
       } else if (message.event === 'terminated') {
@@ -190,16 +214,22 @@ function tracker(state) {
     check(request && request.cmd === cmd);
     pending.delete(seq);
     const {args, stop} = request;
+    if (request.refusal) {
+      check(state.save && state.foreignProbe === request.refusal && !request.refusal.refused &&
+        success === false && message.message === 'DAP_STALE_REFERENCE' && body === undefined);
+      request.refusal.refused = true;
+      return;
+    }
     if (cmd === 'setBreakpoints') {
       if (stop?.breakpoint?.seq === seq) {
         const bp = body?.breakpoints?.[0];
         stop.breakpoint.verified = args?.source?.sourceReference === 1 &&
-          Array.isArray(args.breakpoints) && args.breakpoints.length === 1 && args.breakpoints[0]?.line === 93 &&
+          Array.isArray(args.breakpoints) && args.breakpoints.length === 1 && args.breakpoints[0]?.line === lineAt(state, 93) &&
           success === true && Array.isArray(body?.breakpoints) && body.breakpoints.length === 1 && bp?.verified === true &&
-          bp.line === 93 && bp.id === 93 && moduleSource(bp.source);
+          bp.line === lineAt(state, 93) && bp.id === bp.line && moduleSource(bp.source, state);
       }
     } else if (['launch','next','continue','stepBack','stepOut'].includes(cmd)) {
-      check(success && !movement && (cmd === 'launch' ? allowed(args) : args.threadId === 1));
+      check(success && !movement && (cmd === 'launch' ? allowed(args, state) : args.threadId === 1));
       movement = cmd;
     } else if (cmd === 'rentgenModelReady') {
       check(success === true && state.modelRequest === seq && !state.modelReady &&
@@ -226,7 +256,7 @@ function tracker(state) {
       check(success && args.threadId === 1 && body.totalFrames === 2);
       body.stackFrames.forEach((frame, i) => {
         const index = (args.startFrame ?? 0) + i;
-        check(index < 2 && moduleSource(frame.source) && Number.isSafeInteger(frame.id));
+        check(index < 2 && moduleSource(frame.source, state) && Number.isSafeInteger(frame.id));
         stop.frames[index] = structuredClone(frame);
       });
       if (seq === stop.entryRequest) {
@@ -255,6 +285,18 @@ function tracker(state) {
         // Preserve the failed load even if cleanup closes stdout before a reply.
         state.failure ??= modelStage(state);
       }
+      if (state.save && (cmd === 'source' || cmd === 'setBreakpoints')) {
+        const refusal = state.foreignProbe;
+        if (refusal && refusal.cmd === cmd && !refusal.seq && args.source?.adapterData?.buildInputsId === state.save.other) {
+          refusal.seq = seq;
+          pending.set(seq, {cmd, args, refusal});
+          return;
+        }
+        if (!state.announced || !moduleSource(args?.source, state)) {
+          state.failure ??= cmd === 'source' ? 'DAP_SOURCE' : 'DAP_SETBREAKPOINTS';
+          return;
+        }
+      }
       if (cmd === 'source') {
         if (args?.sourceReference !== 1) {
           state.failure ??= 'DAP_SOURCE';
@@ -265,7 +307,8 @@ function tracker(state) {
       }
       if (cmd === 'rentgenModelReady') {
         if (movement !== 'launch' || state.modelRequest || state.stops.length || !state.content || !state.modelContent ||
-            args?.sourceSha256 !== source || Object.keys(args).length !== 1) {
+            args?.sourceSha256 !== source || Object.keys(args).length !== (state.save ? 2 : 1) ||
+            (state.save && args.buildInputsId !== state.save.id)) {
           state.failure ??= 'DAP_RENTGENMODELREADY';
           return;
         }
@@ -288,7 +331,7 @@ function tracker(state) {
     onDidSendMessage(message) {
       try { receive(message); } catch {
         const key = message.type === 'event' ? message.event : message.command;
-        const known = ['source','stackTrace','rentgenModelReady','launch','stopped','terminated','next','continue',
+        const known = ['loadedSource','source','stackTrace','rentgenModelReady','launch','stopped','terminated','next','continue',
           'stepBack','stepOut','setBreakpoints','scopes','variables','disconnect'];
         state.failure ??= known.includes(key) ? 'DAP_' + key.toUpperCase() : 'DAP_PROTOCOL';
       }
@@ -418,13 +461,13 @@ function missingEntryEditor(doc, id, product) {
 // document or move the cursor to make the observation succeed.
 function viewFailure(state, line, product) {
   const doc = workspace.textDocuments.find(d => !d.isClosed && moduleUri(d.uri, state.id));
-  if (!doc) return line === 67 ? 'OPEN' : 'CLOSED';
+  if (!doc) return line === lineAt(state, 67) ? 'OPEN' : 'CLOSED';
   if (doc.isDirty) return 'DIRTY';
   if (doc.languageId !== 'rentgen-expense-bsl') return 'LANGUAGE';
   const text = doc.getText();
   if (text !== state.content && text !== state.content.slice(1)) return 'CONTENT';
   const editor = window.activeTextEditor;
-  if (!editor) return line === 67 && product ? missingEntryEditor(doc, state.id, product) : 'NO_EDITOR';
+  if (!editor) return line === lineAt(state, 67) && product ? missingEntryEditor(doc, state.id, product) : 'NO_EDITOR';
   if (editor.document !== doc) return 'OTHER_EDITOR';
   if (!window.visibleTextEditors.includes(editor)) return 'HIDDEN';
   if (editor.selections.length !== 1) return 'SELECTION';
@@ -433,21 +476,22 @@ function viewFailure(state, line, product) {
   return 'VIEWPORT';
 }
 
-function entryStage(stop) {
-  if (!stop.entryRequest) return 'ENTRY_STACK_REQUEST_67';
-  if (!stop.entryFrame) return 'ENTRY_STACK_REPLY_67';
-  if (stop.entryFrame.column === 0) return 'ENTRY_COLUMN_67';
-  return 'SOURCE_REQUEST_67';
+function entryStage(stop, state) {
+  const line = lineAt(state, 67);
+  if (!stop.entryRequest) return 'ENTRY_STACK_REQUEST_' + line;
+  if (!stop.entryFrame) return 'ENTRY_STACK_REPLY_' + line;
+  if (stop.entryFrame.column === 0) return 'ENTRY_COLUMN_' + line;
+  return 'SOURCE_REQUEST_' + line;
 }
 
 async function entrySource(state, stop) {
   // One deadline for observing source. The stack lookup only diagnoses a
   // missing request. It is never a prerequisite for an automatic IDE reveal.
   await wait(state, () => {
-    stage = entryStage(stop);
+    stage = entryStage(stop, state);
     return state.sourceRequest;
   });
-  stage = 'SOURCE_REPLY_67';
+  stage = 'SOURCE_REPLY_' + lineAt(state, 67);
   await wait(state, () => state.content);
 }
 
@@ -459,7 +503,7 @@ async function inspect(state, index, line, reason, product) {
   });
   const [top, caller] = stop.frames;
   check(stop.reason === reason && top.name === 'ПрименитьКоманду' && top.line === line &&
-    caller.name === 'РассчитатьШаги' && caller.line === 48 && top.id !== caller.id);
+    caller.name === 'РассчитатьШаги' && caller.line === lineAt(state, 48) && top.id !== caller.id);
   stage = 'FOCUS_' + line;
   await wait(state, () => active(state, top));
   stage = 'URI_' + line;
@@ -518,7 +562,8 @@ async function inspect(state, index, line, reason, product) {
     locals.get('Движения.Количество()') === 0);
   if (index < 2) check(!locals.has('Проведение') && !locals.has('Пара.Ключ'));
   else check(locals.get('Проведение') === true && locals.get('Пара.Ключ') === 'CABLE' &&
-    locals.get('Пара.Значение') === 110000 && locals.get('Остатки[Пара.Ключ]') === 107500);
+    locals.get('Пара.Значение') === (state.save ? 110002 : 110000) &&
+    locals.get('Остатки[Пара.Ключ]') === (state.save ? 107498 : 107500));
   check(active(state, top) && visible(state, line) === doc && !doc.isDirty &&
     doc.version === state.version && state.stops.length === index + 1);
   return {line:top.line, caller:caller.line, reason:stop.reason, method, locals,
@@ -598,7 +643,7 @@ async function setBreakpoint(state, command) {
     window.activeTextEditor === editor && editor?.document === state.doc &&
     state.doc.languageId === 'rentgen-expense-bsl' && !state.doc.isClosed && !state.doc.isDirty &&
     state.doc.version === state.version;
-  check(current() && visible(state, 71) === state.doc);
+  check(current() && visible(state, lineAt(state, 71)) === state.doc);
   async function select(selection) {
     const line = selection.active.line;
     let confirmed = editor.selection.active.line === line;
@@ -615,16 +660,16 @@ async function setBreakpoint(state, command) {
     }
   }
   const previous = editor.selection;
-  const where = new vscode.Position(92, 0);
+  const where = new vscode.Position(lineAt(state, 92), 0);
   await select(new vscode.Selection(where, where));
-  check(current() && visible(state, 93) === state.doc);
+  check(current() && visible(state, lineAt(state, 93)) === state.doc);
   const attempt = stop.breakpoint = {};
   await command('editor.debug.action.toggleBreakpoint');
   // The visible IDE breakpoint must be verified by the installed debugger.
   // A custom setBreakpoints call could hide a broken editor-to-source mapping.
   await wait(state, () => attempt.verified !== undefined);
   check(attempt.verified);
-  const listed = () => debug.breakpoints.some(item => item.enabled && item.location?.range.start.line === 92 &&
+  const listed = () => debug.breakpoints.some(item => item.enabled && item.location?.range.start.line === lineAt(state, 92) &&
     item.location.uri.toString() === state.doc.uri.toString());
   await wait(state, listed);
   // Toggle uses the current line. Undo that cursor movement before continue,
@@ -632,8 +677,33 @@ async function setBreakpoint(state, command) {
   stage = 'BREAKPOINT_RETURN';
   check(current() && attempt.verified);
   await select(previous);
-  check(current() && visible(state, 71) === state.doc && attempt.verified && listed());
+  check(current() && visible(state, lineAt(state, 71)) === state.doc && attempt.verified && listed());
   return 'ide';
+}
+
+async function rejectOtherBuild(state) {
+  stage = 'FOREIGN_BUILD';
+  const current = state.stops[0].frames[0].source;
+  check(moduleSource(current, state) && state.announced && state.modelReady &&
+    state.entry?.frame === state.stops[0].frames[0].id && state.doc && state.stops.length === 1 &&
+    visible(state, lineAt(state, 67)) === state.doc && !state.doc.isDirty);
+  // Only the save ID changes. The SHA, path and reference are all correct.
+  const wrong = {...current, adapterData:{buildInputsId:state.save.other}};
+  const rejected = [];
+  for (const [cmd, args] of [['source',{sourceReference:1, source:wrong}],
+    ['setBreakpoints',{source:wrong, breakpoints:[{line:lineAt(state, 93)}]}]]) {
+    const probe = state.foreignProbe = {cmd};
+    const failed = await request(state, cmd, args).then(() => false, () => true);
+    check(failed);
+    await wait(state, () => probe.refused);
+    state.foreignProbe = undefined;
+    rejected.push(cmd);
+  }
+  // The failed requests cannot supply the positive observation.
+  const body = await request(state, 'source', {sourceReference:1, source:current});
+  check(body?.content === state.content && !debug.breakpoints.length && state.stops.length === 1 &&
+    visible(state, lineAt(state, 67)) === state.doc);
+  return rejected;
 }
 
 // Frame, variable and source references are local to the adapter process.
@@ -648,7 +718,8 @@ async function previousSession(state, old) {
     old.doc.uri.toString() !== state.doc.uri.toString() && old.entry.frame === state.entry.frame &&
     old.entry.reference === state.entry.reference);
   const rejected = [];
-  for (const [cmd, args] of [['source',{sourceReference:1}], ['scopes',{frameId:old.entry.frame}],
+  const src = state.save ? {sourceReference:1, source:state.stops[0].frames[0].source} : {sourceReference:1};
+  for (const [cmd, args] of [['source',src], ['scopes',{frameId:old.entry.frame}],
     ['variables',{variablesReference:old.entry.reference}]]) {
     stage = 'RESTART_' + cmd.toUpperCase();
     live(state);
@@ -665,7 +736,7 @@ async function previousSession(state, old) {
       item.name === 'Действие.document' && JSON.parse(item.value) === 'RN-002'));
     live(state);
     check(state.stops.length === 1 && active(state, state.stops[0].frames[0]) &&
-      visible(state, 67) === state.doc && !state.doc.isDirty && state.doc.version === state.version);
+      visible(state, lineAt(state, 67)) === state.doc && !state.doc.isDirty && state.doc.version === state.version);
   }
   return rejected;
 }
@@ -678,7 +749,7 @@ async function clearDemoPoint(state, owned) {
   if (items.length) {
     const [point] = items;
     check(items.length === 1 && point.id === owned.id && point.enabled &&
-      point.location?.range.start.line === 92 && moduleUri(point.location.uri, state.id));
+      point.location?.range.start.line === lineAt(state, 92) && moduleUri(point.location.uri, state.id));
     debug.removeBreakpoints([point]);
   }
   await wait(state, () => !debug.breakpoints.length && !debug.activeDebugSession && !debug.activeStackItem);
@@ -693,7 +764,8 @@ async function run(state, subscriptions, previous) {
   await installed(product);
   live(state);
   check(!debug.activeDebugSession && !debug.breakpoints.length);
-  if (previous && !windows) state.keys = [];
+  state.save = savedBuild(Boolean(previous));
+  if (previous && !windows && !state.save) state.keys = [];
   function command(id) {
     live(state);
     check(state.session ? debug.activeDebugSession?.id === state.id : !debug.activeDebugSession);
@@ -702,7 +774,7 @@ async function run(state, subscriptions, previous) {
   }
   function bind(session) {
     check(!state.failure && !state.closed && emptyWindow() && session.type === type && !session.workspaceFolder &&
-      !session.parentSession && allowed(session.configuration) && (!state.id || session.id === state.id));
+      !session.parentSession && allowed(session.configuration, state) && (!state.id || session.id === state.id));
     state.id = session.id;
   }
   subscriptions.push(debug.registerDebugAdapterTrackerFactory(type, {
@@ -731,28 +803,30 @@ async function run(state, subscriptions, previous) {
   }));
 
   stage = 'START';
+  const launchCommand = state.save?.command ?? 'rentgenExpense.debugDemo';
   const started = await command(launchCommand);
   if (started !== true && state.id) stage = modelStage(state);
   check(started === true && state.modelReady);
   await wait(state, () => product.isActive && state.session);
-  const seen = [await inspect(state, 0, 67, 'entry', product)];
+  const seen = [await inspect(state, 0, lineAt(state, 67), 'entry', product)];
   state.entry = {frame:seen[0].frame, reference:seen[0].reference};
+  if (state.save) state.crossed = await rejectOtherBuild(state);
   if (previous) state.rejected = await previousSession(state, previous);
   stage = 'BUSY';
-  check(await command(launchCommand) === false && debug.activeDebugSession?.id === state.id);
+  check(await command(state.save?.alternate ?? launchCommand) === false && debug.activeDebugSession?.id === state.id);
   stage = 'STEP_OVER';
   await command('workbench.action.debug.stepOver');
-  seen.push(await inspect(state, 1, 71, 'step'));
+  seen.push(await inspect(state, 1, lineAt(state, 71), 'step'));
   const breakpoint = await setBreakpoint(state, command);
   const [owned] = debug.breakpoints;
   check(debug.breakpoints.length === 1 && typeof owned.id === 'string' && owned.id.length > 0 &&
-    owned.enabled && owned.location?.range.start.line === 92 && moduleUri(owned.location.uri, state.id));
+    owned.enabled && owned.location?.range.start.line === lineAt(state, 92) && moduleUri(owned.location.uri, state.id));
   stage = 'CONTINUE';
   await command('workbench.action.debug.continue');
-  seen.push(await inspect(state, 2, 93, 'breakpoint'));
+  seen.push(await inspect(state, 2, lineAt(state, 93), 'breakpoint'));
   stage = 'BACK';
   await command('workbench.action.debug.stepBack');
-  seen.push(await inspect(state, 3, 92, 'step'));
+  seen.push(await inspect(state, 3, lineAt(state, 92), 'step'));
 
   stage = 'STALE';
   check(new Set(seen.map(s => s.frame)).size === 4 && new Set(seen.map(s => s.reference)).size === 4);
@@ -776,8 +850,9 @@ async function run(state, subscriptions, previous) {
   return {schema:1, installed:true, command:launchCommand, second_start_refused:true, model_before_entry:state.modelReady,
     language:state.doc.languageId, breakpoint_command:'editor.debug.action.toggleBreakpoint',
     disconnect:state.disconnected, adapter_exit_observed:state.cleanExit === true,
-    stdout_close_observed:state.stdoutClosed === true, api_version:vscode.version, cli_sha256:cli, scenario_sha256:scenario,
+    stdout_close_observed:state.stdoutClosed === true, api_version:vscode.version, cli_sha256:state.save?.cli ?? cli, scenario_sha256:scenario,
     source_sha256:hash(state.content), source_reference:state.stops[0].frames[0].source.sourceReference,
+    ...(state.save ? {build_inputs_id:state.save.id, loaded_before_model:state.announced, foreign_refused:state.crossed} : {}),
     lines:seen.map(s => s.line), callers:seen.map(s => s.caller), reasons:seen.map(s => s.reason),
     variables:seen.map(s => s.method), breakpoint, document:last.get('Действие.document'),
     expected_revision:last.get('Действие.expected_revision'), revision:last.get('Состояние.Ревизия'),
@@ -843,8 +918,8 @@ async function observe(context) {
       const first = result;
       state = {stops:[], refused:new Set()};
       const second = await record(state, previous);
-      result = second.error ? second : {...first, schema:windows ? 2 : 3, restart:{
-        ...(windows ? {} : {shortcuts:state.keys}),
+      result = second.error ? second : {...first, schema:state.save ? 4 : windows ? 2 : 3, restart:{
+        ...(state.keys ? {shortcuts:state.keys} : {}),
         fresh_session:true, fresh_source_uri:true, points_cleared:true, reused_numbers:true,
         old_requests_rejected:state.rejected, current_requests_verified:true, observation:second}};
     }

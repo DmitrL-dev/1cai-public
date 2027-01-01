@@ -181,7 +181,17 @@ impl Session {
                     (false, false) => Start::Run,
                 };
                 self.phase = Phase::Configuring(request.seq, start);
-                Ok(vec![event("initialized", json!({}))])
+                let mut output = vec![event("initialized", json!({}))];
+                if self.binding.bound() {
+                    // The editor can request the model by URI before asking for a
+                    // stack. Register the full source first: the URI alone carries
+                    // no build identity. A bare reference must still be refused.
+                    output.push(event(
+                        "loadedSource",
+                        json!({"reason":"new","source":self.source()}),
+                    ));
+                }
+                Ok(output)
             }
             Phase::Configuring(seq, start) if cmd == "configurationDone" => {
                 let mut output = vec![reply(json!({})), response(seq, "launch", json!({}))];

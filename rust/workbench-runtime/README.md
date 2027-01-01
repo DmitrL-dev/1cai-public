@@ -19,6 +19,26 @@ when using that older scanner as a reference. Ambiguous names never choose
 a target. The installed Core remains responsible for access, capture and its
 persistent SQLite graph.
 
+## Unsaved common modules
+
+[Buffers](src/buffers.rs) owns one in-memory index for a fixed snapshot.
+Open an existing module with its current revision, relative path, version,
+digest and UTF-8 text. Each successful change returns a new handle. Other
+open documents keep their handles. Every query still needs the latest
+index revision, even when the bytes match.
+
+To discard an edit, first obtain the original text from Core under a
+current grant. Close checks that text against the digest from before the
+open. Cancellation, a stale handle or mismatching bytes leave the current
+session intact. Revoke the view and drop the session on access loss or
+a snapshot change. No grant is issued or renewed by this library.
+
+The [two-module check](../../docs/product/WORKBENCH.md#закрытие-одного-модуля)
+runs `bsl_symbols JAVA JAR EMPTY_WORK_PATH --closed` with synthetic files.
+It records links queried from an open document after its peer closes.
+Only the runner creates or reads the files. Wiring the editor to this API
+and validating it in an installed extension remain separate tasks.
+
 ## Comparing a draft with a new head
 
 The optional exports `reserve_update` and `preview_bsl_update` accept a
@@ -235,11 +255,19 @@ process must fail before handling requests. The result is limited to
 these Rust debug binaries. It cannot qualify a native compiler or update
 the status of an external database.
 
-The [Linux 3.11 run on `c6f32f1`](../../docs/product/evidence/saved-expense-c6f32f1.json)
+The [Linux 3.11 run on `ed3e296`](../../docs/product/evidence/saved-expense-ed3e296.json)
 recorded three distinct executable and transcript hashes. Both edits changed
 the balance from 107500 to 107498 thousandths. The two saved modules have
 the same SHA-256. Each adapter rejected the other save's ID. The fourth
 process returned 2 with empty stdout.
+
+With `--compare-editor` the Linux 3.11 job also installs the two
+saved builds in a private VSCodium extension. They share a module hash
+and use different build input IDs. The [editor check](../../docs/product/BREAKPOINTS.md#два-сохранения-в-одном-окне)
+expects the ID on the initial source model, both stack frames and the
+editor's breakpoint request. It exercises the sixth command in each session.
+The two binaries and the private VSIX stay in the runner's temporary area.
+The installed check is pending.
 
 ## Replaying a recorded debug session
 

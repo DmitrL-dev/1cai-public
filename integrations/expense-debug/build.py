@@ -114,7 +114,9 @@ def _manifest(package, platform):
 """.encode()
 
 
-def _content_types(binary):
+def _content_types(binaries):
+    entries = "\n".join(f'<Override PartName="/{name}" ContentType="application/octet-stream"/>'
+                        for name in binaries)
     return f"""<?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="vsixmanifest" ContentType="text/xml"/>
@@ -122,12 +124,12 @@ def _content_types(binary):
 <Default Extension="json" ContentType="application/json"/>
 <Default Extension="md" ContentType="text/markdown"/>
 <Default Extension="txt" ContentType="text/plain"/>
-<Override PartName="/{binary}" ContentType="application/octet-stream"/>
+{entries}
 </Types>
 """.encode()
 
 
-def build_bytes(cli: Path, notices: Path, platform: str, sha256: str) -> bytes:
+def _executable(cli, platform, sha256):
     if platform not in BINARIES:
         raise ValueError("Unsupported target platform")
     data = _read(cli, 64 * 1024**2)
@@ -138,18 +140,58 @@ def build_bytes(cli: Path, notices: Path, platform: str, sha256: str) -> bytes:
     if not check(data):
         raise ValueError("CLI executable format does not match target platform")
 
+    return data
+
+
+def build_bytes(cli: Path, notices: Path, platform: str, sha256: str) -> bytes:
+    data = _executable(cli, platform, sha256)
+    return _archive(notices, platform, {"extension/bin/" + BINARIES[platform]: data},
+                    hashlib.sha256(_read(MODULE)).hexdigest())
+
+
+def build_saved_bytes(first: Path, second: Path, notices: Path, records: list[dict]) -> bytes:
+    """Internal Linux comparison. No arbitrary filenames or steps in the VSIX."""
+    if len(records) != 2 or any(not isinstance(r, dict) or type(r.get("revision")) is not int or r["revision"] != i or
+                                any(not isinstance(r.get(k), str) or not re.fullmatch("[a-f0-9]{64}", r[k])
+                                    for k in ("build_inputs_id", "executable_sha256", "source_sha256"))
+                                for i, r in enumerate(records, 1)):
+        raise ValueError("Expected two ordered saved builds")
+    a, b = records
+    if (a["source_sha256"] != b["source_sha256"] or a["build_inputs_id"] == b["build_inputs_id"]
+            or a["executable_sha256"] == b["executable_sha256"]):
+        raise ValueError("Expected distinct builds of one source")
+    platform = "linux-x64"
+    binary = "extension/bin/" + BINARIES[platform]
+    files = {binary: _executable(first, platform, a["executable_sha256"]),
+             binary + "-2": _executable(second, platform, b["executable_sha256"])}
+    return _archive(notices, platform, files, a["source_sha256"],
+                    (a["build_inputs_id"], b["build_inputs_id"]))
+
+
+def _archive(notices, platform, binaries, source, saves=None):
     license_bytes = _read(ROOT / "LICENSE")
     notice_bytes = _read(notices)
     _check_notices(notice_bytes, license_bytes)
     package = _read(HERE / "package.json")
     scenario = _read(CORE / "fixtures/expense.json", 256 * 1024)
-    inputs = dict(schema=1, platform=platform, cli_sha256=digest,
-                  scenario_sha256=hashlib.sha256(scenario).hexdigest(),
-                  source_sha256=hashlib.sha256(_read(MODULE)).hexdigest())
     binary = "extension/bin/" + BINARIES[platform]
+    inputs = dict(schema=1, platform=platform, cli_sha256=hashlib.sha256(binaries[binary]).hexdigest(),
+                  scenario_sha256=hashlib.sha256(scenario).hexdigest(),
+                  source_sha256=source)
+    if saves:
+        inputs.update(schema=2, build_inputs_id=saves[0], second_build_inputs_id=saves[1],
+                      second_cli_sha256=hashlib.sha256(binaries[binary + "-2"]).hexdigest())
+        doc = json.loads(package)
+        doc["displayName"] = "Рентген. Два сохранения накладной"
+        doc["description"] = "Учебная проверка двух сборок одного текста. Обе команды открывают шестой шаг."
+        commands = [dict(command=f"rentgenExpense.debugSave{i}", category="Рентген",
+                         title=f"Отладить накладную · сохранение {i}") for i in (1, 2)]
+        doc["activationEvents"] = ["onCommand:" + c["command"] for c in commands] + ["onDebug"]
+        doc["contributes"]["commands"] = commands
+        package = json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode()
     files = {
         "extension.vsixmanifest": _manifest(json.loads(package), platform),
-        "[Content_Types].xml": _content_types(binary),
+        "[Content_Types].xml": _content_types(binaries),
         "extension/package.json": package,
         "extension/extension.cjs": _read(HERE / "extension.cjs"),
         "extension/README.md": _read(HERE / "README.md"),
@@ -157,14 +199,14 @@ def build_bytes(cli: Path, notices: Path, platform: str, sha256: str) -> bytes:
         "extension/NOTICES.txt": notice_bytes,
         "extension/inputs.json": json.dumps(inputs, separators=(",", ":")).encode(),
         "extension/data/expense.json": scenario,
-        binary: data,
+        **binaries,
     }
     output = BytesIO()
     with ZipFile(output, "w", compression=ZIP_STORED) as archive:
         for name, content in sorted(files.items()):
             info = ZipInfo(name, (1980, 1, 1, 0, 0, 0))
             info.create_system = 3
-            info.external_attr = (0o100755 if name == binary else 0o100644) << 16
+            info.external_attr = (0o100755 if name in binaries else 0o100644) << 16
             archive.writestr(info, content)
     return output.getvalue()
 
