@@ -191,6 +191,10 @@ def _watch_cycles(generations):
 
 async def request(session, name, args, *, refused=None):
     reply = await session.call_tool(name, args, read_timeout_seconds=timedelta(seconds=60))
+    return checked_reply(reply, name, refused=refused)
+
+
+def checked_reply(reply, name, *, refused=None):
     wire = reply.model_dump(mode="json", by_alias=True, exclude_none=True)
     require(set(wire) == {"isError", "structuredContent", "content"} and len(wire["content"]) == 1,
             "Internal output scope escaped the SDK")
@@ -647,7 +651,9 @@ async def exercise(probe, config, install, digest, cache):
 
 
 def main():
-    output_arg, source, tree, bundle_sha = sys.argv[1:]
+    measure = sys.argv[5:] == ["--measure-batch"]
+    require(measure or len(sys.argv) == 5, "Unexpected installed SDK mode")
+    output_arg, source, tree, bundle_sha = sys.argv[1:5]
     output = Path(output_arg)
     kit = output / "installed-owned-linux"
     work = kit / "sdk-work"
@@ -687,16 +693,32 @@ def main():
                 "Unexpected SDK import origin")
 
     audit()
-    cache = work / "native-query-cache"
-    cache.mkdir(mode=0o700)
+    target = "installed-source-queries.json"
     with ExitStack() as installs:
         def install(name):
             return installs.enter_context(bundle.install(bundle_sha, work / name))
 
-        evidence = asyncio.run(exercise(probe, config, install, digest, cache))
+        if measure:
+            path = "scripts/verification/installed_batch_cost.py"
+            raw = verifier.source_bytes(source, path)
+            meter = verifier.load_code("installed_batch_cost", verifier.ROOT / path, raw)
+            prior = probe.read(output / target, 1024**2)
+            binding = json.loads(prior)
+            require(binding["bundle_sha256"] == bundle_sha and binding["source_commit"] == source
+                    and binding["source_tree"] == tree and binding["module_sha256"] == digest
+                    and binding["installed_inventory"] == bundle.binding["installed_inventory"],
+                    "Installed query precondition differs")
+            module, _ = install("native-module-batch")
+            measurement = asyncio.run(meter.run(probe, config, module, digest, checked_reply, cache_state))
+            evidence = dict(meter_sha256=probe.sha(raw), queries_sha256=probe.sha(prior), measurement=measurement)
+            target = "installed-batch-cost.json"
+        else:
+            cache = work / "native-query-cache"
+            cache.mkdir(mode=0o700)
+            evidence = asyncio.run(exercise(probe, config, install, digest, cache))
     audit()
     require(bundle.read(bundle_sha) == files, "Development bundle changed")
-    with (output / "installed-source-queries.json").open("x", encoding="ascii") as report:
+    with (output / target).open("x", encoding="ascii") as report:
         json.dump(dict(schema=1, source_commit=source, source_tree=tree, module_sha256=digest,
                        bundle_sha256=bundle_sha, release_authority=False,
                        notices_sha256=probe.sha(files[verifier.NOTICES]), cargo_lock_sha256=probe.sha(files["Cargo.lock"]),

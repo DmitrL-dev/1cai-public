@@ -804,6 +804,52 @@ jobs:
           path: output/saved-expense.json
           if-no-files-found: error
           retention-days: 14
+      - name: Compare one batch with four ordered requests on the installed MCP server
+        if: matrix.python == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() && steps.qualified_inputs.outcome == 'success' && contains(github.event.head_commit.message, '[batch-inventory]')
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          meter=scripts/verification/installed_batch_cost.py
+          for file in scripts/verification/{installed_semantic_bundle,installed_source_queries}.py "$meter"; do
+            test -f "$file" && test ! -L "$file" || exit 1
+            git show "$GITHUB_SHA:$file" | cmp - "$file"
+          done
+          sdk="$PWD/output/installed-owned-linux"
+          tree=$(git rev-parse 'HEAD^{tree}')
+          "$sdk/cli/environment/bin/python" -I -B -X "pycache_prefix=$sdk/sdk-work/unused-bytecode" \
+            scripts/verification/installed_source_queries.py "$PWD/output" "$GITHUB_SHA" "$tree" \
+            "$RENTGEN_SEMANTIC_BUNDLE_SHA256" --measure-batch
+          test "$(sha256sum output/semantic-development/manifest.json | cut -d' ' -f1)" = "$RENTGEN_SEMANTIC_BUNDLE_SHA256"
+          jq -e --arg sha "$GITHUB_SHA" --arg tree "$tree" --arg bundle "$RENTGEN_SEMANTIC_BUNDLE_SHA256" \
+            --arg meter "$(sha256sum "$meter" | cut -d' ' -f1)" \
+            --arg prior "$(sha256sum output/installed-source-queries.json | cut -d' ' -f1)" \
+            --slurpfile queries output/installed-source-queries.json '
+            def digest: type == "string" and length == 64 and test("^[a-f0-9]+$");
+            def positive: type == "number" and . > 0 and . == floor;
+            . as $report | $queries[0] as $q |
+            .schema == 1 and .source_commit == $sha and .source_tree == $tree and .bundle_sha256 == $bundle and
+            .meter_sha256 == $meter and .queries_sha256 == $prior and .development_only == true and
+            .release_authority == false and .mcp == "1.30.0" and
+            all(["module_sha256","notices_sha256","cargo_lock_sha256","manifest_sha256","acceptance_sha256",
+                 "wheel_sha256","archive_sha256","installed_inventory"][];
+                . as $key | ($report[$key]|digest) and $report[$key] == $q[$key]) and
+            (.measurement | .schema == 1 and .scope == "linux-installed-mcp-batch" and
+              (.snapshot|digest) and (.rows_sha256|digest) and .files == 1024 and .selected == 32 and
+              .payload_bytes == 262560 and .warm_modules == 2 and .timed_servers == 12 and
+              .cli_verified == true and .index_unchanged == true and .detached == true and .head_unchanged == true and
+              .regranted == true and .denied == ["next-chunk","whole"] and
+              .timer == "sdk-call-perf-counter-ns" and .memory == "server-VmHWM-bytes" and
+              (.samples | type == "array" and length == 12) and
+              [.samples[].trial] == [1,1,2,2,3,3,4,4,5,5,6,6] and
+              [.samples[].kind] == [range(3) | "split","single","single","split"] and
+              all(.samples[]; . as $sample |
+                (.requests_ns | type == "array" and length == (if $sample.kind == "split" then 4 else 1 end)
+                 and all(.[]; positive)) and .ns == (.requests_ns|add) and
+                (.warm_hwm|positive) and (.peak_hwm|positive) and .warm_hwm <= .peak_hwm and
+                .warm_hwm % 1024 == 0 and .peak_hwm % 1024 == 0))
+          ' output/installed-batch-cost.json
       - name: Upload scoped evidence and development artifacts
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
@@ -818,6 +864,7 @@ jobs:
             output/verified-linux-semantic/
             output/installed-linux-capture/semantic.json
             output/installed-source-queries.json
+            output/installed-batch-cost.json
             output/semantic-bytes-cost.json
             output/plain-source-cost.json
             output/saved-expense.json
