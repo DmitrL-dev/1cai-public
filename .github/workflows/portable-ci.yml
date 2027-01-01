@@ -579,6 +579,7 @@ jobs:
             [.observations[].line] == [2,2,2,3,3,3]
           ' output/installed-source-queries.json
       - name: Keep the qualified development inputs separate from the four candidate files
+        id: qualified_inputs
         if: success() && matrix.python == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
@@ -622,7 +623,12 @@ jobs:
           mkdir "$checkout"
           git archive "$GITHUB_SHA" rust/{semantic-core,workbench-runtime,workbench-index,platform-research,input-core}/{Cargo.toml,src} \
             rust/semantic-core/{build.rs,Cargo.lock} | tar -x -C "$checkout"
-          git -C output/semantic-reference show "$ref:rust/$changed" > "$checkout/rust/$changed"
+          # The historical module predates batch_inventory and documents.
+          # Use its verified copying reader only, inside the current module.
+          reader="$RUNNER_TEMP/semantic-reader.rs"
+          git -C output/semantic-reference show "$ref:rust/$changed" > "$reader"
+          python_sdk="$PWD/output/installed-owned-linux/cli/environment/bin/python"
+          "$python_sdk" -I -B "$script" --control "rust/$changed" "$reader" > "$checkout/rust/$changed"
           export PYO3_PYTHON="$(command -v python)"
           (cd "$checkout" && "$RUNNER_TEMP/linux_build" "$RUNNER_TEMP/semantic-control")
           a="$RUNNER_TEMP/semantic-control"
@@ -637,11 +643,13 @@ jobs:
           cmp output/semantic-development/_rentgen_semantic.so "$RENTGEN_SEMANTIC_MODULE"
           before_hash=$(sha256sum "$before" | cut -d' ' -f1)
           after_hash=$(sha256sum "$RENTGEN_SEMANTIC_MODULE" | cut -d' ' -f1)
-          python_sdk="$PWD/output/installed-owned-linux/cli/environment/bin/python"
           "$python_sdk" -I -B "$script" "$GITHUB_SHA" "$before" "$before_hash" \
             "$RENTGEN_SEMANTIC_MODULE" "$after_hash" > "$RUNNER_TEMP/core-cost.json"
-          jq -e --arg source "$GITHUB_SHA" --arg ref "$ref" --arg a "$before_hash" --arg b "$after_hash" '
-            .schema == "semantic-bytes-cost-v1" and .source_commit == $source and .control_mod_commit == $ref and
+          jq -e --arg source "$GITHUB_SHA" --arg ref "$ref" --arg a "$before_hash" --arg b "$after_hash" \
+            --arg reader "$(sha256sum "$reader" | cut -d' ' -f1)" '
+            .schema == "semantic-bytes-cost-v2" and .source_commit == $source and .reader_commit == $ref and
+            .reader_source_sha256 == $reader and .copy_reader_sha256 == "f280639497b05a36f91bcdeed80677c0480fe639d46662a2571d7abe7d55973a" and
+            .borrow_reader_sha256 == "0aac542eaee1f78fff4776219f196fae1bb945a5ee71e700a6ddb42fa374a328" and
             .before_sha256 == $a and .after_sha256 == $b and $a != $b and .abi == 1 and
             .scope == "installed-pyo3-handlers-synthetic-memory" and .python == "3.11.15" and
             .platform == "linux-x86_64" and .pairs == 6 and .order == ["AB","BA","AB","BA","AB","BA"] and
@@ -731,7 +739,9 @@ jobs:
           mv "$RUNNER_TEMP/plain-source-cost.json" output/plain-source-cost.json
       - name: Follow two equal saves from installed Core into Cargo and DAP
         id: saved_build
-        if: matrix.python == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        # Only the timing comparisons intervene after this successful, checked
+        # upload. Preserve their failures without suppressing the DAP check.
+        if: matrix.python == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() && steps.qualified_inputs.outcome == 'success'
         timeout-minutes: 8
         shell: bash
         run: |
@@ -778,7 +788,7 @@ jobs:
           echo "report=$(sha256_of output/saved-expense.json)" >> "$GITHUB_OUTPUT"
       - name: Pass only the checked report to the editor runner
         id: direct_upload
-        if: matrix.python == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: matrix.python == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() && steps.saved_build.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: saved-expense-direct
@@ -824,7 +834,11 @@ jobs:
   saved-editor:
     name: Replay the three builds and debug both saves in one installed window
     needs: linux
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # On a partial run, require both outputs. A green producer with missing
+    # outputs must still reach the explicit ID/digest checks and fail.
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() &&
+      (needs.linux.result == 'success' || (needs.linux.outputs.saved_archive != '' && needs.linux.outputs.saved_report != ''))
     # Same unprivileged host as the ordinary VSCodium check in expense.yml.
     runs-on: ubuntu-22.04
     timeout-minutes: 20

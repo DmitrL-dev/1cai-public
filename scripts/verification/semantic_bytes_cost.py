@@ -12,7 +12,6 @@ import json
 import os
 from pathlib import Path
 import re
-import resource
 import shutil
 import stat
 from statistics import median
@@ -23,6 +22,11 @@ from time import perf_counter_ns
 
 
 CONTROL = "5a35f797542fef35c39c2b302093683c837be1d9"
+REFERENCE_SHA256 = "6790bc355c76ab814832c7c36079474935ac0cd87f64a21a61f8c07d57be15ca"
+COPY_SHA256 = "f280639497b05a36f91bcdeed80677c0480fe639d46662a2571d7abe7d55973a"
+BORROW_SHA256 = "0aac542eaee1f78fff4776219f196fae1bb945a5ee71e700a6ddb42fa374a328"
+COPY_START = b"fn read(source: &mut impl Capture,"
+BORROW_START = b"// Parse inside the reader's borrow."
 REGISTRY = "/synthetic/registry"  # Scope input only. query() never opens it.
 PROJECT = "d640f7c7-e3a9-4abf-8f69-e835b3ee1bfc"
 SCOPE = hashlib.sha256(f"semantic-v1\0{REGISTRY}\0{PROJECT}".encode()).hexdigest()
@@ -46,6 +50,30 @@ def compact(value):
 
 def sha(raw):
     return hashlib.sha256(raw).hexdigest()
+
+
+def reader_block(source, marker, digest):
+    require(source.count(marker) == 1, "Ambiguous or missing reader")
+    start = source.index(marker)
+    stop = source.find(b"\n}\n", start)
+    require(stop > start, "Unterminated reader")
+    block = source[start:stop + 3]
+    require(sha(block) == digest, "Review the new reader before measuring")
+    return block
+
+
+def copying_control(candidate, reader):
+    """Keep all current contracts and call sites, change just the text reader."""
+    require(sha(reader) == COPY_SHA256 and COPY_START not in candidate, "Unexpected copy reader")
+    borrowed = reader_block(candidate, BORROW_START, BORROW_SHA256)
+    header = borrowed.split(b"\n", 1)[1].split(b"    with_verified(", 1)[0]
+    wrapper = reader + header + b"    inspect(&read(source, entry)?)\n}\n"
+    return candidate.replace(borrowed, wrapper, 1)
+
+
+def control(candidate, reference):
+    require(sha(reference) == REFERENCE_SHA256, "Expected the pinned historical module")
+    return copying_control(candidate, reader_block(reference, COPY_START, COPY_SHA256))
 
 
 def inputs(updated):
@@ -131,6 +159,8 @@ def index_stamp(path):
 
 
 def worker(module, digest, cache, phase):
+    import resource
+
     from rentgen_core import local
 
     require(Path(local.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()),
@@ -221,8 +251,10 @@ def main(source, before, before_sha, after, after_sha):
         root = Path(tmp).resolve()
         modules = {"A": stage(root / "A", Path(before), before_sha),
                    "B": stage(root / "B", Path(after), after_sha)}
-        return {"schema": "semantic-bytes-cost-v1", "source_commit": source,
-                "control_mod_commit": CONTROL, "before_sha256": before_sha, "after_sha256": after_sha,
+        return {"schema": "semantic-bytes-cost-v2", "source_commit": source,
+                "reader_commit": CONTROL, "reader_source_sha256": REFERENCE_SHA256,
+                "copy_reader_sha256": COPY_SHA256, "borrow_reader_sha256": BORROW_SHA256,
+                "before_sha256": before_sha, "after_sha256": after_sha,
                 "scope": "installed-pyo3-handlers-synthetic-memory", "abi": 1,
                 "python": sys.version.split()[0], "platform": f"{sys.platform}-{os.uname().machine}",
                 "pairs": len(ORDER), "order": ORDER, "columns": COLUMNS, "phases": pairs(root, modules)}
@@ -232,7 +264,10 @@ if __name__ == "__main__":
     require(sys.platform == "linux" and sys.implementation.name == "cpython"
             and sys.version_info[:2] == (3, 11) and sys.prefix != sys.base_prefix
             and sys.flags.isolated and sys.dont_write_bytecode, "Use the installed Linux venv with -I -B")
-    if sys.argv[1:2] == ["--worker"]:
+    if sys.argv[1:2] == ["--control"]:
+        candidate, reference = sys.argv[2:]
+        sys.stdout.buffer.write(control(Path(candidate).read_bytes(), Path(reference).read_bytes()))
+    elif sys.argv[1:2] == ["--worker"]:
         print(compact(worker(*sys.argv[2:])))
     else:
         print(compact(main(*sys.argv[1:])))

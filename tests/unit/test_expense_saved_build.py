@@ -19,8 +19,18 @@ def test_workflow_validates_direct_report_before_launching_a_separate_window():
     direct, = [s for s in steps if s.get("id") == "saved_build"]
     transfer, = [s for s in steps if s.get("id") == "direct_upload"]
     assert steps.index(direct) + 1 == steps.index(transfer)
-    assert direct["if"] == transfer["if"] == "matrix.python == '3.11' && " + consumer["if"]
-    assert all(term in consumer["if"] for term in ("push", "refs/heads/main"))
+    ready, = [s for s in steps if s.get("id") == "qualified_inputs"]
+    push = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+    target = "matrix.python == '3.11' && " + push
+    assert ready["if"] == "success() && " + target
+    assert ready["with"]["name"] == "semantic-development-linux-py311-x86_64"
+    timing = steps[steps.index(ready) + 1:steps.index(direct)]
+    assert len(timing) == 4 and all("contains(github.event.head_commit.message," in s["if"] for s in timing)
+    assert direct["if"] == target + " && !cancelled() && steps.qualified_inputs.outcome == 'success'"
+    assert transfer["if"] == target + " && !cancelled() && steps.saved_build.outcome == 'success'"
+    assert consumer["if"] == (push + " && !cancelled() && (needs.linux.result == 'success' || "
+                              "(needs.linux.outputs.saved_archive != '' && needs.linux.outputs.saved_report != ''))")
+    assert all("continue-on-error" not in s for s in [ready, *timing, direct, transfer])
     assert "xvfb-run" not in direct["run"] and "--replay" not in direct["run"]
     text = direct["run"]
     assert text.index('python -I -B "$script"') < text.index("jq -e") < text.index("mv ") < text.index("$GITHUB_OUTPUT")
