@@ -578,3 +578,25 @@ head. Reload once with a dirty file and once after explicitly saving it.
 The first reload must preserve the buffer, disk bytes and focus. The second
 must bind the same historical bytes to new handles. The retained module
 selection must survive both denied commands.
+
+## Reading the same 32 files through the installed Companion
+
+A push to main with `[batch-inventory]` enables `--batch-inventory`. The
+[supervisor](run.py) prepares a separate 1,024-file snapshot in the copied
+runtime and pins its inputs before launching any editor. The source directory
+is detached. Only two BSL modules are indexed. Both lookups around the timed
+reads must reuse those two modules without rescanning.
+
+In the restarted Windows Extension Host, the [observer](batch.cjs) loads the
+client and runner from the installed extension. Six alternating pairs compare
+four calls of eight XML documents with one call of 32. The timer covers the
+installed `sourceBatch` call through response validation. Check every returned
+text in order, reject a stale final hash and repeat a good request.
+
+After exit, [batch.py](batch.py) rebuilds all 30 argument vectors from the
+pinned inputs. Match each digest to the timed call before running any replay.
+Each call runs in a separate Windows Job with exactly one process. Check the
+entire response and the immutable index. Report summed durations in the Host
+and maximum Job peak per arm in `editor-batch.json`. This peak covers a
+separate CLI replay. It excludes the editor and cannot describe the memory
+of the timed run. Keep private profiles, commands and raw replies local.

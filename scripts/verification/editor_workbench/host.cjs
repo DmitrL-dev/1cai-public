@@ -1511,6 +1511,11 @@ exports.run = async () => {
     } else {
       assert.equal(scenario.project_peer === true, launch.project_peer === true);
       await phaseTwo(api, config, scenario, root, report);
+      if (launch.batch_inventory === true) {
+        checkpoint(report, 'restart.batch-open');
+        await require('./batch.cjs').observe(vscode, extension, path.dirname(root), config,
+          name => checkpoint(report, name));
+      }
     }
     checkpoint(report, 'final-inventories');
     for (const name of ['repairRuns', 'platformRuns', 'testRuns']) assert.deepEqual(await api[name](), []);

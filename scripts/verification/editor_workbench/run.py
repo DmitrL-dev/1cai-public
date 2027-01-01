@@ -40,6 +40,7 @@ PHASE_CHECKPOINTS = {"environment", "activation", "initial-inventories", "final-
     "restart.git-base", "restart.git-return", "restart.git-preview", "restart.git-resolution", "first.references", "restart.references", "first.semantic", "restart.semantic",
     "restart.read-grant", "restart.read-refusal", "restart.read-recovery",
     "restart.project-ready", "restart.project-blocked", "restart.project-restored",
+    "restart.batch-open", "restart.batch-time", "restart.batch-check",
     "project-peer.open", "project-peer.wait", "project-peer.refused", "project-peer.references", "project-peer.recovery"}
 PHASE_ERROR_CODES = {"ERR_ASSERTION", "ETIMEDOUT", "PROJECT_FORBIDDEN", "DRAFT_CONFLICT",
     "WORKBENCH_STATE_INVALID", "WORKBENCH_PROFILE_MISMATCH", "UNKNOWN_VIEW_HANDLE",
@@ -493,6 +494,13 @@ def verify(args):
             extra = output / "project-user/User"
             extra.mkdir(parents=True)
             shutil.copyfile(settings / "settings.json", extra / "settings.json")
+        if args.batch_inventory:
+            folder = output / "batch-inventory"
+            batch = load(HERE / "batch.py", "editor_batch")
+            command([python, "-I", "-B", HERE / "batch.py", "prepare", kit / "bsl-scan.exe"],
+                    output, evidence, "prepare-batches", timeout=240)
+            prepared = digest(folder / "inputs.json")
+            launch["batch_inventory"] = True
         launch_file = output / "launch.json"
         save(launch_file, launch)
         command([python, "-I", "-B", HERE / "supervisor.py", "--launch", launch_file, "--mode", "install"], output, evidence, "install-vsix", timeout=150)
@@ -524,6 +532,11 @@ def verify(args):
         require(phases["first"]["process_id"] != phases["restart"]["process_id"], "Fresh Host not observed")
         require(phases["first"]["verified_set_id"] == phases["restart"]["verified_set_id"],
                 "Restart verified a different source set")
+        if args.batch_inventory:
+            pid = phases["restart"]["process_id"]
+            command([python, "-I", "-B", HERE / "batch.py", "collect", prepared, str(pid)],
+                    output, evidence, "replay-batches", timeout=240)
+            observed = batch.report(folder, prepared, pid)
         require(digest(profile / "workbench.wasm") == wasm_hash, "Rust runtime changed")
         require(tree(git_dir) == git_before and digest(Path(git_pin["executable"])) == git_pin["sha256"],
                 "Synthetic Git repository or pinned executable changed")
@@ -545,6 +558,14 @@ def verify(args):
             "python_runtime_files": len(copied), "source_inventory_sha256": hashlib.sha256(json.dumps(binding["files"], sort_keys=True).encode()).hexdigest(),
             "files_unchanged": True, "licenses_and_notices_retained": True}
         save(evidence / "runtime-binding.json", runtime_binding)
+        if args.batch_inventory:
+            save(evidence / "editor-batch.json", dict(
+                source_commit=args.expected_commit, trigger_head=args.trigger_head,
+                binding_sha256=digest(evidence / "runtime-binding.json"), editor_pid=pid,
+                probe_sha256=digest(HERE / "batch.py"), observer_sha256=digest(HERE / "batch.cjs"),
+                memory_probe_sha256=digest(HERE / "semantic_probe.py"),
+                client_sha256=digest(extension / "lib/core.cjs"), runner_sha256=digest(extension / "lib/process.cjs"),
+                measurement=observed))
         receipt.update(accepted=True, phases=phases, artifact_bindings=runtime_binding,
                        all_editor_process_trees_closed=True, exact_source_and_installed_bytes_verified=True)
     except Exception as error:
@@ -563,4 +584,5 @@ if __name__ == "__main__":
     for name in ("expected-commit", "trigger-head"):
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--project-peer", action="store_true")
+    parser.add_argument("--batch-inventory", action="store_true")
     verify(parser.parse_args())

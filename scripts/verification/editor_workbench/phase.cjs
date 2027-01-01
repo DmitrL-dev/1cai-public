@@ -13,6 +13,7 @@ const CHECKPOINTS = Object.freeze(['environment', 'activation', 'initial-invento
   'restart.git-base', 'restart.git-return', 'restart.git-preview', 'restart.git-resolution',
   'restart.read-grant', 'restart.read-refusal', 'restart.read-recovery',
   'restart.project-ready', 'restart.project-blocked', 'restart.project-restored',
+  'restart.batch-open', 'restart.batch-time', 'restart.batch-check',
   'project-peer.open', 'project-peer.wait', 'project-peer.refused', 'project-peer.references',
   'project-peer.recovery', 'final-inventories', 'complete']);
 const CODES = new Set(['ERR_ASSERTION', 'ETIMEDOUT', 'PROJECT_FORBIDDEN', 'DRAFT_CONFLICT',

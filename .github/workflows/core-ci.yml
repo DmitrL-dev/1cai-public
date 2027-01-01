@@ -444,6 +444,7 @@ jobs:
           EDITOR_WORKDIR: ${{ steps.editor_paths.outputs.work }}
           CI_TRIGGER_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           PROJECT_PEER: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[editor-projects]') }}
+          BATCH_INVENTORY: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[batch-inventory]') }}
           PYTHONUTF8: '1'
         shell: pwsh
         run: |
@@ -454,6 +455,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $projectArgs = @()
           if ($env:PROJECT_PEER -eq 'true') { $projectArgs += '--project-peer' }
+          if ($env:BATCH_INVENTORY -eq 'true') { $projectArgs += '--batch-inventory' }
           python scripts/verification/editor_workbench/run.py @projectArgs --checkout . --kit $kits[0].FullName --build-receipt output/editor-input/core-kit/acceptance.json --vsix $vsix[0].FullName --expected-commit $commit --trigger-head $env:CI_TRIGGER_HEAD --output $env:EDITOR_WORKDIR
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Bind the development WebAssembly module to the installed editor receipt
@@ -512,6 +514,7 @@ jobs:
           path: |
             ${{ steps.editor_paths.outputs.work }}/evidence/acceptance.json
             ${{ steps.editor_paths.outputs.work }}/evidence/runtime-binding.json
+            ${{ steps.editor_paths.outputs.work }}/evidence/editor-batch.json
             ${{ steps.editor_paths.outputs.work }}/evidence/semantic.json
             ${{ steps.editor_paths.outputs.work }}/evidence/wasm-build.json
             ${{ steps.editor_paths.outputs.work }}/evidence/supervisor-*.json
