@@ -91,3 +91,51 @@ def test_source_rows_are_compared_beyond_their_combined_size(fault):
     session = SimpleNamespace(call_tool=call)
     with pytest.raises(RuntimeError, match="Ordered installed batch"):
         asyncio.run(cost.read(session, lambda value, name, **_: value, request))
+
+
+def test_control_changes_only_the_unrequested_inventory():
+    small = cost.template_numbers(64)
+    large = cost.template_numbers(1024)
+    assert large == list(range(1020))
+    assert sorted(set(small)) == small and len(small) == 60 and set(small) < set(large)
+    assert set(range(0, 1024, 32)) <= set(small)
+    for files in (1023, 64.0, True, 128):
+        with pytest.raises(RuntimeError):
+            cost.template_numbers(files)
+    for indices in small, large:
+        images = {f"Templates/T{i:04}.xml": cost.xml(i) for i in indices}
+        payload = b"".join(images[path] for path in cost.SELECTED)
+        assert sha256(payload).hexdigest() == "193c1ce6bb43d5fddf3435f2b7b24106702d57f1515905e78d759bf98bdf3020"
+
+
+@pytest.mark.parametrize(("code", "expected"), [
+    ("SOURCE_READ_DEADLINE_EXCEEDED", "SOURCE_READ_DEADLINE_EXCEEDED"),
+    ("SOURCE_CAPTURE_LIMIT_EXCEEDED", "SOURCE_CAPTURE_LIMIT_EXCEEDED"),
+    ("/private/source", "OTHER_REFUSAL"), (None, "OTHER_REFUSAL"), ([], "OTHER_REFUSAL"),
+])
+@pytest.mark.parametrize("changed", [True, False])
+def test_refused_capture_reports_only_the_bounded_code_and_head_change(code, expected, changed):
+    from contextlib import asynccontextmanager
+
+    calls = []
+    fixture = {"project_id": "P"}
+    base = dict(revision=0, snapshot=None)
+
+    async def head(session, name, fields):
+        assert name == "rentgen_project_head" and fields == fixture
+        calls.append(name)
+        return dict(revision=1, snapshot={"changed": True}) if changed and len(calls) > 1 else base
+
+    async def call(name, params, **kwargs):
+        assert name == "rentgen_capture" and params["expected_head"] == base
+        calls.append(name)
+        return SimpleNamespace(isError=True, structuredContent={"error": {"code": code, "message": "/private/source"}})
+
+    @asynccontextmanager
+    async def server(*_):
+        yield SimpleNamespace(call_tool=call), 42
+
+    with pytest.raises(RuntimeError, match=rf"^MCP capture files=1024 code={expected} elapsed_ns=\d+ "
+                                           rf"head_unchanged={not changed}$"):
+        asyncio.run(cost.capture(SimpleNamespace(call=head, server=server), {}, fixture, 1024))
+    assert calls == ["rentgen_project_head", "rentgen_capture", "rentgen_project_head"]

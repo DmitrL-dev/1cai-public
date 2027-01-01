@@ -1,0 +1,339 @@
+{
+  "schema": 2,
+  "source": "9719fbdf28b17826927607685d39c6dc7c192893",
+  "tree": "8ad641dc0a7587290c370392708e81a8c83b1dcb",
+  "run": 53187798681,
+  "versions": {
+    "3.11": {
+      "artifact": {
+        "id": 18422039613,
+        "name": "experimental-linux-python-3.11",
+        "bytes": 7605772,
+        "sha256": "8c83cb139ea40365dd3e5dfd163c71a940079286f5bf0360d625b8b7acf1baa6"
+      },
+      "receipt_sha256": "b503c02d97cd4aa2ab1d4e06f1772c0cae562f2d33faa059b00c05aa11a6f7dd",
+      "report": {
+        "helper_sha256": "653efc5767a875579a9337ec5d2472fd3788e22deb458b2f0f11845831a93a99",
+        "measurement": {
+          "batch_denials": [
+            "initial",
+            "revoked",
+            "final"
+          ],
+          "discard_batch": {
+            "closed": 2,
+            "outcomes": [
+              "other_snapshot",
+              "cancelled",
+              "restored",
+              "access_revoked"
+            ],
+            "retired_on_denial": true,
+            "scanned": 2,
+            "states": [
+              {
+                "caller": 4,
+                "generation": 5,
+                "sha256": [
+                  "5bf06d5384f83c901bafaf133ba871cc34e6ce0ed7c22dc39dcbb3586da89156",
+                  "57623bc93091f165d08b4ff008b47c96a242cf25c3c4ff4a5ad7873d56a6c0af"
+                ],
+                "target": null
+              },
+              {
+                "caller": 4,
+                "generation": 5,
+                "sha256": [
+                  "5bf06d5384f83c901bafaf133ba871cc34e6ce0ed7c22dc39dcbb3586da89156",
+                  "57623bc93091f165d08b4ff008b47c96a242cf25c3c4ff4a5ad7873d56a6c0af"
+                ],
+                "target": null
+              },
+              {
+                "caller": 4,
+                "generation": 5,
+                "sha256": [
+                  "5bf06d5384f83c901bafaf133ba871cc34e6ce0ed7c22dc39dcbb3586da89156",
+                  "57623bc93091f165d08b4ff008b47c96a242cf25c3c4ff4a5ad7873d56a6c0af"
+                ],
+                "target": null
+              },
+              {
+                "caller": 2,
+                "generation": 6,
+                "sha256": [
+                  "7391070d1b60c720d3495091055412640d2ff839cd0c5dedc691a3329faebae1",
+                  "ecdd9c07a1074c4f00bbba3976e396771ce15dd01cd632c252ccb7f279d1b910"
+                ],
+                "target": 1
+              },
+              {
+                "caller": 4,
+                "generation": 3,
+                "sha256": [
+                  "5bf06d5384f83c901bafaf133ba871cc34e6ce0ed7c22dc39dcbb3586da89156",
+                  "57623bc93091f165d08b4ff008b47c96a242cf25c3c4ff4a5ad7873d56a6c0af"
+                ],
+                "target": null
+              }
+            ]
+          },
+          "final_access": false,
+          "grants": [
+            0,
+            4
+          ],
+          "head_unchanged_after_detach": true,
+          "module_sha256": "3f5f1b9166b8a1e7cd296483813ed44a28e82c41de5972f3b776b8ac178be399",
+          "native_session": false,
+          "old_peer_refused": true,
+          "other_snapshot_refused": true,
+          "reader_retired": true,
+          "restored_scans": 1,
+          "scanner_sha256": "fda1e715fe401a05f7eef145b9621f0afe52b5f0f5a0704b06d921127c90a00c",
+          "schema": 2,
+          "scope": "installed-linux-editor-peers",
+          "snapshots": [
+            "c7b0d3155fe47478aa9482f86ba9f2a0b58d6b36e783518db57e736fb911e250",
+            "05158c111c457b4535ce2c1aec2056b636d791727326c6582329d8c257c5b417"
+          ],
+          "source_detached": true,
+          "states": [
+            {
+              "caller": 2,
+              "generation": 1,
+              "sha256": [
+                "7391070d1b60c720d3495091055412640d2ff839cd0c5dedc691a3329faebae1",
+                "ecdd9c07a1074c4f00bbba3976e396771ce15dd01cd632c252ccb7f279d1b910"
+              ],
+              "target": 1
+            },
+            {
+              "caller": 4,
+              "generation": 3,
+              "sha256": [
+                "5bf06d5384f83c901bafaf133ba871cc34e6ce0ed7c22dc39dcbb3586da89156",
+                "57623bc93091f165d08b4ff008b47c96a242cf25c3c4ff4a5ad7873d56a6c0af"
+              ],
+              "target": null
+            },
+            {
+              "caller": 4,
+              "generation": 3,
+              "sha256": [
+                "5bf06d5384f83c901bafaf133ba871cc34e6ce0ed7c22dc39dcbb3586da89156",
+                "57623bc93091f165d08b4ff008b47c96a242cf25c3c4ff4a5ad7873d56a6c0af"
+              ],
+              "target": null
+            },
+            {
+              "caller": 4,
+              "generation": 4,
+              "sha256": [
+                "5bf06d5384f83c901bafaf133ba871cc34e6ce0ed7c22dc39dcbb3586da89156",
+                "ecdd9c07a1074c4f00bbba3976e396771ce15dd01cd632c252ccb7f279d1b910"
+              ],
+              "target": 1
+            },
+            {
+              "caller": 4,
+              "generation": 3,
+              "sha256": [
+                "5bf06d5384f83c901bafaf133ba871cc34e6ce0ed7c22dc39dcbb3586da89156",
+                "57623bc93091f165d08b4ff008b47c96a242cf25c3c4ff4a5ad7873d56a6c0af"
+              ],
+              "target": null
+            },
+            {
+              "caller": 2,
+              "generation": 4,
+              "sha256": [
+                "7391070d1b60c720d3495091055412640d2ff839cd0c5dedc691a3329faebae1",
+                "57623bc93091f165d08b4ff008b47c96a242cf25c3c4ff4a5ad7873d56a6c0af"
+              ],
+              "target": null
+            },
+            {
+              "caller": 2,
+              "generation": 1,
+              "sha256": [
+                "7391070d1b60c720d3495091055412640d2ff839cd0c5dedc691a3329faebae1",
+                "da924f4f2ca8213a36710cfe59e78f183c28d3292ed1f4a5c5f4aa399ae4e0a6"
+              ],
+              "target": 2
+            }
+          ]
+        },
+        "source_commit": "9719fbdf28b17826927607685d39c6dc7c192893",
+        "wheel_sha256": "09d4b1b207ec143756fdf80de5bd091169e92c20815c1195ffddaa7f37ca0391"
+      }
+    },
+    "3.12": {
+      "artifact": {
+        "id": 18422256506,
+        "name": "experimental-linux-python-3.12",
+        "bytes": 7597129,
+        "sha256": "311a3add6ccbcdd4250e629ce2ff978cd8638669d73398dbfd12a2d3f213df7d"
+      },
+      "receipt_sha256": "fc863754b473de3765c21186f6868b6ae35e4973abee0e80df0205fbf5f182cb",
+      "report": {
+        "helper_sha256": "653efc5767a875579a9337ec5d2472fd3788e22deb458b2f0f11845831a93a99",
+        "measurement": {
+          "batch_denials": [
+            "initial",
+            "revoked",
+            "final"
+          ],
+          "discard_batch": {
+            "closed": 2,
+            "outcomes": [
+              "other_snapshot",
+              "cancelled",
+              "restored",
+              "access_revoked"
+            ],
+            "retired_on_denial": true,
+            "scanned": 2,
+            "states": [
+              {
+                "caller": 4,
+                "generation": 5,
+                "sha256": [
+                  "5bf06d5384f83c901bafaf133ba871cc34e6ce0ed7c22dc39dcbb3586da89156",
+                  "57623bc93091f165d08b4ff008b47c96a242cf25c3c4ff4a5ad7873d56a6c0af"
+                ],
+                "target": null
+              },
+              {
+                "caller": 4,
+                "generation": 5,
+                "sha256": [
+                  "5bf06d5384f83c901bafaf133ba871cc34e6ce0ed7c22dc39dcbb3586da89156",
+                  "57623bc93091f165d08b4ff008b47c96a242cf25c3c4ff4a5ad7873d56a6c0af"
+                ],
+                "target": null
+              },
+              {
+                "caller": 4,
+                "generation": 5,
+                "sha256": [
+                  "5bf06d5384f83c901bafaf133ba871cc34e6ce0ed7c22dc39dcbb3586da89156",
+                  "57623bc93091f165d08b4ff008b47c96a242cf25c3c4ff4a5ad7873d56a6c0af"
+                ],
+                "target": null
+              },
+              {
+                "caller": 2,
+                "generation": 6,
+                "sha256": [
+                  "7391070d1b60c720d3495091055412640d2ff839cd0c5dedc691a3329faebae1",
+                  "ecdd9c07a1074c4f00bbba3976e396771ce15dd01cd632c252ccb7f279d1b910"
+                ],
+                "target": 1
+              },
+              {
+                "caller": 4,
+                "generation": 3,
+                "sha256": [
+                  "5bf06d5384f83c901bafaf133ba871cc34e6ce0ed7c22dc39dcbb3586da89156",
+                  "57623bc93091f165d08b4ff008b47c96a242cf25c3c4ff4a5ad7873d56a6c0af"
+                ],
+                "target": null
+              }
+            ]
+          },
+          "final_access": false,
+          "grants": [
+            0,
+            4
+          ],
+          "head_unchanged_after_detach": true,
+          "module_sha256": "3f5f1b9166b8a1e7cd296483813ed44a28e82c41de5972f3b776b8ac178be399",
+          "native_session": false,
+          "old_peer_refused": true,
+          "other_snapshot_refused": true,
+          "reader_retired": true,
+          "restored_scans": 1,
+          "scanner_sha256": "fda1e715fe401a05f7eef145b9621f0afe52b5f0f5a0704b06d921127c90a00c",
+          "schema": 2,
+          "scope": "installed-linux-editor-peers",
+          "snapshots": [
+            "3d56b687c3c349cbd0a80a652ad0d161384c152be8e0ed3bd168aa00412feb4c",
+            "3c67b297b524527b15fb47b05cb722d2d06dd84f48784e59f65589c08cd3a4c4"
+          ],
+          "source_detached": true,
+          "states": [
+            {
+              "caller": 2,
+              "generation": 1,
+              "sha256": [
+                "7391070d1b60c720d3495091055412640d2ff839cd0c5dedc691a3329faebae1",
+                "ecdd9c07a1074c4f00bbba3976e396771ce15dd01cd632c252ccb7f279d1b910"
+              ],
+              "target": 1
+            },
+            {
+              "caller": 4,
+              "generation": 3,
+              "sha256": [
+                "5bf06d5384f83c901bafaf133ba871cc34e6ce0ed7c22dc39dcbb3586da89156",
+                "57623bc93091f165d08b4ff008b47c96a242cf25c3c4ff4a5ad7873d56a6c0af"
+              ],
+              "target": null
+            },
+            {
+              "caller": 4,
+              "generation": 3,
+              "sha256": [
+                "5bf06d5384f83c901bafaf133ba871cc34e6ce0ed7c22dc39dcbb3586da89156",
+                "57623bc93091f165d08b4ff008b47c96a242cf25c3c4ff4a5ad7873d56a6c0af"
+              ],
+              "target": null
+            },
+            {
+              "caller": 4,
+              "generation": 4,
+              "sha256": [
+                "5bf06d5384f83c901bafaf133ba871cc34e6ce0ed7c22dc39dcbb3586da89156",
+                "ecdd9c07a1074c4f00bbba3976e396771ce15dd01cd632c252ccb7f279d1b910"
+              ],
+              "target": 1
+            },
+            {
+              "caller": 4,
+              "generation": 3,
+              "sha256": [
+                "5bf06d5384f83c901bafaf133ba871cc34e6ce0ed7c22dc39dcbb3586da89156",
+                "57623bc93091f165d08b4ff008b47c96a242cf25c3c4ff4a5ad7873d56a6c0af"
+              ],
+              "target": null
+            },
+            {
+              "caller": 2,
+              "generation": 4,
+              "sha256": [
+                "7391070d1b60c720d3495091055412640d2ff839cd0c5dedc691a3329faebae1",
+                "57623bc93091f165d08b4ff008b47c96a242cf25c3c4ff4a5ad7873d56a6c0af"
+              ],
+              "target": null
+            },
+            {
+              "caller": 2,
+              "generation": 1,
+              "sha256": [
+                "7391070d1b60c720d3495091055412640d2ff839cd0c5dedc691a3329faebae1",
+                "da924f4f2ca8213a36710cfe59e78f183c28d3292ed1f4a5c5f4aa399ae4e0a6"
+              ],
+              "target": 2
+            }
+          ]
+        },
+        "source_commit": "9719fbdf28b17826927607685d39c6dc7c192893",
+        "wheel_sha256": "09d4b1b207ec143756fdf80de5bd091169e92c20815c1195ffddaa7f37ca0391"
+      }
+    }
+  },
+  "scope": "installed Linux CLI project, two profiles under one UID, owned BSL modules only",
+  "native_session": false,
+  "editor_ui": false
+}

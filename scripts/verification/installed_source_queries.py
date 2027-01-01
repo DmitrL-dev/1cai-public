@@ -651,7 +651,8 @@ async def exercise(probe, config, install, digest, cache):
 
 
 def main():
-    measure = sys.argv[5:] == ["--measure-batch"]
+    control = sys.argv[5:] == ["--measure-control"]
+    measure = control or sys.argv[5:] == ["--measure-batch"]
     require(measure or len(sys.argv) == 5, "Unexpected installed SDK mode")
     output_arg, source, tree, bundle_sha = sys.argv[1:5]
     output = Path(output_arg)
@@ -708,10 +709,11 @@ def main():
                     and binding["source_tree"] == tree and binding["module_sha256"] == digest
                     and binding["installed_inventory"] == bundle.binding["installed_inventory"],
                     "Installed query precondition differs")
-            module, _ = install("native-module-batch")
-            measurement = asyncio.run(meter.run(probe, config, module, digest, checked_reply, cache_state))
+            module, _ = install("native-module-control" if control else "native-module-batch")
+            measurement = asyncio.run(meter.run(probe, config, module, digest, checked_reply, cache_state,
+                                                files=64 if control else 1024))
             evidence = dict(meter_sha256=probe.sha(raw), queries_sha256=probe.sha(prior), measurement=measurement)
-            target = "installed-batch-cost.json"
+            target = "installed-batch-control.json" if control else "installed-batch-cost.json"
         else:
             cache = work / "native-query-cache"
             cache.mkdir(mode=0o700)

@@ -806,7 +806,7 @@ jobs:
           retention-days: 14
       - name: Compare one batch with four ordered requests on the installed MCP server
         if: matrix.python == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() && steps.qualified_inputs.outcome == 'success' && contains(github.event.head_commit.message, '[batch-inventory]')
-        timeout-minutes: 5
+        timeout-minutes: 10
         shell: bash
         run: |
           set -euo pipefail
@@ -818,17 +818,21 @@ jobs:
           done
           sdk="$PWD/output/installed-owned-linux"
           tree=$(git rev-parse 'HEAD^{tree}')
-          "$sdk/cli/environment/bin/python" -I -B -X "pycache_prefix=$sdk/sdk-work/unused-bytecode" \
-            scripts/verification/installed_source_queries.py "$PWD/output" "$GITHUB_SHA" "$tree" \
-            "$RENTGEN_SEMANTIC_BUNDLE_SHA256" --measure-batch
+          status=0
+          for mode in --measure-control --measure-batch; do
+            "$sdk/cli/environment/bin/python" -I -B -X "pycache_prefix=$sdk/sdk-work/unused-bytecode" \
+              scripts/verification/installed_source_queries.py "$PWD/output" "$GITHUB_SHA" "$tree" \
+              "$RENTGEN_SEMANTIC_BUNDLE_SHA256" "$mode" || status=1
+          done
+          test "$status" -eq 0
           test "$(sha256sum output/semantic-development/manifest.json | cut -d' ' -f1)" = "$RENTGEN_SEMANTIC_BUNDLE_SHA256"
-          jq -e --arg sha "$GITHUB_SHA" --arg tree "$tree" --arg bundle "$RENTGEN_SEMANTIC_BUNDLE_SHA256" \
+          jq -e -s --arg sha "$GITHUB_SHA" --arg tree "$tree" --arg bundle "$RENTGEN_SEMANTIC_BUNDLE_SHA256" \
             --arg meter "$(sha256sum "$meter" | cut -d' ' -f1)" \
             --arg prior "$(sha256sum output/installed-source-queries.json | cut -d' ' -f1)" \
             --slurpfile queries output/installed-source-queries.json '
             def digest: type == "string" and length == 64 and test("^[a-f0-9]+$");
             def positive: type == "number" and . > 0 and . == floor;
-            . as $report | $queries[0] as $q |
+            def checked($files): . as $report | $queries[0] as $q |
             .schema == 1 and .source_commit == $sha and .source_tree == $tree and .bundle_sha256 == $bundle and
             .meter_sha256 == $meter and .queries_sha256 == $prior and .development_only == true and
             .release_authority == false and .mcp == "1.30.0" and
@@ -836,7 +840,8 @@ jobs:
                  "wheel_sha256","archive_sha256","installed_inventory"][];
                 . as $key | ($report[$key]|digest) and $report[$key] == $q[$key]) and
             (.measurement | .schema == 1 and .scope == "linux-installed-mcp-batch" and
-              (.snapshot|digest) and (.rows_sha256|digest) and .files == 1024 and .selected == 32 and
+              (.snapshot|digest) and (.rows_sha256|digest) and .files == $files and .selected == 32 and
+              (.capture_ns|positive) and .payload_sha256 == "193c1ce6bb43d5fddf3435f2b7b24106702d57f1515905e78d759bf98bdf3020" and
               .payload_bytes == 262560 and .warm_modules == 2 and .timed_servers == 12 and
               .cli_verified == true and .index_unchanged == true and .detached == true and .head_unchanged == true and
               .regranted == true and .denied == ["next-chunk","whole"] and
@@ -848,8 +853,62 @@ jobs:
                 (.requests_ns | type == "array" and length == (if $sample.kind == "split" then 4 else 1 end)
                  and all(.[]; positive)) and .ns == (.requests_ns|add) and
                 (.warm_hwm|positive) and (.peak_hwm|positive) and .warm_hwm <= .peak_hwm and
-                .warm_hwm % 1024 == 0 and .peak_hwm % 1024 == 0))
-          ' output/installed-batch-cost.json
+                .warm_hwm % 1024 == 0 and .peak_hwm % 1024 == 0));
+            length == 2 and (.[0]|checked(64)) and (.[1]|checked(1024)) and
+            .[0].measurement.snapshot != .[1].measurement.snapshot
+          ' output/installed-batch-control.json output/installed-batch-cost.json
+      - name: Revoke a live reader at a stopped expense breakpoint
+        id: retained_dap
+        if: matrix.python == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() && steps.direct_upload.outcome == 'success'
+        timeout-minutes: 8
+        shell: bash
+        env:
+          RENTGEN_DIRECT_REPORT_SHA256: ${{ steps.saved_build.outputs.report }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          driver=scripts/verification/expense_retained.py
+          client=scripts/verification/expense_dap.py
+          host=rust/posting-core/examples/retained_dap.rs
+          for file in "$driver" "$client" "$host" scripts/verification/expense_saved_build.py; do
+            test -f "$file" && test ! -L "$file" || exit 1
+            git show "$GITHUB_SHA:$file" | cmp - "$file"
+          done
+          sha256_of() { sha256sum "$1" | cut -d' ' -f1; }
+          direct=output/saved-expense.json
+          test "$(sha256_of "$direct")" = "$RENTGEN_DIRECT_REPORT_SHA256"
+          report="$RUNNER_TEMP/retained-dap.json"
+          CARGO_NET_OFFLINE=true python -I -B "$driver" > "$report"
+          test "$(sha256_of "$direct")" = "$RENTGEN_DIRECT_REPORT_SHA256"
+          jq -e --arg sha "$GITHUB_SHA" --arg tree "$(git rev-parse 'HEAD^{tree}')" --arg run "$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" \
+            --arg prior "$RENTGEN_DIRECT_REPORT_SHA256" --slurpfile receipts "$direct" \
+            --arg host "$(sha256_of "$host")" --arg driver "$(sha256_of "$driver")" --arg client "$(sha256_of "$client")" '
+            def digest: type=="string" and length==64 and test("^[a-f0-9]+$");
+            def denial($command): [
+              {type:"response",command:$command,seq:12,request_seq:9,success:false,message:"DAP_ACCESS_DENIED"},
+              {type:"event",event:"terminated",body:{},seq:13}];
+            . as $r | $receipts[0] as $d |
+            ["wheel_sha256","scanner_sha256","semantic_sha256","helper_sha256","lock_sha256","scenario_sha256"] as $pins |
+            ["build_inputs_id","module_input_id","source_set_id","executable_sha256"] as $distinct |
+            (keys == ($pins + ["schema","scope","source_commit","source_tree","run","direct_sha256","host_sha256",
+              "verifier_sha256","client_sha256","projects","grants","stopped","requested_milli","available_milli",
+              "denied","blocked_open","reader_shared","same_os_user","original_detached","survivor_reads",
+              "reopened_after_each","clean_exits","native_session","database_applied","release_authority"]|sort)) and
+            .schema==1 and .scope=="linux-installed-snapshot-dap" and .source_commit==$sha and
+            .source_tree==$tree and .run==$run and .direct_sha256==$prior and .host_sha256==$host and
+            .client_sha256==$client and .verifier_sha256==$driver and
+            all($pins[]; . as $k | ($r[$k]|digest) and $r[$k]==$d[$k]) and
+            (.projects|type=="array" and length==2) and
+            all(.projects[]; keys==($distinct+["source_sha256"]|sort) and
+              all(.[];digest) and .source_sha256==$d.builds[0].source_sha256) and
+            all($distinct[]; . as $k | $r.projects[0][$k]!=$r.projects[1][$k]) and
+            .grants==[[0,1,2,3,4,5],[0,1]] and .stopped==[93,48] and
+            .requested_milli==110000 and .available_milli==107500 and .denied==[denial("source"),denial("variables")] and
+            .blocked_open==true and .reader_shared==true and .same_os_user==true and .original_detached==true and
+            .survivor_reads==4 and .reopened_after_each==true and .clean_exits==4 and
+            .native_session==false and .database_applied==false and .release_authority==false
+          ' "$report"
+          mv "$report" output/retained-dap.json
       - name: Upload scoped evidence and development artifacts
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
@@ -864,10 +923,12 @@ jobs:
             output/verified-linux-semantic/
             output/installed-linux-capture/semantic.json
             output/installed-source-queries.json
+            output/installed-batch-control.json
             output/installed-batch-cost.json
             output/semantic-bytes-cost.json
             output/plain-source-cost.json
             output/saved-expense.json
+            output/retained-dap.json
             output/installed-linux-capture/source-pairs.json
             output/installed-linux-capture/metadata-pairs.json
             output/installed-linux-capture/preview-pairs.json

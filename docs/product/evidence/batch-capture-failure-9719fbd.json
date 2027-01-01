@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "source": "9719fbdf28b17826927607685d39c6dc7c192893",
+  "tree": "8ad641dc0a7587290c370392708e81a8c83b1dcb",
+  "run": 53187798681,
+  "attempt": 1,
+  "job": 164705957810,
+  "step": {
+    "name": "Compare one batch with four ordered requests on the installed MCP server",
+    "status": "completed",
+    "conclusion": "failure",
+    "number": 35
+  },
+  "job_result": "failure",
+  "environment": "ubuntu-24.04 x86_64, installed CPython 3.11 SDK",
+  "log_time_utc": "2027-01-01T20:00:49.5737149Z",
+  "exception": "installed_sdk_probe.ProbeFailure: Installed SDK tool refused fixture: rentgen_capture",
+  "operation": "rentgen_capture",
+  "source_file": "scripts/verification/installed_batch_cost.py",
+  "source_sha256": "e7d2ee570760cbe4d86faf16216848c24010d548f880be836b60786cccf43a18",
+  "source_line": 127,
+  "files": 1024,
+  "requests_timed": 0,
+  "report_present": false,
+  "error_code": null,
+  "head_after_refusal": null,
+  "artifact": {
+    "id": 18422039613,
+    "name": "experimental-linux-python-3.11",
+    "bytes": 7605772,
+    "sha256": "8c83cb139ea40365dd3e5dfd163c71a940079286f5bf0360d625b8b7acf1baa6"
+  },
+  "prior_queries_sha256": "341ab51ae26c91b182be624843ad19c6e28ba86f097289823e662c7e700457cc",
+  "saved_build_sha256": "9a49e48a80446ed7f806f2b6de073a28cd9f1bd63917fcef1a882f2641fc768c",
+  "other_job_results": [
+    {
+      "id": 164705958080,
+      "conclusion": "success"
+    },
+    {
+      "id": 164718657151,
+      "conclusion": "success"
+    },
+    {
+      "id": 164718657203,
+      "conclusion": "success"
+    }
+  ],
+  "scope": "Owned synthetic project. The observer discarded the tool error code. No latency or peak memory comparison can be made for this MCP run.",
+  "release_authority": false
+}
