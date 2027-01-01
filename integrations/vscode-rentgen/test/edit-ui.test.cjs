@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const {createEditUI}=require('../lib/edit-ui.cjs');
-function fixture(){
+function fixture(discardPlan){
  const commands=new Map(),calls=[],session={id:'session',file:'C:\\profile\\module.bsl',receipt:{revision:2}};
  const service={running:false,dispose(){},open:async()=>session,list:async()=>[session],inspect:async()=>({status:'editing',...session}),
   forFile:async file=>{if(file!==session.file)throw new Error('UNKNOWN_EDIT_DOCUMENT');return session;},
@@ -11,7 +11,7 @@ function fixture(){
   commands:{registerCommand:(n,f)=>{commands.set(n,f);return {dispose(){}};}},window:{activeTextEditor:{document},
    showTextDocument:async()=>calls.push('open'),showInformationMessage:m=>calls.push(m),showErrorMessage:m=>calls.push(m),showQuickPick:async rows=>rows[0]}};
  const views={selectedDraft:token=>{if(token!=='minted')throw new Error('UNKNOWN_VIEW_HANDLE');return session.receipt;},refreshDrafts(){calls.push('refresh-drafts');},openDraft:async(_,current=()=>true)=>{if(!current())return null;calls.push('diff');return ['original','candidate'];}};
- createEditUI(vscode,service,views,{subscriptions:[]},true);return {commands,calls,document,service,vscode,views};
+ createEditUI(vscode,service,views,{subscriptions:[]},true,discardPlan);return {commands,calls,document,service,vscode,views};
 }
 test('foreign documents and cancelled buffer save never publish',async()=>{
  const f=fixture();await assert.rejects(f.commands.get('rentgen.editDraft')('forged'),/UNKNOWN_VIEW_HANDLE/);
@@ -197,4 +197,112 @@ test('the service receives exactly the clean text after format on save',async()=
  f.service.save=async(id,expected)=>{seen.push([id,expected]);return {status:'unchanged'};};
  await f.commands.get('rentgen.saveDraftEdit')();
  assert.deepEqual(seen,[['session','formatted\r\n']]);
+});
+
+function restoreFixture(){
+ const f=fixture(expected=>f.read(expected));
+ const {vscode,document,views,commands}=f,editor=vscode.window.activeTextEditor;
+ f.events=new Map();
+ const listen=key=>fn=>{
+  assert.ok(!f.events.has(key));
+  f.events.set(key,fn);
+  return {dispose(){assert.ok(f.events.delete(key));}};
+ };
+ vscode.workspace.onDidChangeTextDocument=listen('change');
+ vscode.workspace.onDidCloseTextDocument=listen('close');
+ vscode.window.onDidChangeActiveTextEditor=listen('editor');
+ f.epoch=1;views.contextVersion=()=>f.epoch;
+ vscode.Range=class Range{constructor(start,end){this.start=start;this.end=end;}};
+ document.encoding='utf8';document.eol=1;
+ document.getText=()=>'// 😀 local\n';
+ document.positionAt=offset=>({offset});
+ f.reads=[];f.writes=[];
+ f.read=async expected=>{
+  f.reads.push(expected);
+  const confirmed=expected!==undefined;
+  return {plan:{revision:2,plan_id:'b'.repeat(64),confirmed},text:confirmed?'Текст\n':undefined};
+ };
+ editor.edit=async(builder,options)=>{
+  builder({replace:(range,text)=>f.writes.push({start:range.start.offset,end:range.end.offset,text,options})});
+  return true;
+ };
+ f.restore=commands.get('rentgen.restoreEditBuffer');
+ f.accept=()=>{vscode.window.showQuickPick=async rows=>rows[1];};
+ return f;
+}
+
+test('only a fresh explicit choice restores the entire buffer in one undo step',async()=>{
+ const f=restoreFixture();
+ await assert.rejects(f.restore({confirmed:true}),/UNKNOWN_EDIT_DOCUMENT/);
+ f.vscode.window.showQuickPick=async rows=>{
+  assert.equal(rows[0].label,'Отмена');assert.match(rows[1].label,/v2/);return rows[0];
+ };
+ assert.equal(await f.restore(),null);
+ assert.equal(f.events.size,0);
+ assert.deepEqual(f.reads,[undefined]);assert.deepEqual(f.writes,[]);
+ f.accept();
+ assert.deepEqual(await f.restore(),{status:'restored',revision:2});
+ assert.deepEqual(f.reads,[undefined,undefined,'b'.repeat(64)]);
+ assert.deepEqual(f.writes,[{start:0,end:f.document.getText().length,text:'Текст\n',
+  options:{undoStopBefore:true,undoStopAfter:true}}]);
+ assert.equal(f.events.size,0);
+ assert.equal(f.calls.includes('publish')||f.calls.includes('save-buffer'),false);
+});
+
+test('a late read, focus round trip, access loss or replacement cannot overwrite newer typing',async()=>{
+ const interrupts=[
+  f=>{f.document.version++;},f=>{f.document.isDirty=false;},f=>{f.document.isClosed=true;},
+  f=>{f.vscode.workspace.isTrusted=false;},f=>{f.epoch++;},f=>{f.document.encoding='utf8bom';},
+  f=>{f.document.eol=2;},f=>{f.events.get('change')({document:f.document});},
+  f=>{f.events.get('close')(f.document);},f=>{f.events.get('editor')({});f.events.get('editor')(f.vscode.window.activeTextEditor);},
+  f=>{f.vscode.window.activeTextEditor={document:f.document};},f=>{f.service.running=true;}
+ ];
+ for(const interrupt of interrupts)for(const phase of ['first','confirm','second']){
+  const f=restoreFixture(),read=f.read;
+  f.read=async expected=>{
+   const result=await read(expected);
+   if(phase===(expected?'second':'first'))interrupt(f);
+   return result;
+  };
+  f.vscode.window.showQuickPick=async rows=>{
+   if(phase==='confirm')interrupt(f);
+   return rows[1];
+  };
+  await assert.rejects(f.restore(),/EDIT_BUFFER_CHANGED|TRUST_REQUIRED/);
+  assert.deepEqual(f.writes,[]);assert.equal(f.events.size,0);
+  assert.equal(f.reads.length,phase==='second'?2:1);
+ }
+});
+
+test('a refused read, different plan or a version conflict leaves the working copy alone',async()=>{
+ for(const failure of ['denied','changed','refused','unconfirmed','empty']){
+  const f=restoreFixture(),read=f.read;
+  f.accept();
+  f.read=async expected=>{
+   const result=await read(expected);
+   if(!expected)return result;
+   if(failure==='denied')throw new Error('PROJECT_FORBIDDEN');
+   if(failure==='changed')result.plan.plan_id='d'.repeat(64);
+   if(failure==='unconfirmed')result.plan.confirmed=false;
+   if(failure==='empty')delete result.text;
+   return result;
+  };
+  if(failure==='refused')f.vscode.window.activeTextEditor.edit=async()=>false;
+  await assert.rejects(f.restore(),/EDIT_BUFFER_CHANGED|PROJECT_FORBIDDEN/);
+  assert.equal(f.events.size,0);assert.deepEqual(f.writes,[]);
+  assert.equal(f.calls.includes('publish')||f.calls.includes('save-buffer'),false);
+ }
+});
+
+test('restore and publish cannot overlap while the confirmation is open',async()=>{
+ const f=restoreFixture();
+ f.vscode.window.showQuickPick=async()=>{
+  await assert.rejects(f.commands.get('rentgen.saveDraftEdit')(),/EDIT_RUNNING/);
+  await assert.rejects(f.restore(),/EDIT_RUNNING/);
+  return undefined;
+ };
+ assert.equal(await f.restore(),null);
+ assert.equal(f.events.size,0);assert.deepEqual(f.writes,[]);
+ f.document.isDirty=false;
+ await assert.rejects(f.restore(),/EDIT_BUFFER_CLEAN/);
 });

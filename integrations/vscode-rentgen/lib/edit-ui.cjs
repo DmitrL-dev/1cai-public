@@ -1,8 +1,8 @@
 'use strict';
 const {draftTitle}=require('./core.cjs');
 const {isDeepStrictEqual}=require('node:util');
-function createEditUI(vscode,service,views,context,enabled){
- let busy=false;
+function createEditUI(vscode,service,views,context,enabled,discardPlan){
+ let busy=false,choosingRestore=false;
  function check(){if(!vscode.workspace.isTrusted)throw new Error('TRUST_REQUIRED');if(!enabled)throw new Error('EDIT_REQUIRES_DEV7_OR_DEV8');}
  async function openFile(session,current=()=>true){
   check();if(!current())return session;
@@ -81,6 +81,65 @@ function createEditUI(vscode,service,views,context,enabled){
    return await show(await service.save(selected.id,expectedText),current,notificationCurrent,contextCurrent);
   }finally{busy=false;}
  }
+ function restoreError(error){
+  return ({
+   UNKNOWN_EDIT_DOCUMENT:'Откройте рабочую копию ручного черновика.',
+   EDIT_BUFFER_CLEAN:'В рабочей копии нет несохранённых правок.',
+   EDIT_BUFFER_CHANGED:'Редактор или версия изменились. Проверьте ввод и повторите команду.',
+   EDIT_SAVE_UNRESOLVED:'Сначала получите результат предыдущего сохранения черновика.',
+   EDIT_DISK_CHANGED:'Файл отличается от подтверждённой версии. Текущий ввод сохранён в редакторе.',
+   WORKBENCH_BINDING_MISMATCH:'Проверьте версию, кодировку и окончания строк. Текст оставлен без изменений.',
+   PROJECT_FORBIDDEN:'Доступ к проекту отозван. Замена отменена.',
+   WORKBENCH_RUNTIME_OUTDATED:'Для возврата текста нужна новая версия модуля редактора.'
+  })[error.message]||error.message;
+ }
+ async function restore(...args){
+  check();
+  if(args.length)throw new Error('UNKNOWN_EDIT_DOCUMENT');
+  if(!discardPlan)throw new Error('WORKBENCH_RUNTIME_OUTDATED');
+  if(busy||service.running)throw new Error('EDIT_RUNNING');
+  const editor=vscode.window.activeTextEditor,doc=editor?.document;
+  if(doc?.uri.scheme!=='file')throw new Error('UNKNOWN_EDIT_DOCUMENT');
+  if(!doc.isDirty)throw new Error('EDIT_BUFFER_CLEAN');
+  const {version,encoding,eol}=doc,contextVersion=views.contextVersion(),listeners=[];
+  let stale=false;
+  function current(){
+   check();
+   if(stale||service.running||vscode.window.activeTextEditor!==editor||editor.document!==doc||
+      doc.isClosed||!doc.isDirty||doc.version!==version||doc.encoding!==encoding||doc.eol!==eol||
+      views.contextVersion()!==contextVersion)throw new Error('EDIT_BUFFER_CHANGED');
+  }
+  busy=true;
+  try{
+   listeners.push(vscode.window.onDidChangeActiveTextEditor(active=>{if(active!==editor)stale=true;}));
+   listeners.push(vscode.workspace.onDidCloseTextDocument(closed=>{if(closed===doc)stale=true;}));
+   listeners.push(vscode.workspace.onDidChangeTextDocument(event=>{if(event.document===doc)stale=true;}));
+   const {plan}=await discardPlan();
+   current();
+   const from=plan.revision?'из черновика v'+plan.revision:'из снимка';
+   const replace={label:'Вернуть текст '+from,detail:'Изменится только текст в редакторе. Вернуть ввод можно командой «Отменить».'};
+   const choice= vscode.window.showQuickPick([{label:'Отмена',detail:'Оставить текущий ввод'},replace],
+    {title:'Заменить несохранённый текст рабочей копии?',ignoreFocusOut:false});
+   choosingRestore=true;
+   let selected;
+   try{selected=await choice;}finally{choosingRestore=false;}
+   if(selected!==replace)return null;
+   current();
+   const confirmed=await discardPlan(plan.plan_id);
+   current();
+   if(confirmed.plan.plan_id!==plan.plan_id||confirmed.plan.confirmed!==true||typeof confirmed.text!=='string')
+    throw new Error('EDIT_BUFFER_CHANGED');
+   const target=confirmed.text,previous=doc.getText();
+   if(target===previous)return null;
+   const range=new vscode.Range(doc.positionAt(0),doc.positionAt(previous.length));
+   const applied=await editor.edit(builder=>builder.replace(range,target),{undoStopBefore:true,undoStopAfter:true});
+   if(!applied)throw new Error('EDIT_BUFFER_CHANGED');
+   return {status:'restored',revision:plan.revision};
+  }finally{
+   busy=false;
+   for(const listener of listeners)listener.dispose();
+  }
+ }
  async function inspect(id){
   check();if(busy||service.running)throw new Error('EDIT_RUNNING');
   if(!id){const selected=await vscode.window.showQuickPick((await service.list()).map(s=>({label:s.receipt?`v${s.receipt.revision} · ${s.receipt.source_ref.relative_path}`:`Из модуля · ${s.source_ref.relative_path}`,description:s.created_at,detail:s.id,id:s.id})),{title:'Редактирование: продолжить или получить результат'});if(!selected)return null;id=selected.id;}
@@ -88,9 +147,9 @@ function createEditUI(vscode,service,views,context,enabled){
   if(result.status!=='editing')await openFile(result);
   return result;
  }
- for(const [name,fn]of [['rentgen.editSource',start],['rentgen.editDraft',open],['rentgen.saveDraftEdit',save],['rentgen.editResult',inspect]])context.subscriptions.push(vscode.commands.registerCommand(name,async(...args)=>{
-  try{return await fn(...args);}catch(error){void vscode.window.showErrorMessage('Рентген: '+error.message);throw error;}
+ for(const [name,fn]of [['rentgen.editSource',start],['rentgen.editDraft',open],['rentgen.saveDraftEdit',save],['rentgen.restoreEditBuffer',restore],['rentgen.editResult',inspect]])context.subscriptions.push(vscode.commands.registerCommand(name,async(...args)=>{
+  try{return await fn(...args);}catch(error){void vscode.window.showErrorMessage('Рентген: '+(fn===restore?restoreError(error):error.message));throw error;}
  }));
- context.subscriptions.push(service);return Object.freeze({sessions:()=>service.list()});
+ context.subscriptions.push(service);return Object.freeze({sessions:()=>service.list(),choosingRestore:()=>choosingRestore});
 }
 module.exports={createEditUI};

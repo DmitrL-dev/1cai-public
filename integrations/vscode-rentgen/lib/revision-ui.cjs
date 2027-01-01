@@ -123,8 +123,9 @@ function breakpointDetail(result) {
 }
 
 function createRevisionUI(vscode, context, {config, views, edit, client, rustIndex}) {
-  async function inspect(mode) {
-    const component=mode==='component';
+  async function inspect(mode, expected) {
+    const restoring=mode==='discard', component=mode==='component'||restoring;
+    if (restoring && !rustIndex?.discardPlan) throw new Error('WORKBENCH_RUNTIME_OUTDATED');
     const compare=mode==='compare', debug=mode==='breakpoints', verify=mode==='verify'||debug;
     if (!vscode.workspace.isTrusted) throw new Error('TRUST_REQUIRED');
     if (!rustIndex?.compareRevision) throw new Error('WORKBENCH_RUNTIME_REQUIRED');
@@ -146,7 +147,7 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
     const bound = doc.uri.scheme === 'file' ? await edit.revision(doc.uri.fsPath) : views.revisionBinding(doc.uri);
     check();
     const ref = sourceRef(bound.ref,config.project_id);
-    // A navigation request authorizes the source, without requiring build
+    // Navigation and buffer restoration authorize the source without requiring build
     // metadata or sending any editor buffer bytes to the Core process.
     const source = component ? {ref,text:await client.source(ref)} :
       await readModule(config,client,ref,check,undefined,verify?{verifyInputs:true}:undefined);
@@ -192,6 +193,17 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
     check();
     if (component) {
       if (!selection.working) throw new Error('UNKNOWN_EDIT_DOCUMENT');
+      if (restoring) {
+        if (selection.working.save_unresolved) throw new Error('EDIT_SAVE_UNRESOLVED');
+        if (bound.text!==saved) throw new Error('EDIT_DISK_CHANGED');
+        const {source_ref,working,draft,proposal_content_id}=selection;
+        const eol=doc.eol===vscode.EndOfLine.LF?'LF':doc.eol===vscode.EndOfLine.CRLF?'CRLF':null;
+        const plan=rustIndex.discardPlan({selection:{source_ref,working,draft,proposal_content_id},
+          version,encoding:doc.encoding,eol,expected},saved);
+        check();
+        if (!plan.confirmed) return {plan};
+        return {plan,text:plan.bom?saved.slice(1):saved};
+      }
       return {source_ref:ref,working:selection.working,draft:selection.draft,
         proposal_content_id:selection.proposal_content_id};
     }
@@ -235,6 +247,6 @@ function createRevisionUI(vscode, context, {config, views, edit, client, rustInd
   register('rentgen.verifyRetainedInputs',verifyRetainedInputs,'Проверка сохранённых исходников',verificationDetail);
   register('rentgen.compareBreakpoints',compareBreakpoints,'Точки останова в записанном сеансе',breakpointDetail);
   return {revisionStatus,compareRetainedInputs,verifyRetainedInputs,compareBreakpoints,
-    editRevision:()=>inspect('component')};
+    editRevision:()=>inspect('component'),discardPlan:expected=>inspect('discard',expected)};
 }
 module.exports = {createRevisionUI,sameDisplay,readModule};

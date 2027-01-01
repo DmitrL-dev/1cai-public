@@ -58,7 +58,7 @@ exports.activate = async context => {
     breakpointReplayAvailable:false, bslUpdateAvailable:false, bslResolutionAvailable:false,
     gitBaseAvailable:false, gitPlanAvailable:false, gitReturnAvailable:false,
     repairAvailable:false, repairRunning:false, platformAvailable:false, platformRunning:false,
-    editAvailable:false, bslAvailable:false, bslRunning:false,
+    editAvailable:false, restoreEditAvailable:false, bslAvailable:false, bslRunning:false,
     testsAvailable:false, testQualifyAvailable:false, testsRunning:false
   });
   if (coldOwnerBootstrap) {
@@ -150,8 +150,8 @@ exports.activate = async context => {
     const nativeAvailable = NATIVE_CORE_VERSIONS.includes(config.core_version);
     const repair = createRepairUI(vscode, createRepairService({root,extensionRoot:context.extensionPath,config,client,trusted:()=>vscode.workspace.isTrusted}),views,context,repairAvailable);
     const editService=createEditService({root,config,client,trusted:()=>vscode.workspace.isTrusted});
-    const edit=createEditUI(vscode,editService,views,context,repairAvailable);
     revisionUI=createRevisionUI(vscode,context,{config,views,edit:editService,client,rustIndex});
+    const edit=createEditUI(vscode,editService,views,context,repairAvailable,revisionUI.discardPlan);
     const {revisionStatus,compareRetainedInputs,verifyRetainedInputs,compareBreakpoints}=revisionUI;
     const gitBase=createGitBase(vscode,context,{config,views,client,rustIndex});
     const bslUpdateAvailable=createBslUpdate(vscode,context,{config,views,client,rustIndex,gitBase});
@@ -198,6 +198,7 @@ exports.activate = async context => {
       repairAvailable,
       platformAvailable:nativeAvailable,
       editAvailable:repairAvailable,
+      restoreEditAvailable:repairAvailable && !!rustIndex?.discardPlan,
       bslAvailable:nativeAvailable,
       testsAvailable:nativeAvailable,
       testQualifyAvailable:qualifyAvailable
@@ -225,7 +226,7 @@ exports.activate = async context => {
       projectId: config.project_id, ...views, navigationAvailable:navigation.supported,
       metadataRoots:metadata.roots, metadataChildren:metadata.children, metadataSearch:metadata.search,
       metadataIndexStats:metadata.indexStats,
-      repairRuns:repair.runs,platformRuns:platform.runs,editSessions:edit.sessions,bslRuns:bsl.runs,
+      repairRuns:repair.runs,platformRuns:platform.runs,editSessions:edit.sessions,choosingRestore:edit.choosingRestore,bslRuns:bsl.runs,
       activeBslRun:bsl.activeRun,bslStatus:bsl.status,testRuns:tests.runs,testQualifyAvailable:qualifyAvailable});
   } catch (error) {
     for (const subscription of context.subscriptions.splice(initialSubscriptions).reverse()) subscription.dispose();

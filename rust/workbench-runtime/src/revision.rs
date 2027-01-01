@@ -8,6 +8,8 @@ use sha2::{Digest, Sha256};
 
 mod breakpoint;
 pub use breakpoint::compare_breakpoints;
+mod discard;
+pub use discard::discard_plan;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod compile;
 pub(crate) mod compile_save;

@@ -29,8 +29,8 @@ function ui(runtime, edit = null, config = profile) {
     commands:{registerCommand:(name,fn)=>{commands.set(name,fn);return {dispose(){}};}}};
   const views = {contextVersion:()=>1,revisionBinding:()=>({ref})};
   const client = {source:async target=>{assert.deepEqual(target,ref);return original;}};
-  const {revisionStatus:inspect,compareRetainedInputs:compare} = createRevisionUI(vscode,context,{config,views,edit,client,rustIndex:runtime});
-  return {doc,client,views,vscode,inspect,notes,compare,command:commands.get('rentgen.inspectRevision'),
+  const {revisionStatus:inspect,compareRetainedInputs:compare,discardPlan} = createRevisionUI(vscode,context,{config,views,edit,client,rustIndex:runtime});
+  return {doc,client,views,vscode,inspect,notes,compare,discardPlan,command:commands.get('rentgen.inspectRevision'),
     breakpoints:commands.get('rentgen.compareBreakpoints'),
     verifyCommand:commands.get('rentgen.verifyRetainedInputs'),compareCommand:commands.get('rentgen.compareRetainedInputs')};
 }
@@ -637,4 +637,71 @@ test('real working copy and exact draft bytes are separate from build and apply'
     proposal.replacement.raw_sha256=ref.raw_sha256;
     f.client.proposal=async()=>({receipt,proposal});
     await assert.rejects(f.inspect(),/CONTENT_HASH_MISMATCH/);
+});
+
+test('buffer restore checks the real working file again and never requests unsaved bytes',
+  {skip:!wasm},async t=>{
+    const {engine,config,root}=await runtime(t);
+    const service=createEditService({root,config,client:{source:async()=>original}});
+    t.after(()=>service.dispose());
+    const copy=await service.start(ref,'Текст из снимка');
+    const f=ui(engine,service,config);
+    f.vscode.EndOfLine={LF:1,CRLF:2};
+    Object.assign(f.doc,{uri:{scheme:'file',fsPath:copy.file},isDirty:true,encoding:'utf8bom',eol:2,
+      getText:()=>assert.fail('do not transfer the dirty buffer')});
+    const reads=[];
+    f.client.source=async source=>{reads.push(source);return original;};
+    const first=await f.discardPlan();
+    assert.deepEqual(Object.keys(first),['plan']);
+    assert.equal(first.plan.confirmed,false);
+    assert.equal(first.plan.revision,0);
+    const confirmed=await f.discardPlan(first.plan.plan_id);
+    assert.equal(confirmed.plan.confirmed,true);
+    assert.equal(confirmed.text,original.slice(1));
+    assert.deepEqual(reads,[ref,ref]);
+    assert.equal(await fs.readFile(copy.file,'utf8'),original);
+    f.doc.encoding='utf8';
+    await assert.rejects(f.discardPlan(),/WORKBENCH_BINDING_MISMATCH/);
+    f.doc.encoding='utf8bom';
+    f.doc.version++;
+    await assert.rejects(f.discardPlan(first.plan.plan_id),/WORKBENCH_BINDING_MISMATCH/);
+    const {plan}=await f.discardPlan();
+    f.client.source=async()=>{throw new Error('PROJECT_FORBIDDEN');};
+    await assert.rejects(f.discardPlan(plan.plan_id),/PROJECT_FORBIDDEN/);
+    f.client.source=async()=>{await fs.writeFile(copy.file,'another edit');return original;};
+    await assert.rejects(f.discardPlan(plan.plan_id),/EDIT_BUFFER_CHANGED/);
+    f.client.source=async()=>original;
+    await assert.rejects(f.discardPlan(plan.plan_id),/EDIT_DISK_CHANGED/);
+    assert.equal(await fs.readFile(copy.file,'utf8'),'another edit');
+});
+
+test('restore requires the same freshly authorized draft receipt as the working copy',
+  {skip:!wasm},async t=>{
+    const {engine,config,root}=await runtime(t);
+    const text=original.replace('Тест','Правка');
+    const receipt={project_id:profile.project_id,draft_id:'22222222-2222-4222-8222-222222222222',revision:4,
+      operation_id:'33333333-3333-4333-8333-333333333333',proposal_content_id:'f'.repeat(64),source_ref:ref};
+    const proposal={source_ref:ref,content_id:receipt.proposal_content_id,original:{raw_sha256:ref.raw_sha256},
+      replacement:{size_bytes:Buffer.byteLength(text),base64:Buffer.from(text).toString('base64'),raw_sha256:sha(text)}};
+    const client={proposal:async()=>({receipt,proposal})};
+    const service=createEditService({root,config,client});
+    t.after(()=>service.dispose());
+    const copy=await service.open(receipt),f=ui(engine,service,config);
+    f.vscode.EndOfLine={LF:1,CRLF:2};
+    Object.assign(f.doc,{uri:{scheme:'file',fsPath:copy.file},isDirty:true,encoding:'utf8bom',eol:2});
+    const reads=[];
+    f.client.proposal=async(id,n)=>{reads.push([id,n]);return {receipt,proposal};};
+    const {plan}=await f.discardPlan();
+    assert.equal(plan.revision,4);
+    assert.equal((await f.discardPlan(plan.plan_id)).text,text.slice(1));
+    assert.deepEqual(reads,[[receipt.draft_id,4],[receipt.draft_id,4]]);
+    f.client.proposal=async()=>({receipt:{...receipt,operation_id:receipt.draft_id},proposal});
+    await assert.rejects(f.discardPlan(plan.plan_id),/DRAFT_REVISION_MISMATCH/);
+    f.client.proposal=client.proposal;
+    const read=service.revision.bind(service);
+    service.revision=async file=>{
+      const state=await read(file);state.working.save_unresolved=true;return state;
+    };
+    await assert.rejects(f.discardPlan(plan.plan_id),/EDIT_SAVE_UNRESOLVED/);
+    assert.equal(await fs.readFile(copy.file,'utf8'),text);
 });

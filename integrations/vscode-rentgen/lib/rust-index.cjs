@@ -140,6 +140,19 @@ async function loadIndex(root, expected, observationHash, debug, {ownedWindows=f
       return sendBytes(bytes);
     } finally { bytes.fill(0); }
   }
+  function discardPlan(request, saved) {
+    if (typeof saved!=='string' || /[\ud800-\udfff]/u.test(saved)) throw new Error('DOCUMENT_NOT_UTF8');
+    const plan=withSources([saved],[],bytes=>exchange(wasm.workbench_discard_plan,request,bytes,1024));
+    const {selection,expected}=request;
+    const digest=selection.draft?.sha256 ?? selection.source_ref.raw_sha256;
+    if (plan?.schema!==1 || plan.scope!=='working-buffer-only' || plan.write_allowed!==false ||
+        typeof plan.plan_id!=='string' || !/^[a-f0-9]{64}$/.test(plan.plan_id) ||
+        plan.revision!==(selection.draft?.revision ?? 0) || plan.bom!==saved.startsWith('\ufeff') ||
+        plan.saved_sha256!==digest || digest!==selection.working.disk_sha256 ||
+        plan.confirmed!==(expected!==undefined) || (plan.confirmed && expected!==plan.plan_id))
+      throw new Error('INVALID_WORKBENCH_REPLY');
+    return Object.freeze(plan);
+  }
   function compareBreakpoints(selection,verification,original,saved) {
     const result=withSources(selection.draft?[original,saved]:[original],[observations,trace],bytes=>
       exchange(offset=>wasm.compare_breakpoints(offset,observations.length,trace.length),
@@ -271,6 +284,7 @@ async function loadIndex(root, expected, observationHash, debug, {ownedWindows=f
       if (typeof refused !== 'boolean') throw new Error('INVALID_WORKBENCH_REPLY');
       return refused;
     },
+    discardPlan: typeof wasm.workbench_discard_plan==='function' ? discardPlan : undefined,
     compareRevision: typeof wasm.compare_revision === 'function' ? compareRevision : undefined,
     compareBreakpoints: trace ? compareBreakpoints : undefined,
     compareRetainedInputs: typeof wasm.compare_retained_inputs === 'function' ? compareRetainedInputs : undefined,

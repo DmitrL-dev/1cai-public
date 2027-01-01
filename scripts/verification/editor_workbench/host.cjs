@@ -808,6 +808,62 @@ async function metadataInput(action, minimum) {
   return command;
 }
 
+// Drive only the installed picker. The exported flag has no method to
+// authorize a replacement. A normal Enter must leave unsaved input alone.
+async function chooseRestoration(api, accept) {
+  const run=vscode.commands.executeCommand.bind(vscode.commands);
+  const command=run('rentgen.restoreEditBuffer');
+  const done=command.then(()=>true);
+  for (let n=0;n<200 && !api.choosingRestore();n++) {
+    const finished=await Promise.race([done,new Promise(resolve=>setTimeout(()=>resolve(false),100))]);
+    assert.equal(finished,false);
+  }
+  assert.equal(api.choosingRestore(),true);
+  // Let the extension host enqueue both rows before moving the selection.
+  await new Promise(resolve=>setTimeout(resolve,150));
+  if (accept) await run('workbench.action.quickOpenSelectNext');
+  await run('workbench.action.acceptSelectedQuickOpenItem');
+  for (let n=0;n<200;n++) {
+    if (await Promise.race([done,new Promise(resolve=>setTimeout(()=>resolve(false),100))])) {
+      assert.equal(api.choosingRestore(),false);
+      return command;
+    }
+  }
+  await run('workbench.action.closeQuickOpen');
+  assert.fail('RESTORE_CHOICE_TIMEOUT');
+}
+
+async function restoreAndUndo(api, file, revision, saved, dirty) {
+  const editor=vscode.window.activeTextEditor,doc=editor.document;
+  const unchanged=async()=>{
+    assert.equal(vscode.window.activeTextEditor,editor);
+    assert.equal(editor.document,doc);
+    assert.equal(doc.isClosed,false);
+    assert.equal(doc.uri.scheme,'file');
+    assert.equal(doc.getText(),dirty);
+    assert.equal(doc.isDirty,true);
+    assert.deepEqual(await fs.readFile(file),saved);
+  };
+  await unchanged();
+  const before=doc.version;
+  const selections=editor.selections;
+  assert.equal(await chooseRestoration(api,false),null);
+  await unchanged();
+  assert.equal(doc.version,before);
+  assert.deepEqual(editor.selections,selections);
+  const result=await chooseRestoration(api,true);
+  assert.deepEqual(result,{status:'restored',revision});
+  assert.ok(doc.version>before);
+  assert.deepEqual(Buffer.from(doc.getText(),'utf8'),saved);
+  assert.deepEqual(await fs.readFile(file),saved);
+  const restored=doc.version;
+  await vscode.commands.executeCommand('undo');
+  for(let n=0;n<100 && doc.version===restored;n++)
+    await new Promise(resolve=>setTimeout(resolve,50));
+  assert.ok(doc.version>restored);
+  await unchanged();
+}
+
 async function openMetadataByInput(api, scenario) {
   const groups=await api.metadataSearch('Срок поставки');
   assert.equal(groups.length,1);
@@ -907,6 +963,10 @@ async function phaseOne(api, config, scenario, root, report) {
     report.verified_set_id=proof.source_set_id;
     await cancelMetadataByInput(api, scenario);
     report.metadata_pick_cancelled = true;
+    checkpoint(report, 'first.restore-snapshot');
+    await restoreAndUndo(api,session.file,0,sourceBefore,scenario.edited);
+    report.snapshot_restore_undone=true;
+    checkpoint(report, 'first.manual-draft');
   });
   const modified = await revision(api, 'snapshot', 'modified', scenario.original_sha256);
   assert.equal(modified.module_input_id,first.module_input_id);
@@ -943,7 +1003,14 @@ async function phaseOne(api, config, scenario, root, report) {
   assert.equal(await compareInputs(api,clean,scenario.snapshot,false,true),first.build_inputs_id);
   assert.equal((await checkedInputs(api,clean,Buffer.byteLength(scenario.edited))).source_set_id,report.verified_set_id);
   report.retained_inputs_checked=true;
-  await replace(staleDocument, scenario.edited + '// stale local edit\r\n');
+  const dirtyDraft=scenario.edited + '// stale local edit\r\n';
+  await replace(staleDocument,dirtyDraft,async()=>{
+    checkpoint(report, 'first.restore-draft');
+    await restoreAndUndo(api,stale.file,manual.revision,Buffer.from(scenario.edited),dirtyDraft);
+    assert.equal((await cli('draft-history','--draft-id',manual.draft_id)).items.length,1);
+    report.draft_restore_undone=true;
+    checkpoint(report, 'first.concurrent-edit');
+  });
   await fs.mkdir(path.join(root, 'first-editing'));
   await barrier(root, 'peer-editing', 'peer');
   const concurrent = await proposal(cli, root, scenario.ref, scenario.later, 'concurrent');

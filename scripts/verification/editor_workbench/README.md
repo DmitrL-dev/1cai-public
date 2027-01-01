@@ -24,6 +24,16 @@ metadata and drives the installed quick input using workbench commands.
 It checks the opened source and verifies that cancelling keeps the current
 editor. Physical keys and screen reader output require separate verification.
 
+The first phase also requires `snapshot_restore_undone` and
+`draft_restore_undone`. In a dirty working copy, the observer accepts the
+default cancellation, then selects the second item of the installed
+restore picker. It checks the exact text against the source or draft,
+issues the editor's ordinary Undo command, and verifies the intervening
+input and the unchanged disk bytes. The two checks exercise the original
+snapshot and the first confirmed draft revision. They do not authorize
+overwriting an externally changed file. They also do not exercise the
+native Rust document session used by the separate Linux CLI check.
+
 ## Concurrent editor windows and restart
 
 The job builds the locked Rust WebAssembly library with Rust 1.92.0, copies
