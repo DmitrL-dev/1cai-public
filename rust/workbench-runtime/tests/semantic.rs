@@ -14,6 +14,31 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+#[test]
+fn inventory_hash_text_accepts_only_exact_lowercase_hex() {
+    let digest = std::array::from_fn(|i| (i * 8 + 7) as u8);
+    let encoded = hex(digest);
+    assert_eq!(hash(&encoded), Ok(digest));
+    for pos in 0..64 {
+        for byte in 0..=127u8 {
+            let mut raw = encoded.as_bytes().to_owned();
+            raw[pos] = byte;
+            let candidate = std::str::from_utf8(&raw).unwrap();
+            if matches!(byte, b'0'..=b'9' | b'a'..=b'f') {
+                assert_eq!(validate_hash(candidate), Ok(()));
+                assert_eq!(hex(hash(candidate).unwrap()), candidate);
+            } else {
+                assert_eq!(validate_hash(candidate), Err(Failure::InvalidSource));
+                assert_eq!(hash(candidate), Err(Failure::InvalidSource));
+            }
+        }
+    }
+    for bad in ["a".repeat(63), "a".repeat(65), "я".repeat(32)] {
+        assert_eq!(validate_hash(&bad), Err(Failure::InvalidSource));
+        assert_eq!(hash(&bad), Err(Failure::InvalidSource));
+    }
+}
+
 static NEXT: AtomicUsize = AtomicUsize::new(1);
 struct Temp(PathBuf);
 impl Temp {

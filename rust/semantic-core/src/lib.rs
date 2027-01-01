@@ -13,8 +13,8 @@ use pyo3::{prelude::*, types::PyBytes};
 use rentgen_workbench_runtime::{
     path_key,
     semantic::{
-        hash, identity::Request as IdentityRequest, scope, text, BatchOutput, Capture, Entry,
-        Failure, Query, Request, Result,
+        hash, identity::Request as IdentityRequest, scope, text, validate_hash, BatchOutput,
+        Capture, Entry, Failure, Query, Request, Result,
     },
     source_path,
 };
@@ -146,10 +146,16 @@ impl Batch {
                 }
                 Some(path)
             };
-            let sha = hash(source.getattr("raw_sha256")?.extract::<&str>()?)
-                .map_err(|e| invalid(py, e))?;
+            let raw = source.getattr("raw_sha256")?;
+            let text = raw.extract::<&str>()?;
+            let selected = if let Some(path) = kept_path {
+                Some((path, hash(text).map_err(|e| invalid(py, e))?))
+            } else {
+                validate_hash(text).map_err(|e| invalid(py, e))?;
+                None
+            };
             let size = row.getattr("size_bytes")?.extract()?;
-            if let Some(path) = kept_path {
+            if let Some((path, sha)) = selected {
                 self.refs.insert(path.clone(), source.unbind());
                 files.push(Entry { path, sha, size });
             }

@@ -66,7 +66,9 @@ pub fn hex(digest: Digest) -> String {
     }
     s
 }
-pub fn hash(text: &str) -> Result<Digest> {
+/// Check the exact lowercase representation on every inventory row, even
+/// when this request will never use the corresponding 32-byte digest.
+pub fn validate_hash(text: &str) -> Result<()> {
     if text.len() != 64
         || !text
             .bytes()
@@ -74,6 +76,10 @@ pub fn hash(text: &str) -> Result<Digest> {
     {
         return Err(Failure::InvalidSource);
     }
+    Ok(())
+}
+pub fn hash(text: &str) -> Result<Digest> {
+    validate_hash(text)?;
     let mut out = [0; 32];
     for (i, b) in out.iter_mut().enumerate() {
         *b = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).map_err(|_| Failure::InvalidSource)?;
