@@ -401,18 +401,17 @@ bounded delays and booleans. Never copy a path, tab title or document text.
 
 ### Two archived components in one Windows window
 
-On `6839a2d` the installed [Windows editor](../../../docs/product/evidence/editor-windows-6839a2d.json)
-displayed the same eight comparison lines as the [Linux editor](../../../docs/product/evidence/editor-review-6839a2d.json).
+On `8a6e4ed` the installed [Windows editor](../../../docs/product/evidence/editor-windows-8a6e4ed.json)
+displayed the same eight comparison lines as the [Linux editor](../../../docs/product/evidence/editor-review-8a6e4ed.json).
 Windows used a fresh local project and two independently authorized snapshots.
 Both windows returned to the original selection, hid both views on revocation,
 and refused the next request. A separate Windows read succeeded after access
 was restored. The analyzer ran on Linux only.
 
-The next Linux check registers a second project in the same registry.
-The same reader can still read identical bytes in that project while
-both models of the first project remain concealed. Core checks the
-project scope and snapshot separately. The editor stays on the first
-project for this check.
+On Linux the same reader read identical bytes twice from another project
+in the same registry. Both models of the first project stayed concealed.
+Core checked the project scope and snapshot separately. Only the first
+project was open in the editor.
 
 On `9fff05a` the Linux editor displayed the source and eight comparison lines,
 then concealed both after revocation. The [Windows run](https://github.com/DmitrL-dev/1cai-public/actions/runs/52798264177/job/163454887763)
@@ -428,6 +427,10 @@ prints raw streams. Require both local snapshots, independent access checks,
 selection restoration and two concealed views before accepting a Windows run.
 
 ### Paired Companion startup and Theia's visible file
+
+On [`8a6e4ed`](../../../docs/product/evidence/workbench-8a6e4ed.json)
+all three series ran with six pairs each. The [visible-file run](../../../docs/product/evidence/visible-theia-8a6e4ed.json)
+also covered interrupted recovery and a late unsaved edit.
 
 On [`6839a2d`](../../../docs/product/evidence/workbench-6839a2d.json)
 the candidate VSIX digest changed. Only the packaged

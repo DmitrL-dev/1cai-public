@@ -170,6 +170,7 @@
   <p class="nextgen-disclosure"><strong>Что будет, если два человека запросят последние 5 м кабеля?</strong> В отдельной проверке на Linux журнал восстановили на шаге 3 и заново выдали права двум пользователям. Оба одновременно запросили по 5 м. Первую накладную провели, по второй отказали из-за нехватки кабеля. Остаток составил 0 м. После перезапуска каждый получил прежний ответ на повторный запрос.</p>
   <p class="nextgen-disclosure"><strong>Можно ли разрешить отмену одной ревизии?</strong> Владелец журнала разрешил пользователю отменить только ревизию 1 накладной RN-001. Повтор отмены вернул ту же квитанцию. Товар вернулся на склад один раз. После нового проведения прежнее право не позволило отменить ревизию 3.</p>
   <p class="nextgen-disclosure"><strong>Как разрешить исправление одной строки?</strong> В проверке на Linux сотруднику разрешили изменить количество в третьей строке RN-001 с 5 до 107,5 м. Попытку изменить вторую строку отклонили. В ней осталось 7,5 м того же кабеля. Всего выдали 115 м, на складе осталось 5 м.</p>
+  <p class="nextgen-disclosure"><strong>Если два человека исправят одну строку?</strong> Из двух вариантов, 102,5 и 107,5 м, сохранился один. Второй сотрудник получил отказ из-за устаревшей ревизии. В отдельной проверке связь оборвалась до получения ответа. После восстановления повтор вернул прежнюю квитанцию. В журнале осталось три записи.</p>
   <details class="expense-detail">
     <summary>Что изменится при возврате к копии?</summary>
     <p class="nextgen-disclosure">В истории накладной откройте «Что изменится при возврате?» и выберите шаг. Форма покажет, какие команды исчезнут и сколько товара останется. Сам журнал при просмотре не меняется.</p>
@@ -186,12 +187,12 @@
       </figcaption>
     </figure>
   </details>
-  <p class="nextgen-disclosure">Снимки получены в Chromium на Linux. В сборке 6839a2d <a href="https://github.com/DmitrL-dev/1cai-public/actions/runs/52858081244">прошли 12 из 14 заданий</a>. Автономную накладную проверили без сети в Chromium на macOS 26 (Apple Silicon), macOS 15 (Intel), Linux и Windows, а также в Firefox и WebKit под Linux.</p>
-  <p class="nextgen-disclosure">Обе проверки отладки в VSCodium на <a href="https://github.com/DmitrL-dev/1cai-public/actions/runs/52858081244/job/163633107242">Linux</a> и <a href="https://github.com/DmitrL-dev/1cai-public/actions/runs/52858081244/job/163633107278">Windows</a> завершились ошибкой. В обоих окнах вкладка модуля была активна. Показ строки 67 не подтверждён. Клиент исходной платформы не запускали.</p>
+  <p class="nextgen-disclosure">Снимки получены в Chromium на Linux. В сборке 8a6e4ed <a href="https://github.com/DmitrL-dev/1cai-public/actions/runs/52866968474">прошли 12 из 14 заданий</a>. Автономную накладную проверили без сети в Chromium на macOS 26 (Apple Silicon), macOS 15 (Intel), Linux и Windows, а также в Firefox и WebKit под Linux.</p>
+  <p class="nextgen-disclosure">Обе проверки отладки в VSCodium на <a href="https://github.com/DmitrL-dev/1cai-public/actions/runs/52866968474/job/163663303848">Linux</a> и <a href="https://github.com/DmitrL-dev/1cai-public/actions/runs/52866968474/job/163663303778">Windows</a> сообщили об ошибке адаптера. Переходы курсора пока не подтверждены. Клиент исходной платформы не запускали.</p>
   <div class="expense-links">
     <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/rust/posting-core/README.md">Как открыть накладную и повторить пример</a>
     <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/INDEPENDENT-RUNTIME.md">План замены платформы</a>
-    <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/evidence/expense-6839a2d.json">Проверки и ограничения 6839a2d</a>
+    <a class="text-link" href="https://github.com/DmitrL-dev/1cai-public/blob/main/docs/product/evidence/expense-8a6e4ed.json">Проверки и ограничения 8a6e4ed</a>
   </div>
 </section>
 <section class="nextgen-section shell section" id="nextgen" aria-labelledby="nextgen-title">

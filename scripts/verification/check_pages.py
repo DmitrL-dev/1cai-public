@@ -112,15 +112,15 @@ def validate() -> None:
             assert 'id="expense"' in markup and 'СНИМОК РАБОТАЮЩЕЙ ФОРМЫ' in markup
             expense = markup.split('id="expense"', 1)[1].split('</section>', 1)[0].replace('\xa0', ' ')
             assert re.findall(r'Снимок сборки ([a-f0-9]{7})\.', expense) == ['a3a0226', 'ada1959', 'ada1959', '3fefeef', '6839a2d']
-            evidence = 'docs/product/evidence/expense-6839a2d.json'
+            evidence = 'docs/product/evidence/expense-8a6e4ed.json'
             receipt = json.loads((ROOT / evidence).read_text(encoding='utf-8'))
-            assert receipt['source'] == '6839a2d553023cee64d8a38dbc5b035fd9fbfd14'
-            assert receipt['tree'] == '0bf118daaf4f8d72c461b60d135c31b3669f2b5a'
-            assert (receipt['schema'], receipt['run'], receipt['attempt']) == (2, 52858081244, 1)
+            assert receipt['source'] == '8a6e4ed4d62916ec840997eca3f61b1e45418c41'
+            assert receipt['tree'] == '6eae3d83e8c266c127fbd3703f8397f70b68d26f'
+            assert (receipt['schema'], receipt['run'], receipt['attempt']) == (2, 52866968474, 1)
             assert receipt['workflow_passed'] is False and receipt['release_authority'] is False
             assert receipt['native_session'] is False
             replay = receipt['local']
-            assert replay['html'] == '12fbe725ce2e2993530d5c97578a753d3d46a361e412015d07a1a715da12cb2d'
+            assert replay['html'] == 'f0a4b7c27932da3bf993cee563dc037d70d0738e5cd06621642f96cfe6d4bed4'
             assert replay['wasm'] == '1d07e1d51e023e7ada208afc94e0b04ebd8272c67c20f3ee929c83a16e5f8da3'
             preview = receipt['browser_details']['print']
             pdf, transfer, warehouse = receipt['print_pdf'], receipt['transfer'], receipt['warehouse']
@@ -171,6 +171,16 @@ def validate() -> None:
             assert quantity['closing_milli']['CABLE'] == 5000 and quantity['rejected_milli'] == 113500
             assert all(quantity[key] is True for key in ('scope_enforced', 'rejected_unchanged',
                                                          'duplicate_sku_preserved', 'exact_receipt', 'history_v3_pair'))
+            race, lost = controls['quantity_race'], controls['quantity_disconnect']
+            assert (race['choices_milli'], race['accepted'], race['refused']) == ([102500, 107500], 1, 1)
+            assert race['connected_before_eof'] == 2 and race['error'] == lost['other_error'] == 'STALE_REVISION'
+            assert (lost['cut_milli'], lost['other_milli'], lost['closing_milli']['CABLE']) == (107500, 102500, 5000)
+            assert lost['entries_before_retry'] == race['entries'] == 3
+            for case in (race, lost):
+                assert (case['clients'], case['line'], case['revision']) == (2, 3, 3)
+                assert all(case[key] is True for key in ('shared_request_id', 'history_v3_pair', 'backup_unchanged'))
+            assert all(lost[key] is True for key in ('listener_survived', 'restart_retry_exact', 'revoked_retry_denied',
+                                                     'restored_retry_identical', 'restored_stale_refused', 'history_unchanged'))
             assert len(portable) == 6 and {(p['platform'], p['engine']) for p in portable.values()} == {
                 ('linux', 'chromium'), ('linux', 'firefox'), ('linux', 'webkit'), ('darwin', 'chromium'), ('win32', 'chromium')}
             for name, label, arch, version in (
@@ -212,10 +222,8 @@ def validate() -> None:
                                                         'restored_retries_identical', 'policy_absent'))
             assert len(upgrade['comparison']['register']['movements']) == 4
             assert receipt['unresolved'] == [
-                {'job': 163633107242, 'error': 'EXPENSE_WINDOW_TAB_EXACT_G1T1_NO_PANE_67',
-                 'renderer_hints': ['UNAVAILABLE']},
-                {'job': 163633107278, 'error': 'EXPENSE_WINDOWS_TAB_EXACT_G1T1_NO_PANE_67',
-                 'renderer_hints': ['RESOLVE_MODEL', 'MODULE']},
+                {'job': 163663303848, 'error': 'EXPENSE_WINDOW_ADAPTER_ERROR'},
+                {'job': 163663303778, 'error': 'EXPENSE_WINDOWS_ADAPTER_ERROR'},
             ]
             for expected in (
                 'Наша цель — полностью заменить исходную платформу в работе предприятия',
@@ -247,14 +255,16 @@ def validate() -> None:
                 'Розеток будет 36 вместо 34', 'Сверить отчёт JSON',
                 'первая копия вернула бы остаток с 5 до 107,5 м', 'Исчезли бы четыре движения',
                 'обе копии восстановили в разные каталоги', 'Подлинность самих копий браузер не проверяет',
-                'В сборке 6839a2d', 'actions/runs/52858081244">прошли 12 из 14 заданий</a>',
+                'Из двух вариантов, 102,5 и 107,5 м, сохранился один', 'связь оборвалась до получения ответа',
+                'После восстановления повтор вернул прежнюю квитанцию', 'В журнале осталось три записи',
+                'В сборке 8a6e4ed', 'actions/runs/52866968474">прошли 12 из 14 заданий</a>',
                 'Автономную накладную проверили без сети в Chromium на macOS 26 (Apple Silicon), macOS 15 (Intel)',
                 'Linux и Windows, а также в Firefox и WebKit под Linux',
-                'Обе проверки отладки в VSCodium на', 'runs/52858081244/job/163633107242">Linux</a>',
-                'runs/52858081244/job/163633107278">Windows</a> завершились ошибкой',
-                'В обоих окнах вкладка модуля была активна', 'Показ строки 67 не подтверждён',
+                'Обе проверки отладки в VSCodium на', 'runs/52866968474/job/163663303848">Linux</a>',
+                'runs/52866968474/job/163663303778">Windows</a> сообщили об ошибке адаптера',
+                'Переходы курсора пока не подтверждены',
                 'Клиент исходной платформы не запускали',
-                f'blob/main/{evidence}">Проверки и ограничения 6839a2d</a>',
+                f'blob/main/{evidence}">Проверки и ограничения 8a6e4ed</a>',
                 'INDEPENDENT-RUNTIME.md', 'rust/posting-core/README.md',
             ):
                 assert expected in expense, f'Missing expense example or qualification: {expected}'
