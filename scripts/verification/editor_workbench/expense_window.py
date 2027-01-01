@@ -275,6 +275,8 @@ def run_editor(root, profile, pins, title):
 def observation_path(profile, original, status):
     # linux_tree reports its own deadline as 124. A missing result must not
     # hide a failed process tree, nor can a leftover file override that failure.
+    if status and type(status) is int:
+        print(f"EXPENSE_WINDOW_TREE_EXIT={status}", file=sys.stderr, flush=True)
     require(status != 124, "TREE_TIMEOUT")
     require(status == 0, "TREE")
     info = profile.lstat()

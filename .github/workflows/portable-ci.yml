@@ -16,6 +16,9 @@ jobs:
   linux:
     name: Linux experimental contracts (Python ${{ matrix.python }})
     runs-on: ubuntu-24.04
+    outputs:
+      saved_report: ${{ steps.saved_build.outputs.report }}
+      saved_archive: ${{ steps.direct_upload.outputs.artifact-id }}
     # Python 3.12 took 46 minutes on 0871056 including 19 minutes for
     # the diagnostic suite. Keep headroom for slower hosted runners. The
     # separate kit, development SDK and saved builds run only on 3.11.
@@ -742,7 +745,7 @@ jobs:
             git show "$GITHUB_SHA:$path" | cmp - "$path"
           done
           cargo +1.92.0 fetch --locked --manifest-path rust/posting-core/Cargo.toml
-          CARGO_NET_OFFLINE=true python -I -B "$script" --retain-programs > "$RUNNER_TEMP/saved-expense.json"
+          CARGO_NET_OFFLINE=true python -I -B "$script" > "$RUNNER_TEMP/saved-expense.json"
           sha256_of() { sha256sum "$1" | cut -d' ' -f1; }
           jq -e --arg sha "$GITHUB_SHA" --arg tree "$(git rev-parse 'HEAD^{tree}')" --arg run "$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" \
             --arg program "$(sha256_of "$script")" --arg lock "$(sha256_of "$lock")" --arg source "$(sha256_of "$form")" \
@@ -773,12 +776,118 @@ jobs:
           ' "$RUNNER_TEMP/saved-expense.json"
           mv "$RUNNER_TEMP/saved-expense.json" output/saved-expense.json
           echo "report=$(sha256_of output/saved-expense.json)" >> "$GITHUB_OUTPUT"
-      - name: Verify both saved executables in installed VSCodium
+      - name: Pass only the checked report to the editor runner
+        id: direct_upload
         if: matrix.python == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: saved-expense-direct
+          path: output/saved-expense.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload scoped evidence and development artifacts
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: experimental-linux-python-${{ matrix.python }}
+          path: |
+            output/portable-contracts.xml
+            output/workbench-graph.json
+            output/rebuilt-wasm/wasm-build.json
+            output/semantic-core.xml
+            output/verified-linux-semantic/
+            output/installed-linux-capture/semantic.json
+            output/installed-source-queries.json
+            output/semantic-bytes-cost.json
+            output/plain-source-cost.json
+            output/saved-expense.json
+            output/installed-linux-capture/source-pairs.json
+            output/installed-linux-capture/metadata-pairs.json
+            output/installed-linux-capture/preview-pairs.json
+            output/workbench-scale.csv
+            output/linux-draft-contracts.xml
+            output/gui-contracts.xml
+            output/gui-js-tests.log
+            output/linux-diagnostic.xml
+            output/linux-diagnostic.log
+            output/linux-baseline-comparison.json
+            output/installed-portable/acceptance.json
+            output/installed-linux-capture/acceptance.json
+            output/installed-linux-capture/profile-pair.json
+            output/wheel-reproducibility.sha256
+            output/experimental-linux/
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  saved-editor:
+    name: Replay the three builds and debug both saves in one installed window
+    needs: linux
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Same unprivileged host as the ordinary VSCodium check in expense.yml.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    env:
+      CARGO_BUILD_JOBS: '2'
+      RENTGEN_DIRECT_REPORT_SHA256: ${{ needs.linux.outputs.saved_report }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11.15'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.15.0'
+      - name: Require the exact direct report from this run
+        env:
+          DIRECT_ARCHIVE: ${{ needs.linux.outputs.saved_archive }}
+        run: |
+          set -euo pipefail
+          [[ "$DIRECT_ARCHIVE" =~ ^[1-9][0-9]*$ ]]
+          [[ "$RENTGEN_DIRECT_REPORT_SHA256" =~ ^[a-f0-9]{64}$ ]]
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          artifact-ids: ${{ needs.linux.outputs.saved_archive }}
+          merge-multiple: true
+          path: output/direct
+      - name: Replay the same source identities and direct DAP transcripts
+        id: replay
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          script=scripts/verification/expense_saved_build.py
+          direct=output/direct/saved-expense.json
+          sha256_of() { sha256sum "$1" | cut -d' ' -f1; }
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code HEAD
+          test "$(sha256_of "$direct")" = "$RENTGEN_DIRECT_REPORT_SHA256"
+          rustup toolchain install 1.92.0 --profile minimal
+          cargo +1.92.0 fetch --locked --manifest-path rust/posting-core/Cargo.toml
+          CARGO_NET_OFFLINE=true python -I -B "$script" --replay > "$RUNNER_TEMP/saved-replay.json"
+          jq -e --slurpfile direct "$direct" --arg report "$RENTGEN_DIRECT_REPORT_SHA256" '
+            def digest: type=="string" and length==64 and test("^[a-f0-9]+$");
+            def exchanges: [.builds[] | del(.executable_sha256)];
+            .schema=="rentgen.expense.saved-replay/1" and .scope=="replayed-saves-linux-owned-dap" and
+            .direct_sha256==$report and .source_commit==$direct[0].source_commit and
+            .source_tree==$direct[0].source_tree and .run==$direct[0].run and
+            .verifier_sha256==$direct[0].verifier_sha256 and .lock_sha256==$direct[0].lock_sha256 and
+            .scenario_sha256==$direct[0].scenario_sha256 and .rust=="1.92.0" and .profile=="dev" and
+            .mismatched_module_refused==true and (.invalid_executable_sha256|digest) and
+            .native_session==false and .database_applied==false and .release_authority==false and
+            (.builds|length)==3 and ([.builds[].executable_sha256] | all(.[];digest) and (unique|length)==3) and
+            exchanges==($direct[0]|exchanges)
+          ' "$RUNNER_TEMP/saved-replay.json"
+          mv "$RUNNER_TEMP/saved-replay.json" output/saved-replay.json
+          echo "report=$(sha256_of output/saved-replay.json)" >> "$GITHUB_OUTPUT"
+      - name: Verify both saved executables in installed VSCodium
         timeout-minutes: 9
         env:
           RENTGEN_EXPENSE_SCREEN: ${{ runner.environment }}
-          RENTGEN_SAVED_REPORT_SHA256: ${{ steps.saved_build.outputs.report }}
+          RENTGEN_SAVED_REPORT_SHA256: ${{ steps.replay.outputs.report }}
           CARGO_NET_OFFLINE: 'true'
           CARGO_TARGET_DIR: ${{ runner.temp }}/expense-notices
           CARGO_PROFILE_DEV_DEBUG: '0'
@@ -789,7 +898,7 @@ jobs:
           lock=rust/posting-core/Cargo.lock
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           sha256_of() { sha256sum "$1" | cut -d' ' -f1; }
-          test "$(sha256_of output/saved-expense.json)" = "$RENTGEN_SAVED_REPORT_SHA256"
+          test "$(sha256_of output/saved-replay.json)" = "$RENTGEN_SAVED_REPORT_SHA256"
           window=scripts/verification/editor_workbench
           for path in "$script" "$lock" rust/posting-core/Cargo.toml \
               rust/posting-core/examples/notices.rs LICENSE integrations/expense-debug/{extension.cjs,package.json,build.py,README.md} \
@@ -805,8 +914,8 @@ jobs:
           install -m 600 /dev/null "$screen/Xauthority"
           xvfb-run -a -f "$screen/Xauthority" -s "-screen 0 1600x1000x24 -nolisten tcp" \
             python -I -B "$script" --compare-editor
-          test "$(sha256_of output/saved-expense.json)" = "$RENTGEN_SAVED_REPORT_SHA256"
-          jq -e --slurpfile direct output/saved-expense.json \
+          test "$(sha256_of output/saved-replay.json)" = "$RENTGEN_SAVED_REPORT_SHA256"
+          jq -e --slurpfile direct output/saved-replay.json \
             --arg observer "$(sha256_of "$window/expense-window.cjs")" \
             --arg verifier "$(sha256_of "$window/expense_window.py")" \
             --arg builder "$(sha256_of integrations/expense-debug/build.py)" \
@@ -836,39 +945,13 @@ jobs:
               .points_cleared==true and .reused_numbers==true and .current_requests_verified==true and
               .old_requests_rejected==["source","scopes","variables"] and (.observation|session(2))))
           ' output/saved-editor.json
-      - name: Upload scoped evidence and development artifacts
+      - name: Upload only the replay and installed window reports
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: experimental-linux-python-${{ matrix.python }}
+          name: saved-editor-linux-x64
           path: |
-            output/portable-contracts.xml
-            output/workbench-graph.json
-            output/rebuilt-wasm/wasm-build.json
-            output/semantic-core.xml
-            output/verified-linux-semantic/
-            output/installed-linux-capture/semantic.json
-            output/installed-source-queries.json
-            output/semantic-bytes-cost.json
-            output/plain-source-cost.json
-            output/saved-expense.json
+            output/saved-replay.json
             output/saved-editor.json
-            output/installed-linux-capture/source-pairs.json
-            output/installed-linux-capture/metadata-pairs.json
-            output/installed-linux-capture/preview-pairs.json
-            output/workbench-scale.csv
-            output/linux-draft-contracts.xml
-            output/gui-contracts.xml
-            output/gui-js-tests.log
-            output/linux-diagnostic.xml
-            output/linux-diagnostic.log
-            output/linux-baseline-comparison.json
-            output/installed-portable/acceptance.json
-            output/installed-linux-capture/acceptance.json
-            output/installed-linux-capture/profile-pair.json
-            output/wheel-reproducibility.sha256
-            output/experimental-linux/
-            dist/*.whl
-            dist/*.tar.gz
           if-no-files-found: error
           retention-days: 14

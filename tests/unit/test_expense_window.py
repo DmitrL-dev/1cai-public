@@ -280,13 +280,15 @@ def test_installer_expiry_is_distinct_from_a_failed_install(error, label):
 
 
 @pytest.mark.parametrize("status,label", [(124, "TREE_TIMEOUT"), (125, "TREE"), (-9, "TREE"), (1, "TREE")])
-def test_tree_failure_takes_precedence_even_with_a_result(tmp_path, status, label):
+def test_tree_failure_takes_precedence_even_with_a_result(tmp_path, status, label, capsys):
     original = tmp_path.lstat()
     for present in (False, True):
         if present:
             (tmp_path / "observation.json").write_bytes(b"{}")
         with pytest.raises(window.Rejected, match="^" + label + "$"):
             window.observation_path(tmp_path, original, status)
+        captured = capsys.readouterr()
+        assert captured.err == f"EXPENSE_WINDOW_TREE_EXIT={status}\n" and not captured.out
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux directory identity and private mode")

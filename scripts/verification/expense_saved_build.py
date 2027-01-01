@@ -58,12 +58,7 @@ def source_set(peers, snapshot_input_id):
     return dict(fields, source_set_id=identifier(**fields))
 
 
-def expected_inputs(root, snapshot):
-    # Independent of the Rust reader. Reconstruct the input keys from the
-    # checkout, the three fixed XML peers and the new capture's own identity.
-    assert set(snapshot) == {"snapshot_id", "project_id", "manifest_hash"}
-    assert all(re.fullmatch("[0-9a-f]{64}", snapshot[k]) for k in ("snapshot_id", "manifest_hash"))
-    assert re.fullmatch("[0-9a-f-]{36}", snapshot["project_id"])
+def fixture_sources(root):
     processor = "base/DataProcessors/ExpenseDemo"
     form = processor + "/Forms/Check"
     peers = {processor + ".xml": (root / OWNER).read_bytes(),
@@ -78,6 +73,30 @@ def expected_inputs(root, snapshot):
     lines[88] = lines[88].replace(amount, amount + b" + 1")
     lines.insert(30, b"\n")
     edited = b"".join(lines)
+    return peers, original, edited
+
+
+def module_keys(slot, inventory, proposal, revision, raw):
+    draft = None
+    module = slot
+    if revision:
+        draft = dict(draft_id=DRAFT, revision=revision, operation_id=OPS[revision - 1], sha256=digest(raw))
+        module = identifier(schema=1, kind="rentgen.draft-module", draft=draft,
+                            snapshot_input_id=slot, proposal_content_id=proposal)
+    build = identifier(schema=1, kind="rentgen.build-inputs", source_set_id=inventory["source_set_id"],
+                       module_input_id=module)
+    return draft, module, build
+
+
+def expected_inputs(root, snapshot):
+    # Independent of the Rust reader. Reconstruct the input keys from the
+    # checkout, the three fixed XML peers and the new capture's own identity.
+    assert set(snapshot) == {"snapshot_id", "project_id", "manifest_hash"}
+    assert all(re.fullmatch("[0-9a-f]{64}", snapshot[k]) for k in ("snapshot_id", "manifest_hash"))
+    assert re.fullmatch("[0-9a-f-]{36}", snapshot["project_id"])
+    processor = "base/DataProcessors/ExpenseDemo"
+    form = processor + "/Forms/Check"
+    peers, original, edited = fixture_sources(root)
     ref = dict(snapshot=snapshot, layer_id="base", relative_path=RELATIVE, raw_sha256=digest(original))
 
     def descriptor(path, name, kind, uid):
@@ -102,14 +121,9 @@ def expected_inputs(root, snapshot):
     result = []
     for revision, raw in enumerate((original, edited, edited)):
         selection = dict(source_ref=ref, identity=identity, source_set=inventory, snapshot_input_id=slot)
-        module = slot
+        draft, module, build = module_keys(slot, inventory, proposal, revision, raw)
         if revision:
-            draft = dict(draft_id=DRAFT, revision=revision, operation_id=OPS[revision - 1], sha256=digest(raw))
             selection.update(draft=draft, proposal_content_id=proposal)
-            module = identifier(schema=1, kind="rentgen.draft-module", draft=draft,
-                                snapshot_input_id=slot, proposal_content_id=proposal)
-        build = identifier(schema=1, kind="rentgen.build-inputs", source_set_id=inventory["source_set_id"],
-                           module_input_id=module)
         proof = dict(schema=1, scope="retained-input-verification-v1", verification=verification,
                      selected_snapshot=snapshot["snapshot_id"], origin="draft" if revision else "snapshot",
                      revision=revision or None, editor="read_only", save_unresolved=False,
@@ -300,21 +314,67 @@ def observe(stage, temp, inputs, *, editor=False):
     return builds, file_hash(mismatch)
 
 
+def checked_report(report, commit, tree, run, expected, schema):
+    assert not report.is_symlink() and report.is_file() and report.stat().st_size <= 65536
+    raw = report.read_bytes()
+    assert digest(raw) == expected
+    record = json.loads(raw)
+    assert raw == canonical(record) + b"\n" and record["schema"] == schema
+    assert (record["source_commit"], record["source_tree"], record["run"]) == (commit, tree, run)
+    assert record["verifier_sha256"] == file_hash(Path(__file__))
+    assert record["lock_sha256"] == file_hash(PRODUCT / "Cargo.lock")
+    assert record["scenario_sha256"] == file_hash(PRODUCT / "fixtures/expense.json")
+    return record
+
+
+def replay_inputs(record, root):
+    # The other host supplies only a pinned receipt. No source text, path,
+    # Cargo arguments or executable are accepted from the artifact.
+    assert record["scope"] == "installed-core-linux-owned-dap"
+    assert record["original_detached"] is True and record["mismatched_module_refused"] is True
+    assert all(record[key] is False for key in ("native_session", "database_applied", "release_authority"))
+    assert (record["rust"], record["profile"]) == ("1.92.0", "dev")
+    peers, original, edited = fixture_sources(root)
+    slot = record["retained"]["snapshot_input_id"]
+    proposal = record["proposal_content_id"]
+    assert all(re.fullmatch("[a-f0-9]{64}", pin) for pin in (slot, proposal))
+    inventory = source_set(peers, slot)
+    assert canonical(record["retained"]) == canonical(inventory)
+    assert len(record["builds"]) == 3
+    entries = []
+    for i, raw in enumerate((original, edited, edited)):
+        row = record["builds"][i]
+        _, module, build = module_keys(slot, inventory, proposal, i, raw)
+        assert type(row["revision"]) is int and row["revision"] == i
+        assert row["source_sha256"] == digest(raw) and row["module_input_id"] == module
+        assert row["build_inputs_id"] == build
+        proof = dict(build_inputs_id=build, module_input_id=module, saved_sha256=digest(raw),
+                     origin="draft" if i else "snapshot")
+        entries.append((dict(proof=proof), raw))
+    return entries
+
+
+def verify_replay(direct, replay):
+    # The two GNU/Linux toolchains can legitimately emit different ELF files.
+    # The complete direct DAP responses (including every refusal) must agree.
+    def observations(rows):
+        assert len(rows) == 3
+        pins = {row["executable_sha256"] for row in rows}
+        assert len(pins) == 3 and all(re.fullmatch("[a-f0-9]{64}", pin) for pin in pins)
+        return [{k: v for k, v in row.items() if k != "executable_sha256"} for row in rows]
+
+    assert canonical(observations(direct)) == canonical(observations(replay))
+
+
 def retained_builds(folder, report, commit, tree, run, expected):
     # The two commands share only a same-job, non-exported directory. The
     # digest comes from the step which checked the complete direct DAP trace.
     folder_stat = folder.lstat()
     assert stat.S_ISDIR(folder_stat.st_mode) and stat.S_IMODE(folder_stat.st_mode) == 0o700
     assert folder_stat.st_uid == os.getuid()
-    assert not report.is_symlink() and report.is_file() and report.stat().st_size <= 65536
-    raw = report.read_bytes()
-    assert digest(raw) == expected
-    record = json.loads(raw)
-    assert raw == canonical(record) + b"\n" and record["schema"] == "rentgen.expense.saved-build/1"
-    assert (record["source_commit"], record["source_tree"], record["run"]) == (commit, tree, run)
-    assert record["verifier_sha256"] == file_hash(Path(__file__))
-    assert record["lock_sha256"] == file_hash(PRODUCT / "Cargo.lock")
-    assert record["scenario_sha256"] == file_hash(PRODUCT / "fixtures/expense.json")
+    record = checked_report(report, commit, tree, run, expected, "rentgen.expense.saved-replay/1")
+    assert record["scope"] == "replayed-saves-linux-owned-dap"
+    assert record["direct_sha256"] == os.environ["RENTGEN_DIRECT_REPORT_SHA256"]
     baseline, first, second = record["builds"]
     assert baseline["source_sha256"] == file_hash(MODULE) != first["source_sha256"] == second["source_sha256"]
     assert first["build_inputs_id"] != second["build_inputs_id"]
@@ -330,7 +390,7 @@ def retained_builds(folder, report, commit, tree, run, expected):
 
 
 def compare_editor(folder, commit, tree):
-    report = Path("output/saved-expense.json")
+    report = Path("output/saved-replay.json")
     run = f"{os.environ['GITHUB_RUN_ID']}/{os.environ['GITHUB_RUN_ATTEMPT']}"
     args = (folder, report, commit, tree, run, os.environ["RENTGEN_SAVED_REPORT_SHA256"])
     records = retained_builds(*args)
@@ -352,19 +412,56 @@ def compare_editor(folder, commit, tree):
     print("SAVED_WINDOW_OUTPUTS_MATCH", flush=True)
 
 
+def checkout(stage, commit):
+    stage.mkdir(mode=0o700)
+    raw = subprocess.check_output(["git", "archive", commit, PRODUCT / "Cargo.lock", PRODUCT / "Cargo.toml",
+                                   PRODUCT / "src", PRODUCT / "fixtures", MODULE,
+                                   "LICENSE", PRODUCT / "examples/notices.rs"])
+    subprocess.run(["tar", "-x", "-C", stage], input=raw, check=True)
+    assert (stage / MODULE).read_bytes() == MODULE.read_bytes()
+
+
+def replay_builds(folder, commit, tree):
+    run = f"{os.environ['GITHUB_RUN_ID']}/{os.environ['GITHUB_RUN_ATTEMPT']}"
+    expected = os.environ["RENTGEN_DIRECT_REPORT_SHA256"]
+    direct = checked_report(Path("output/direct/saved-expense.json"), commit, tree, run, expected,
+                            "rentgen.expense.saved-build/1")
+    entries = replay_inputs(direct, Path.cwd())
+    with TemporaryDirectory(dir=os.environ["RUNNER_TEMP"], prefix="saved-expense-") as dest:
+        temp = Path(dest)
+        stage = temp / "builder"
+        checkout(stage, commit)
+        (temp / "project").mkdir(mode=0o700)
+        for i, (_, raw) in enumerate(entries):
+            (temp / f"project/saved-{i}.bsl").write_bytes(raw)
+        builds, mismatch = observe(stage, temp, [row for row, _ in entries], editor=True)
+        verify_replay(direct["builds"], builds)
+        folder.mkdir(mode=0o700)
+        for name in ("program-1", "program-2"):
+            (temp / name).rename(folder / name)
+    result = dict(schema="rentgen.expense.saved-replay/1", scope="replayed-saves-linux-owned-dap",
+                  source_commit=commit, source_tree=tree, run=run, direct_sha256=expected,
+                  verifier_sha256=file_hash(Path(__file__)), lock_sha256=file_hash(PRODUCT / "Cargo.lock"),
+                  scenario_sha256=file_hash(PRODUCT / "fixtures/expense.json"), rust="1.92.0", profile="dev",
+                  builds=builds, invalid_executable_sha256=mismatch, mismatched_module_refused=True,
+                  native_session=False, database_applied=False, release_authority=False)
+    print(canonical(result).decode())
+
+
 def main():
     if not __debug__:
         raise RuntimeError("The saved build check needs enabled assertions")
     assert sys.platform == "linux" and os.uname().machine == "x86_64"
     assert sys.version_info[:3] == (3, 11, 15) and os.getuid() and STAMP not in os.environ
-    assert sys.argv[1:] in ([], ["--retain-programs"], ["--compare-editor"])
-    keep = sys.argv[1:] == ["--retain-programs"]
+    assert sys.argv[1:] in ([], ["--replay"], ["--compare-editor"])
     root = Path.cwd()
     commit = os.environ["GITHUB_SHA"]
     tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"]).decode().strip()
     assert subprocess.check_output(["git", "rev-parse", "HEAD"]).decode().strip() == commit
     assert os.environ["GITHUB_REF"] == "refs/heads/main" and os.environ["GITHUB_EVENT_NAME"] == "push"
     folder = Path(os.environ["RUNNER_TEMP"]) / "expense-saves"
+    if sys.argv[1:] == ["--replay"]:
+        return replay_builds(folder, commit, tree)
     if sys.argv[1:] == ["--compare-editor"]:
         return compare_editor(folder, commit, tree)
     scanner, library, helper = [Path(os.environ[key]) for key in
@@ -383,19 +480,10 @@ def main():
     with TemporaryDirectory(dir=os.environ["RUNNER_TEMP"], prefix="saved-expense-") as dest:
         temp = Path(dest)
         stage = temp / "builder"
-        stage.mkdir(mode=0o700)
-        raw = subprocess.check_output(["git", "archive", commit, PRODUCT / "Cargo.lock", PRODUCT / "Cargo.toml",
-                                       PRODUCT / "src", PRODUCT / "fixtures", MODULE,
-                                       "LICENSE", PRODUCT / "examples/notices.rs"])
-        subprocess.run(["tar", "-x", "-C", stage], input=raw, check=True)
-        assert (stage / MODULE).read_bytes() == MODULE.read_bytes()
+        checkout(stage, commit)
         inputs = from_core(temp, wheel, scanner, library, helper)
-        builds, mismatch = observe(stage, temp, inputs, editor=keep)
+        builds, mismatch = observe(stage, temp, inputs)
         assert pins == [file_hash(p) for p in (wheel, scanner, library, helper)]
-        if keep:
-            folder.mkdir(mode=0o700)
-            for name in ("program-1", "program-2"):
-                (temp / name).rename(folder / name)
     selected = inputs[1]["selection"]
     result = dict(schema="rentgen.expense.saved-build/1", scope="installed-core-linux-owned-dap",
                   source_commit=commit, source_tree=tree,

@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "scope": "saved-editor-linux-3.11-observation",
+  "source": "c3c2221822e30b4c8404ae455ad33ec177ce42ec",
+  "tree": "c7980455414b024255bad0805cf004257562be6b",
+  "job_id": 164501052915,
+  "job": "Linux experimental contracts (Python 3.11)",
+  "workflow_run": 53122594115,
+  "run_attempt": 1,
+  "direct_step": {
+    "name": "Follow two equal saves from installed Core into Cargo and DAP",
+    "status": "completed",
+    "conclusion": "success",
+    "number": 32
+  },
+  "failed_step": {
+    "name": "Verify both saved executables in installed VSCodium",
+    "status": "completed",
+    "conclusion": "failure",
+    "number": 33
+  },
+  "upload_step": {
+    "name": "Upload scoped evidence and development artifacts",
+    "status": "completed",
+    "conclusion": "success",
+    "number": 34
+  },
+  "image": "2027-01-01T09:59:32.3209421Z Image: ubuntu-24.04",
+  "version": "2027-01-01T09:59:32.3209986Z Version: 20261129.29.1",
+  "matched": "2027-01-01T10:42:52.7276492Z SAVED_WINDOW_INPUTS_MATCH",
+  "rejected": "2027-01-01T10:43:00.2723176Z SAVED_WINDOW_TREE",
+  "error": "2027-01-01T10:43:00.2934476Z ##[error]Process completed with exit code 1.",
+  "artifact": {
+    "id": 18396985874,
+    "name": "experimental-linux-python-3.11",
+    "bytes": 7523045,
+    "sha256": "226b3fc5d45572502da97530a8089d2efe7276ad6bdd5e4a5c6310f25ac5268d"
+  },
+  "direct_report_sha256": "d01859117ccd724bad7bb65ee45cf7c59637bc17e26dea4f6739a038ec3eb59d",
+  "missing_reports": [
+    "output/saved-editor.json"
+  ],
+  "tree_exit_status": null,
+  "established_cause": null,
+  "direct_trace_verified": true,
+  "retained_program_hashes_matched": true,
+  "installed_pair_verified": false,
+  "release_authority": false
+}

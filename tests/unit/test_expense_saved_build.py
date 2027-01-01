@@ -11,26 +11,89 @@ from scripts.verification import expense_saved_build as saved
 
 def test_workflow_validates_direct_report_before_launching_a_separate_window():
     workflow = yaml.safe_load(Path(".github/workflows/portable-ci.yml").read_bytes())
-    steps = workflow["jobs"]["linux"]["steps"]
+    producer = workflow["jobs"]["linux"]
+    consumer = workflow["jobs"]["saved-editor"]
+    assert producer["runs-on"] == "ubuntu-24.04"
+    assert consumer["runs-on"] == "ubuntu-22.04" and consumer["needs"] == "linux"
+    steps = producer["steps"]
     direct, = [s for s in steps if s.get("id") == "saved_build"]
-    window, = [s for s in steps if "--compare-editor" in s.get("run", "")]
-    assert direct["if"] == window["if"] and steps.index(direct) + 1 == steps.index(window)
-    assert all(term in direct["if"] for term in ("3.11", "push", "refs/heads/main"))
-    assert "xvfb-run" not in direct["run"] and "--retain-programs" in direct["run"]
+    transfer, = [s for s in steps if s.get("id") == "direct_upload"]
+    assert steps.index(direct) + 1 == steps.index(transfer)
+    assert direct["if"] == transfer["if"] == "matrix.python == '3.11' && " + consumer["if"]
+    assert all(term in consumer["if"] for term in ("push", "refs/heads/main"))
+    assert "xvfb-run" not in direct["run"] and "--replay" not in direct["run"]
     text = direct["run"]
-    assert text.index("--retain-programs") < text.index("jq -e") < text.index("mv ") < text.index("$GITHUB_OUTPUT")
-    assert window["env"]["RENTGEN_SAVED_REPORT_SHA256"] == "${{ steps.saved_build.outputs.report }}"
+    assert text.index('python -I -B "$script"') < text.index("jq -e") < text.index("mv ") < text.index("$GITHUB_OUTPUT")
+    assert transfer["with"]["path"] == "output/saved-expense.json"
+    assert producer["outputs"] == {"saved_report": "${{ steps.saved_build.outputs.report }}",
+                                   "saved_archive": "${{ steps.direct_upload.outputs.artifact-id }}"}
+    steps = consumer["steps"]
+    download, = [s for s in steps if "download-artifact@" in s.get("uses", "")]
+    assert download["with"] == {"artifact-ids": "${{ needs.linux.outputs.saved_archive }}",
+                                "merge-multiple": True, "path": "output/direct"}
+    assert consumer["env"]["RENTGEN_DIRECT_REPORT_SHA256"] == "${{ needs.linux.outputs.saved_report }}"
+    replay, = [s for s in steps if s.get("id") == "replay"]
+    window, = [s for s in steps if "--compare-editor" in s.get("run", "")]
+    assert steps.index(download) < steps.index(replay) == steps.index(window) - 1
+    text = replay["run"]
+    assert text.index("RENTGEN_DIRECT_REPORT_SHA256") < text.index("--replay") < text.index("jq -e")
+    assert text.index("exchanges==") < text.index("mv ") < text.index("$GITHUB_OUTPUT")
+    assert window["env"]["RENTGEN_SAVED_REPORT_SHA256"] == "${{ steps.replay.outputs.report }}"
     shell = window["run"]
     assert shell.index("RENTGEN_SAVED_REPORT_SHA256") < shell.index("xvfb-run") < shell.rindex("RENTGEN_SAVED_REPORT_SHA256")
-    assert "--example notices" in shell and "--bin rentgen-expense" not in shell
-    upload, = [s for s in steps if "output/saved-expense.json" in s.get("with", {}).get("path", "")]
-    paths = upload["with"]["path"].splitlines()
-    assert upload["if"] == "always()" and "output/saved-editor.json" in paths
-    assert all("expense-saves" not in p and "RUNNER_TEMP" not in p for p in paths)
+    assert "--example notices" in shell and "--bin rentgen-expense" not in shell and "--no-sandbox" not in shell
+    upload, = [s for s in steps if "upload-artifact@" in s.get("uses", "")]
+    assert upload["if"] == "always()"
+    assert upload["with"]["path"].splitlines() == ["output/saved-replay.json", "output/saved-editor.json"]
+
+
+def test_replay_restores_only_the_three_public_fixture_inputs():
+    snapshot = dict(project_id="e45628fd-d440-493d-a082-d1b4019a285f", snapshot_id="c" * 64, manifest_hash="f" * 64)
+    expected = saved.expected_inputs(Path.cwd(), snapshot)
+    selected = expected[1][0]["selection"]
+    builds = [dict(revision=i, source_sha256=saved.digest(raw), module_input_id=row["proof"]["module_input_id"],
+                   build_inputs_id=row["proof"]["build_inputs_id"]) for i, (row, raw) in enumerate(expected)]
+    direct = dict(scope="installed-core-linux-owned-dap", original_detached=True, mismatched_module_refused=True,
+                  native_session=False, database_applied=False, release_authority=False, rust="1.92.0", profile="dev",
+                  retained=selected["source_set"], proposal_content_id=selected["proposal_content_id"], builds=builds)
+    entries = saved.replay_inputs(direct, Path.cwd())
+    for (result, actual), (source, raw) in zip(entries, expected, strict=True):
+        assert actual == raw
+        assert result == {"proof": {k: source["proof"][k] for k in
+                                    ("build_inputs_id", "module_input_id", "saved_sha256", "origin")}}
+    assert entries[1][1] == entries[2][1] and entries[1][0] != entries[2][0]
+    for path, value in [
+        (("original_detached",), False), (("release_authority",), True), (("proposal_content_id",), "b" * 64),
+        (("retained", "other_sha256"), "a" * 64), (("retained", "files"), 4.0),
+        (("builds",), [builds[0], builds[2], builds[1]]), (("builds", 1, "revision"), True),
+        (("builds", 1, "build_inputs_id"), builds[2]["build_inputs_id"]),
+        (("builds", 2, "module_input_id"), builds[1]["module_input_id"]),
+        (("builds", 1, "source_sha256"), builds[0]["source_sha256"]),
+    ]:
+        document = json.loads(saved.canonical(direct))
+        node = document
+        for key in path[:-1]:
+            node = node[key]
+        node[path[-1]] = value
+        with pytest.raises(AssertionError):
+            saved.replay_inputs(document, Path.cwd())
+
+
+def test_second_host_may_only_change_binary_digests():
+    first = [dict(revision=i, transcript_sha256=str(i) * 64, executable_sha256=str(i + 3) * 64,
+                  refusals=["DAP_INPUT_MISMATCH"]) for i in range(3)]
+    second = [dict(row, executable_sha256=str(i + 6) * 64) for i, row in enumerate(first)]
+    saved.verify_replay(first, first)
+    saved.verify_replay(first, second)
+    for mutation in (dict(revision=True), dict(transcript_sha256="a" * 64), dict(refusals=[]),
+                     dict(executable_sha256="6" * 64), dict(executable_sha256="z" * 64), dict(extra=True)):
+        with pytest.raises(AssertionError):
+            saved.verify_replay(first, [second[0], dict(second[1], **mutation), second[2]])
 
 
 @pytest.fixture
-def handoff(tmp_path):
+def handoff(tmp_path, monkeypatch):
+    monkeypatch.setenv("RENTGEN_DIRECT_REPORT_SHA256", "d" * 64)
     if sys.platform != "linux":
         pytest.skip("Only the Linux window receives these two private programs")
     folder = tmp_path / "expense-saves"
@@ -42,8 +105,9 @@ def handoff(tmp_path):
         path.chmod(0o500)
         rows.append(dict(revision=number, build_inputs_id=str(number) * 64,
                          source_sha256="c" * 64, executable_sha256=saved.file_hash(path)))
-    report = tmp_path / "saved-expense.json"
-    document = dict(schema="rentgen.expense.saved-build/1", source_commit="a" * 40,
+    report = tmp_path / "saved-replay.json"
+    document = dict(schema="rentgen.expense.saved-replay/1", source_commit="a" * 40,
+                    scope="replayed-saves-linux-owned-dap", direct_sha256="d" * 64,
                     source_tree="b" * 40, run="42/1", verifier_sha256=saved.file_hash(Path(saved.__file__)),
                     lock_sha256=saved.file_hash(saved.PRODUCT / "Cargo.lock"),
                     scenario_sha256=saved.file_hash(saved.PRODUCT / "fixtures/expense.json"), builds=rows)
@@ -70,7 +134,7 @@ def test_handoff_rejects_replaced_files_and_reordered_builds(handoff):
 
 
 @pytest.mark.parametrize("key", [
-    "source_commit", "source_tree", "run", "verifier_sha256", "lock_sha256", "scenario_sha256",
+    "schema", "scope", "direct_sha256", "source_commit", "source_tree", "run", "verifier_sha256", "lock_sha256", "scenario_sha256",
     "reversed", "duplicate", "text", "boolean", "canonical", "repinned", "extra",
 ])
 def test_other_report_even_with_a_fresh_file_digest_is_refused(handoff, key):
