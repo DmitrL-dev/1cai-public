@@ -433,6 +433,48 @@ def overlap(programs, saved, scenario, raw, events, cwd, env):
                 available_milli=events[24]["locals"]["Остатки[Пара.Ключ]"])
 
 
+def same_line(programs, builds, scenario, modules, traces, cwd, env):
+    # In the snapshot line 93 returns a refusal. In the saved draft it
+    # tests availability. Both channels deliberately expose /Module.bsl:93.
+    snapshot, draft = builds
+    original, edited = modules
+    assert snapshot["build_inputs_id"] != draft["build_inputs_id"]
+    assert snapshot["source_sha256"] != draft["source_sha256"]
+    assert [hashlib.sha256(raw).hexdigest() for raw in modules] == [b["source_sha256"] for b in builds]
+    base, changed = [trace["events"] for trace in traces]
+    assert base[24]["line"] == changed[23]["line"] == 93
+    pin = digest(scenario)
+    with child([programs[0], "dap", scenario, "6"], cwd=cwd, env=env) as outer:
+        first = start_saved(outer, snapshot, pin, base, 24, dict(line=93))
+        with child([programs[1], "dap", scenario, "6"], cwd=cwd, env=env) as inner:
+            assert outer[0].pid != inner[0].pid
+            point = dict(line=93, condition="Пара.Значение > Остатки[Пара.Ключ]")
+            second = start_saved(inner, draft, pin, changed, 23, point)
+            # Clearing points for the other source must leave the local
+            # breakpoint installed, even with the same line and reference.
+            for client, other in ((first, second), (second, first)):
+                assert client.call("setBreakpoints", source=other.source, breakpoints=[],
+                                   error="DAP_STALE_REFERENCE") is None
+            a = live_stack(first, second, original)
+            b = live_stack(second, first, edited)
+            assert outer[0].poll() is inner[0].poll() is None
+            second.stop(changed[24], "step", "next")
+            second.stop(changed[23], "breakpoint", "stepBack")
+            second.call("disconnect")
+        assert live_stack(first, second, original) == a
+        first.stop(base[23], "step", "stepBack")
+        first.stop(base[24], "breakpoint", "next")
+        first.call("disconnect")
+    stacks = [[integer(frame, "line") for frame in frames] for frames, _ in (a, b)]
+    locals_at_stop = [{row["name"]: json.loads(row["value"]) for row in rows} for _, rows in (a, b)]
+    return dict(stacks=stacks, disconnected_revision=draft["revision"], survivor_revision=snapshot["revision"],
+                survivor_lines=[base[i]["line"] for i in (24, 23, 24)],
+                draft_lines=[changed[i]["line"] for i in (23, 24, 23)],
+                foreign_source_refusals=3, foreign_clear_refusals=2,
+                requested_milli=[row["Пара.Значение"] for row in locals_at_stop],
+                available_milli=[row["Остатки[Пара.Ключ]"] for row in locals_at_stop])
+
+
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()

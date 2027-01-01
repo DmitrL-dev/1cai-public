@@ -16,6 +16,8 @@ mod fixture_history;
 mod git;
 #[path = "paired_sources/inputs.rs"]
 mod inputs;
+#[path = "paired_sources/peer.rs"]
+mod peer;
 #[path = "paired_sources/preview.rs"]
 mod preview;
 #[path = "support/preview_fixture.rs"]
@@ -110,6 +112,10 @@ fn measure(
 
 fn main() {
     let mut args = env::args().skip(1).collect::<Vec<_>>();
+    if args.first().is_some_and(|s| s == "--installed-peers") {
+        args.remove(0);
+        return peer::run(args);
+    }
     if args.first().is_some_and(|s| s == "--saved-expense") {
         args.remove(0);
         return saved_expense::prepare(args);

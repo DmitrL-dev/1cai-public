@@ -824,6 +824,7 @@ jobs:
             output/installed-linux-capture/source-pairs.json
             output/installed-linux-capture/metadata-pairs.json
             output/installed-linux-capture/preview-pairs.json
+            output/installed-linux-capture/editor-peers.json
             output/workbench-scale.csv
             output/linux-draft-contracts.xml
             output/gui-contracts.xml
@@ -908,13 +909,18 @@ jobs:
           assert report["run"] == os.environ["GITHUB_RUN_ID"] and report["attempt"] == os.environ["GITHUB_RUN_ATTEMPT"]
           assert report["run"] + "/" + report["attempt"] == replay["run"] == baseline["run"]
           assert report["scope"] == "expense-saved-installed-vscodium-windows-x64"
-          assert replay["schema"] == "rentgen.expense.saved-replay/2"
+          assert replay["schema"] == "rentgen.expense.saved-replay/3"
           assert replay["scope"] == "replayed-saves-windows-owned-dap"
           assert replay["client_sha256"] == report["verifier_sha256"]["scripts/verification/expense_dap.py"]
           assert replay["overlap"] == dict(stacks=[[90, 49], [94, 49]], disconnected_revision=1,
                                            survivor_revision=2, survivor_lines=[94, 93, 94],
                                            foreign_source_refusals=3, position_milli=60000,
                                            requested_milli=110002, available_milli=107498)
+          assert replay["same_line"] == dict(stacks=[[93, 48], [93, 49]], disconnected_revision=2,
+                                             survivor_revision=0, survivor_lines=[93, 92, 93], draft_lines=[93, 94, 93],
+                                             foreign_source_refusals=3, foreign_clear_refusals=2,
+                                             requested_milli=[110000, 110002], available_milli=[107500, 107498])
+          assert replay["snapshot_recording_sha256"] != replay["recording_sha256"]
           assert replay["mismatched_module_refused"] is True
           assert report["process_tree_closed"] is report["installed_bytes_rechecked"] is True
           for record in (report, replay):
@@ -1007,11 +1013,15 @@ jobs:
           jq -e --slurpfile direct "$direct" --arg report "$RENTGEN_DIRECT_REPORT_SHA256" '
             def digest: type=="string" and length==64 and test("^[a-f0-9]+$");
             def exchanges: [.builds[] | del(.executable_sha256)];
-            .schema=="rentgen.expense.saved-replay/2" and .scope=="replayed-saves-linux-owned-dap" and
+            .schema=="rentgen.expense.saved-replay/3" and .scope=="replayed-saves-linux-owned-dap" and
             (.client_sha256|digest) and (.recording_sha256|digest) and
             .overlap=={stacks:[[90,49],[94,49]], disconnected_revision:1, survivor_revision:2,
               survivor_lines:[94,93,94], foreign_source_refusals:3,
               position_milli:60000, requested_milli:110002, available_milli:107498} and
+            (.snapshot_recording_sha256|digest) and .snapshot_recording_sha256!=.recording_sha256 and
+            .same_line=={stacks:[[93,48],[93,49]], disconnected_revision:2, survivor_revision:0,
+              survivor_lines:[93,92,93], draft_lines:[93,94,93], foreign_source_refusals:3,
+              foreign_clear_refusals:2, requested_milli:[110000,110002], available_milli:[107500,107498]} and
             .direct_sha256==$report and .source_commit==$direct[0].source_commit and
             .source_tree==$direct[0].source_tree and .run==$direct[0].run and
             .verifier_sha256==$direct[0].verifier_sha256 and .lock_sha256==$direct[0].lock_sha256 and

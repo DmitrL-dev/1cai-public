@@ -49,6 +49,21 @@ pub(super) fn cache_digest(dir: &Path) -> [u8; 32] {
     digest(&bytes)
 }
 
+pub(super) fn profiles(python: &str, root: &Path) -> (Value, Value) {
+    let run = |profile, command| installed(python, root, profile, command, &[], None, None);
+    let owner = run("profile", "identity");
+    let reader = run("reader", "identity-init");
+    assert!(reader == run("reader", "identity") && reader != owner);
+    let uid = |value: &Value| {
+        assert!(value["authority"] == "local_os");
+        let id = value["id"].as_str().unwrap();
+        assert!(id.starts_with("linux-local:"));
+        id.split_once(":uid:").unwrap().1.parse::<u32>().unwrap()
+    };
+    assert_eq!(uid(&owner), uid(&reader));
+    (owner, reader)
+}
+
 pub(super) fn verify(
     python: &str,
     root: &Path,
@@ -74,16 +89,7 @@ pub(super) fn verify(
     let run = |profile, command, args: &[&str], code| {
         installed(python, root, profile, command, args, None, code)
     };
-    let owner = run("profile", "identity", &[], None);
-    let reader = run("reader", "identity-init", &[], None);
-    assert!(reader == run("reader", "identity", &[], None) && reader != owner);
-    let uid = |value: &Value| {
-        assert!(value["authority"] == "local_os");
-        let id = value["id"].as_str().unwrap();
-        assert!(id.starts_with("linux-local:"));
-        id.split_once(":uid:").unwrap().1.parse::<u32>().unwrap()
-    };
-    assert_eq!(uid(&owner), uid(&reader));
+    let (owner, reader) = profiles(python, root);
     let write = |name: &str, row: &Value| {
         let path = root.join("preview").join(name);
         assert!(!path.try_exists().unwrap());

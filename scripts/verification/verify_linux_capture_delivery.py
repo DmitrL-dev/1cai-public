@@ -350,6 +350,45 @@ def inspect_generation(state_root, project, publication, images, scanner_sha256)
                 files=len(expected), source_files=len(images), counts=counts)
 
 
+def peer_states():
+    # Independent of the Rust index. Line numbers are one-based in both files.
+    caller = "Процедура Выдать() Экспорт\n    Склад.Остаток();\nКонецПроцедуры\n"
+    provider = "Процедура Остаток() Экспорт\nКонецПроцедуры\n"
+    draft = "\n\nПроцедура Остаток()\nКонецПроцедуры\n"
+    changed = "// Изменено на диске\n" + provider
+
+    def state(generation, line, text, target):
+        current = "\n" * (line - 2) + caller
+        return dict(generation=generation, caller=line, target=target, sha256=[sha(current.encode()), sha(text.encode())])
+
+    return [
+        state(1, 2, provider, 1),   # Both admitted modules in the first batch.
+        state(3, 4, draft, None),   # A private definition cannot be called across modules.
+        state(3, 4, draft, None),   # The new snapshot could not replace this edit.
+        state(4, 4, provider, 1),   # Only the provider was restored.
+        state(3, 4, draft, None),   # A new view, with the same document versions.
+        state(4, 2, draft, None),   # Only its own caller handle was accepted.
+        state(1, 2, changed, 2),    # Rebuild from a batch pinned to the new snapshot.
+    ]
+
+
+def verify_peers(data, module_sha256, scanner_sha256):
+    require(type(data) is dict, "Missing editor peer comparison")
+    ids = data.get("snapshots")
+    grants = data.get("grants")
+    require(type(ids) is list and len(ids) == 2 and ids[0] != ids[1]
+            and all(type(v) is str and re.fullmatch("[0-9a-f]{64}", v) for v in ids),
+            "Expected two distinct captures")
+    require(type(grants) is list and len(grants) == 2 and all(type(v) is int and v >= 0 for v in grants)
+            and grants[1] == grants[0] + 4, "Expected two grants and two revocations")
+    expected = dict(schema=1, scope="installed-linux-editor-peers", snapshots=ids,
+                    module_sha256=module_sha256, scanner_sha256=scanner_sha256,
+                    states=peer_states(), grants=grants, other_snapshot_refused=True, restored_scans=1,
+                    reader_retired=True, old_peer_refused=True, batch_denials=["initial", "revoked", "final"],
+                    source_detached=True, head_unchanged_after_detach=True, final_access=False, native_session=False)
+    require(canonical(data) == canonical(expected), "Editor peer bindings or access transitions differ")
+
+
 def verify_input_reads(timing):
     checks = timing.get("verified_inputs")
     require(type(checks) is dict and set(checks) == {"base", "draft", "upstream"}, "Missing full input reads")
@@ -682,6 +721,19 @@ print(json.dumps({'version':importlib.metadata.version('rentgen-core'),
                     "Installed CLI read access differs")
             save(output / "preview-pairs.json", dict(source_commit=source_commit, wheel_sha256=sha(wheel_raw),
                  helper_sha256=sha(helper_bytes), measurement=timing))
+            # Separate project with both owner descriptors. The two-module
+            # fixture above intentionally exercises missing identities.
+            code, raw, err = run([helper, "--installed-peers", python, library, sha(image),
+                                  workspace / "peer-project", output / "scanner-after-two", scanner_sha256],
+                                 cwd=workspace, timeout=180, stdout_limit=16384)
+            if code or err:
+                location = re.search(rb"paired_sources/peer.rs:(\d+):\d+", err)
+                line = location.group(1).decode() if location else "unknown"
+                raise VerificationError("Installed editor peer comparison failed at line " + line)
+            peers = json.loads(raw)
+            verify_peers(peers, sha(image), scanner_sha256)
+            save(output / "editor-peers.json", dict(source_commit=source_commit, wheel_sha256=sha(wheel_raw),
+                 helper_sha256=sha(helper_bytes), measurement=peers))
         for publication, matches, scanned in [(first, 1, 1), (first, 1, 0), (second, 0, 0), (first, 1, 1)]:
             page = cli("semantic-query", *native_args, "--snapshot", publication["snapshot"]["snapshot_id"],
                        "--semantic-cache", cache, "--query", "metadata", "--name", "DueDate")["semantic"]

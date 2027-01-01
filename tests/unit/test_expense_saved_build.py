@@ -137,7 +137,11 @@ def overlap():
                              survivor_lines=[94, 93, 94], foreign_source_refusals=3,
                              position_milli=60000, requested_milli=110002, available_milli=107498),
                 client_sha256=saved.file_hash(Path(saved.__file__).with_name("expense_dap.py")),
-                recording_sha256="8" * 64)
+                same_line=dict(stacks=[[93, 48], [93, 49]], disconnected_revision=2, survivor_revision=0,
+                               survivor_lines=[93, 92, 93], draft_lines=[93, 94, 93],
+                               foreign_source_refusals=3, foreign_clear_refusals=2,
+                               requested_milli=[110000, 110002], available_milli=[107500, 107498]),
+                snapshot_recording_sha256="7" * 64, recording_sha256="8" * 64)
 
 
 def test_overlap_requires_live_frames_and_the_same_survivor_after_disconnect():
@@ -158,6 +162,27 @@ def test_overlap_requires_live_frames_and_the_same_survivor_after_disconnect():
             saved.verify_overlap(dict(overlap(), **change))
 
 
+def test_same_line_requires_two_texts_and_the_correct_stacks_before_and_after_disconnect():
+    saved.verify_overlap(overlap())
+    for field in overlap()["same_line"]:
+        changed = overlap()
+        del changed["same_line"][field]
+        with pytest.raises(AssertionError):
+            saved.verify_overlap(changed)
+    for delta in (dict(stacks=[[93, 48], [93, 48]]), dict(stacks=[[93, 49], [93, 48]]),
+                  dict(survivor_revision=False), dict(disconnected_revision=1),
+                  dict(survivor_lines=[93, 94, 93]), dict(draft_lines=[93, 92, 93]),
+                  dict(available_milli=[107500, 107500]), dict(requested_milli=[110002, 110000]),
+                  dict(foreign_clear_refusals=1), dict(foreign_source_refusals=2)):
+        changed = overlap()
+        changed["same_line"].update(delta)
+        with pytest.raises(AssertionError):
+            saved.verify_overlap(changed)
+    for pin in ("", "0" * 63, "g" * 64, overlap()["recording_sha256"]):
+        with pytest.raises(AssertionError):
+            saved.verify_overlap(dict(overlap(), snapshot_recording_sha256=pin))
+
+
 @pytest.fixture
 def handoff(tmp_path, monkeypatch):
     monkeypatch.setenv("RENTGEN_DIRECT_REPORT_SHA256", "d" * 64)
@@ -174,7 +199,7 @@ def handoff(tmp_path, monkeypatch):
         rows.append(dict(revision=number, build_inputs_id=str(number) * 64,
                          source_sha256=sha, executable_sha256=saved.file_hash(path)))
     report = tmp_path / "saved-replay.json"
-    document = dict(schema="rentgen.expense.saved-replay/2", source_commit="a" * 40, **overlap(),
+    document = dict(schema="rentgen.expense.saved-replay/3", source_commit="a" * 40, **overlap(),
                     scope="replayed-saves-linux-owned-dap", direct_sha256="d" * 64,
                     source_tree="b" * 40, run="42/1", verifier_sha256=saved.file_hash(Path(saved.__file__)),
                     lock_sha256=saved.file_hash(saved.PRODUCT / "Cargo.lock"),

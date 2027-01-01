@@ -84,6 +84,34 @@ def test_installed_verifier_pins_the_three_saved_read_results(fault):
         subject.verify_input_reads(data)
 
 
+def test_installed_editor_peers_reject_partial_or_mixed_states_and_restored_access():
+    data = dict(schema=1, scope="installed-linux-editor-peers", snapshots=["1" * 64, "2" * 64],
+                module_sha256="a" * 64, scanner_sha256="b" * 64, states=subject.peer_states(), grants=[1, 5],
+                other_snapshot_refused=True, restored_scans=1, reader_retired=True, old_peer_refused=True,
+                batch_denials=["initial", "revoked", "final"], source_detached=True,
+                head_unchanged_after_detach=True, final_access=False, native_session=False)
+
+    def check(row):
+        subject.verify_peers(row, "a" * 64, "b" * 64)
+
+    check(data)
+    for field in data:
+        with pytest.raises(subject.VerificationError):
+            check({key: value for key, value in data.items() if key != field})
+    for changed in (dict(snapshots=["1" * 64] * 2), dict(grants=[True, 5]), dict(grants=[1, 4]),
+                    dict(batch_denials=["initial", "final"]), dict(reader_retired=False), dict(final_access=True),
+                    dict(module_sha256="b" * 64), dict(scanner_sha256="a" * 64), dict(old_peer_refused=1),
+                    dict(restored_scans=True), dict(states=data["states"][:-1]), dict(extra=True)):
+        with pytest.raises(subject.VerificationError):
+            check(dict(data, **changed))
+    for i, key, bad in [(2, "target", 2), (3, "caller", 2), (3, "generation", 3), (3, "target", True),
+                        (4, "target", 1), (5, "caller", 4), (6, "sha256", data["states"][0]["sha256"])]:
+        states = subject.peer_states()
+        states[i][key] = bad
+        with pytest.raises(subject.VerificationError):
+            check(dict(data, states=states))
+
+
 def elf():
     raw = bytearray(120)
     raw[:8] = b"\x7fELF\x02\x01\x01\x00"

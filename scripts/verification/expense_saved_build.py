@@ -383,11 +383,18 @@ def verify_overlap(record):
                     survivor_lines=[94, 93, 94], foreign_source_refusals=3,
                     position_milli=60000, requested_milli=110002, available_milli=107498)
     assert canonical(record["overlap"]) == canonical(expected)
+    same = dict(stacks=[[93, 48], [93, 49]], disconnected_revision=2, survivor_revision=0,
+                survivor_lines=[93, 92, 93], draft_lines=[93, 94, 93],
+                foreign_source_refusals=3, foreign_clear_refusals=2,
+                requested_milli=[110000, 110002], available_milli=[107500, 107498])
+    assert canonical(record["same_line"]) == canonical(same)
     assert record["client_sha256"] == file_hash(Path(__file__).with_name("expense_dap.py"))
-    assert re.fullmatch("[0-9a-f]{64}", record["recording_sha256"])
+    for key in ("snapshot_recording_sha256", "recording_sha256"):
+        assert re.fullmatch("[0-9a-f]{64}", record[key])
+    assert record["recording_sha256"] != record["snapshot_recording_sha256"]
 
 
-def compare_live(temp, saved, raw):
+def compare_live(temp, builds, modules):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     try:
         import expense_dap as dap
@@ -396,17 +403,28 @@ def compare_live(temp, saved, raw):
     client = Path(__file__).resolve().with_name("expense_dap.py")
     assert Path(dap.__file__).resolve() == client
     scenario = (PRODUCT / "fixtures/expense.json").resolve()
-    programs = [temp / native_filename(f"program-{i}") for i in (1, 2)]
-    hashes = [row["executable_sha256"] for row in saved]
+    programs = [temp / native_filename(f"program-{i}") for i in range(3)]
+    hashes = [row["executable_sha256"] for row in builds]
     assert [file_hash(p) for p in programs] == hashes
-    left, right = [execute(p, ["debug-bsl", scenario, "6"], temp) for p in programs]
-    assert left == right and len(left) <= dap.MAX_BYTES
-    trace = json.loads(left.decode("utf-8"), object_pairs_hook=dap.unique_object)
-    assert trace["source"]["sha256"] == digest(raw)
-    assert trace["step"] == 6 and trace["decision"] == 94 and len(trace["events"]) == 25
-    overlap = dap.overlap(programs, saved, scenario, raw, trace["events"], temp, runtime_env())
+    baseline, left, right = [execute(p, ["debug-bsl", scenario, "6"], temp) for p in programs]
+    assert baseline != left == right and max(len(baseline), len(left)) <= dap.MAX_BYTES
+    original, edited, saved = modules
+    assert original != edited == saved
+
+    def checked_trace(buffer, raw, decision):
+        trace = json.loads(buffer.decode("utf-8"), object_pairs_hook=dap.unique_object)
+        assert trace["source"]["sha256"] == digest(raw)
+        assert trace["step"] == 6 and trace["decision"] == decision and len(trace["events"]) == 25
+        return trace
+
+    snapshot = checked_trace(baseline, original, 93)
+    draft = checked_trace(left, edited, 94)
+    overlap = dap.overlap(programs[1:], builds[1:], scenario, edited, draft["events"], temp, runtime_env())
+    same = dap.same_line(programs[::2], builds[::2], scenario, (original, saved),
+                         (snapshot, draft), temp, runtime_env())
     assert [file_hash(p) for p in programs] == hashes
-    result = dict(client_sha256=file_hash(client), recording_sha256=digest(left), overlap=overlap)
+    result = dict(client_sha256=file_hash(client), recording_sha256=digest(left), overlap=overlap,
+                  snapshot_recording_sha256=digest(baseline), same_line=same)
     verify_overlap(result)
     return result
 
@@ -417,7 +435,7 @@ def retained_builds(folder, report, commit, tree, run, expected):
     folder_stat = folder.lstat()
     assert stat.S_ISDIR(folder_stat.st_mode) and stat.S_IMODE(folder_stat.st_mode) == 0o700
     assert folder_stat.st_uid == os.getuid()
-    record = checked_report(report, commit, tree, run, expected, "rentgen.expense.saved-replay/2")
+    record = checked_report(report, commit, tree, run, expected, "rentgen.expense.saved-replay/3")
     verify_overlap(record)
     assert record["scope"] == "replayed-saves-linux-owned-dap"
     assert record["direct_sha256"] == os.environ["RENTGEN_DIRECT_REPORT_SHA256"]
@@ -483,9 +501,9 @@ def replay_in(temp, commit, tree):
         (temp / f"project/saved-{i}.bsl").write_bytes(raw)
     builds, mismatch = observe(stage, temp, [row for row, _ in entries], editor=True)
     verify_replay(direct["builds"], builds)
-    live = compare_live(temp, builds[1:], entries[1][1])
+    live = compare_live(temp, builds, [raw for _, raw in entries])
     platform = "windows" if sys.platform == "win32" else "linux"
-    return dict(schema="rentgen.expense.saved-replay/2", scope=f"replayed-saves-{platform}-owned-dap",
+    return dict(schema="rentgen.expense.saved-replay/3", scope=f"replayed-saves-{platform}-owned-dap",
                 **live,
                 source_commit=commit, source_tree=tree, run=run, direct_sha256=expected,
                 verifier_sha256=file_hash(Path(__file__)), lock_sha256=file_hash(PRODUCT / "Cargo.lock"),

@@ -10,8 +10,12 @@ pub(super) const DRAFT_ID: &str = "73115a9a-95e4-4829-9589-fd7f0646571a";
 pub(super) const OPERATION_ID: &str = "f55939c3-702c-4c7d-8d12-9239a7b84d3e";
 
 pub(super) fn declaration() -> String {
+    descriptor("Склад", UUID)
+}
+
+pub(super) fn descriptor(name: &str, uuid: &str) -> String {
     format!(
-        r#"<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses"><CommonModule uuid="{UUID}"><Properties><Name>Склад</Name></Properties></CommonModule></MetaDataObject>"#
+        r#"<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses"><CommonModule uuid="{uuid}"><Properties><Name>{name}</Name></Properties></CommonModule></MetaDataObject>"#
     )
 }
 
