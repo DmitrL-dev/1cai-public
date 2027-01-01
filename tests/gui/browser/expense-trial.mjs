@@ -112,7 +112,16 @@ export async function checkTrial(page, {fits, scenario, expected, output, narrow
   await expect(el("#trial-total")).toContainText("110");
   await expect(el("#trial-total")).toContainText(/107,5(?!\d)/);
   const reversal = el('#trial-steps > [data-step="10"]');
-  await expect(reversal).toContainText(/шаг\s+7\b[\s\S]*шаг\s+6\b/i);
+  // Adjacent DOM elements have no separator in textContent (e.g. "7BSL").
+  // Check the exact reversal and its movements in each named column.
+  const cancellation = expected.steps.find(row => row.step === 10);
+  for (const [column, outcome] of [["В истории", cancellation.before], ["В пробном расчёте", cancellation.after]]) {
+    const cell = reversal.getByRole("group", {name: column, exact: true});
+    await expect(cell.locator("strong")).toHaveText("Отменяет шаг " + outcome.reverses_step);
+    await expect(cell.locator("small")).toHaveText("BSL · стр. " + outcome.decision + " · Рев. " + outcome.revision);
+    await expect(cell.locator(".trial-changes")).toHaveText(outcome.movements.map(({sku, delta_milli}) =>
+      sku + " +" + String(delta_milli / 1000).replace(".", ",") + (sku === "SWITCH" ? " шт." : " м")).join(" · "));
+  }
   await dialog.evaluate(node => node.scrollTo({top: 0, behavior: "instant"}));
   await expect(el("#trial-title")).toBeInViewport();
   await page.screenshot({path: resolve(output, narrow ? "trial-narrow.png" : "trial.png"), animations: "disabled"});
