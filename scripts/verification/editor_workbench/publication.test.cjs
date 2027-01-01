@@ -170,3 +170,110 @@ test('notification storms cannot hide readiness, failure or listener cleanup', (
   assert.deepEqual(trace.events.slice(-3).map(e => e.kind),['activated','ready','failed']);
   assert.equal(focus.count(),0);
 });
+
+// These checks control callback order only. The Windows probe still needs
+// two independent clocks and a real dirty file for the timed observation.
+const {showAndEdit} = require('./visible/late-action.cjs');
+
+function lateFixture() {
+  const active = signal(), visible = signal();
+  const input = {isDirty:false,isClosed:false};
+  const editor = {document:input};
+  const calls = [];
+  const win = {
+    state:{focused:true}, activeTextEditor:undefined, visibleTextEditors:[],
+    onDidChangeActiveTextEditor:active.subscribe,
+    onDidChangeVisibleTextEditors:visible.subscribe
+  };
+  const publish = part => {
+    if (part === 'active') {
+      win.activeTextEditor = editor;
+      active.emit(editor);
+    } else {
+      win.visibleTextEditors = [editor];
+      visible.emit([editor]);
+    }
+  };
+  const write = current => {
+    assert.equal(current,editor);
+    calls.push('write');
+    input.isDirty = true;
+  };
+  const clean = () => assert.equal(active.count()+visible.count(),0);
+  return {win,input,editor,calls,publish,write,clean};
+}
+
+for (const first of ['active','visible']) {
+  test('late edit waits for both signals and starts before show returns, first '+first, async () => {
+    const {win,input,editor,calls,publish,write,clean} = lateFixture();
+    win.showTextDocument = async (doc,options) => {
+      assert.equal(doc,input);
+      assert.deepEqual(options,{preview:false});
+      publish(first);
+      await Promise.resolve();
+      assert.deepEqual(calls,[]);
+      publish(first === 'active' ? 'visible' : 'active');
+      await Promise.resolve();
+      assert.deepEqual(calls,['write']);
+      publish(first);
+      calls.push('shown');
+      return editor;
+    };
+    await showAndEdit(win,input,write);
+    clean();
+    assert.deepEqual(calls,['write','shown']);
+  });
+}
+
+test('a Theia show rejection still requires both signals for the same file', async () => {
+  const {win,input,calls,publish,write,clean} = lateFixture();
+  win.showTextDocument = () => {
+    setImmediate(() => {publish('active');publish('visible');});
+    throw new Error('Failed to show text document (test)');
+  };
+  await showAndEdit(win,input,write);
+  clean();
+  assert.deepEqual(calls,['write']);
+});
+
+for (const fault of ['focus','different','closed','dirty','error','timeout']) {
+  test('late edit refuses '+fault+' and ignores callbacks after failure', async () => {
+    const {win,input,editor,calls,publish,write,clean} = lateFixture();
+    win.showTextDocument = () => {
+      if (fault === 'error') throw new Error('Failed to load extension');
+      if (fault === 'timeout') return editor;
+      if (fault === 'focus') win.state.focused = false;
+      if (fault === 'different') editor.document = {};
+      if (fault === 'closed') input.isClosed = true;
+      if (fault === 'dirty') input.isDirty = true;
+      publish('visible');
+      publish('active');
+      return editor;
+    };
+    await assert.rejects(showAndEdit(win,input,write,100),
+      fault === 'timeout' ? /VISIBLE_EDITOR_TIMEOUT/ : fault === 'error' ? /Failed to load extension/ : {code:'ERR_ASSERTION'});
+    clean();
+    publish('active');
+    publish('visible');
+    await Promise.resolve();
+    assert.deepEqual(calls,[]);
+  });
+}
+
+test('an early edit cannot conceal a mismatched show result or a failed write', async () => {
+  for (const failure of ['editor','write']) {
+    const {win,input,editor,calls,publish,write,clean} = lateFixture();
+    win.showTextDocument = async () => {
+      publish('active');
+      publish('visible');
+      await Promise.resolve();
+      return failure === 'editor' ? {document:{}} : editor;
+    };
+    await assert.rejects(showAndEdit(win,input,current => {
+      write(current);
+      if (failure === 'write') throw new Error('WRITE_REFUSED');
+    }), failure === 'write' ? /WRITE_REFUSED/ : {code:'ERR_ASSERTION'});
+    clean();
+    assert.deepEqual(calls,['write']);
+  }
+});

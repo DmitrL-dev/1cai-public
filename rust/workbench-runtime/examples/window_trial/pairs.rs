@@ -1,8 +1,6 @@
 //! Compare installed Companion versions, keeping this job's Core, WASM,
 //! editors, captured data and durable selection fixed. Windows CI only.
-use super::{
-    digest, file_hashes, inventory, project, publication, read, reason_label, visible, without_pids,
-};
+use super::{digest, file_hashes, inventory, project, publication, read, visible, without_pids};
 use rentgen_workbench_runtime::persistence::{before_show, layout_overlap};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -124,7 +122,7 @@ fn witness_files(harness: &Path) -> BTreeMap<String, String> {
     assert_eq!(package["name"], "visible-start");
     assert_eq!(package["publisher"], "rentgen-verification");
     assert_eq!(package["main"], "extension.cjs");
-    ["package.json", "extension.cjs"]
+    ["package.json", "extension.cjs", "late-action.cjs"]
         .map(|name| (name.to_owned(), digest(&folder.join(name))))
         .into()
 }
@@ -474,7 +472,7 @@ impl Runner<'_> {
             );
             panic!(
                 "Paired editor check failed in {mode} at {stage:?}: {}",
-                reason_label(&host)
+                diagnostic["reason"].as_str().unwrap_or("unknown")
             )
         });
         assert_eq!(

@@ -1120,6 +1120,32 @@ mod tests {
         let output = project(phase, &host, &owner).unwrap();
         assert_eq!(output["visible"]["edited_us"], 1_170_000);
         assert!(output["visible"].get("visible_ms").is_none());
+        // The host can report "complete" while a real edit falls just
+        // outside one or both independent deadlines.
+        for (witness, observed) in [
+            (1_320_722, 1_320_191),
+            (1_300_000, 1_170_000),
+            (1_170_000, 1_300_000),
+        ] {
+            let mut late = host.clone();
+            late["visible"]["edited_us"] = json!(witness);
+            late["editor_publication"]["events"][3]["us"] = json!(1_350_000 + observed);
+            assert!(project(phase, &late, &owner).is_none());
+            let report = publication::failure(&"a".repeat(40), "theia", phase, &late);
+            assert_eq!(report["accepted"], false);
+            assert_eq!(report["reason"], "LATE_EDIT_WINDOW_EXCEEDED");
+            assert_eq!(report["edited_us"], witness);
+            assert_eq!(report["publication_edit_us"], observed);
+            assert_eq!(report["edit_deadline_us"], 1_300_000);
+        }
+        let mut invalid = host.clone();
+        invalid["editor_publication"]["events"][3]["us"] = json!(u64::MAX);
+        invalid["visible"]["edited_us"] = json!("private input");
+        let report = publication::failure(&"a".repeat(40), "theia", phase, &invalid);
+        assert_eq!(report["publication_status"], "invalid");
+        assert_eq!(report["reason"], "unknown");
+        assert!(report["publication_edit_us"].is_null() && report["edited_us"].is_null());
+        assert!(!report.to_string().contains("private input"));
         assert!(!output.to_string().contains("unpublished"));
         for (path, value) in [
             ("/visible/empty_ms", json!(7000)),

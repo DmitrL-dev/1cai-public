@@ -74,7 +74,9 @@ fn late_edit(trace: &Trace, activated: u64) -> Option<()> {
         || ["focus", "visible", "tabs", "groups"]
             .iter()
             .any(|&k| !trace.subscriptions[k])
-        || !(first < active.us && edit.us < opened + 1_300_000 && edit.us < activated)
+        || !(first < active.us
+            && edit.us < opened + visible::EDIT_DEADLINE_US
+            && edit.us < activated)
         || active.dirty != Some(false)
         || trace.events[index..]
             .iter()
@@ -227,6 +229,25 @@ pub(super) fn project(phase: &str, host: &Value, diagnostic: bool) -> Option<Val
     Some(clean)
 }
 
+// Derive a timing diagnosis only from the bounded witness and the
+// validated publication trace. The rejection itself never becomes a pass.
+fn publication_edit_us(value: &Value) -> Option<u64> {
+    let trace: Trace = serde_json::from_value(value.clone()).ok()?;
+    let mut starts = trace
+        .events
+        .iter()
+        .filter(|e| e.kind == "opened" && e.model == Some(Model::RentgenView));
+    let start = starts.next()?.us;
+    if trace.truncated || starts.next().is_some() {
+        return None;
+    }
+    let edit = trace
+        .events
+        .iter()
+        .find(|e| e.kind == "edit" && e.model == Some(Model::File))?;
+    edit.us.checked_sub(start)
+}
+
 pub(super) fn failure(commit: &str, shell: &str, phase: &str, host: &Value) -> Value {
     let mut receipt = if phase.starts_with("visible-") {
         visible::failure(commit, phase, host)
@@ -243,6 +264,19 @@ pub(super) fn failure(commit: &str, shell: &str, phase: &str, host: &Value) -> V
     } else {
         "missing"
     });
+    if phase == visible::LATE_EDIT {
+        let observed = trace.as_ref().and_then(publication_edit_us);
+        receipt["publication_edit_us"] = json!(observed);
+        receipt["edit_deadline_us"] = json!(visible::EDIT_DEADLINE_US);
+        if receipt["reason"] == "unknown"
+            && [observed, receipt["edited_us"].as_u64()]
+                .into_iter()
+                .flatten()
+                .any(|delta| delta >= visible::EDIT_DEADLINE_US)
+        {
+            receipt["reason"] = json!("LATE_EDIT_WINDOW_EXCEEDED");
+        }
+    }
     receipt["editor_publication"] = trace.unwrap_or(Value::Null);
     receipt
 }

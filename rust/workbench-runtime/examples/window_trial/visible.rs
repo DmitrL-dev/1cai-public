@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 
 pub(super) const SWITCH: &str = "visible-switch";
 pub(super) const LATE_EDIT: &str = "visible-late-edit";
+pub(super) const EDIT_DEADLINE_US: u64 = 1_300_000;
 
 pub(super) fn interrupted(phase: &str) -> bool {
     matches!(phase, SWITCH | LATE_EDIT)
@@ -127,11 +128,11 @@ pub(super) fn project(phase: &str, host: &Value) -> Option<Value> {
                 || event["reversed_selection_retained"] != true
                 || interruption == "deferred"
                 || switched - opened < 1100
-                || edited - opened > 1300
+                || edited - opened > EDIT_DEADLINE_US / 1000
                 || !(1_100_000 < trigger
                     && trigger <= switch_us
                     && switch_us <= edit_us
-                    && edit_us < 1_300_000)
+                    && edit_us < EDIT_DEADLINE_US)
             {
                 return None;
             }

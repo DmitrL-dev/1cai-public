@@ -545,6 +545,23 @@ can also produce `reload-pairs-theia-visible-failure.json` with
 `accepted:false`. The job retains completed controls on failure. Partial
 results cannot qualify the additional series.
 
+An additional process starts with an empty window. The [late action](visible/late-action.cjs)
+waits for the source model to open, then leaves the window empty for more
+than 1,100 ms. It makes a different file active and visible before editing.
+The write may start before `showTextDocument` resolves. The probe checks
+the show result as well as the write, drains both before recovery and
+rejects a displaced editor. Only the known Theia show rejection may be
+followed by publication of the same editor. Both editor states must be observable.
+
+The witness and independent publication recorder must both place the edit
+strictly before 1,300 ms from the source open. Confirm the reversed
+selection, unsaved text, original disk bytes and uninterrupted focus
+through reload. Inspect `reload-pairs-theia-late-edit.json` on success or
+`reload-pairs-theia-late-edit-failure.json` on rejection. The latter
+can report `LATE_EDIT_WINDOW_EXCEEDED` with `edited_us`, `publication_edit_us`
+and `edit_deadline_us`. A missing observation stays null. Never use a
+completed host checkpoint or a normal reload as evidence of a timed edit.
+
 ### Access changes after restart
 
 At the end of the installed Companion restart, the CLI grants a temporary

@@ -2,6 +2,7 @@
 // Loaded only in a fresh, owned Theia profile. All UI changes use public
 // editor APIs. The Companion VSIX and its activation event stay untouched.
 const vscode = require('vscode');
+const {showAndEdit} = require('./late-action.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -103,22 +104,13 @@ async function prepare(context, state) {
     if (!current && editor && (switching ? editor.document === input : editor.document === target))
       current = editor;
   };
-  const switchAndEdit = async () => {
-    if (late) {
-      await new Promise(resolve => setTimeout(resolve, 1110));
-      state.trigger_us = sinceOpen();
-      assert.ok(state.trigger_us > 1100000 && state.trigger_us < 1300000 && empty() && !state.source_shown);
-      state.empty_until_trigger = true;
-    }
-    state.stage = 'switch';
-    assert.ok(!state.layout_changed && !state.lost_focus);
-    const editor = await show(input, file);
+  const range = switching ? new vscode.Range(input.positionAt(0), input.positionAt(original.length)) : undefined;
+  const writeEdit = async editor => {
     assert.ok(!state.layout_changed && !state.lost_focus && active(editor));
     current ??= editor;
     assert.equal(current, editor);
     state.switched_ms = elapsed();
     if (late) state.switched_us = sinceOpen();
-    const range = new vscode.Range(input.positionAt(0), input.positionAt(original.length));
     state.stage = 'edit';
     assert.equal(await editor.edit(change => change.replace(range, edited)), true);
     assert.ok(input.isDirty && input.getText() === edited && active(editor));
@@ -127,6 +119,21 @@ async function prepare(context, state) {
       state.edited_us = sinceOpen();
       editor.selection = new vscode.Selection(0, edited.length, 0, 0);
     }
+  };
+  const switchAndEdit = async () => {
+    if (late) {
+      // Keep the window empty for the full first interval. Account for the
+      // time already spent hashing the opened source and recheck early ticks.
+      for (let remaining; (remaining = 1100001 - sinceOpen()) > 0; )
+        await new Promise(resolve => setTimeout(resolve, Math.ceil(remaining / 1000)));
+      state.trigger_us = sinceOpen();
+      assert.ok(state.trigger_us > 1100000 && state.trigger_us < 1300000 && empty() && !state.source_shown);
+      state.empty_until_trigger = true;
+    }
+    state.stage = 'switch';
+    assert.ok(!state.layout_changed && !state.lost_focus);
+    if (late) await showAndEdit(win, input, writeEdit);
+    else await writeEdit(await show(input, file));
   };
   state.stage = 'events';
   if (late) {
