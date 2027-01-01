@@ -205,39 +205,27 @@ fn cancel_document(
 }
 
 fn serve_locked(lock: &Locked, history: History, uid: u32, raw: &[u8]) -> Result<Value> {
-    let warehouse = &history.initial.warehouse;
-    access::authorize_member(lock, warehouse, uid)?;
+    let peer = access::resolve(lock, &history, uid)?;
+    let history_uid = peer.history_uid;
     let request = parse(raw)?;
     match &request {
-        Request::Print { document } => access::authorize_print(lock, warehouse, uid, document)?,
+        Request::Print { document } => peer.authorize_print(document)?,
         Request::Cancel {
             document,
             expected_revision,
             ..
-        } => access::authorize_cancel(lock, warehouse, uid, document, *expected_revision)?,
+        } => peer.authorize_cancel(document, *expected_revision)?,
         Request::Quantity {
             document,
             expected_revision,
             line,
             new_milli,
             ..
-        } => access::authorize_quantity(
-            lock,
-            warehouse,
-            uid,
-            document,
-            *expected_revision,
-            *line,
-            *new_milli,
-        )?,
-        Request::Report {} | Request::Attest {} | Request::Query { .. } => {
-            access::authorize(lock, warehouse, uid, false)?
-        }
-        Request::Apply { .. } | Request::Correct { .. } => {
-            access::authorize(lock, warehouse, uid, true)?
-        }
+        } => peer.authorize_quantity(document, *expected_revision, *line, *new_milli)?,
+        Request::Report {} | Request::Attest {} | Request::Query { .. } => peer.authorize(false)?,
+        Request::Apply { .. } | Request::Correct { .. } => peer.authorize(true)?,
     }
-    let scope = RequestScope::Peer(uid);
+    let scope = RequestScope::Peer(history_uid);
     let output = match request {
         Request::Report {} => serde_json::to_value(history.report()?),
         Request::Print { document } => serde_json::to_value(print_document(&history, &document)?),
@@ -262,7 +250,7 @@ fn serve_locked(lock: &Locked, history: History, uid: u32, raw: &[u8]) -> Result
         } => serde_json::to_value(quantity::apply(
             lock,
             history,
-            uid,
+            history_uid,
             request_id,
             document,
             expected_revision,
@@ -324,14 +312,18 @@ pub(super) fn serve(dir: &Path, path: &Path, count: &OsStr) -> Result<()> {
     let anchor = pinned(&file);
     {
         let lock = reopen(&anchor)?;
-        let warehouse = lock.load()?.report()?.scenario.warehouse;
-        access::inspect_locked(&lock, &warehouse)?;
+        let history = lock.load()?;
+        history.report()?;
+        access::inspect_locked(&lock, &history)?;
     }
     channel::serve(&anchor, path, count)
 }
 
 #[cfg(test)]
 mod cancel_tests;
+
+#[cfg(test)]
+mod identity_tests;
 
 #[cfg(test)]
 mod quantity_tests;

@@ -396,6 +396,11 @@ pub(super) fn execute(args: &[OsString]) -> Result<()> {
             let through = super::position(through, 0, "INVALID_STEP")?;
             super::print(transfer_publish::execute(Path::new(dir), &plan, &input, pin, through)?)
         }
+        [cmd, dir] if cmd == "history-users" => super::print(access::identities::inventory(Path::new(dir))?),
+        [cmd, dir, input] if cmd == "bind-users" => {
+            let raw = super::read(input, MAX_OPERATION, "INVALID_IDENTITIES")?;
+            super::print(access::identities::bind(Path::new(dir), &raw)?)
+        }
         [cmd, dir, revision, input] if cmd == "access" => {
             let raw = super::read(input, MAX_OPERATION, "INVALID_ACCESS")?;
             super::print(access::replace(Path::new(dir),revision,&raw)?)
@@ -460,7 +465,7 @@ pub(super) fn execute(args: &[OsString]) -> Result<()> {
         [cmd, dir, file, sha256] if cmd == "restore" => {
             super::print(backup::restore(Path::new(dir), Path::new(file), sha256)?)
         }
-        _ => Err("USAGE: journal init DIR INPUT | apply DIR OPERATION | attest DIR | correct DIR REQUEST_ID SCENARIO_SHA256 INPUT | report DIR | export DIR | register DIR AFTER THROUGH | query DIR INPUT | transfer NEW_DIR SCENARIO REPORT RUN_ID TRUSTED_PLAN_SHA256 THROUGH | print-form DIR STEP | backup DIR FILE | restore NEW_DIR FILE TRUSTED_SHA256 | compare-backups BASE_FILE BASE_SHA256 CURRENT_FILE CURRENT_SHA256 | backup-delta DIR BASE_FILE BASE_SHA256 DELTA_FILE | restore-delta NEW_DIR BASE_FILE BASE_SHA256 DELTA_FILE DELTA_SHA256 | access DIR EXPECTED_REVISION INPUT | permissions DIR | serve DIR CHANNEL CONNECTIONS | call CHANNEL OWNER_UID INPUT"),
+        _ => Err("USAGE: journal init DIR INPUT | apply DIR OPERATION | attest DIR | correct DIR REQUEST_ID SCENARIO_SHA256 INPUT | report DIR | export DIR | register DIR AFTER THROUGH | query DIR INPUT | transfer NEW_DIR SCENARIO REPORT RUN_ID TRUSTED_PLAN_SHA256 THROUGH | print-form DIR STEP | backup DIR FILE | restore NEW_DIR FILE TRUSTED_SHA256 | compare-backups BASE_FILE BASE_SHA256 CURRENT_FILE CURRENT_SHA256 | backup-delta DIR BASE_FILE BASE_SHA256 DELTA_FILE | restore-delta NEW_DIR BASE_FILE BASE_SHA256 DELTA_FILE DELTA_SHA256 | history-users DIR | bind-users DIR INPUT | access DIR EXPECTED_REVISION INPUT | permissions DIR | serve DIR CHANNEL CONNECTIONS | call CHANNEL OWNER_UID INPUT"),
     }
 }
 

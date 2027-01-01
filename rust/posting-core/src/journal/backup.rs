@@ -48,12 +48,20 @@ pub(super) fn staged_file(path: &Path, file: &File) -> bool {
     })
 }
 
+fn checked_bytes(history: &History) -> Result<Vec<u8>> {
+    let report = history.report()?;
+    delta::check_pairs(history, &report, 0).map_err(|_| CORRUPT)?;
+    encode(history, Some(SCHEMA))
+}
+
+pub(super) fn fingerprint(history: &History) -> Result<String> {
+    Ok(digest(&checked_bytes(history)?))
+}
+
 pub(super) fn create(dir: &Path, path: &Path) -> Result<Summary> {
     let lock = Locked::open(dir)?;
     let history = lock.load()?;
-    let report = history.report()?;
-    delta::check_pairs(&history, &report, 0).map_err(|_| CORRUPT)?;
-    let bytes = encode(&history, Some(SCHEMA))?;
+    let bytes = checked_bytes(&history)?;
     publish(path, &bytes)?;
     Ok(Summary {
         sha256: digest(&bytes),

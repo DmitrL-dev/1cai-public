@@ -80,6 +80,20 @@ pub struct Receipt {
     pub step: Step,
 }
 
+impl Operation {
+    /// Stable request namespace in a validated history. Owner requests do
+    /// not belong to a channel user. This does not grant access to a peer.
+    pub fn history_uid(&self) -> Result<Option<u32>, &'static str> {
+        if valid_code(&self.request_id) {
+            return Ok(None);
+        }
+        match peer_scope(&self.request_id) {
+            Some(RequestScope::Peer(uid) | RequestScope::Quantity(uid)) => Ok(Some(uid)),
+            _ => Err(CORRUPT),
+        }
+    }
+}
+
 impl History {
     pub fn new(initial: Scenario) -> Result<Self, &'static str> {
         if !initial.commands.is_empty() {

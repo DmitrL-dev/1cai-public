@@ -14,7 +14,7 @@ use std::process::Command;
 const UID: u32 = 23005;
 const AMOUNT: i64 = 107_500;
 
-fn issue() -> Operation {
+pub(super) fn issue() -> Operation {
     serde_json::from_str(include_str!("../../../fixtures/issue.json")).unwrap()
 }
 
@@ -24,7 +24,7 @@ fn posted() -> Case {
     case
 }
 
-fn policy(dir: &Path, revision: &str, members: Value) {
+pub(super) fn policy(dir: &Path, revision: &str, members: Value) {
     let input = json!({"warehouse":"SKLAD-01","members":members});
     access::replace(dir, OsStr::new(revision), input.to_string().as_bytes()).unwrap();
 }
@@ -34,12 +34,12 @@ fn grant(milli: i64) -> Value {
         "line":3,"new_milli":milli}])
 }
 
-fn edit(id: &str, milli: i64) -> Value {
+pub(super) fn edit(id: &str, milli: i64) -> Value {
     json!({"action":"quantity","request_id":id,"document":"RN-001","expected_revision":1,
         "line":3,"new_milli":milli})
 }
 
-fn reply() -> Value {
+pub(super) fn reply() -> Value {
     json!({"schema":"rentgen.expense.quantity/1","document":"RN-001","revision":3,
         "posted":true,"line":3,"new_milli":107500})
 }
@@ -48,16 +48,16 @@ fn send(dir: &Path, request: &Value) -> Result<Value> {
     send_as(dir, UID, request)
 }
 
-fn send_as(dir: &Path, uid: u32, request: &Value) -> Result<Value> {
+pub(super) fn send_as(dir: &Path, uid: u32, request: &Value) -> Result<Value> {
     let anchor = directory(dir).unwrap();
     handle(&pinned(&anchor), uid, request.to_string().as_bytes())
 }
 
-fn history(dir: &Path) -> History {
+pub(super) fn history(dir: &Path) -> History {
     Locked::open(dir).unwrap().load().unwrap()
 }
 
-fn files(dir: &Path) -> [(u64, Vec<u8>); 2] {
+pub(super) fn files(dir: &Path) -> [(u64, Vec<u8>); 2] {
     assert_eq!(fs::read_dir(dir).unwrap().count(), 2);
     committed_files(dir)
 }

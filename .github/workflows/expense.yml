@@ -430,6 +430,13 @@ jobs:
                 original_reply_exact:true, stale_refused:true, changed_retry_refused:true,
                 denied_before_regrant:true, single_return:true, final_backup_identical:true
               }) and
+            (.controls.quantity_rebind == (.controls.quantity_transfer + {
+              preserved_uids:false, targets:[[23102,23103],[24103,24102]],
+              roster_exact:true, owner_commands_private:true,
+              wrong_binding_pin_refused:true, missing_or_duplicate_refused:true, binding_retry_exact:true,
+              rebind_refused:true, unmapped_role_refused:true, no_implicit_grants:true, former_uids_denied:true,
+              peer_identity_refused:true, revoked_retry_denied:true, regrant_exact:true
+            })) and
             .controls.quantity_disconnect == {
               clients:2, line:3, cut_milli:107500, other_milli:102500,
               shared_request_id:true, other_error:"STALE_REVISION", entries_before_retry:3, revision:3,
@@ -514,7 +521,7 @@ jobs:
           name: expense-debugger-linux-x64
           path: output/expense-debug-linux-x64.vsix
           if-no-files-found: error
-      - name: Install the exact VSIX then inspect its debug session in pinned VSCodium
+      - name: Inspect two sessions and reject stale handles in one Linux VSCodium window
         if: matrix.check == 'window'
         run: |
           xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" \
@@ -821,7 +828,7 @@ jobs:
       - name: Verify the Windows observer and private profile guards
         if: matrix.engine == 'cli'
         run: node --test integrations/expense-debug/test/extension.test.cjs scripts/verification/editor_workbench/expense-window.test.cjs
-      - name: Install the Windows VSIX and inspect the session in pinned VSCodium
+      - name: Inspect two sessions and reject stale handles in one Windows VSCodium window
         if: matrix.engine == 'cli'
         run: python -I -B scripts/verification/editor_workbench/expense_windows.py
       - if: matrix.engine == 'cli'

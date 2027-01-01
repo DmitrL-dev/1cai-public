@@ -40,9 +40,10 @@ fn only_the_granted_peer_and_exact_change_are_authorized() {
     {
         let lock = Locked::open(&dir).unwrap();
         let check = |uid, document, revision, line, milli| {
-            authorize_quantity(&lock, WAREHOUSE, uid, document, revision, line, milli)
+            as_peer(&lock, WAREHOUSE, uid)
+                .and_then(|p| p.authorize_quantity(document, revision, line, milli))
         };
-        assert_eq!(authorize_member(&lock, WAREHOUSE, 50), Ok(()));
+        assert_eq!(as_peer(&lock, WAREHOUSE, 50).map(|p| p.history_uid), Ok(50));
         assert_eq!(check(50, "RN-001", 1, 2, 5000), Ok(()));
         for uid in [0, 10, 20, 30, 40, 51] {
             assert_eq!(check(uid, "RN-001", 1, 2, 5000), Err(DENIED));
@@ -52,22 +53,28 @@ fn only_the_granted_peer_and_exact_change_are_authorized() {
         assert_eq!(check(50, "RN-001", 1, 3, 5000), Err(DENIED));
         assert_eq!(check(50, "RN-001", 1, 2, 5001), Err(DENIED));
         assert_eq!(
-            authorize_quantity(&lock, "OTHER", 50, "RN-001", 1, 2, 5000),
+            as_peer(&lock, "OTHER", 50).and_then(|p| p.authorize_quantity("RN-001", 1, 2, 5000)),
             Err(DENIED)
         );
         for write in [false, true] {
-            assert_eq!(authorize(&lock, WAREHOUSE, 50, write), Err(DENIED));
+            assert_eq!(
+                as_peer(&lock, WAREHOUSE, 50).and_then(|p| p.authorize(write)),
+                Err(DENIED)
+            );
         }
-        assert_eq!(authorize_print(&lock, WAREHOUSE, 50, "RN-001"), Err(DENIED));
         assert_eq!(
-            authorize_cancel(&lock, WAREHOUSE, 50, "RN-001", 1),
+            as_peer(&lock, WAREHOUSE, 50).and_then(|p| p.authorize_print("RN-001")),
+            Err(DENIED)
+        );
+        assert_eq!(
+            as_peer(&lock, WAREHOUSE, 50).and_then(|p| p.authorize_cancel("RN-001", 1)),
             Err(DENIED)
         );
     }
     replace(&dir, OsStr::new("1"), REVOKE).unwrap();
     let lock = Locked::open(&dir).unwrap();
     assert_eq!(
-        authorize_quantity(&lock, WAREHOUSE, 50, "RN-001", 1, 2, 5000),
+        as_peer(&lock, WAREHOUSE, 50).and_then(|p| p.authorize_quantity("RN-001", 1, 2, 5000)),
         Err(DENIED)
     );
 }
@@ -128,11 +135,11 @@ fn restored_grants_use_the_named_revision_even_after_a_repost() {
     replace(&restored, OsStr::new("0"), &input).unwrap();
     let lock = Locked::open(&restored).unwrap();
     assert_eq!(
-        authorize_quantity(&lock, WAREHOUSE, 50, "RN-001", 1, 3, 6000),
+        as_peer(&lock, WAREHOUSE, 50).and_then(|p| p.authorize_quantity("RN-001", 1, 3, 6000)),
         Ok(())
     );
     assert_eq!(
-        authorize_quantity(&lock, WAREHOUSE, 50, "RN-001", 3, 3, 6000),
+        as_peer(&lock, WAREHOUSE, 50).and_then(|p| p.authorize_quantity("RN-001", 3, 3, 6000)),
         Err(DENIED)
     );
 }
@@ -203,7 +210,7 @@ fn invalid_persisted_quantity_is_denied_even_with_a_matching_checksum() {
     assert_eq!(fs::read(dir.join(NAME)).unwrap(), bytes);
     let lock = Locked::open(&dir).unwrap();
     assert_eq!(
-        authorize_quantity(&lock, WAREHOUSE, 50, "RN-001", 1, 2, 0),
+        as_peer(&lock, WAREHOUSE, 50).and_then(|p| p.authorize_quantity("RN-001", 1, 2, 0)),
         Err(DENIED)
     );
 }

@@ -5,6 +5,8 @@ use rentgen_posting_core::history::{valid_channel_uid, MAX_COMMANDS};
 use rentgen_posting_core::ledger::{valid_code, valid_quantity_change};
 use std::os::unix::fs::PermissionsExt;
 
+pub(super) mod identities;
+
 const NAME: &str = "access.json";
 const SCHEMA: &str = "rentgen.expense.access/1";
 const INVALID: &str = "INVALID_ACCESS";
@@ -73,6 +75,8 @@ pub(super) struct Summary {
     warehouse: String,
     revision: u32,
     members: Vec<Member>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    identities: Option<identities::Identities>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -123,7 +127,8 @@ fn encode(access: &Summary) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn load(lock: &Locked, warehouse: &str) -> Result<Option<Summary>> {
+fn load(lock: &Locked, history: &History) -> Result<Option<Summary>> {
+    let warehouse = history.initial.warehouse.as_str();
     let path = pinned(&lock.dir).join(NAME);
     let meta = match fs::symlink_metadata(&path) {
         Ok(meta) => meta,
@@ -143,8 +148,7 @@ fn load(lock: &Locked, warehouse: &str) -> Result<Option<Summary>> {
     }
     let Record { access, .. }: Record<Summary> =
         serde_json::from_slice(&bytes).map_err(|_| DAMAGED)?;
-    if access.schema != SCHEMA
-        || access.warehouse != warehouse
+    if access.warehouse != warehouse
         || !valid_code(&access.warehouse)
         || access.revision == 0
         || !valid_members(&access.members)
@@ -152,10 +156,20 @@ fn load(lock: &Locked, warehouse: &str) -> Result<Option<Summary>> {
     {
         return Err(DAMAGED);
     }
+    match (&access.identities, access.schema.as_str()) {
+        (None, SCHEMA) => {}
+        (Some(mapping), identities::SCHEMA) => mapping.verify(history, &access.members)?,
+        _ => return Err(DAMAGED),
+    }
     Ok(Some(access))
 }
 
-fn publish(lock: &Locked, previous: Option<&Summary>, next: &Summary) -> Result<()> {
+fn publish(
+    lock: &Locked,
+    history: &History,
+    previous: Option<&Summary>,
+    next: &Summary,
+) -> Result<()> {
     let bytes = encode(next)?;
     let root = pinned(&lock.dir);
     let (tmp, mut file) = temporary(&root, ".pending-access-")?;
@@ -164,7 +178,7 @@ fn publish(lock: &Locked, previous: Option<&Summary>, next: &Summary) -> Result<
             .and_then(|_| file.write_all(&bytes))
             .and_then(|_| file.sync_all())
             .map_err(|_| STORAGE)?;
-        if previous.is_some() && load(lock, &next.warehouse)?.as_ref() != previous {
+        if previous.is_some() && load(lock, history)?.as_ref() != previous {
             return Err(DAMAGED);
         }
         if !backup::staged_file(&tmp, &file) {
@@ -201,12 +215,13 @@ pub(super) fn replace(dir: &Path, expected: &OsStr, input: &[u8]) -> Result<Summ
         .ok_or(INVALID)?;
     let input = parse(input)?;
     let lock = Locked::open(dir)?;
-    let report = lock.load()?.report()?;
+    let history = lock.load()?;
+    let report = history.report()?;
     let warehouse = report.scenario.warehouse;
     if input.warehouse != warehouse {
         return Err("WAREHOUSE_MISMATCH");
     }
-    let current = load(&lock, &warehouse)?;
+    let current = load(&lock, &history)?;
     if current.as_ref().map_or(0, |policy| policy.revision) != expected {
         return Err("STALE_ACCESS");
     }
@@ -238,101 +253,113 @@ pub(super) fn replace(dir: &Path, expected: &OsStr, input: &[u8]) -> Result<Summ
             }
         }
     }
+    let identities = current.as_ref().and_then(|s| s.identities.clone());
+    if identities
+        .as_ref()
+        .is_some_and(|map| !map.includes(&input.members))
+    {
+        return Err(INVALID);
+    }
     let next = Summary {
-        schema: SCHEMA.into(),
+        schema: if identities.is_some() {
+            identities::SCHEMA
+        } else {
+            SCHEMA
+        }
+        .into(),
         warehouse,
         revision: expected.checked_add(1).ok_or(INVALID)?,
         members: input.members,
+        identities,
     };
-    publish(&lock, current.as_ref(), &next)?;
+    publish(&lock, &history, current.as_ref(), &next)?;
     Ok(next)
 }
 
 pub(super) fn inspect(dir: &Path) -> Result<Summary> {
     let lock = Locked::open(dir)?;
-    let warehouse = lock.load()?.report()?.scenario.warehouse;
-    inspect_locked(&lock, &warehouse)
+    let history = lock.load()?;
+    history.report()?;
+    inspect_locked(&lock, &history)
 }
 
-pub(super) fn inspect_locked(lock: &Locked, warehouse: &str) -> Result<Summary> {
-    load(lock, warehouse)?.ok_or("NO_ACCESS_POLICY")
+pub(super) fn inspect_locked(lock: &Locked, history: &History) -> Result<Summary> {
+    load(lock, history)?.ok_or("NO_ACCESS_POLICY")
 }
 
-/// The caller supplies the warehouse from the history loaded under this lock
-/// and the UID from the socket credentials. Never cache a successful check.
-fn member(lock: &Locked, warehouse: &str, uid: u32) -> Result<Member> {
-    let policy = load(lock, warehouse).map_err(|_| DENIED)?.ok_or(DENIED)?;
-    policy
+/// One request, one directory lock and one policy snapshot. Only the kernel
+/// UID selects a grant. history_uid is used for request IDs, never permissions.
+pub(super) struct Peer {
+    grant: Member,
+    pub(super) history_uid: u32,
+}
+pub(super) fn resolve(lock: &Locked, history: &History, uid: u32) -> Result<Peer> {
+    let policy = load(lock, history).map_err(|_| DENIED)?.ok_or(DENIED)?;
+    let grant = policy
         .members
         .into_iter()
         .find(|m| m.uid == uid)
-        .ok_or(DENIED)
+        .ok_or(DENIED)?;
+    let history_uid = match policy.identities {
+        Some(bindings) => bindings.resolve(uid).ok_or(DENIED)?,
+        None => uid,
+    };
+    Ok(Peer { grant, history_uid })
 }
 
-/// Membership permits parsing a request. The operation needs its own check.
-pub(super) fn authorize_member(lock: &Locked, warehouse: &str, uid: u32) -> Result<()> {
-    member(lock, warehouse, uid).map(|_| ())
-}
-
-pub(super) fn authorize(lock: &Locked, warehouse: &str, uid: u32, write: bool) -> Result<()> {
-    match member(lock, warehouse, uid)?.role {
-        Role::Post => Ok(()),
-        Role::Read if !write => Ok(()),
-        _ => Err(DENIED),
+impl Peer {
+    pub(super) fn authorize(&self, write: bool) -> Result<()> {
+        match self.grant.role {
+            Role::Post => Ok(()),
+            Role::Read if !write => Ok(()),
+            _ => Err(DENIED),
+        }
+    }
+    pub(super) fn authorize_print(&self, document: &str) -> Result<()> {
+        if !valid_code(document) {
+            return Err(DENIED);
+        }
+        let grant = &self.grant;
+        match grant.role {
+            Role::Read | Role::Post => Ok(()),
+            Role::Print if grant.document.as_deref() == Some(document) => Ok(()),
+            Role::Print | Role::Cancel | Role::Quantity => Err(DENIED),
+        }
+    }
+    pub(super) fn authorize_cancel(&self, document: &str, expected_revision: u32) -> Result<()> {
+        let grant = &self.grant;
+        if grant.role == Role::Cancel && grant.matches_revision(document, expected_revision) {
+            Ok(())
+        } else {
+            Err(DENIED)
+        }
+    }
+    pub(super) fn authorize_quantity(
+        &self,
+        document: &str,
+        revision: u32,
+        line: usize,
+        new_milli: i64,
+    ) -> Result<()> {
+        let grant = &self.grant;
+        if grant.role == Role::Quantity
+            && grant.matches_revision(document, revision)
+            && grant.line == Some(line)
+            && grant.new_milli == Some(new_milli)
+        {
+            Ok(())
+        } else {
+            Err(DENIED)
+        }
     }
 }
 
-pub(super) fn authorize_print(
-    lock: &Locked,
-    warehouse: &str,
-    uid: u32,
-    document: &str,
-) -> Result<()> {
-    if !valid_code(document) {
-        return Err(DENIED);
-    }
-    let grant = member(lock, warehouse, uid)?;
-    match grant.role {
-        Role::Read | Role::Post => Ok(()),
-        Role::Print if grant.document.as_deref() == Some(document) => Ok(()),
-        Role::Print | Role::Cancel | Role::Quantity => Err(DENIED),
-    }
-}
-
-pub(super) fn authorize_cancel(
-    lock: &Locked,
-    warehouse: &str,
-    uid: u32,
-    document: &str,
-    expected_revision: u32,
-) -> Result<()> {
-    let grant = member(lock, warehouse, uid)?;
-    if grant.role == Role::Cancel && grant.matches_revision(document, expected_revision) {
-        Ok(())
-    } else {
-        Err(DENIED)
-    }
-}
-
-pub(super) fn authorize_quantity(
-    lock: &Locked,
-    warehouse: &str,
-    uid: u32,
-    document: &str,
-    revision: u32,
-    line: usize,
-    new_milli: i64,
-) -> Result<()> {
-    let grant = member(lock, warehouse, uid)?;
-    if grant.role == Role::Quantity
-        && grant.matches_revision(document, revision)
-        && grant.line == Some(line)
-        && grant.new_milli == Some(new_milli)
-    {
-        Ok(())
-    } else {
-        Err(DENIED)
-    }
+// Exercise mismatched warehouse snapshots as well as the actual one.
+#[cfg(test)]
+fn as_peer(lock: &Locked, warehouse: &str, uid: u32) -> Result<Peer> {
+    let mut snapshot = lock.load()?;
+    snapshot.initial.warehouse = warehouse.into();
+    resolve(lock, &snapshot, uid)
 }
 
 #[cfg(test)]
@@ -388,9 +415,18 @@ mod tests {
         assert_eq!(inspect(&dir), Err("NO_ACCESS_POLICY"));
         {
             let lock = Locked::open(&dir).unwrap();
-            assert_eq!(authorize(&lock, WAREHOUSE, 20, false), Err(DENIED));
-            assert_eq!(authorize_member(&lock, WAREHOUSE, 20), Err(DENIED));
-            assert_eq!(authorize_print(&lock, WAREHOUSE, 20, "RN-001"), Err(DENIED));
+            assert_eq!(
+                as_peer(&lock, WAREHOUSE, 20).and_then(|p| p.authorize(false)),
+                Err(DENIED)
+            );
+            assert_eq!(
+                as_peer(&lock, WAREHOUSE, 20).map(|p| p.history_uid),
+                Err(DENIED)
+            );
+            assert_eq!(
+                as_peer(&lock, WAREHOUSE, 20).and_then(|p| p.authorize_print("RN-001")),
+                Err(DENIED)
+            );
         }
         let policy = replace(&dir, OsStr::new("0"), GRANT).unwrap();
         let legacy = concat!(
@@ -411,13 +447,31 @@ mod tests {
         assert_eq!(meta.mode() & 0o777, 0o600);
         {
             let lock = Locked::open(&dir).unwrap();
-            assert_eq!(authorize(&lock, WAREHOUSE, 10, false), Ok(()));
-            assert_eq!(authorize(&lock, WAREHOUSE, 10, true), Err(DENIED));
-            assert_eq!(authorize(&lock, WAREHOUSE, 20, false), Ok(()));
-            assert_eq!(authorize(&lock, WAREHOUSE, 20, true), Ok(()));
-            assert_eq!(authorize(&lock, "OTHER", 20, false), Err(DENIED));
+            assert_eq!(
+                as_peer(&lock, WAREHOUSE, 10).and_then(|p| p.authorize(false)),
+                Ok(())
+            );
+            assert_eq!(
+                as_peer(&lock, WAREHOUSE, 10).and_then(|p| p.authorize(true)),
+                Err(DENIED)
+            );
+            assert_eq!(
+                as_peer(&lock, WAREHOUSE, 20).and_then(|p| p.authorize(false)),
+                Ok(())
+            );
+            assert_eq!(
+                as_peer(&lock, WAREHOUSE, 20).and_then(|p| p.authorize(true)),
+                Ok(())
+            );
+            assert_eq!(
+                as_peer(&lock, "OTHER", 20).and_then(|p| p.authorize(false)),
+                Err(DENIED)
+            );
             for uid in [0, 30, 65_534, u32::MAX] {
-                assert_eq!(authorize(&lock, WAREHOUSE, uid, false), Err(DENIED));
+                assert_eq!(
+                    as_peer(&lock, WAREHOUSE, uid).and_then(|p| p.authorize(false)),
+                    Err(DENIED)
+                );
             }
         }
         let revoked = replace(&dir, OsStr::new("1"), REVOKE).unwrap();
@@ -430,7 +484,10 @@ mod tests {
         let lock = Locked::open(&dir).unwrap();
         for uid in [10, 20] {
             for write in [false, true] {
-                assert_eq!(authorize(&lock, WAREHOUSE, uid, write), Err(DENIED));
+                assert_eq!(
+                    as_peer(&lock, WAREHOUSE, uid).and_then(|p| p.authorize(write)),
+                    Err(DENIED)
+                );
             }
         }
         assert_eq!(fs::metadata(&history).unwrap().ino(), inode);
@@ -462,8 +519,14 @@ mod tests {
         {
             let lock = Locked::open(&dir).unwrap();
             for uid in [10, 20, 30] {
-                assert_eq!(authorize_member(&lock, WAREHOUSE, uid), Ok(()));
-                assert_eq!(authorize_print(&lock, WAREHOUSE, uid, "RN-001"), Ok(()));
+                assert_eq!(
+                    as_peer(&lock, WAREHOUSE, uid).map(|p| p.history_uid),
+                    Ok(uid)
+                );
+                assert_eq!(
+                    as_peer(&lock, WAREHOUSE, uid).and_then(|p| p.authorize_print("RN-001")),
+                    Ok(())
+                );
                 for bad in [
                     "",
                     "rn-001",
@@ -471,22 +534,37 @@ mod tests {
                     "RN/001",
                     "123456789012345678901234567890123",
                 ] {
-                    assert_eq!(authorize_print(&lock, WAREHOUSE, uid, bad), Err(DENIED));
+                    assert_eq!(
+                        as_peer(&lock, WAREHOUSE, uid).and_then(|p| p.authorize_print(bad)),
+                        Err(DENIED)
+                    );
                 }
             }
             for uid in [10, 20] {
-                assert_eq!(authorize_print(&lock, WAREHOUSE, uid, "RN-002"), Ok(()));
+                assert_eq!(
+                    as_peer(&lock, WAREHOUSE, uid).and_then(|p| p.authorize_print("RN-002")),
+                    Ok(())
+                );
             }
             for write in [false, true] {
-                assert_eq!(authorize(&lock, WAREHOUSE, 30, write), Err(DENIED));
+                assert_eq!(
+                    as_peer(&lock, WAREHOUSE, 30).and_then(|p| p.authorize(write)),
+                    Err(DENIED)
+                );
             }
             for other in ["RN-00", "RN-0010", "RN-002"] {
-                assert_eq!(authorize_print(&lock, WAREHOUSE, 30, other), Err(DENIED));
+                assert_eq!(
+                    as_peer(&lock, WAREHOUSE, 30).and_then(|p| p.authorize_print(other)),
+                    Err(DENIED)
+                );
             }
             for (warehouse, uid) in [("OTHER", 30), (WAREHOUSE, 0), (WAREHOUSE, 40)] {
-                assert_eq!(authorize_member(&lock, warehouse, uid), Err(DENIED));
                 assert_eq!(
-                    authorize_print(&lock, warehouse, uid, "RN-001"),
+                    as_peer(&lock, warehouse, uid).map(|p| p.history_uid),
+                    Err(DENIED)
+                );
+                assert_eq!(
+                    as_peer(&lock, warehouse, uid).and_then(|p| p.authorize_print("RN-001")),
                     Err(DENIED)
                 );
             }
@@ -496,13 +574,25 @@ mod tests {
         replace(&dir, OsStr::new("1"), moved).unwrap();
         {
             let lock = Locked::open(&dir).unwrap();
-            assert_eq!(authorize_print(&lock, WAREHOUSE, 30, "RN-001"), Err(DENIED));
-            assert_eq!(authorize_print(&lock, WAREHOUSE, 30, "RN-002"), Ok(()));
+            assert_eq!(
+                as_peer(&lock, WAREHOUSE, 30).and_then(|p| p.authorize_print("RN-001")),
+                Err(DENIED)
+            );
+            assert_eq!(
+                as_peer(&lock, WAREHOUSE, 30).and_then(|p| p.authorize_print("RN-002")),
+                Ok(())
+            );
         }
         replace(&dir, OsStr::new("2"), REVOKE).unwrap();
         let lock = Locked::open(&dir).unwrap();
-        assert_eq!(authorize_member(&lock, WAREHOUSE, 30), Err(DENIED));
-        assert_eq!(authorize_print(&lock, WAREHOUSE, 30, "RN-002"), Err(DENIED));
+        assert_eq!(
+            as_peer(&lock, WAREHOUSE, 30).map(|p| p.history_uid),
+            Err(DENIED)
+        );
+        assert_eq!(
+            as_peer(&lock, WAREHOUSE, 30).and_then(|p| p.authorize_print("RN-002")),
+            Err(DENIED)
+        );
     }
 
     #[test]
@@ -523,9 +613,10 @@ mod tests {
         );
         {
             let lock = Locked::open(&dir).unwrap();
-            let cancel =
-                |uid, code, revision| authorize_cancel(&lock, WAREHOUSE, uid, code, revision);
-            assert_eq!(authorize_member(&lock, WAREHOUSE, 40), Ok(()));
+            let cancel = |uid, code, revision| {
+                as_peer(&lock, WAREHOUSE, uid).and_then(|p| p.authorize_cancel(code, revision))
+            };
+            assert_eq!(as_peer(&lock, WAREHOUSE, 40).map(|p| p.history_uid), Ok(40));
             assert_eq!(cancel(40, "RN-001", 1), Ok(()));
             for uid in [0, 10, 20, 30, 41, 65_534] {
                 assert_eq!(cancel(uid, "RN-001", 1), Err(DENIED));
@@ -537,18 +628,24 @@ mod tests {
                 assert_eq!(cancel(40, "RN-001", revision), Err(DENIED));
             }
             assert_eq!(
-                authorize_cancel(&lock, "OTHER", 40, "RN-001", 1),
+                as_peer(&lock, "OTHER", 40).and_then(|p| p.authorize_cancel("RN-001", 1)),
                 Err(DENIED)
             );
-            assert_eq!(authorize_print(&lock, WAREHOUSE, 40, "RN-001"), Err(DENIED));
+            assert_eq!(
+                as_peer(&lock, WAREHOUSE, 40).and_then(|p| p.authorize_print("RN-001")),
+                Err(DENIED)
+            );
             for write in [false, true] {
-                assert_eq!(authorize(&lock, WAREHOUSE, 40, write), Err(DENIED));
+                assert_eq!(
+                    as_peer(&lock, WAREHOUSE, 40).and_then(|p| p.authorize(write)),
+                    Err(DENIED)
+                );
             }
         }
         replace(&dir, OsStr::new("1"), REVOKE).unwrap();
         let lock = Locked::open(&dir).unwrap();
         assert_eq!(
-            authorize_cancel(&lock, WAREHOUSE, 40, "RN-001", 1),
+            as_peer(&lock, WAREHOUSE, 40).and_then(|p| p.authorize_cancel("RN-001", 1)),
             Err(DENIED)
         );
     }
@@ -599,14 +696,20 @@ mod tests {
             {"uid":41,"role":"cancel","document":"RN-001","document_revision":3}]}"#;
         replace(&restored, OsStr::new("0"), grants).unwrap();
         let lock = Locked::open(&restored).unwrap();
-        assert_eq!(authorize_cancel(&lock, WAREHOUSE, 40, "RN-001", 1), Ok(()));
         assert_eq!(
-            authorize_cancel(&lock, WAREHOUSE, 40, "RN-001", 3),
+            as_peer(&lock, WAREHOUSE, 40).and_then(|p| p.authorize_cancel("RN-001", 1)),
+            Ok(())
+        );
+        assert_eq!(
+            as_peer(&lock, WAREHOUSE, 40).and_then(|p| p.authorize_cancel("RN-001", 3)),
             Err(DENIED)
         );
-        assert_eq!(authorize_cancel(&lock, WAREHOUSE, 41, "RN-001", 3), Ok(()));
         assert_eq!(
-            authorize_cancel(&lock, WAREHOUSE, 41, "RN-001", 1),
+            as_peer(&lock, WAREHOUSE, 41).and_then(|p| p.authorize_cancel("RN-001", 3)),
+            Ok(())
+        );
+        assert_eq!(
+            as_peer(&lock, WAREHOUSE, 41).and_then(|p| p.authorize_cancel("RN-001", 1)),
             Err(DENIED)
         );
     }
@@ -757,12 +860,24 @@ mod tests {
             assert_eq!(replace(dir, OsStr::new(expected), REVOKE), Err(DAMAGED));
         }
         let lock = Locked::open(dir).unwrap();
-        assert_eq!(authorize(&lock, WAREHOUSE, 20, false), Err(DENIED));
-        assert_eq!(authorize(&lock, WAREHOUSE, 20, true), Err(DENIED));
-        assert_eq!(authorize_member(&lock, WAREHOUSE, 20), Err(DENIED));
-        assert_eq!(authorize_print(&lock, WAREHOUSE, 20, "RN-001"), Err(DENIED));
         assert_eq!(
-            authorize_cancel(&lock, WAREHOUSE, 20, "RN-001", 1),
+            as_peer(&lock, WAREHOUSE, 20).and_then(|p| p.authorize(false)),
+            Err(DENIED)
+        );
+        assert_eq!(
+            as_peer(&lock, WAREHOUSE, 20).and_then(|p| p.authorize(true)),
+            Err(DENIED)
+        );
+        assert_eq!(
+            as_peer(&lock, WAREHOUSE, 20).map(|p| p.history_uid),
+            Err(DENIED)
+        );
+        assert_eq!(
+            as_peer(&lock, WAREHOUSE, 20).and_then(|p| p.authorize_print("RN-001")),
+            Err(DENIED)
+        );
+        assert_eq!(
+            as_peer(&lock, WAREHOUSE, 20).and_then(|p| p.authorize_cancel("RN-001", 1)),
             Err(DENIED)
         );
     }
@@ -866,7 +981,10 @@ mod tests {
         let lock = Locked::open(&dir).unwrap();
         fs::write(&path, &unexpected).unwrap();
         for expected in [None, Some(&previous)] {
-            assert_eq!(publish(&lock, expected, &next), Err(DAMAGED));
+            assert_eq!(
+                publish(&lock, &lock.load().unwrap(), expected, &next),
+                Err(DAMAGED)
+            );
             assert_eq!(fs::read(&path).unwrap(), unexpected);
         }
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
