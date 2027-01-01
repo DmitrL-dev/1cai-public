@@ -2,7 +2,7 @@
 //! One cache is reopened for the original, edited and restored inventories.
 use super::{
     corpus::Corpus,
-    positions::{lines, table, Span, Symbols},
+    positions::{lines, locations, table, Span, Symbols},
     protocol::{Client, Result},
     sample::{Case, ROWS, SNAPSHOT},
 };
@@ -204,40 +204,151 @@ pub fn prepare(root: &Path, cache: &Path, cases: &[Case]) -> Result<Vec<Change>>
     Ok(changes)
 }
 
+/// Positions from the initial language-server exchange, kept only in memory.
+/// Negative answers matter as much as hits when the document moves by one line.
+pub struct CallbackSet {
+    pub name: String,
+    pub declaration: Span,
+    pub definitions: Vec<(Span, bool)>,
+    pub references: Vec<Span>,
+}
+
+fn offset_span(span: Span, offset: u32) -> Span {
+    Span {
+        line: span.line + offset,
+        ..span
+    }
+}
+
+fn change_document(
+    client: &mut Client,
+    uri: &str,
+    version: u32,
+    body: &str,
+    expected: &Symbols,
+) -> Result<()> {
+    let body = body.strip_prefix('\u{feff}').unwrap_or(body);
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument":{"uri":uri,"version":version},
+        "contentChanges":[{"text":body}]}),
+    )?;
+    let result = client.request(
+        "textDocument/documentSymbol",
+        json!({"textDocument":{"uri":uri}}),
+    )?;
+    if &table(&result, &lines(body))? != expected {
+        return Err(match version {
+            2 => "LSP_EDIT",
+            3 => "LSP_REVERT",
+            4 => "LSP_SHIFT",
+            _ => "LSP_RESTORE",
+        });
+    }
+    Ok(())
+}
+
+fn check_callbacks(
+    client: &mut Client,
+    uri: &str,
+    body: &str,
+    offset: u32,
+    callbacks: &[CallbackSet],
+) -> Result<usize> {
+    let rows = lines(body);
+    let mut checked = 0;
+    for group in callbacks {
+        let point = offset_span(group.declaration, offset);
+        for &(site, bound) in &group.definitions {
+            let site = offset_span(site, offset);
+            let result = client.request(
+                "textDocument/definition",
+                json!({"textDocument":{"uri":uri},
+                    "position":{"line":site.line,"character":site.start+1}}),
+            )?;
+            let found = locations(&result, uri, &rows, &group.name, false)?;
+            if !matches_original(&found, point, bound) {
+                return Err("LSP_CALLBACK_DEFINITION");
+            }
+            checked += 1;
+        }
+        let result = client.request(
+            "textDocument/references",
+            json!({"textDocument":{"uri":uri},
+                "position":{"line":point.line,"character":point.start},
+                "context":{"includeDeclaration":false}}),
+        )?;
+        let found = locations(&result, uri, &rows, &group.name, true)?;
+        if !found
+            .into_iter()
+            .eq(group.references.iter().map(|&s| offset_span(s, offset)))
+        {
+            return Err("LSP_CALLBACK_REFERENCES");
+        }
+    }
+    Ok(checked)
+}
+
+fn matches_original(found: &[Span], point: Span, bound: bool) -> bool {
+    if bound {
+        found == [point]
+    } else {
+        found.is_empty()
+    }
+}
+
+#[test]
+fn moving_a_literal_preserves_columns_and_negative_answers() {
+    let original = Span {
+        line: 9,
+        start: 4,
+        end: 11,
+    };
+    let moved = offset_span(original, 1);
+    assert_eq!(
+        moved,
+        Span {
+            line: 10,
+            ..original
+        }
+    );
+    assert!(matches_original(&[moved], moved, true));
+    assert!(matches_original(&[], moved, false));
+    assert!(!matches_original(&[original], moved, true));
+    assert!(!matches_original(&[moved, moved], moved, true));
+    assert!(!matches_original(&[moved], moved, false));
+    assert!(!matches_original(&[], moved, true));
+}
+
 pub fn check(
     client: &mut Client,
     uri: &str,
     source: &str,
     symbols: &Symbols,
     change: &Change,
-) -> Result<()> {
+    callbacks: &[CallbackSet],
+) -> Result<[usize; 2]> {
     let mut edited = symbols.clone();
     for (name, pos) in &change.added {
         if edited.insert(name.clone(), vec![*pos]).is_some() {
             return Err("OVERWRITE");
         }
     }
-    for (version, body, expected) in [(2, change.source.as_str(), &edited), (3, source, symbols)] {
-        let body = body.strip_prefix('\u{feff}').unwrap_or(body);
-        client.notify(
-            "textDocument/didChange",
-            json!({"textDocument":{"uri":uri,"version":version},
-            "contentChanges":[{"text":body}]}),
-        )?;
-        let result = client.request(
-            "textDocument/documentSymbol",
-            json!({"textDocument":{"uri":uri}}),
-        )?;
-        let current = table(&result, &lines(body))?;
-        if &current != expected {
-            return Err(if version == 2 {
-                "LSP_EDIT"
-            } else {
-                "LSP_REVERT"
-            });
-        }
+    change_document(client, uri, 2, &change.source, &edited)?;
+    change_document(client, uri, 3, source, symbols)?;
+
+    // An appended declaration never moves a call. In a separate edit, move
+    // all symbols, then require both directions of navigation to move too.
+    let moved = super::sample::shifted(source);
+    let mut shifted = symbols.clone();
+    for span in shifted.values_mut().flatten() {
+        *span = offset_span(*span, 1);
     }
-    Ok(())
+    change_document(client, uri, 4, &moved, &shifted)?;
+    let shifted_count = check_callbacks(client, uri, &moved, 1, callbacks)?;
+    change_document(client, uri, 5, source, symbols)?;
+    let restored_count = check_callbacks(client, uri, source, 0, callbacks)?;
+    Ok([shifted_count, restored_count])
 }
 
 #[test]

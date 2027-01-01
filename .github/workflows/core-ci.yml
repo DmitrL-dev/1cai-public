@@ -968,7 +968,12 @@ jobs:
               and (if .mode == "edit-revert" then
                 .edit_revert.index_us > 0 and .edit_revert.change_us > 0 and
                 (.edit_revert | del(.index_us,.change_us) ==
-                  {"added":32,"all_events":5104,"in_memory":true,"rechecked_modules":14,"restored_events":82})
+                  {"added":32,"all_events":5104,"in_memory":true,"rechecked_modules":14,"restored_events":82,
+                   "shifted_callbacks":57,"restored_callbacks":57,
+                   "callback_bindings":{
+                     "idle":{"candidate":3,"candidate_without_lsp":3,"not_exported":0},
+                     "this_form":{"candidate":17,"candidate_without_lsp":17,"not_exported":0},
+                     "this_object":{"candidate":35,"candidate_without_lsp":0,"not_exported":2}}})
                 else (has("edit_revert") | not) end)
               and (del(.mode,.tier1,.requests,.server_us,.symbols_us,.initialized_us,.first_symbols_us,
                 .navigation_us,.edit_revert) == $control[0]))

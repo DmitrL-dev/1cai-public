@@ -1,7 +1,7 @@
 //! Only the pinned public corpus, with no editor profile or user project.
 use super::protocol::Result;
 use rentgen_workbench_index::{
-    DispatchKind, Index, Limits, Module, Receiver, Revision, Target, Unresolved,
+    DispatchKind, Error, Index, Limits, Module, Receiver, Revision, Target, Unresolved,
 };
 use rentgen_workbench_runtime::{digest, key, path_key, semantic::hex, Edit, Runtime};
 use serde_json::Value;
@@ -15,10 +15,14 @@ pub const ROWS: &str = "ccaa376b3621f9c319a9cc2b87e91cd816dd7a99ed1993d87a681b46
 pub const SNAPSHOT: &str = "cef94e200ddede3a34ca692258dc1c5202cafa38a3840068e1827c9b23c67e7e";
 pub const JAR: &str = "de97f571e6474c5c151cf859294f589ee01152de3b4826b43e1a80b69ee2602a";
 
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Callback {
     pub position: (u32, u32),
     pub idle: bool,
     pub candidate: bool,
+    ordinal: usize,
+    declaration: u32,
+    exported: bool,
 }
 
 pub struct Case {
@@ -137,12 +141,15 @@ fn callbacks(
             position: (dispatch.line, dispatch.column),
             idle,
             candidate,
+            ordinal,
+            declaration: declaration.line,
+            exported: declaration.exported,
         });
     }
     Ok(result)
 }
 
-pub fn load(root: &Path, report: &Path) -> Result<Vec<Case>> {
+pub fn load(root: &Path, report: &Path) -> Result<(Vec<Case>, Runtime)> {
     let document: Value =
         serde_json::from_slice(&read(report, 1024 * 1024)?).map_err(|_| "REPORT")?;
     let root = root.canonicalize().map_err(|_| "CORPUS")?;
@@ -228,7 +235,63 @@ pub fn load(root: &Path, report: &Path) -> Result<Vec<Case>> {
         }
         batch_data.push(case);
     }
-    Ok(batch_data)
+    Ok((batch_data, runtime))
+}
+
+pub fn shifted(source: &str) -> String {
+    match source.strip_prefix('\u{feff}') {
+        Some(body) => format!("\u{feff}\n{body}"),
+        None => format!("\n{source}"),
+    }
+}
+
+/// Keep the original index alive across both changes. Even after a byte-for-byte
+/// restore, a caller holding an earlier revision must not obtain a candidate.
+pub fn check_buffers(runtime: &mut Runtime, cases: &[Case]) -> Result<()> {
+    let initial = runtime.index().revision();
+    let moved: Vec<_> = cases.iter().map(|case| shifted(&case.source)).collect();
+    for offset in [1, 0] {
+        let previous = runtime.index().revision();
+        let edits = cases.iter().zip(&moved).map(|(case, shifted)| {
+            let body = if offset == 1 { shifted } else { &case.source };
+            Edit {
+                path: &case.path,
+                content: Some((digest(body.as_bytes()), Some(body))),
+            }
+        });
+        let batch = runtime
+            .apply(previous, edits, || true)
+            .map_err(|_| "CORE_BUFFER_SCAN")?;
+        if batch.scanned != cases.len() {
+            return Err("CORE_BUFFER_INVENTORY");
+        }
+        let index = runtime.index();
+        let revision = batch.update.revision;
+        for (case, shifted) in cases.iter().zip(&moved) {
+            let id = path_key(&case.path).map_err(|_| "CORE_PATH")?;
+            let (module, _) = index
+                .lookup(revision, &id)
+                .map_err(|_| "CORE_REVISION")?
+                .ok_or("CORE_LOOKUP")?;
+            let body = if offset == 1 { shifted } else { &case.source };
+            let mut expected = case.callbacks.clone();
+            for row in expected.values_mut().flatten() {
+                for stale in [initial, previous] {
+                    if index.candidate(stale, &id, row.ordinal) != Err(Error::Stale) {
+                        return Err("CORE_CALLBACK_STALE");
+                    }
+                }
+                row.position.0 += offset;
+                row.declaration += offset;
+            }
+            if module.digest != digest(body.as_bytes())
+                || callbacks(index, revision, &id, module)? != expected
+            {
+                return Err("CORE_CALLBACK_BUFFER");
+            }
+        }
+    }
+    Ok(())
 }
 
 #[test]
@@ -293,6 +356,21 @@ fn export_changes_notification_candidates_without_changing_the_literal_sample() 
                 (5, ThisForm, exported),
                 (6, Idle, true)
             ]
+        );
+        let mut case = Case {
+            path: path.into(),
+            source,
+            sha: hex(module.digest),
+            events: vec![],
+            declarations: BTreeMap::new(),
+            callbacks: found,
+            calls: BTreeMap::new(),
+        };
+        check_buffers(&mut runtime, std::slice::from_ref(&case)).unwrap();
+        case.callbacks.get_mut("готово").unwrap()[0].declaration += 1;
+        assert_eq!(
+            check_buffers(&mut runtime, &[case]),
+            Err("CORE_CALLBACK_BUFFER")
         );
     }
 }

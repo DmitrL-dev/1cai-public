@@ -86,6 +86,7 @@ struct Audit {
     first_us: u128,
     navigation_us: u128,
     edit_us: u128,
+    callback_checks: [usize; 2],
 }
 impl Audit {
     fn compare(
@@ -135,6 +136,7 @@ impl Audit {
         count.server_symbols += symbols.values().map(Vec::len).sum::<usize>();
         let nav_start = Instant::now();
         let mut targets = vec![];
+        let mut callback_sets = Vec::new();
         for (name, line) in &case.declarations {
             let known = symbols.get(name).map(Vec::as_slice).unwrap_or_default();
             if let [only] = known {
@@ -224,12 +226,26 @@ impl Audit {
             count.missing_callback_references += literals.difference(&actual).count();
             let expected = expected.union(&literals).copied().collect::<BTreeSet<_>>();
             count.extra_references += actual.difference(&expected).count();
+            if change.is_some() && !evidence.is_empty() {
+                callback_sets.push(edits::CallbackSet {
+                    name: name.clone(),
+                    declaration: *point,
+                    definitions: evidence
+                        .iter()
+                        .map(|&(site, _, same)| (site, same))
+                        .collect(),
+                    references: found.clone(),
+                });
+            }
             targets.push(json!([name, bindings, found, evidence]));
         }
         self.navigation_us += nav_start.elapsed().as_micros();
         if let Some(change) = change {
             let edit_start = Instant::now();
-            edits::check(client, uri, source, &symbols, change)?;
+            let verified = edits::check(client, uri, source, &symbols, change, &callback_sets)?;
+            for (total, checked) in self.callback_checks.iter_mut().zip(verified) {
+                *total += checked;
+            }
             self.edit_us += edit_start.elapsed().as_micros();
         }
         self.receipts.push(json!([
@@ -271,6 +287,7 @@ fn measure(
         first_us: 0,
         navigation_us: 0,
         edit_us: 0,
+        callback_checks: [0; 2],
     };
     for (i, case) in cases.into_iter().enumerate() {
         audit.compare(
@@ -306,11 +323,12 @@ fn main() -> Result<()> {
         return Err("RUNTIME");
     }
     sample::check_jar(jar)?;
-    let cases = sample::load(root, source)?;
+    let (cases, mut runtime) = sample::load(root, source)?;
     fs::create_dir(work).map_err(|_| "WORK_EXISTS")?;
     let work = work.canonicalize().map_err(|_| "WORK")?;
     let prepare = Instant::now();
     let changes = if mode.to_str() == Some("edit-revert") {
+        sample::check_buffers(&mut runtime, &cases)?;
         let cache = work.join(".index");
         fs::create_dir(&cache).map_err(|_| "CACHE")?;
         Some(edits::prepare(root, &cache, &cases)?)
@@ -318,6 +336,7 @@ fn main() -> Result<()> {
         None
     };
     let prepare_us = prepare.elapsed().as_micros();
+    drop(runtime);
     let uri = file_uri(&work)?;
     for (i, case) in cases.iter().enumerate() {
         fs::write(work.join(format!("Form{i}.bsl")), &case.source).map_err(|_| "STAGE")?;
@@ -349,13 +368,14 @@ fn main() -> Result<()> {
         if audit.edit_us == 0 {
             return Err("EDIT_MISSING");
         }
+        if audit.callback_checks != [audit.counts.callbacks; 2] {
+            return Err("INCOMPLETE_CALLBACKS");
+        }
         report["edit_revert"] = json!({"index_us":prepare_us,"change_us":audit.edit_us,
+            "callback_bindings":audit.callback_bindings,"shifted_callbacks":audit.callback_checks[0],
+            "restored_callbacks":audit.callback_checks[1],
             "rechecked_modules":audit.counts.modules,"added":audit.counts.distinct_names_by_module,
             "restored_events":audit.counts.events,"all_events":5104,"in_memory":true});
-        eprintln!(
-            "bsl_symbols callback_bindings {}",
-            json!(audit.callback_bindings)
-        );
     }
     println!("{report}");
     Ok(())
