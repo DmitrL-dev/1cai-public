@@ -49,6 +49,26 @@ def test_path_counter_observes_exit_without_changing_the_cli(tmp_path, argument,
     assert json.loads(marks.read_bytes()) == dict(sessions=0, split=0, depth=0)
 
 
+def test_directory_probe_requires_each_walk_and_original_verifiers():
+    from native_path_pairs import _directory_counts
+
+    rows = {name: dict(calls=2 if name == "copy" else 1, checks=8, native_chain=8,
+                       native_private=8, chain_entries=48, private_entries=24, verify_ns=5, span_ns=9)
+            for name in ("copy", "first", "second", "close")}
+    counts = _directory_counts(rows, 2)
+    for values in rows.values():
+        values.update(verify_ns=6, span_ns=10)
+    assert _directory_counts(rows, 2) == counts
+    for bad in (dict(native_chain=7), dict(native_private=9), dict(private_entries=7),
+                dict(chain_entries=23), dict(calls=True), dict(span_ns=6), dict(verify_ns=0),
+                dict(path="unexpected")):
+        with pytest.raises(AssertionError):
+            _directory_counts({**rows, "close": {**rows["close"], **bad}}, 2)
+    del rows["second"]
+    with pytest.raises(AssertionError):
+        _directory_counts(rows, 2)
+
+
 def test_native_lexical_parts_match_posix_without_changing_the_inventory(reader):
     table = reader.snapshot_inventory()
     assert table.expect_file("manifest.json") and table.begin_files()

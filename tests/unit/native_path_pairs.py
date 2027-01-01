@@ -14,6 +14,50 @@ from scripts.verification.verify_linux_capture_delivery import run
 COUNTS = """import json, runpy, sys
 sys.path.insert(0, sys.argv[1])
 from rentgen_core._posix_snapshot_session import _PosixSnapshotSession as Session
+from time import perf_counter_ns
+from rentgen_core._posix_source_tree import Directory
+
+# Only count checks on retained generation directories. Never record their
+# paths, owners or descriptor numbers. Leave the real verification intact.
+active = None
+verify = Directory.verify
+
+def counted(directory):
+    if active is None or not any(directory is cap for cap in active[0]._directories.values()):
+        return verify(directory)
+    row = active[1]
+    start = perf_counter_ns()
+    result = verify(directory)
+    row["verify_ns"] += perf_counter_ns() - start
+    row["checks"] += 1
+    row["chain_entries"] += len(directory._chain)
+    row["private_entries"] += len(directory._private_ancestors)
+    row["native_chain"] += int(directory._verify_chain is not None)
+    row["native_private"] += int(directory._verify_private is not None)
+    return result
+
+def grouped(method, copy):
+    def measure(self, *args, **kwargs):
+        global active
+        assert active is None
+        label = "copy" if copy else ("close" if self._phase == "active" else
+                                     "first" if kwargs["entering"] else "second")
+        row = counts.setdefault("directories", {}).setdefault(label,
+            dict(calls=0, checks=0, chain_entries=0, private_entries=0,
+                 native_chain=0, native_private=0, verify_ns=0, span_ns=0))
+        active = (self, row)
+        row["calls"] += 1
+        start = perf_counter_ns()
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            row["span_ns"] += perf_counter_ns() - start
+            active = None
+    return measure
+
+Directory.verify = counted
+Session._copy = grouped(Session._copy, True)
+Session._inventory = grouped(Session._inventory, False)
 output, sys.argv = sys.argv[2], sys.argv[3:]
 original = Session.__init__
 counts = dict(sessions=0, split=0, depth=0)
@@ -39,6 +83,22 @@ finally:
     with open(output, "x", encoding="ascii") as stream:
         json.dump(counts, stream)
 """
+
+
+def _directory_counts(rows, copies):
+    """Compare counts only. The clock belongs to an instrumented process."""
+    assert set(rows) == {"copy", "first", "second", "close"}
+    comparable = {}
+    for name, item in rows.items():
+        assert set(item) == {"calls", "checks", "chain_entries", "private_entries",
+                             "native_chain", "native_private", "verify_ns", "span_ns"}
+        assert all(type(value) is int and value > 0 for value in item.values())
+        assert item["calls"] == (copies if name == "copy" else 1)
+        assert item["native_chain"] == item["native_private"] == item["checks"]
+        assert item["chain_entries"] >= item["private_entries"] >= item["checks"] >= 2 * copies
+        assert item["verify_ns"] < item["span_ns"]
+        comparable[name] = {key: value for key, value in item.items() if not key.endswith("_ns")}
+    return comparable
 
 
 def _parts(marks, size, elapsed):
@@ -67,7 +127,7 @@ def path_pairs(tmp_path, generation, runtime, expected, *, before, after, stagin
     head = runtime.head(generation.principal, snapshot.project_id)
     refs = json.dumps([s["ref"] for s in expected["sources"]], separators=(",", ":"))
     timer = ["-l"] if sys.platform == "darwin" else ["-f", "rss_kib=%M"]
-    samples, phases, hits = [], [], {}
+    samples, phases, hits, directories = [], [], {}, {}
     reference = None
     with TemporaryDirectory(dir=tmp_path) as scratch:
         directory = Path(scratch).resolve(strict=True)
@@ -109,13 +169,20 @@ def path_pairs(tmp_path, generation, runtime, expected, *, before, after, stagin
                         else:
                             hits[name] = json.loads(marks.read_bytes())
                             assert hits[name]["sessions"] == 1
+                            directories[name] = hits[name].pop("directories")
                             if name == "after":
                                 assert hits[name]["split"] >= len(generation.contents) + 2
                                 assert hits[name]["depth"] >= 3 * hits[name]["split"]
                             else:
                                 assert hits[name]["split"] == hits[name]["depth"] == 0
+    if diagnose:
+        assert set(directories) == set(builds)
+        copies = hits["after"]["split"]
+        assert all(row["parts"]["copy"]["calls"] == copies for row in phases)
+        controls = [_directory_counts(directories[name], copies) for name in builds]
+        assert controls[0] == controls[1] == controls[2]
     assert runtime.head(generation.principal, snapshot.project_id) == head
     for _, flags in (before, after):
         _check_module(Path(flags[1]), flags[3])
     return dict(request_id=REQUEST_ID, frame_sha256=sha256(reference).hexdigest(),
-                frame_bytes=len(reference), samples=samples, phases=phases, hits=hits)
+                frame_bytes=len(reference), samples=samples, phases=phases, hits=hits, directories=directories)

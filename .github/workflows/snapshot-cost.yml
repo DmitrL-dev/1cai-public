@@ -462,6 +462,15 @@ jobs:
             newer="$(shasum -a 256 rentgen_core/_posix_snapshot_session.py | cut -d ' ' -f 1)"
             jq -e --arg ctrl "$PATH_CONTROL" --arg a "$baseline" --arg b "$digest" --arg x "$older" --arg y "$newer" '
               def positive: type=="number" and .>0 and floor==.;
+              def directories($copies):
+                keys==["close","copy","first","second"] and
+                .copy.calls==$copies and all((.first,.second,.close); .calls==1) and
+                all(.[]; keys==["calls","chain_entries","checks","native_chain","native_private",
+                                 "private_entries","span_ns","verify_ns"] and
+                  all(.[];positive) and .native_chain==.checks and .native_private==.checks and
+                  .chain_entries>=.private_entries and .private_entries>=.checks and
+                  .checks>=2*$copies and .verify_ns<.span_ns);
+              def counts: map_values(del(.span_ns,.verify_ns));
               def series($sha):
                 ([.[].trial]==[range(1;7)|.,.,.]) and
                 ([group_by(.trial)[]|map(.name)]|unique|length==6) and
@@ -483,6 +492,10 @@ jobs:
                 (.other_ns|positive) and all(.parts[]; (.ns|positive) and (.calls|positive)) and
                 ([.parts[].ns]|add)+.other_ns==.enter_ns and
                 (.exit_ns|positive) and (.active_ns|positive) and .enter_ns+.active_ns+.exit_ns<.ns) and
+              .limit.directories=={} and
+              (.batch.hits.after.split as $copies | all(.batch.phases[]; .parts.copy.calls==$copies) and
+                (.batch.directories | keys==["after","before","compat"] and all(.[]; directories($copies)) and
+                  (.before|counts)==(.compat|counts) and (.before|counts)==(.after|counts))) and
               .batch.hits.before=={sessions:1,split:0,depth:0} and .batch.hits.compat==.batch.hits.before and
               (.batch.hits.after | .sessions==1 and (.split|positive) and .split>=1026 and
                 (.depth|positive) and .depth>=3*.split)
