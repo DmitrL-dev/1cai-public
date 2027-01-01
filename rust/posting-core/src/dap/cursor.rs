@@ -1,7 +1,7 @@
 //! Replay one recorded invocation. Two consecutive events can share a line.
 use super::condition::Rule;
-use rentgen_posting_core::bsl::{self, DebugEvent, DebugReport};
-use rentgen_posting_core::history::MAX_COMMANDS;
+use crate::bsl::{self, DebugEvent, DebugReport};
+use crate::history::MAX_COMMANDS;
 use std::collections::{BTreeMap, BTreeSet};
 
 const INVALID: &str = "DAP_INVALID_TRACE";

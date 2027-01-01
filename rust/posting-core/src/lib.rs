@@ -5,6 +5,8 @@ pub mod application;
 pub mod backup_impact;
 pub mod bsl;
 pub mod correction;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod dap;
 pub mod history;
 pub mod ledger;
 pub mod model;

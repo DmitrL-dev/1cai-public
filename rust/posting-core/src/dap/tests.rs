@@ -616,3 +616,143 @@ fn conditions_are_total_typed_comparisons_not_code_or_logpoints() {
         assert_eq!(r["verified"], index + 1 == points.len(), "{index}");
     }
 }
+
+#[test]
+fn retained_admission_requires_a_bound_build_before_any_execution_or_reply() {
+    let hash = bsl::embedded_source().unwrap().sha256;
+    let stamp = format!("v1:{}:{hash}", "f".repeat(64));
+    let mut reader = Buffer::new(vec![0; 256]);
+    let mut output = Vec::new();
+    let mut calls = 0;
+    for (pin, err) in [
+        (None, "DAP_INPUT_MISMATCH"),
+        (Some("invalid"), "DAP_INPUT_MISMATCH"),
+        (Some(stamp.as_str()), "DAP_ACCESS_DENIED"),
+    ] {
+        let status = access::serve(
+            b"invalid scenario",
+            6,
+            pin,
+            &mut reader,
+            &mut output,
+            |_| {
+                calls += 1;
+                None::<u64>
+            },
+        );
+        assert_eq!(status, Err(err));
+    }
+    assert_eq!(calls, 1);
+    assert_eq!(reader.position(), 0);
+    assert!(output.is_empty());
+}
+
+#[test]
+fn revoke_or_replace_a_grant_before_each_batch_including_pending_launch_and_stop() {
+    let digest = bsl::embedded_source().unwrap().sha256;
+    let id = "a".repeat(64);
+    let scenario = format!("{:x}", Sha256::digest(INPUT));
+    let stamp = format!("v1:{id}:{digest}");
+    let source = Session::with_build(INPUT, 6, Some(&stamp))
+        .unwrap()
+        .source();
+    let commands = [
+        ("initialize", json!({"adapterID":"test"})),
+        (
+            "launch",
+            json!({"buildInputsId":id,"scenarioSha256":scenario,"sourceSha256":digest,"stopOnEntry":true}),
+        ),
+        ("configurationDone", json!({})),
+        ("source", json!({"sourceReference":1,"source":source})),
+        ("stackTrace", json!({"threadId":1})),
+        ("scopes", json!({"frameId":5})),
+        ("variables", json!({"variablesReference":7})),
+        (
+            "evaluate",
+            json!({"frameId":5,"context":"watch","expression":"Состояние.Ревизия"}),
+        ),
+        ("next", json!({"threadId":1})),
+        ("disconnect", json!({})),
+    ];
+    let requests = commands
+        .iter()
+        .enumerate()
+        .map(|(i, (name, args))| {
+            packet(json!({"type":"request","seq":i+1,"command":name,"arguments":args}))
+        })
+        .collect::<Vec<_>>();
+    let stream = requests.concat();
+    let baseline = |count: usize| {
+        let mut bytes = Vec::new();
+        Session::with_build(INPUT, 6, Some(&stamp))
+            .unwrap()
+            .serve(&mut Buffer::new(requests[..count].concat()), &mut bytes)
+            .unwrap();
+        bytes
+    };
+    let complete = baseline(commands.len());
+    let text = std::str::from_utf8(&complete).unwrap();
+    assert!(!text.contains("\"success\":false"));
+    assert_eq!(text.matches("Content-Length:").count(), 14);
+    assert!(text.contains("ПрименитьКоманду"));
+    let allow = Some(("reader", 7));
+    let mut accepted = vec![];
+    let mut checks = 0;
+    access::serve(
+        INPUT,
+        6,
+        Some(&stamp),
+        &mut Buffer::new(&stream),
+        &mut accepted,
+        |pins| {
+            assert_eq!(pins.build_inputs_id, id);
+            assert_eq!(pins.source_sha256, digest);
+            assert_eq!(pins.scenario_sha256, scenario);
+            assert_eq!(pins.step, 6);
+            checks += 1;
+            allow
+        },
+    )
+    .unwrap();
+    assert_eq!(accepted, complete);
+    assert_eq!(checks, commands.len()); // admission plus nine deliveries, disconnect is unconditional
+
+    for n in 1..commands.len() {
+        let mut expected = baseline(n - 1);
+        let mut serial = std::str::from_utf8(&expected)
+            .unwrap()
+            .matches("Content-Length:")
+            .count();
+        let mut append = |mut value: Value| {
+            serial += 1;
+            value["seq"] = json!(serial);
+            expected.extend(packet(value));
+        };
+        if n == 3 {
+            append(
+                json!({"type":"response","request_seq":2,"command":"launch","success":false,"message":"DAP_ACCESS_DENIED"}),
+            );
+        }
+        append(
+            json!({"type":"response","request_seq":n,"command":commands[n-1].0,"success":false,"message":"DAP_ACCESS_DENIED"}),
+        );
+        append(json!({"type":"event","event":"terminated","body":{}}));
+        for replacement in [None, Some(("reader", 9)), Some(("another", 7))] {
+            let mut read = Buffer::new(&stream);
+            let mut answer = vec![];
+            let mut checks = 0;
+            access::serve(INPUT, 6, Some(&stamp), &mut read, &mut answer, |_| {
+                checks += 1;
+                if checks == n + 1 {
+                    replacement
+                } else {
+                    allow
+                }
+            })
+            .unwrap();
+            assert_eq!(checks, n + 1);
+            assert_eq!(read.position() as usize, requests[..n].concat().len());
+            assert_eq!(answer, expected, "denial at frame {n}");
+        }
+    }
+}

@@ -27,7 +27,7 @@ def pipe():
 
 
 @contextmanager
-def child(argv, error=b"", *, cwd=None, env=None):
+def child(argv, error=b"", *, cwd=None, env=None, timeout=TIMEOUT):
     # Keep both readers outside Popen so even communicate() cannot buffer
     # unlimited output. The watchdog also covers blocked reads and writes.
     with pipe() as (out, stdout), pipe() as (err, stderr), subprocess.Popen(
@@ -41,7 +41,7 @@ def child(argv, error=b"", *, cwd=None, env=None):
             expired.set()
             process.kill()
 
-        timer = Timer(TIMEOUT, stop_process)
+        timer = Timer(timeout, stop_process)
         timer.start()
         try:
             yield process, out
@@ -55,7 +55,7 @@ def child(argv, error=b"", *, cwd=None, env=None):
             if process.poll() is None:
                 process.kill()
             if expired.is_set():
-                raise TimeoutError(f"{argv[1]} exceeded {TIMEOUT}s") from None
+                raise TimeoutError(f"{argv[1]} exceeded {timeout}s") from None
 
 
 def unique_object(pairs):

@@ -1,12 +1,11 @@
 use rentgen_posting_core::{
-    application, bsl, compare, correct, replay, MAX_OPERATION, MAX_REPORT, MAX_SCENARIO,
+    application, bsl, compare, correct, dap, replay, MAX_OPERATION, MAX_REPORT, MAX_SCENARIO,
 };
 use std::ffi::OsStr;
 use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
-mod dap;
 #[cfg(target_os = "linux")]
 mod journal;
 

@@ -1,13 +1,15 @@
 //! Read-only DAP replay of a command evaluated by the embedded interpreter.
 //! The process fixes the scenario and module before reading any client bytes.
 //! The client can select stops, never a path, program, formula or executable.
+mod access;
 mod binding;
 mod cursor;
 mod query;
 mod wire;
 
+use crate::bsl::{self, condition};
+pub use access::{serve_retained, RetainedBuild};
 use cursor::{Cursor, Stop};
-use rentgen_posting_core::bsl::{self, condition};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::io::{self, BufRead, Write};
@@ -252,6 +254,15 @@ impl Session {
     }
 
     fn serve(&mut self, reader: &mut impl BufRead, writer: &mut impl Write) -> Result<()> {
+        self.serve_with(reader, writer, None)
+    }
+
+    fn serve_with(
+        &mut self,
+        reader: &mut impl BufRead,
+        writer: &mut impl Write,
+        mut current: Option<&mut dyn FnMut() -> bool>,
+    ) -> Result<()> {
         let mut outgoing = 0u32;
         for expected in 1..=MAX_REQUESTS {
             let Some(request) = wire::read(reader)? else {
@@ -260,13 +271,28 @@ impl Session {
             if request.seq != expected {
                 return Err("DAP_SEQUENCE");
             }
+            let previous = self.phase;
             let messages = self
                 .dispatch(&request)
                 .unwrap_or_else(|code| vec![failure(request.seq, &request.command, code)]);
-            for mut message in messages {
-                outgoing += 1;
-                message["seq"] = json!(outgoing);
-                wire::write(writer, &message)?;
+            if let Some(current) = current.as_deref_mut() {
+                // A single request emits at most three bounded frames. Keep
+                // even the first frame private until the entire batch is ready.
+                let mut staged = Vec::new();
+                let mut seq = outgoing;
+                write_messages(&mut staged, &mut seq, messages)?;
+                if request.command != "disconnect" && !current() {
+                    self.phase = Phase::Closed;
+                    return write_messages(
+                        writer,
+                        &mut outgoing,
+                        access::denied(previous, &request),
+                    );
+                }
+                wire::publish(writer, &staged)?;
+                outgoing = seq;
+            } else {
+                write_messages(writer, &mut outgoing, messages)?;
             }
             if self.phase == Phase::Closed {
                 return Ok(());
@@ -276,7 +302,18 @@ impl Session {
     }
 }
 
-pub(super) fn run(input: &[u8], step: usize) -> Result<()> {
+fn write_messages(writer: &mut impl Write, outgoing: &mut u32, messages: Vec<Value>) -> Result<()> {
+    for mut message in messages {
+        *outgoing += 1;
+        message["seq"] = json!(*outgoing);
+        wire::write(writer, &message)?;
+    }
+    Ok(())
+}
+
+/// Replay a local file on standard I/O. It does not consult the Core.
+/// A host serving retained project data must use [serve_retained].
+pub fn run(input: &[u8], step: usize) -> Result<()> {
     Session::new(input, step)?.serve(&mut io::stdin().lock(), &mut io::stdout().lock())
 }
 

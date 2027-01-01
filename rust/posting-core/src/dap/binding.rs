@@ -26,6 +26,10 @@ impl Binding {
         Ok(Self(Some(id.to_owned())))
     }
 
+    pub(super) fn id(&self) -> Option<&str> {
+        self.0.as_deref()
+    }
+
     pub(super) fn bound(&self) -> bool {
         self.0.is_some()
     }

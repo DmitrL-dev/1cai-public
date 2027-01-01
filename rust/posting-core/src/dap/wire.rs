@@ -173,9 +173,12 @@ pub(super) fn write(writer: &mut impl Write, message: &Value) -> Result<(), &'st
     let mut cursor = io::Cursor::new(body.as_mut_slice());
     serde_json::to_writer(&mut cursor, message).map_err(|_| LIMIT)?;
     let len = cursor.position() as usize;
-    write!(writer, "Content-Length: {len}\r\n\r\n")
-        .and_then(|_| writer.write_all(&body[..len]))
-        .map_err(|_| IO)?;
+    write!(writer, "Content-Length: {len}\r\n\r\n").map_err(|_| IO)?;
+    publish(writer, &body[..len])
+}
+
+pub(super) fn publish(writer: &mut impl Write, bytes: &[u8]) -> Result<(), &'static str> {
+    writer.write_all(bytes).map_err(|_| IO)?;
     loop {
         match writer.flush() {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,

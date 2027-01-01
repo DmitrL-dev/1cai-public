@@ -1,0 +1,247 @@
+{
+  "artifact": {
+    "id": 18422466279,
+    "name": "saved-editor-linux-x64",
+    "bytes": 3951,
+    "sha256": "df460a5f70acfd4c468697aa5bf59001d28da1e71d56dc655b89de993d0c9abf"
+  },
+  "member": "saved-editor.json",
+  "member_sha256": "8ab9355fa090302d5f0ea88868b34b008179947037bfd41f2b5c9509919b890f",
+  "report": {
+    "schema": 2,
+    "source": "9719fbdf28b17826927607685d39c6dc7c192893",
+    "tree": "8ad641dc0a7587290c370392708e81a8c83b1dcb",
+    "run": "53187798681",
+    "attempt": "1",
+    "install": {
+      "version": "1.135.06055",
+      "api_version": "1.135.0",
+      "commit": "1a46a584725d5dd330e0bcd7f5510f24990efcf2",
+      "archive_sha256": "c09d8ac8dd7f52b09ee159ee24b440541dfd8f937a0f6f88cc428c78e48ee1f2",
+      "editor_exe_sha256": "51ea8d7fb3795a03754b6518fb738d202fbb13185336de6719c4fd8b4ba984aa",
+      "editor_tree_sha256": "b5b608b34b6bb84b6dd6e134509c544c81fd5a1f31d7d28b0c0e877a6f37a251",
+      "extension_id": "rentgen.expense-debug",
+      "extension_version": "0.0.1",
+      "extension_tree_sha256": "b6bbf2f9b28f16486c27a4f1f1fb6c00b89b2b006ccd799c1eb200af3207835a",
+      "vsix_sha256": "bbf3fbd88358c0b634eddb08954b86dd84a1f960cd0dc5a2e0ba46b96d3b37e0"
+    },
+    "observer_sha256": "394ad07be5054f19d6aa356d9da814303319cc453e0102bf25ffad210261cd43",
+    "verifier_sha256": {
+      "expense_window.py": "b01ed145ca4b514e2054f0bf9b040c3949f054952dfd435c6026d5c8f1a9141c",
+      "linux_install.py": "597adc83777e87f702cf604d6c9d2826d44687883e9d3546ca61d250d54b8c0c",
+      "linux_tree.py": "e61fe015c3d892e06d9a5c798294239d74b04eac4d02ced101497cab03e11d95",
+      "archive.py": "3cf8b6cb6b865a3a81aab9f3ff8d001c12b011941f98ea3fe1366e5609adad19",
+      "inputs.py": "28d5c36fa7af6e691351df1077d4b232f279cad255596c86a98a64c6e3e7f8d5"
+    },
+    "observation": {
+      "schema": 5,
+      "api_version": "1.135.0",
+      "cli_sha256": "b1de5467e4787b9ad58bcd93cdfa2a309f394e9f2ea87ff424d77435da31e247",
+      "source_sha256": "256882406e461560926c649945b5c07d2886408c3a75301f977db36c50b4b37c",
+      "scenario_sha256": "6e4673b617382830fa758cb5a41acf015cde778c9324f0db97740af505081abc",
+      "source_reference": 1,
+      "installed": true,
+      "command": "rentgenExpense.debugSave1",
+      "second_start_refused": true,
+      "model_before_entry": true,
+      "language": "rentgen-expense-bsl",
+      "breakpoint_command": "editor.debug.action.toggleBreakpoint",
+      "disconnect": true,
+      "adapter_exit_observed": true,
+      "stdout_close_observed": true,
+      "lines": [
+        68,
+        72,
+        94,
+        93
+      ],
+      "callers": [
+        49,
+        49,
+        49,
+        49
+      ],
+      "reasons": [
+        "entry",
+        "step",
+        "breakpoint",
+        "step"
+      ],
+      "variables": [
+        "custom",
+        "custom",
+        "custom",
+        "ide"
+      ],
+      "breakpoint": "ide",
+      "document": "RN-002",
+      "expected_revision": 0,
+      "revision": 0,
+      "sku": "CABLE",
+      "requested": 110002,
+      "available": 107498,
+      "movements": 0,
+      "stale_frame": true,
+      "stale_variables": true,
+      "terminated": true,
+      "build_inputs_id": "ef32330c2f6e33185ac67df94d29fad69046f73bb3def27dc7430d5deca80511",
+      "loaded_before_model": true,
+      "foreign_refused": [
+        "source",
+        "setBreakpoints"
+      ],
+      "snapshot": {
+        "fresh_session": true,
+        "fresh_source_uri": true,
+        "points_cleared": true,
+        "reused_numbers": true,
+        "old_requests_rejected": [
+          "source",
+          "scopes",
+          "variables"
+        ],
+        "current_requests_verified": true,
+        "observation": {
+          "schema": 1,
+          "api_version": "1.135.0",
+          "cli_sha256": "1fcf9a3ef9e0fc68d5a7014bf6d86f7470bc2ded49e11aaeaf8bdbc945d2c7e0",
+          "source_sha256": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496",
+          "scenario_sha256": "6e4673b617382830fa758cb5a41acf015cde778c9324f0db97740af505081abc",
+          "source_reference": 1,
+          "installed": true,
+          "command": "rentgenExpense.debugSnapshot",
+          "second_start_refused": true,
+          "model_before_entry": true,
+          "language": "rentgen-expense-bsl",
+          "breakpoint_command": "editor.debug.action.toggleBreakpoint",
+          "disconnect": true,
+          "adapter_exit_observed": true,
+          "stdout_close_observed": true,
+          "lines": [
+            67,
+            71,
+            93,
+            92
+          ],
+          "callers": [
+            48,
+            48,
+            48,
+            48
+          ],
+          "reasons": [
+            "entry",
+            "step",
+            "breakpoint",
+            "step"
+          ],
+          "variables": [
+            "ide",
+            "ide",
+            "ide",
+            "ide"
+          ],
+          "breakpoint": "ide",
+          "document": "RN-002",
+          "expected_revision": 0,
+          "revision": 0,
+          "sku": "CABLE",
+          "requested": 110000,
+          "available": 107500,
+          "movements": 0,
+          "stale_frame": true,
+          "stale_variables": true,
+          "terminated": true,
+          "build_inputs_id": "7fb22c18ae0e9eeb2425c0f2f8d327a40e8ec8f70e6f80d147cdd490b71308c2",
+          "loaded_before_model": true,
+          "foreign_refused": [
+            "source",
+            "setBreakpoints",
+            "checksum.source",
+            "checksum.setBreakpoints",
+            "previous.source",
+            "previous.setBreakpoints"
+          ]
+        }
+      },
+      "restart": {
+        "fresh_session": true,
+        "fresh_source_uri": true,
+        "points_cleared": true,
+        "reused_numbers": true,
+        "old_requests_rejected": [
+          "source",
+          "scopes",
+          "variables"
+        ],
+        "current_requests_verified": true,
+        "observation": {
+          "schema": 1,
+          "api_version": "1.135.0",
+          "cli_sha256": "2dffa646e4bae699221f5f1f969f278826fd6c03be281d282dff73e8c722e147",
+          "source_sha256": "256882406e461560926c649945b5c07d2886408c3a75301f977db36c50b4b37c",
+          "scenario_sha256": "6e4673b617382830fa758cb5a41acf015cde778c9324f0db97740af505081abc",
+          "source_reference": 1,
+          "installed": true,
+          "command": "rentgenExpense.debugSave2",
+          "second_start_refused": true,
+          "model_before_entry": true,
+          "language": "rentgen-expense-bsl",
+          "breakpoint_command": "editor.debug.action.toggleBreakpoint",
+          "disconnect": true,
+          "adapter_exit_observed": true,
+          "stdout_close_observed": true,
+          "lines": [
+            68,
+            72,
+            94,
+            93
+          ],
+          "callers": [
+            49,
+            49,
+            49,
+            49
+          ],
+          "reasons": [
+            "entry",
+            "step",
+            "breakpoint",
+            "step"
+          ],
+          "variables": [
+            "ide",
+            "ide",
+            "ide",
+            "ide"
+          ],
+          "breakpoint": "ide",
+          "document": "RN-002",
+          "expected_revision": 0,
+          "revision": 0,
+          "sku": "CABLE",
+          "requested": 110002,
+          "available": 107498,
+          "movements": 0,
+          "stale_frame": true,
+          "stale_variables": true,
+          "terminated": true,
+          "build_inputs_id": "afb4fae8380b3588a5cf3b5b118f77e392c8eb358dbe4b3971f461a9ce66f779",
+          "loaded_before_model": true,
+          "foreign_refused": [
+            "source",
+            "setBreakpoints"
+          ]
+        }
+      }
+    },
+    "process_tree_closed": true,
+    "installed_bytes_rechecked": true,
+    "native_session": false,
+    "scope": "expense-saved-installed-vscodium-linux-x64",
+    "release_authority": false,
+    "database_applied": false,
+    "builder_sha256": "41bae8627e43ac9e8191c91adab818614be5cb3e7049f714ec291e884592b435",
+    "extension_sha256": "02a28e774ddbe12724505bd4652b7a733dbe3c61552f56edde4b7d243318959b"
+  }
+}
