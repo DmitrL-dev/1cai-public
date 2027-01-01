@@ -543,14 +543,20 @@ def test_same_cli_read_and_saved_bytes_on_a_full_snapshot(tmp_path, monkeypatch,
         assert previous_digest and large_snapshot
         baseline = Path(os.environ["RENTGEN_PATH_MODULE"]).resolve(strict=True)
         earlier = Path(os.environ["RENTGEN_PATH_ROOT"]).resolve(strict=True)
+        candidate = Path(os.environ["RENTGEN_PATH_CANDIDATE_MODULE"]).resolve(strict=True)
+        later = Path(os.environ["RENTGEN_PATH_CANDIDATE_ROOT"]).resolve(strict=True)
         path_digest = sha256(baseline.read_bytes()).hexdigest()
-        assert len({digest, path_digest, previous_digest}) == 3
+        candidate_digest = sha256(candidate.read_bytes()).hexdigest()
+        assert len({candidate_digest, path_digest, previous_digest}) == 3
+        assert len({earlier, later, roots["after"]}) == 3
         options = dict(before=(earlier, ["--semantic-module", baseline, "--semantic-sha256", path_digest]),
-                       after=(roots["after"], apps["after"][1]), staging=staged_module, clock=SESSION_CLOCK)
+                       after=(later, ["--semantic-module", candidate, "--semantic-sha256", candidate_digest]),
+                       staging=staged_module, clock=SESSION_CLOCK)
         session = "rentgen_core/_posix_source_tree.py"
         result["path_pairs"] = dict(
-            control=os.environ["PATH_CONTROL"], before=path_digest, after=digest,
-            hosts=[sha256((folder / session).read_bytes()).hexdigest() for folder in (earlier, roots["after"])],
+            control=os.environ["PATH_CONTROL"], candidate=os.environ["PATH_CANDIDATE"],
+            before=path_digest, after=candidate_digest,
+            hosts=[sha256((folder / session).read_bytes()).hexdigest() for folder in (earlier, later)],
             batch=path_pairs(tmp_path, g, runtime, outputs["batch"], diagnose=True, **options),
             limit=path_pairs(large_dir, large, other, outputs["limit"], diagnose=False, **options),
         )

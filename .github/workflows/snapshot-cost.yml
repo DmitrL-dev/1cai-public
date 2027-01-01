@@ -171,6 +171,8 @@ jobs:
       MEASURE_WIDTH: ${{ contains(github.event.head_commit.message, '[batch-width]') }}
       # Both components use native path splitting. Only private directory checks change.
       PATH_CONTROL: c6f32f13212d02386e5305412fda22f8ac756018
+      # Repeat the fixed pair even when other workbench sources change.
+      PATH_CANDIDATE: ed3e296ac3fe83f2879a6c7e920005d425a677a5
       MEASURE_PATHS: ${{ contains(github.event.head_commit.message, '[batch-directory]') }}
       # Last reader with archive support but no two-snapshot review. Never timed.
       LEGACY: 8b8015288ad246685d3255c616c3f07899d0c1ea
@@ -196,6 +198,12 @@ jobs:
         with:
           path: path-control
           ref: ${{ env.PATH_CONTROL }}
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: env.MEASURE_PATHS == 'true'
+        with:
+          path: path-candidate
+          ref: ${{ env.PATH_CANDIDATE }}
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         if: env.MEASURE_FRAMES == 'true'
@@ -270,6 +278,9 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git -C ../path-control rev-parse HEAD)" = "$PATH_CONTROL"
+          test "$(git -C ../path-candidate rev-parse HEAD)" = "$PATH_CANDIDATE"
+          test "$PATH_CONTROL" != "$PATH_CANDIDATE"
+          cmp ../path-control/rust/semantic-core/ci/linux_build.rs rust/semantic-core/ci/linux_build.rs
           python -I -B - <<'PY'
           import subprocess
           def sources(root):
@@ -281,25 +292,35 @@ jobs:
               assert not subprocess.check_output([*git, "ls-files", "-oz", "--", *files])
               raw = subprocess.check_output([*git, "ls-tree", "-r", "-z", "HEAD", "--", *files])
               return {key: value for row in raw.split(b"\0") if row for value, key in [row.split(b"\t", 1)]}
-          old, new = sources("../path-control"), sources(".")
+          old, new = sources("../path-control"), sources("../path-candidate")
           assert old.keys() == new.keys()
           assert {f for f in old if old[f] != new[f]} == {
               b"rust/semantic-core/src/directory.rs", b"rust/semantic-core/src/checkpoints.rs",
               b"rentgen_core/_posix_source_tree.py"}
           PY
           export PYO3_PYTHON="$(command -v python)"
-          target="$RUNNER_TEMP/path-control-target"
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            (cd ../path-control && "$RUNNER_TEMP/linux_build" "$target")
-            binary="$target/release/lib_rentgen_semantic.so"
-            echo "8161ed198e63232858e1ea98aa20fdc34c529bcd8b2ce79feb2af22d4e772e4c  $binary" | sha256sum -c -
-          else
-            cargo +1.92.0 build --release --locked --manifest-path ../path-control/rust/semantic-core/Cargo.toml --target-dir "$target"
-            binary="$target/release/lib_rentgen_semantic.dylib"
-          fi
-          install -m 700 "$binary" "$target/_rentgen_semantic.so"
-          echo "RENTGEN_PATH_MODULE=$target/_rentgen_semantic.so" >> "$GITHUB_ENV"
-          echo "RENTGEN_PATH_ROOT=$GITHUB_WORKSPACE/path-control" >> "$GITHUB_ENV"
+          build_reference() {
+            local root="$1" target="$2" expected="$3" binary
+            if [[ "$RUNNER_OS" == Linux ]]; then
+              (cd "$root" && "$RUNNER_TEMP/linux_build" "$target")
+              binary="$target/release/lib_rentgen_semantic.so"
+              echo "$expected  $binary" | sha256sum -c -
+            else
+              cargo +1.92.0 build --release --locked --manifest-path "$root/rust/semantic-core/Cargo.toml" --target-dir "$target"
+              binary="$target/release/lib_rentgen_semantic.dylib"
+            fi
+            install -m 700 "$binary" "$target/_rentgen_semantic.so"
+          }
+          build_reference ../path-control "$RUNNER_TEMP/path-control-target" \
+            8161ed198e63232858e1ea98aa20fdc34c529bcd8b2ce79feb2af22d4e772e4c
+          build_reference ../path-candidate "$RUNNER_TEMP/path-candidate-target" \
+            f1803bff09bae0da1e527f3273b866c2ac130e44b5d61f1ce77351a36bb366e3
+          {
+            echo "RENTGEN_PATH_MODULE=$RUNNER_TEMP/path-control-target/_rentgen_semantic.so"
+            echo "RENTGEN_PATH_ROOT=$GITHUB_WORKSPACE/path-control"
+            echo "RENTGEN_PATH_CANDIDATE_MODULE=$RUNNER_TEMP/path-candidate-target/_rentgen_semantic.so"
+            echo "RENTGEN_PATH_CANDIDATE_ROOT=$GITHUB_WORKSPACE/path-candidate"
+          } >> "$GITHUB_ENV"
       - name: Build the last source-batch transport against matching dependencies
         if: env.MEASURE_FRAMES == 'true'
         working-directory: current
@@ -396,7 +417,7 @@ jobs:
           # still permits them to read bytecode written by the harness.
           check_sources() {
             if [[ "$MEASURE_PATHS" == true ]]; then
-              test -z "$(find ../path-control/rentgen_core -name '*.pyc' -print -quit)"
+              test -z "$(find ../path-control/rentgen_core ../path-candidate/rentgen_core -name '*.pyc' -print -quit)"
             fi
             test -z "$(find rentgen_core ../previous/rentgen_core ../control/rentgen_core -name '*.pyc' -print -quit)"
           }
@@ -460,8 +481,10 @@ jobs:
           if [[ "$MEASURE_PATHS" == true ]]; then
             baseline="$(shasum -a 256 "$RENTGEN_PATH_MODULE" | cut -d ' ' -f 1)"
             older="$(shasum -a 256 ../path-control/rentgen_core/_posix_source_tree.py | cut -d ' ' -f 1)"
-            newer="$(shasum -a 256 rentgen_core/_posix_source_tree.py | cut -d ' ' -f 1)"
-            jq -e --arg os "$RUNNER_OS" --arg ctrl "$PATH_CONTROL" --arg a "$baseline" --arg b "$digest" --arg x "$older" --arg y "$newer" '
+            candidate="$(shasum -a 256 "$RENTGEN_PATH_CANDIDATE_MODULE" | cut -d ' ' -f 1)"
+            newer="$(shasum -a 256 ../path-candidate/rentgen_core/_posix_source_tree.py | cut -d ' ' -f 1)"
+            jq -e --arg os "$RUNNER_OS" --arg ctrl "$PATH_CONTROL" --arg rev "$PATH_CANDIDATE" \
+              --arg a "$baseline" --arg b "$candidate" --arg x "$older" --arg y "$newer" '
               def positive: type=="number" and .>0 and floor==.;
               def directories($copies;$variant):
                 keys==["close","copy","first","second"] and
@@ -490,7 +513,7 @@ jobs:
                 .frame_bytes>($size*4/3) and .frame_bytes<=2097152 and
                 (.samples|series($sha)) and all(.samples[]; .rss_bytes|positive);
               .batch_bytes as $sizes | .path_pairs |
-              .control==$ctrl and .before==$a and .after==$b and $a!=$b and
+              .control==$ctrl and .candidate==$rev and $ctrl!=$rev and .before==$a and .after==$b and $a!=$b and
               .hosts==[$x,$y] and $x!=$y and all((.before,.after,.hosts[]);test("^[0-9a-f]{64}$")) and
               (.batch|exact($sizes.batch)) and (.limit|exact($sizes.limit)) and
               .batch.frame_sha256!=.limit.frame_sha256 and .batch.frame_bytes<.limit.frame_bytes and
