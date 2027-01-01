@@ -92,6 +92,14 @@ def compare(exe, out, golden, target):
     assert books["reversal_changes"] == [dict(step=10, document="RN-002", original=6, edited=7)]
     issued = subprocess.run([exe, "register", trial_copy, "0", "10"], capture_output=True, check=True, timeout=20)
     assert not issued.stderr and json.loads(issued.stdout) == books["original"]
+    stock_steps = golden / "stock-steps.jsonl"
+    executions = []
+    for step in ("6", "7", "10"):
+        result = subprocess.run([exe, "compare-stock-step", trial_copy, step],
+                                capture_output=True, check=True, timeout=20)
+        assert not result.stderr and json.loads(result.stdout)["step"] == int(step)
+        executions.append(result.stdout)
+    assert b"".join(executions) == stock_steps.read_bytes()
     workspace_input = Path("fixtures/workspace.json")
     workspace = golden / "workspace.json"
     result = subprocess.run([exe, "workspace", workspace_input], capture_output=True, check=True, timeout=20)
@@ -137,7 +145,7 @@ def compare(exe, out, golden, target):
                notices=sha(out/"NOTICES.txt"), debug=sha(golden/"debug.json"), register=sha(golden/"register.json"),
                query_input=sha(query_input), query=sha(golden/"query.json"),
                trial_input=sha(trial_input), trial=sha(trial_path), trial_copy=sha(trial_copy), stock_rule=sha(rule),
-               stock_register=sha(stock_register),
+               stock_register=sha(stock_register), stock_steps=sha(stock_steps),
                workspace_input=sha(workspace_input), workspace=sha(workspace),
                advance_history=sha(history), advanced_workspace=sha(advanced),
                transfer_plan=sha(golden/"transfer-plan.json"), print_form=sha(golden/"print-form.json"),
@@ -149,7 +157,7 @@ def compare(exe, out, golden, target):
 
 def check_pins(doc, local):
     for key in ("explanation", "debug", "register", "query_input", "query", "trial_input", "trial",
-                "trial_copy", "stock_rule", "stock_register", "workspace_input", "workspace", "advance_history", "advanced_workspace",
+                "trial_copy", "stock_rule", "stock_register", "stock_steps", "workspace_input", "workspace", "advance_history", "advanced_workspace",
                 "print_form", "replay_receipt", "application", "notices"):
         assert doc[key] == local[key], key
     for key in ("change", "prefix", "corrected"):

@@ -140,6 +140,37 @@ fn stock_register_accepts_only_scenarios_and_returns_the_unchanged_rule_result()
 }
 
 #[test]
+fn compare_stock_step_matches_the_selected_trial_without_reusing_a_report() {
+    let cmd = "compare-stock-step";
+    let baseline = cli(&[cmd, INPUT_FILE, "6"], b"", 0, "");
+    assert_eq!(baseline, cli(&[cmd, "-", "6"], INPUT, 0, ""));
+    let mut input = parse(INPUT);
+    input["commands"][5]["lines"][2]["milli"] = json!(47500);
+    let raw = serde_json::to_vec(&input).unwrap();
+    let step = parse(&cli(&[cmd, "-", "6"], &raw, 0, ""));
+    let rule = parse(&cli(&["compare-stock-rule", "-"], &raw, 0, ""));
+    assert_eq!(step["schema"], "rentgen.expense.stock-step/1");
+    assert_eq!(step["scenario_sha256"], rule["scenario_sha256"]);
+    for key in ["original", "edited"] {
+        assert_eq!(step[key]["result"], rule["first"][key]);
+        assert_eq!(
+            step[key]["decision"],
+            rule["first"][format!("{key}_decision")]
+        );
+    }
+    for index in ["0", "06", "-1", " 6", "6.0", "11", "65"] {
+        rejected(&[cmd, INPUT_FILE, index], b"", "INVALID_STEP");
+    }
+    rejected(&[cmd, "-", "6"], &baseline, "INVALID_SCENARIO");
+    rejected(
+        &[cmd, INPUT_FILE, "6", "extra"],
+        b"",
+        "USAGE: rentgen-expense --help",
+    );
+    assert_eq!(baseline, cli(&[cmd, INPUT_FILE, "6"], b"", 0, ""));
+}
+
+#[test]
 fn cli_executes_the_client_source_and_exposes_only_the_embedded_fragment() {
     let bsl = cli(&["run-bsl", INPUT_FILE], b"", 0, "");
     assert_eq!(bsl, cli(&["run-bsl", "-"], INPUT, 0, ""));

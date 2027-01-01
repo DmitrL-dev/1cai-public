@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {resolve} from "node:path";
 
 // Reuse the same visible check in the saved page and the Workbook frame.
-export async function checkStockRule(target, expected, comparison, raw) {
+export async function checkStockRule(target, expected, comparison, raw, executions) {
   const panel = target.locator("#stock-rule");
   const result = panel.locator("#stock-rule-result");
   await expect(panel.locator(":scope > summary")).toBeVisible();
@@ -56,6 +56,44 @@ export async function checkStockRule(target, expected, comparison, raw) {
     assert.ok(await side.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
   }
   await expect(reversal.locator("details[open]")).toHaveCount(2);
+  assert.deepEqual(executions.map(row => row.step), [6, 7, 10]);
+  for (const comparison of executions) {
+    assert.deepEqual(await panel.evaluate((node, args) =>
+      node.ownerDocument.defaultView.expenseStockStep(...args), [raw, comparison.step]), {ok:true, comparison});
+  }
+  for (const value of [0, -1, 6.5, "6", 11, 65, 262]) {
+    assert.deepEqual(await panel.evaluate((node, args) =>
+      node.ownerDocument.defaultView.expenseStockStep(...args), [raw, value]), {ok:false, error:"INVALID_STEP"});
+  }
+  const selector = result.locator(".step-actions select");
+  const details = result.locator("#stock-step-all");
+  const action = result.locator('[aria-controls="stock-step-all"]');
+  await expect(selector).toHaveValue("6");
+  await expect(selector.locator("option")).toHaveCount(10);
+  await action.press("Enter");
+  await expect(details.locator("h4")).toBeFocused();
+  await expect(details.locator(".step-side ol").first().locator("li")).toHaveText([
+    "SWITCH · нужно 2 шт., есть 24 шт.", "CABLE · нужно 107,5 м, есть 107,5 м",
+  ]);
+  await expect(details.locator(".step-side [data-ok] strong")).toHaveText(["Проведено", "Недостаточно товара на складе"]);
+  await selector.selectOption("7");
+  await expect(details).toBeEmpty();
+  await expect(details).toBeHidden();
+  await expect(action).toHaveAttribute("aria-expanded", "false");
+  await action.press("Enter");
+  await expect(details.locator(".step-side ol")).toHaveCount(1);
+  await expect(details.locator(".step-side li")).toHaveText([
+    "DUCT · нужно 15 м, есть 75 м", "SWITCH · нужно 3 шт., есть 24 шт.", "CABLE · нужно 7,5 м, есть 107,5 м",
+  ]);
+  await expect(details.locator(".step-side [data-ok] strong")).toHaveText(["Ревизия документа устарела", "Проведено"]);
+  await selector.selectOption("10");
+  await action.press("Enter");
+  await expect(details.locator(".step-side [data-ok] strong")).toHaveText(["Отменяет шаг 6", "Отменяет шаг 7"]);
+  await expect(details.locator(".step-side li")).toHaveCount(0);
+  await details.locator("button").press("Enter");
+  await expect(action).toBeFocused();
+  await expect(details).toBeEmpty();
+
   await expect(panel).toHaveJSProperty("open", true);
   const [left, right] = await result.locator(".rule-variants [data-ok]").evaluateAll(nodes =>
     nodes.map(node => ({left: node.getBoundingClientRect().left, top: node.getBoundingClientRect().top})));
@@ -87,7 +125,7 @@ export async function checkReturnLinks(page, input, copy, expected) {
 
 // Use the embedded teaching example with no file picker. Both saved-page
 // and isolated Workbook checks must finish on the untouched rejection.
-export async function checkReturnExample(root, input, copy, {confirm = false, capture} = {}) {
+export async function checkReturnExample(root, input, copy, {confirm = false, capture, captureStep} = {}) {
   const el = selector => root.locator(selector);
   const open = el("#example-returns");
   await expect(open).toHaveText("Сравнить возврат 8 м");
@@ -113,10 +151,10 @@ export async function checkReturnExample(root, input, copy, {confirm = false, ca
   await expect(el("#history button")).toHaveCount(9);
   await expect(open).toBeHidden();
   if (capture) await capture();
-  await verifyReturns(el, input, copy);
+  await verifyReturns(el, input, copy, captureStep);
 }
 
-async function verifyReturns(el, input, copy) {
+async function verifyReturns(el, input, copy, captureStep) {
   const changes = el("#stock-rule-result .rule-return");
   await expect(changes.locator("h3")).toHaveText([
     "Шаг 5 · Отмена RN-002", "Шаг 8 · Отмена RN-004", "Шаг 9 · Отмена RN-003",
@@ -143,6 +181,42 @@ async function verifyReturns(el, input, copy) {
     }
   }
   await expect(changes.locator("details[open]")).toHaveCount(4);
+  const links = changes.first().locator(".step-actions button");
+  const panel = changes.first().locator("#stock-step-5");
+  await expect(links).toHaveText(["Шаг 2", "Шаг 4", "Шаг 5"]);
+  await expect(changes.nth(1).locator(".step-actions button")).toHaveText(["Шаг 7", "Шаг 8"]);
+  await expect(changes.nth(2).locator(".step-actions button")).toHaveText(["Шаг 6", "Шаг 9"]);
+  await links.first().press("Enter");
+  await expect(panel.locator("h4")).toHaveText("Шаг 2 · RN-002 · Проведение");
+  await expect(panel.locator(".step-side li")).toHaveText([
+    "CABLE · нужно 8 м, есть 8 м", "CABLE · нужно 8 м, есть 8 м",
+  ]);
+  await expect(panel.locator("[data-ok] strong")).toHaveText(["Проведено", "Недостаточно товара на складе"]);
+  await links.nth(1).press("Enter");
+  await expect(links.first()).toHaveAttribute("aria-expanded", "false");
+  await expect(links.nth(1)).toHaveAttribute("aria-expanded", "true");
+  await expect(panel.locator("h4")).toBeFocused();
+  await expect(panel.locator("h4")).toHaveText("Шаг 4 · RN-002 · Проведение");
+  await expect(panel.locator(".step-side > div:first-of-type")).toHaveText([
+    "До команды · ревизия 1 · проведена", "До команды · ревизия 0 · не проведена",
+  ]);
+  await expect(panel.locator(".step-side > small")).toHaveText([
+    "Строка 92 не выполнялась", "Строка 92 · порядок проверок",
+  ]);
+  await expect(panel.locator(".step-side li")).toHaveText("CABLE · нужно 8 м, есть 10 м");
+  await expect(panel.locator("[data-ok] strong")).toHaveText(["Ревизия документа устарела", "Проведено"]);
+  await expect(panel.locator("[data-ok] small")).toHaveText([
+    "BSL · стр. 68 · Рев. 1 · Проведена ранее", "BSL · стр. 112 · Рев. 1",
+  ]);
+  assert.ok(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+  if (captureStep) await captureStep();
+  await links.last().press("Enter");
+  await expect(panel.locator("[data-ok] strong")).toHaveText(["Отменяет шаг 2", "Отменяет шаг 4"]);
+  await expect(panel.locator("li")).toHaveCount(0);
+  await panel.locator("button").press("Enter");
+  await expect(links.last()).toBeFocused();
+  await expect(panel).toBeEmpty();
+
   await el("#trial-show").press("Enter");
   await expect(el("#trial-json")).toHaveValue(copy);
   await el("#trial-close").click();
@@ -154,7 +228,7 @@ async function verifyReturns(el, input, copy) {
   await el("#copy-close").click();
 }
 
-export async function checkTrial(page, {fits, scenario, expected, copyBytes, rule, stockRegister, output, narrow}) {
+export async function checkTrial(page, {fits, scenario, expected, copyBytes, rule, stockRegister, stockSteps, output, narrow}) {
   const el = selector => page.locator(selector);
   const inspect = el("#inspect-open");
   const inspection = el("#inspect-dialog");
@@ -320,7 +394,7 @@ export async function checkTrial(page, {fits, scenario, expected, copyBytes, rul
   await page.screenshot({path: resolve(output, narrow ? "trial-narrow.png" : "trial.png"), animations: "disabled"});
 
   await expect(save).toBeVisible();
-  await checkStockRule(page, rule, stockRegister, copy.scenario_json);
+  await checkStockRule(page, rule, stockRegister, copy.scenario_json, stockSteps);
   await checkWidth(dialog);
   assert.deepEqual(await snapshot(), before);
   await el("#stock-rule").evaluate(node => node.scrollIntoView({block: "start", behavior: "instant"}));
@@ -387,6 +461,24 @@ export async function checkTrial(page, {fits, scenario, expected, copyBytes, rul
     await expect(el("#trial-error")).toBeVisible();
     await expect(el("#trial-error")).toHaveText(/\S/);
   }
+  // A changed amount can also precede the request for a different step.
+  await quantity.fill("47,5");
+  await quantity.press("Enter");
+  await expect(show).toBeVisible();
+  await el("#stock-rule > summary").press("Enter");
+  const shortcuts = el(".rule-return .step-actions button");
+  await expect(shortcuts).toHaveText(["Шаг 6", "Шаг 7", "Шаг 10"]);
+  await shortcuts.first().press("Enter");
+  await expect(el("#stock-step-10 h4")).toBeFocused();
+  await quantity.evaluate(node => { node.value = "47,4"; });
+  await shortcuts.nth(1).press("Enter");
+  await expect(el("#trial-error")).toBeVisible();
+  await expect(el("#stock-rule-result")).toBeEmpty();
+  await expect(el("#stock-rule")).toHaveJSProperty("open", false);
+  await expect(el("#trial-run")).toBeFocused();
+  await expect(save).toBeHidden();
+  await expect(json).toHaveValue("");
+  assert.deepEqual(await snapshot(), before);
   // Even a change with no input event must not export a stale result.
   await quantity.fill("47,5");
   await quantity.press("Enter");

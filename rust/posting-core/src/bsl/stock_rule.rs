@@ -1,5 +1,8 @@
 //! Compare the bundled BSL stock guard with a one-character edit in memory.
 //! No source, expression, balance or previous result can be supplied by the caller.
+mod step;
+pub use step::{compare_step, StepComparison, StepExecution, StockCheck};
+
 use super::{debugger, evaluate, inspect, ledger, Inspection, Source, INVALID, MODULE, OUTPUT};
 use crate::model::{Report, Step};
 use crate::register::{self, Register};
@@ -114,14 +117,11 @@ fn divergence(
         .rev()
         .find(|event| event.line == line)
         .ok_or(OUTPUT)?;
-    let sku = event
-        .locals
-        .get("Пара.Ключ")
-        .and_then(|s| s.as_str())
-        .ok_or(OUTPUT)?;
-    let amount = |key: &str| event.locals.get(key).and_then(|v| v.as_i64()).ok_or(OUTPUT);
-    let requested_milli = amount("Пара.Значение")?;
-    let available_milli = amount("Остатки[Пара.Ключ]")?;
+    let StockCheck {
+        sku,
+        requested_milli,
+        available_milli,
+    } = step::guard_values(event)?;
     if requested_milli != available_milli
         || requested_milli <= 0
         || !previous
@@ -137,7 +137,7 @@ fn divergence(
     }
     Ok(Divergence {
         step,
-        sku: sku.to_owned(),
+        sku,
         requested_milli,
         available_milli,
         original_decision: original.decisions[index],
@@ -153,6 +153,13 @@ pub fn compare(input: &[u8]) -> Result<Comparison, &'static str> {
     replays(input).map(|(comparison, _, _)| comparison)
 }
 
+fn edited_module() -> Result<String, &'static str> {
+    if MODULE.matches(ORIGINAL).count() != 1 {
+        return Err(INVALID);
+    }
+    Ok(MODULE.replacen(ORIGINAL, EDITED, 1))
+}
+
 fn replays(input: &[u8]) -> Result<(Comparison, Report, Report), &'static str> {
     let original = inspect(input)?;
     let scenario = &original.report.scenario;
@@ -160,10 +167,7 @@ fn replays(input: &[u8]) -> Result<(Comparison, Report, Report), &'static str> {
         return Err(OUTPUT);
     }
     let line = guard_line(&original.source, ORIGINAL)?;
-    if MODULE.matches(ORIGINAL).count() != 1 {
-        return Err(INVALID);
-    }
-    let module = MODULE.replacen(ORIGINAL, EDITED, 1);
+    let module = edited_module()?;
     let edited = evaluate(&module, scenario.clone())?;
     if guard_line(&edited.source, EDITED)? != line || edited.source.sha256 == original.source.sha256
     {

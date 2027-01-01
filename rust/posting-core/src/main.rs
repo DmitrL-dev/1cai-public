@@ -152,6 +152,13 @@ fn execute() -> Result<bool, &'static str> {
             )?)?)?;
             Ok(true)
         }
+        [action, path, step] if action == "compare-stock-step" => {
+            print(bsl::stock_rule::compare_step(
+                &read(path, MAX_SCENARIO, "INVALID_SCENARIO")?,
+                position(step, 1, "INVALID_STEP")?,
+            )?)?;
+            Ok(true)
+        }
         [action, path, change] if action == "trial" && !(path == "-" && change == "-") => {
             print(rentgen_posting_core::trial::preview(
                 &read(path, MAX_SCENARIO, "INVALID_SCENARIO")?,
@@ -258,6 +265,7 @@ fn execute() -> Result<bool, &'static str> {
             println!("rentgen-expense trial <scenario.json|-> <change.json|->");
             println!("rentgen-expense compare-stock-rule <scenario.json|->");
             println!("rentgen-expense compare-stock-register <scenario.json|->");
+            println!("rentgen-expense compare-stock-step <scenario.json|-> <step>");
             println!("rentgen-expense workspace <workspace.json|->");
             println!("rentgen-expense advance-workspace <workspace.json|-> <scenario.json|->");
             println!("rentgen-expense trial-copy <scenario.json|-> <trial.json|->");

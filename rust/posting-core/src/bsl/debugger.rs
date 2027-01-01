@@ -119,6 +119,14 @@ pub(super) fn record(
     scenario: Scenario,
     step: usize,
 ) -> Result<DebugReport, &'static str> {
+    record_with_report(module, scenario, step).map(|(recording, _)| recording)
+}
+
+pub(super) fn record_with_report(
+    module: &str,
+    scenario: Scenario,
+    step: usize,
+) -> Result<(DebugReport, crate::model::Report), &'static str> {
     let mut recording = Recording {
         step,
         calls: 0,
@@ -145,5 +153,5 @@ pub(super) fn record(
         return Err("BSL_LIMIT");
     }
     report.events = recording.events;
-    Ok(report)
+    Ok((report, inspection.report))
 }

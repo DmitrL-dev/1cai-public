@@ -1258,6 +1258,128 @@
     return side;
   }
 
+  function stepSide(comparison, pair, key, label, command) {
+    const run = pair[key];
+    const result = run.result;
+    const issued = comparison[key].movements.filter(move => move.step === pair.step);
+    const digest = key === "original" ? comparison.rule.source_sha256 : comparison.rule.edited_sha256;
+    const returned = fragment.source.text.split("\n")[run.decision - fragment.source.first_line];
+    if (run.source_sha256 !== digest || result.op !== command.op || result.document !== command.document ||
+        returned?.trim() !== 'Возврат "' + result.status + '";' ||
+        result.movements.length !== issued.length || (issued[0]?.reverses_step ?? null) !== run.reverses_step ||
+        issued.some((row, i) => row.sku !== result.movements[i].sku || row.delta_milli !== result.movements[i].delta_milli ||
+          row.revision !== result.revision || row.reverses_step !== run.reverses_step))
+      throw new Error("Stock step does not match its register");
+
+    const card = element("div", "", "step-side");
+    card.dataset.version = key;
+    const sign = key === "original" ? ">" : ">=";
+    card.append(element("strong", label + " · " + sign),
+      element("div", "До команды · ревизия " + run.revision_before + (run.posted_before ? " · проведена" : " · не проведена")));
+    if (run.checks.length) {
+      const checks = element("ol", "");
+      for (const {sku, requested_milli, available_milli} of run.checks) {
+        const unit = " " + product(sku).unit;
+        checks.append(element("li", sku + " · нужно " + quantity(requested_milli) + unit +
+          ", есть " + quantity(available_milli) + unit));
+      }
+      card.append(element("small", "Строка " + pair.line + " · порядок проверок"), checks);
+    } else {
+      card.append(element("small", "Строка " + pair.line + " не выполнялась"));
+    }
+    const outcome = trialOutcome({...result, decision:run.decision, reverses_step:run.reverses_step}, label);
+    card.append(outcome);
+    return card;
+  }
+
+  // The selection is always evaluated on the verified trial copy. In the
+  // active history the same command number may describe a rejected issue.
+  function stepPicker(comparison, scenario, change) {
+    const box = element("div", "", "step-picker");
+    const actions = element("div", "", "step-actions");
+    const panel = element("section", "", "step-comparison");
+    panel.hidden = true;
+    panel.id = "stock-step-" + (change ? change.step : "all");
+    panel.setAttribute("aria-labelledby", panel.id + "-title");
+    box.append(actions, panel);
+    let current;
+
+    function closePanel() {
+      panel.hidden = true;
+      panel.replaceChildren();
+      if (current) current.setAttribute("aria-expanded", "false");
+      current = null;
+    }
+
+    function show(button, step) {
+      const previous = current;
+      closePanel();
+      if (change && previous === button) return;
+      const raw = checkedTrialCopy();
+      if (raw === null || !box.isConnected || !stockRule.open) return;
+      const command = scenario.commands[step - 1];
+      const heading = element("h4", "Шаг " + step + " · " + command.document +
+        (command.op === "post" ? " · Проведение" : " · Отмена"));
+      heading.id = panel.id + "-title";
+      heading.tabIndex = -1;
+      panel.append(heading);
+      try {
+        const response = window.expenseStockStep(raw, step);
+        const pair = response.comparison;
+        if (!response.ok || pair.schema !== "rentgen.expense.stock-step/1" || pair.step !== step ||
+            pair.line !== comparison.rule.line || pair.scenario_sha256 !== comparison.rule.scenario_sha256 ||
+            pair.expected_revision !== command.expected_revision) throw new Error("Stock step mismatch");
+        const runs = element("div", "", "rule-sides");
+        runs.append(stepSide(comparison, pair, "original", "Исходный код", command),
+          stepSide(comparison, pair, "edited", "Копия", command));
+        panel.append(element("div", "Ожидаемая ревизия · " + pair.expected_revision), runs);
+      } catch {
+        const error = element("div", "Не удалось сверить шаг. Пересчитайте вариант. История не изменилась.");
+        error.setAttribute("role", "alert");
+        panel.append(error);
+      }
+      const back = element("button", "Свернуть разбор", "link");
+      back.type = "button";
+      back.addEventListener("click", () => {
+        closePanel();
+        button.focus();
+      });
+      panel.append(back);
+      current = button;
+      button.setAttribute("aria-expanded", "true");
+      panel.hidden = false;
+      heading.focus({preventScroll:true});
+      box.scrollIntoView({block:"start"});
+    }
+
+    function addButton(text, select) {
+      const button = element("button", text);
+      button.type = "button";
+      button.setAttribute("aria-controls", panel.id);
+      button.setAttribute("aria-expanded", "false");
+      button.addEventListener("click", () => show(button, select()));
+      actions.append(button);
+    }
+    if (change) {
+      actions.setAttribute("role", "group");
+      actions.setAttribute("aria-label", "Сравнить команды для отмены на шаге " + change.step);
+      actions.append(element("small", "Разобрать"));
+      const origins = [change.original, change.edited].filter(n => n !== null).sort((a,b) => a-b);
+      for (const step of [...origins, change.step]) addButton("Шаг " + step, () => step);
+    } else {
+      const select = document.createElement("select");
+      select.setAttribute("aria-label", "Команда пробного расчёта");
+      scenario.commands.forEach(({document:code, op}, index) => {
+        select.add(new Option("Шаг " + (index + 1) + " · " + code + (op === "post" ? " · Проведение" : " · Отмена"), index + 1));
+      });
+      select.value = String(comparison.rule.first?.step ?? inspected + 1);
+      select.addEventListener("change", closePanel);
+      actions.append(select);
+      addButton("Разобрать шаг", () => Number(select.value));
+    }
+    return box;
+  }
+
   function ruleReturns(comparison, scenario) {
     const result = document.createDocumentFragment();
     for (const change of comparison.reversal_changes) {
@@ -1274,7 +1396,7 @@
       if (!comparison.rule.movement_changes.includes(change.step)) {
         section.append(element("p", "Товары и количество совпадают. Сравните, какую выдачу отменили в каждой версии."));
       }
-      section.append(columns);
+      section.append(columns, stepPicker(comparison, scenario, change));
       result.append(section);
     }
     return result;
@@ -1332,6 +1454,7 @@
     } else {
       ruleResult.append(element("p", "Попробуйте выдать ровно весь остаток товара. Проверьте количество во всех строках с тем же кодом."));
     }
+    ruleResult.append(stepPicker(comparison, scenario, null));
     ruleResult.append(element("small", "В копии сохранится история с новым количеством. Условие в модуле останется прежним."));
   }
 

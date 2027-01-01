@@ -245,6 +245,26 @@ jobs:
             .=={schema:"rentgen.expense.stock-register/1",rule:$rule[0],
               original:$current[0],edited:$old[0],
               reversal_changes:[{step:10,document:"RN-002",original:6,edited:7}]}' output/expense/stock-register.json
+          stock_steps=output/expense/stock-steps.jsonl
+          for step in 6 7 10; do
+            "$cli" compare-stock-step "$copy" "$step"
+          done > "$stock_steps"
+          jq -se --slurpfile rule "$rule" --slurpfile old output/expense/actual.json \
+            --slurpfile current "$RUNNER_TEMP/copy.json" '
+            [.[].step]==[6,7,10] and [.[].expected_revision]==[0,0,1] and
+            all(.[]; . as $row |
+              .schema=="rentgen.expense.stock-step/1" and .scenario_sha256==$rule[0].scenario_sha256 and
+              .line==92 and .original.source_sha256==$rule[0].source_sha256 and .edited.source_sha256==$rule[0].edited_sha256 and
+              .original.result==$current[0].trace.steps[$row.step-1] and .edited.result==$old[0].trace.steps[$row.step-1]) and
+            [.[].original.decision]==[112,68,112] and [.[].edited.decision]==[93,112,112] and
+            .[0].original.checks==.[0].edited.checks and .[0].original.checks==[
+              {sku:"SWITCH",requested_milli:2000,available_milli:24000},
+              {sku:"CABLE",requested_milli:107500,available_milli:107500}] and
+            .[1].original.revision_before==1 and .[1].original.posted_before==true and .[1].original.checks==[] and
+            .[1].edited.revision_before==0 and .[1].edited.posted_before==false and
+            [.[1].edited.checks[].sku]==["DUCT","SWITCH","CABLE"] and
+            [.[].original.reverses_step]==[null,null,6] and [.[].edited.reverses_step]==[null,null,7] and
+            .[2].original.checks==[] and .[2].edited.checks==[]' "$stock_steps"
           jq '.new_milli = 47501' rust/posting-core/fixtures/trial.json | "$cli" trial "$sample" - > "$RUNNER_TEMP/refused.json"
           if "$cli" trial-copy "$sample" "$RUNNER_TEMP/refused.json" > "$RUNNER_TEMP/blocked.json" 2> "$RUNNER_TEMP/refusal.txt"; then exit 1; fi
           test ! -s "$RUNNER_TEMP/blocked.json"

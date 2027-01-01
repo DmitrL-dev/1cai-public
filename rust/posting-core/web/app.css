@@ -645,7 +645,22 @@ dialog .actions { justify-content: flex-end; padding: 18px 0 0; border: 0; }
   #stock-rule-result { padding-inline: 9px; }
 }
 .rule-return { margin: 14px 0; scroll-margin-block: 12px; }
-.rule-return h3 { font-size: 15px; margin: 0 0 8px; }
+.rule-return h3 { font-size: 15px; margin: 0 0 8px; scroll-margin-block: 14px; }
+.step-picker { margin: 10px 0 12px; scroll-margin-block: 12px; }
+.step-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.step-actions select { flex: 1 1 190px; min-width: 0; max-width: 100%; font-size: 15px; }
+.step-actions button { font-size: 14px; min-height: 36px; padding: 6px 10px; }
+.step-actions button[aria-expanded="true"] { color: white; background: var(--blue); border-color: var(--blue); }
+.step-comparison { font-size: 14px; padding-top: 12px; }
+.step-comparison h4 { font-size: 16px; margin: 0 0 4px; scroll-margin-block: 12px; }
+.step-comparison .rule-sides { margin-top: 8px; }
+.step-side { display: flex; flex-direction: column; gap: 6px; padding: 12px; border-radius: 7px; background: white; font-variant-numeric: tabular-nums; }
+.step-side ol { margin: 0; padding-left: 22px; }
+.step-side [data-ok] { border-top: 1px solid var(--line); padding-top: 8px; margin-top: auto; }
+.step-side [data-ok] strong { color: var(--red); }
+.step-side [data-ok="true"] strong { color: var(--green); }
+.step-side [data-ok] small { display: block; margin: 3px 0; }
+.step-comparison [role="alert"] { color: var(--red); margin-top: 8px; }
 .rule-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(292px, 100%), 1fr)); gap: 8px; }
 .rule-side { font-size: 14px; padding: 10px 12px; border-radius: 7px; background: white; font-variant-numeric: tabular-nums; }
 .rule-side > span { font-size: 13px; color: var(--muted); }
