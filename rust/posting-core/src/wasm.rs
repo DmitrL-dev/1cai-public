@@ -85,6 +85,8 @@ pub extern "C" fn expense_execute(kind: u32, split: usize) -> usize {
                 .map(|text| json!({"ok":true, "scenario_json":text})),
             14 if report.is_empty() => crate::workspace::restore(scenario)
                 .map(|(text, trace)| json!({"ok":true, "workspace_json":text, "trace":trace})),
+            15 => crate::workspace::advance(scenario, report)
+                .map(|(text, trace)| json!({"ok":true, "workspace_json":text, "trace":trace})),
             _ => Err("INVALID_SCENARIO"),
         }
     } else {

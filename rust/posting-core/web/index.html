@@ -198,12 +198,14 @@
       <button id="paste-open" class="primary" hidden>Проверить и открыть</button>
     </div>
   </dialog>
-  <dialog id="replace-dialog" aria-labelledby="replace-title" aria-describedby="replace-info">
-    <h2 id="replace-title">Заменить текущий сценарий?</h2>
-    <p id="replace-info">При открытии сценария текущая история и черновики будут потеряны.</p>
+  <dialog id="replace-dialog" aria-labelledby="replace-title" aria-describedby="advance-info replace-info">
+    <h2 id="replace-title">Как открыть историю?</h2>
+    <p id="advance-info" role="status" hidden></p>
+    <p id="replace-info">«Заменить всё» удалит из формы текущую историю и незавершённые правки.</p>
     <div class="actions">
       <button id="replace-cancel" data-close>Отмена</button>
-      <button id="replace-confirm" class="primary">Заменить</button>
+      <button id="advance-history" class="primary" hidden>Обновить историю</button>
+      <button id="replace-confirm">Заменить всё</button>
     </div>
   </dialog>
   <dialog id="print-dialog" aria-labelledby="print-title">

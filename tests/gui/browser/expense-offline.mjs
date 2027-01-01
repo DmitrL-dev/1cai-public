@@ -43,6 +43,11 @@ const trialExpected = JSON.parse(trialBytes);
 const trialCopy = readFileSync(resolve(output, "trial-copy.json"));
 const workspaceInput = readFileSync(resolve(fixtures, "workspace.json"));
 const workspace = readFileSync(resolve(output, "workspace.json"), "utf8");
+const advanceHistory = readFileSync(resolve(output, "advance-history.json"));
+const advanced = readFileSync(resolve(output, "advanced-workspace.json"), "utf8");
+assert.deepEqual(JSON.parse(advanced), {...JSON.parse(workspace), scenario:JSON.parse(advanceHistory)});
+assert.deepEqual(execFileSync(cli, ["advance-workspace", "-", resolve(output,"advance-history.json")],
+  {input:workspace, timeout:10000}), Buffer.from(advanced));
 assert.equal(workspace, JSON.stringify(JSON.parse(workspaceInput)));
 assert.deepEqual(JSON.parse(workspace).scenario, expected.scenario);
 assert.deepEqual(execFileSync(cli, ["workspace", "-"], {input: workspaceInput, timeout:10000}), Buffer.from(workspace));
@@ -573,7 +578,7 @@ await openOffline("workbook-html", 1280, 970, async page => {
   await expect(frame.locator("#comparison")).toHaveAttribute("data-matched", "true");
   await frame.locator("#compare-close").click();
   await frame.locator("#lines input").first().fill("2,125");
-  const work = await pasteWorkspace(frame, workspace, true);
+  const work = await pasteWorkspace(frame, workspace, advanced, true);
   return {...work, workspace: hash(workspace), steps: 10, text_transfer: true, native_session: false, html: hash(unpacked),
     sandbox: "allow-scripts", focus_checked: ["replace", "inspect", "register", "impact", "trial", "compare"],
     trial_history_intact: true, trial_copy: hash(trialCopy), local_actions: ["new-key", "post-key", "new-click", "post-click"]};
@@ -664,9 +669,17 @@ for (const [name, width, height] of [["workspace", 1280, 940], ["workspace-narro
     const capture = async () => {
       screenshot = hash(await page.screenshot({path:resolve(output, name + ".png"), animations:"disabled"}));
     };
-    downloadedWorkspace = await saveEditedWorkspace(page, {raw:workspace, sample:expected.scenario, fits, capture});
+    let choice;
+    const captureChoice = async () => {
+      await fits();
+      choice = hash(await page.screenshot({path:resolve(output, name + "-choice.png"), animations:"disabled"}));
+    };
+    const result = await saveEditedWorkspace(page, {
+      raw:workspace, sample:expected.scenario, fits, capture, advanced, captureChoice,
+    });
+    downloadedWorkspace = result.bytes;
     return {steps:10, drafts:2, inspected:6, correction_revision:3, invalid_input_preserved:true,
-      history_intact:true, workspace:hash(downloadedWorkspace), screenshot};
+      history_intact:true, workspace:hash(downloadedWorkspace), screenshot, choice, advance:result.advance};
   });
 }
 
@@ -687,6 +700,7 @@ const receipt = {
   query_input: hash(queryInput), query: hash(queryBytes), print_form: hash(printBytes),
   trial_input: hash(trialInput), trial: hash(trialBytes), trial_copy: hash(trialCopy),
   workspace_input: hash(workspaceInput), workspace: hash(workspace),
+  advance_history: hash(advanceHistory), advanced_workspace: hash(advanced),
   application: hash(appBytes), replay_receipt: hash(replayBytes),
   correction_journal: hash(correctionBytes), prefix: hash(prefix), change: hash(change), corrected: hash(corrected),
   scenario: hash(scenario), expected: hash(readFileSync(resolve(fixtures, "expected.json"))),

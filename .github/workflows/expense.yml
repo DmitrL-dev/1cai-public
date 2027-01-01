@@ -182,6 +182,29 @@ jobs:
           code=0
           "$cli" workspace "$RUNNER_TEMP/stale-workspace.json" > "$RUNNER_TEMP/no-workspace" 2> "$RUNNER_TEMP/refusal" || code=$?
           test "$code" -eq 2 && test ! -s "$RUNNER_TEMP/no-workspace" && grep -Fxq INVALID_WORKSPACE "$RUNNER_TEMP/refusal" || exit 1
+          history=output/expense/advance-history.json
+          next=output/expense/advanced-workspace.json
+          jq -c '.commands += [
+            {"op":"post","document":"RN-004","expected_revision":0,"lines":[{"sku":"SOCKET","milli":1000}]},
+            {"op":"post","document":"RN-002","expected_revision":0,"lines":[{"sku":"SOCKET","milli":1000}]}
+          ]' "$sample" > "$history"
+          "$cli" advance-workspace "$work" "$history" > "$next"
+          jq -e --slurpfile old "$work" --slurpfile history "$history" '
+            . == ($old[0] | .scenario=$history[0]) and
+            (.scenario.commands | length)==12 and .inspected==6 and .correction.expected_revision==3
+          ' "$next" >/dev/null
+          "$cli" workspace "$next" | cmp - "$next"
+          "$cli" run "$history" > "$RUNNER_TEMP/advanced-report.json"
+          "$cli" run-bsl "$history" | cmp - "$RUNNER_TEMP/advanced-report.json"
+          jq -e '.trace.steps |
+            .[10].status=="OK" and .[11].status=="STALE_REVISION" and .[11].movements==[] and
+            [.[] | select(.document=="RN-004") | .revision]==[1] and
+            [.[11].balances[] | select(.sku=="SOCKET").milli]==[33000]
+          ' "$RUNNER_TEMP/advanced-report.json" >/dev/null
+          jq '.commands[10].document="RN-003"' "$history" > "$RUNNER_TEMP/conflicting-history.json"
+          code=0
+          "$cli" advance-workspace "$work" "$RUNNER_TEMP/conflicting-history.json" > "$RUNNER_TEMP/no-advance" 2> "$RUNNER_TEMP/refusal" || code=$?
+          test "$code" -eq 2 && test ! -s "$RUNNER_TEMP/no-advance" && grep -Fxq WORKSPACE_REVISION_CHANGED "$RUNNER_TEMP/refusal" || exit 1
           copy=output/expense/trial-copy.json
           "$cli" trial-copy "$sample" output/expense/trial.json > "$copy"
           test "$(sha256sum "$copy" | cut -d' ' -f1)" = "$(jq -er .trial_sha256 output/expense/trial.json)"
@@ -853,6 +876,16 @@ jobs:
           stale["correction"]["expected_revision"] = 2
           refused = subprocess.run([exe, "workspace", "-"], input=json.dumps(stale).encode(), capture_output=True, timeout=20)
           assert refused.returncode == 2 and not refused.stdout and refused.stderr == b"INVALID_WORKSPACE\n"
+          history = golden / "advance-history.json"
+          advanced = golden / "advanced-workspace.json"
+          command = [exe, "advance-workspace", workspace_input]
+          update = subprocess.run([*command, history], capture_output=True, check=True, timeout=20)
+          assert not update.stderr and update.stdout == advanced.read_bytes()
+          assert json.loads(update.stdout) == dict(json.loads(workspace.read_bytes()), scenario=json.loads(history.read_bytes()))
+          conflict = json.loads(history.read_bytes())
+          conflict["commands"][10]["document"] = "RN-003"
+          refused = subprocess.run([*command, "-"], input=json.dumps(conflict).encode(), capture_output=True, timeout=20)
+          assert refused.returncode == 2 and not refused.stdout and refused.stderr == b"WORKSPACE_REVISION_CHANGED\n"
           query_input = Path("fixtures/query.json")
           assert run("query", query_input) == (golden / "query.json").read_bytes()
           assert run("transfer-plan", "fixtures/expected.json", "SYNTH") == (golden / "transfer-plan.json").read_bytes()
@@ -881,6 +914,7 @@ jobs:
                      query_input=sha(query_input), query=sha(golden/"query.json"),
                      trial_input=sha(trial_input), trial=sha(trial_path), trial_copy=sha(trial_copy),
                      workspace_input=sha(workspace_input), workspace=sha(workspace),
+                     advance_history=sha(history), advanced_workspace=sha(advanced),
                      transfer_plan=sha(golden/"transfer-plan.json"), print_form=sha(golden/"print-form.json"),
                      replay_receipt=sha(golden/"replay-receipt.json"), application=sha(golden/"application.json"),
                      change_sha256=sha(change), prefix_sha256=sha(before),

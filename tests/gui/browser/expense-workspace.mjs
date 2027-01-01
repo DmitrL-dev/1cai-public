@@ -57,7 +57,80 @@ async function preview(form, raw, sandbox = false) {
   await expect(form.locator("#workspace-json")).toBeHidden();
 }
 
-export async function saveEditedWorkspace(page, {raw, sample, fits, capture}) {
+// The file picker and the text-only embedded field use the same Rust gate.
+// A choice to replace is distinct from accepting a continuation.
+async function advanceWorkspace(form, raw, advanced, captureChoice = null) {
+  const original = JSON.parse(raw);
+  const after = JSON.parse(advanced);
+  const next = structuredClone(original.scenario);
+  const issue = document => ({op:"post",document,expected_revision:0,lines:[{sku:"SOCKET",milli:1000}]});
+  next.commands.push(issue("RN-004"), issue("RN-002"));
+  assert.deepEqual(after, {...original, scenario:next});
+  const open = async value => {
+    const text = JSON.stringify(value);
+    if (captureChoice) {
+      await form.setInputFiles("#file", {name:"history.json", mimeType:"application/json", buffer:Buffer.from(text)});
+    } else {
+      await form.locator("#copy-open").click();
+      await form.locator("#paste-mode").click();
+      await form.locator("#paste-json").fill(text);
+      await form.locator("#paste-open").press("Enter");
+    }
+    await expect(form.locator("#replace-cancel")).toBeFocused();
+  };
+  const action = form.locator("#advance-history");
+  const info = form.locator("#advance-info");
+  const cancel = async () => {
+    await form.locator("#replace-cancel").click();
+    if (!captureChoice) await form.locator("#copy-close").click();
+    await intact(form, original);
+  };
+  const conflict = structuredClone(original.scenario);
+  conflict.commands.push(issue("RN-003"), {op:"cancel",document:"RN-003",expected_revision:1,lines:[]});
+  const altered = structuredClone(next);
+  altered.commands[1].lines[0].milli = 2000;
+  for (const [scenario, message] of [[conflict,"Ревизия RN-003 изменилась с 0 до 2"],[altered,"начальные остатки"],[original.scenario,"Новых шагов нет"]]) {
+    await open(scenario);
+    await expect(action).toBeHidden();
+    await expect(info).toContainText(message);
+    await cancel();
+  }
+  await open(next);
+  await expect(action).toBeVisible();
+  await expect(info).toContainText("с 10 до 12");
+  await expect(info).toContainText("Исправление останется открытым");
+  assert.ok(await form.locator("#replace-dialog").evaluate(n => n.scrollWidth <= n.clientWidth));
+  if (captureChoice) await captureChoice();
+  await cancel();
+  await open(next);
+  await action.press("Enter");
+  await expect(form.locator("#replace-dialog")).toBeHidden();
+  await expect(form.locator("#copy-dialog")).toBeHidden();
+  await expect(form.locator("#notice")).toContainText("История обновлена. Всего шагов — 12. Черновиков в форме — 2.");
+  await expect(form.locator("#history button")).toHaveCount(12);
+  await expect(form.locator("#history button[data-step='6']")).toHaveAttribute("aria-current","step");
+  await expect(form.locator("#revision")).toHaveText("3");
+  await expect(form.locator("#correction-apply")).toBeEnabled();
+  assert.deepEqual(await rows(form), original.correction.rows);
+  await form.locator("#workspace-open").click();
+  await expect(form.locator("#workspace-step")).toHaveText("6 из 12");
+  await form.locator("#workspace-show").click();
+  await expect(form.locator("#workspace-json")).toHaveValue(advanced);
+  await form.locator("#workspace-close").click();
+  await form.locator("#history button[data-step='12']").click();
+  await expect(form.locator("#status")).toHaveAttribute("data-status","STALE_REVISION");
+  await expect(form.locator("#balances [data-sku='SOCKET'] [data-milli='33000']")).toHaveCount(1);
+  await exportScenario(form, next);
+  // Restore the original file through an explicit replacement. Draft copies
+  // are never offered as a source for an automatic history update.
+  await open(original);
+  await expect(action).toBeHidden();
+  await form.locator("#replace-confirm").click();
+  await intact(form, original);
+  return {steps:12, inspected:6, socket_milli:33000, revision:3, refusals:3, retained:true};
+}
+
+export async function saveEditedWorkspace(page, {raw, sample, fits, capture, advanced, captureChoice}) {
   const expected = JSON.parse(raw);
   assert.deepEqual(expected.scenario, sample);
   await page.click("#workspace-open");
@@ -100,10 +173,11 @@ export async function saveEditedWorkspace(page, {raw, sample, fits, capture}) {
   await page.click("#workspace-close");
   await intact(page, expected);
   await exportScenario(page, sample);
-  return bytes;
+  const advance = await advanceWorkspace(page, raw, advanced, captureChoice);
+  return {bytes, advance};
 }
 
-export async function pasteWorkspace(form, raw, sandbox = false) {
+export async function pasteWorkspace(form, raw, advanced, sandbox = false) {
   const expected = JSON.parse(raw);
   await form.locator("#copy-open").click();
   await form.locator("#paste-mode").click();
@@ -122,6 +196,7 @@ export async function pasteWorkspace(form, raw, sandbox = false) {
   await preview(form, raw, sandbox);
   await form.locator("#workspace-close").click();
   await exportScenario(form, expected.scenario);
+  const advance = await advanceWorkspace(form, raw, advanced);
   await form.locator("#correction-discard").click();
   await expect(form.locator("#lines input").first()).toHaveValue("6");
   await expect(form.locator("#history button")).toHaveCount(10);
@@ -139,7 +214,7 @@ export async function pasteWorkspace(form, raw, sandbox = false) {
   await expect(form.locator("#workspace-step-document")).toBeEmpty();
   await form.locator("#workspace-close").click();
   await exportScenario(form, expected.scenario);
-  return {workspace_matched:true, drafts_preserved:true, unsubmitted:true};
+  return {advance, workspace_matched:true, drafts_preserved:true, unsubmitted:true};
 }
 
 async function splitWorkspace(page, original) {

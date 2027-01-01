@@ -1805,6 +1805,46 @@
     } else notice("Сценарий открыт. Шагов в истории — " + report.trace.steps.length + ".");
   }
 
+  function prepareAdvance(result, raw) {
+    const blocked = message => ({ message });
+    if (number.value !== active) return blocked("Проверьте номер накладной перед обновлением истории.");
+    const original = pendingCopy();
+    if (original.drafts.length > draftLimit)
+      return blocked("Сохраните черновики по частям перед заменой истории.");
+    try {
+      const input = JSON.stringify(original);
+      const checked = window.expenseAdvanceWorkspace(input, raw);
+      if (checked?.error === "WORKSPACE_REVISION_CHANGED") {
+        for (const code of [active, ...original.drafts.map(d => d.document)]) {
+          const before = lastStep(code)?.revision ?? 0;
+          const after = result.report.trace.steps.findLast(step => step.document === code)?.revision ?? 0;
+          if (before !== after) return blocked("Ревизия " + code + " изменилась с " + before + " до " + after +
+            ". Отмените открытие и сохраните свою рабочую копию через «Черновики».");
+        }
+      }
+      if (checked?.ok !== true) {
+        const reasons = {
+          WORKSPACE_DIVERGED: "В файле другой склад, начальные остатки или история. Сохранить черновики при замене нельзя.",
+          WORKSPACE_UNCHANGED: "Новых шагов нет. Чтобы оставить свои правки, нажмите «Отмена».",
+          WORKSPACE_REVISION_CHANGED: "Ревизия открытой накладной или одного из черновиков изменилась. Сначала сохраните свою рабочую копию.",
+          WORKSPACE_CORRECTION_LIMIT: "В новой истории не осталось двух свободных шагов для исправления.",
+          INVALID_WORKSPACE: "Не удалось сохранить все поля. Проверьте строки в разделе «Черновики».",
+        };
+        return blocked(reasons[checked?.error] || "Не удалось проверить продолжение истории.");
+      }
+      const { scenario, trace } = result.report;
+      const work = JSON.parse(checked.workspace_json);
+      const expected = { ...original, scenario, inspected: original.inspected || trace.steps.length };
+      if (!sameCopy(work, expected) || !sameCopy(checked.trace, trace))
+        return blocked("Результаты проверки разошлись. История не обновлена.");
+      return { input, work, message: "Можно обновить историю с " + original.scenario.commands.length +
+        " до " + trace.steps.length + " шагов и сохранить ввод. Черновиков — " + work.drafts.length +
+        (work.correction ? ". Исправление останется открытым." : ".") };
+    } catch {
+      return blocked("Не удалось проверить продолжение истории.");
+    }
+  }
+
   function importScenario(raw) {
     // Pass the original text to both strict readers. Parsing the outer object
     // in JS first would discard duplicate fields before Rust could reject them.
@@ -1823,18 +1863,40 @@
       }
     }
     if (canReplaceDirectly()) return openValidated(result);
-    replacement = result;
+    const advance = result.workspace ? null : prepareAdvance(result, raw);
+    replacement = { result, advance };
+    byId("replace-title").textContent = result.workspace ? "Открыть рабочую копию?" : "Как открыть историю?";
+    byId("advance-info").hidden = !advance;
+    byId("advance-info").textContent = advance?.message || "";
+    byId("advance-history").hidden = !advance?.work;
+    byId("replace-confirm").disabled = false;
     byId("replace-info").textContent = result.workspace ?
-      "Текущая история и черновики будут заменены данными из рабочей копии. Незавершённые строки останутся без проведения." :
-      "При открытии сценария текущая история и черновики будут потеряны.";
+      "«Заменить всё» откроет рабочую копию вместо текущей истории и черновиков. Новых движений не будет." :
+      "«Заменить всё» удалит из формы текущую историю и незавершённые правки.";
     openDialog(replaceDialog, "replace-cancel");
   }
 
   replaceDialog.addEventListener("close", () => {
     if (!replaceDialog.open) replacement = null;
   });
+  byId("advance-history").addEventListener("click", () => {
+    if (!replaceDialog.open || !replacement?.advance?.work) return;
+    const { result, advance } = replacement;
+    if (number.value !== active || JSON.stringify(pendingCopy()) !== advance.input) {
+      byId("advance-info").textContent = "Ввод изменился. Отмените открытие и выберите файл заново.";
+      byId("advance-history").hidden = true;
+      byId("replace-confirm").disabled = true;
+      byId("replace-cancel").focus();
+      replacement = null;
+      return;
+    }
+    replaceDialog.close();
+    openValidated({ ...result, workspace: advance.work });
+    notice("История обновлена. Всего шагов — " + report.trace.steps.length +
+      ". Черновиков в форме — " + drafts.size + "." + (correction ? " Исправление не применено." : ""));
+  });
   byId("replace-confirm").addEventListener("click", () => {
-    const result = replacement;
+    const result = replacement?.result;
     replaceDialog.close();
     if (result) openValidated(result);
   });

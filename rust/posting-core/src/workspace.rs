@@ -63,15 +63,18 @@ fn valid_rows(rows: &[Row]) -> bool {
         })
 }
 
-/// Return the canonical portable copy and a separately derived, read-only trace.
-/// Never accept a supplied trace, movements or balances as a source of truth.
-pub fn restore(raw: &[u8]) -> Result<(String, Trace), &'static str> {
+fn validated(raw: &[u8]) -> Result<(Workspace, Trace), &'static str> {
     let work: Workspace = decode(raw, MAX_SCENARIO).ok_or(INVALID)?;
+    let trace = ledger::run(&work.scenario).map_err(|_| INVALID)?;
+    validate(&work, &trace)?;
+    Ok((work, trace))
+}
+
+fn validate(work: &Workspace, trace: &Trace) -> Result<(), &'static str> {
     if work.schema != SCHEMA || !ledger::valid_code(&work.active) || work.drafts.len() > MAX_DRAFTS
     {
         return Err(INVALID);
     }
-    let trace = ledger::run(&work.scenario).map_err(|_| INVALID)?;
     let n = trace.steps.len();
     if work.inspected > n || (work.inspected == 0) != (n == 0) {
         return Err(INVALID);
@@ -108,11 +111,65 @@ pub fn restore(raw: &[u8]) -> Result<(String, Trace), &'static str> {
             return Err(INVALID);
         }
     }
-    let copy = serde_json::to_string(&work).map_err(|_| INVALID)?;
+    Ok(())
+}
+
+fn encode(work: &Workspace) -> Result<String, &'static str> {
+    let copy = serde_json::to_string(work).map_err(|_| INVALID)?;
     if copy.len() > MAX_SCENARIO {
         return Err(INVALID);
     }
-    Ok((copy, trace))
+    Ok(copy)
+}
+
+/// Return the canonical portable copy and a separately derived, read-only trace.
+/// Never accept a supplied trace, movements or balances as a source of truth.
+pub fn restore(raw: &[u8]) -> Result<(String, Trace), &'static str> {
+    let (work, trace) = validated(raw)?;
+    Ok((encode(&work)?, trace))
+}
+
+/// Replace only the history with a strict continuation. A matching stock
+/// balance does not establish ancestry: failed commands and line order count.
+/// Revisions protect even drafts whose document was posted and then cancelled.
+pub fn advance(raw: &[u8], history: &[u8]) -> Result<(String, Trace), &'static str> {
+    let (mut work, before) = validated(raw)?;
+    let crate::model::Report { scenario, trace } = crate::replay(history)?;
+    let old = &work.scenario;
+    if scenario.schema != old.schema
+        || scenario.warehouse != old.warehouse
+        || scenario.opening != old.opening
+        || !scenario.commands.starts_with(&old.commands)
+    {
+        return Err("WORKSPACE_DIVERGED");
+    }
+    if scenario.commands.len() == old.commands.len() {
+        return Err("WORKSPACE_UNCHANGED");
+    }
+    let revision = |steps: &Trace, document: &str| {
+        steps
+            .steps
+            .iter()
+            .rev()
+            .find(|s| s.document == document)
+            .map_or(0, |s| s.revision)
+    };
+    for document in
+        std::iter::once(&work.active).chain(work.drafts.iter().map(|draft| &draft.document))
+    {
+        if revision(&before, document) != revision(&trace, document) {
+            return Err("WORKSPACE_REVISION_CHANGED");
+        }
+    }
+    if work.correction.is_some() && trace.steps.len() + 2 > ledger::MAX_COMMANDS {
+        return Err("WORKSPACE_CORRECTION_LIMIT");
+    }
+    work.scenario = scenario;
+    if work.inspected == 0 {
+        work.inspected = trace.steps.len();
+    }
+    validate(&work, &trace)?;
+    Ok((encode(&work)?, trace))
 }
 
 #[cfg(test)]

@@ -72,6 +72,9 @@ const trialCopy = verified(artifact("trial-copy.json"), receipt.trial_copy);
 assert.equal(receipt.trial_copy, trial.trial_sha256);
 const workspace = verified(artifact("workspace.json"), receipt.workspace);
 assert.equal(workspace, JSON.stringify(JSON.parse(verified(fixture("workspace.json"), receipt.workspace_input))));
+const advanced = verified(artifact("advanced-workspace.json"), receipt.advanced_workspace);
+assert.deepEqual(JSON.parse(advanced), {...JSON.parse(workspace),
+  scenario:JSON.parse(verified(artifact("advance-history.json"), receipt.advance_history))});
 assert.deepEqual(trialInput, {step: 6, line: 3, new_milli: 47500});
 assert.deepEqual(trial, JSON.parse(readFileSync(fixture("trial-expected.json"), "utf8")));
 assert.equal(trial.scenario_sha256, proof.scenario_sha256);
@@ -463,7 +466,7 @@ async function exercise(page) {
     lines: [{sku: "CABLE", milli: 1}, {sku: "SOCKET", milli: 4000}],
   }]});
   await page.click("#copy-close");
-  const work = await pasteWorkspace(page, workspace);
+  const work = await pasteWorkspace(page, workspace, advanced);
   return {
     ...work,
     text_steps: steps.length, rejection_step: rejection, rejection_line: decision, full_fragment: true,
@@ -543,6 +546,7 @@ try {
     query_input: receipt.query_input, query: receipt.query, print_form: receipt.print_form,
     trial_input: receipt.trial_input, trial: receipt.trial, trial_copy: receipt.trial_copy,
     workspace_input: receipt.workspace_input, workspace: receipt.workspace,
+    advance_history: receipt.advance_history, advanced_workspace: receipt.advanced_workspace,
     application: receipt.application, replay_receipt: receipt.replay_receipt,
     corrected: receipt.corrected, correction_journal: receipt.correction_journal,
     native_session: false, offline: true, requests, page_errors: pageErrors, checks,

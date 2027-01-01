@@ -39,9 +39,12 @@
       return {ok: false, error: "INVALID_STEP"};
     if (action === 4 && (!observed.every(n => Number.isInteger(n) && n >= 0 && n <= 64)
         || observed[0] > observed[1])) return {ok: false, error: "INVALID_RANGE"};
+    if (action === 15 && (typeof observed !== "string" || observed.length > 262144))
+      return {ok: false, error: "INVALID_SCENARIO"};
     let report = new Uint8Array();
-    if (action === 1 || action === 6 || action === 7 || action === 8 || action === 10 || action === 12 || action === 13)
+    if ([1, 6, 7, 8, 10, 12, 13, 15].includes(action))
       report = encode.encode(observed);
+    if (action === 15 && report.length > 262144) return {ok: false, error: "INVALID_SCENARIO"};
     if (action === 7 && report.length > 16384) return {ok: false, error: "INVALID_CORRECTION"};
     if (action === 8 && report.length > 16384) return {ok: false, error: "INVALID_QUERY"};
     if (action === 12 && report.length > 16384) return {ok: false, error: "INVALID_TRIAL"};
@@ -65,6 +68,7 @@
 
   window.expenseRunText = raw => call(raw, null, 0);
   window.expenseWorkspace = raw => call(raw, null, 14);
+  window.expenseAdvanceWorkspace = (raw, history) => call(raw, history, 15);
   window.expenseRun = scenario => call(JSON.stringify(scenario), null, 0);
   window.expenseInspect = scenario => call(JSON.stringify(scenario), null, 2);
   window.expenseDebug = (scenario, step) => call(JSON.stringify(scenario), step, 3);
