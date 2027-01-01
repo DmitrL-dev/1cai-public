@@ -32,9 +32,12 @@ def init(self, *args, **kwargs):
         if fn is not None:
             setattr(self, key, counter(fn, name))
 Session.__init__ = init
-runpy.run_path(sys.argv[0], run_name="__main__")
-with open(output, "x", encoding="ascii") as stream:
-    json.dump(counts, stream)
+try:
+    runpy.run_path(sys.argv[0], run_name="__main__")
+finally:
+    # The CLI launcher raises SystemExit even after a successful read.
+    with open(output, "x", encoding="ascii") as stream:
+        json.dump(counts, stream)
 """
 
 

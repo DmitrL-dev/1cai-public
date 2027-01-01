@@ -2,7 +2,9 @@
 from contextlib import ExitStack
 import errno
 import hashlib
+import json
 import os
+import subprocess
 from pathlib import Path, PurePosixPath
 import sys
 
@@ -25,6 +27,26 @@ def reader(tmp_path):
 @pytest.fixture
 def factory(reader):
     return reader.bind_directory
+
+
+@pytest.mark.parametrize("argument,code", [("--help", 0), ("unknown-command", 2)])
+def test_path_counter_observes_exit_without_changing_the_cli(tmp_path, argument, code):
+    from native_frame_pairs import _launcher
+    from native_path_pairs import COUNTS
+
+    launcher = _launcher(tmp_path)
+    root = Path(__file__).resolve().parents[2]
+    marks = tmp_path / "counts.json"
+
+    def launch(*args):
+        return subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", *args, launcher, argument],
+                              cwd=tmp_path, capture_output=True, timeout=60)
+
+    baseline = launch()
+    observed = launch("-c", COUNTS, root, marks)
+    assert observed.returncode == baseline.returncode == code
+    assert (observed.stdout, observed.stderr) == (baseline.stdout, baseline.stderr)
+    assert json.loads(marks.read_bytes()) == dict(sessions=0, split=0, depth=0)
 
 
 def test_native_lexical_parts_match_posix_without_changing_the_inventory(reader):

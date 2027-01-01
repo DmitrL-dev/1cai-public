@@ -1,0 +1,139 @@
+{
+  "schema": 1,
+  "source": "dc5b45cf45b31669b55926df6a8e1dfe0b89e527",
+  "tree": "8df78a11eaa1b62623421480dbd6c40ae1edc11d",
+  "run": 53091231829,
+  "attempt": 1,
+  "workflow_passed": false,
+  "scope": "Synthetic sources only. Path measurements incomplete. Only the separate Linux rebuild is accepted here.",
+  "jobs": [
+    {
+      "id": 164403009318,
+      "name": "snapshot (macos-15)",
+      "conclusion": "failure",
+      "failure": "FileNotFoundError: before-calls-1.json"
+    },
+    {
+      "id": 164403009447,
+      "name": "snapshot (ubuntu-24.04)",
+      "conclusion": "failure",
+      "failure": "FileNotFoundError: before-calls-1.json"
+    },
+    {
+      "id": 164403009543,
+      "name": "snapshot (macos-15-intel)",
+      "conclusion": "failure",
+      "failure": "FileNotFoundError: before-calls-1.json"
+    },
+    {
+      "id": 164403009558,
+      "name": "linux-rebuild",
+      "conclusion": "success"
+    }
+  ],
+  "measurement_accepted": false,
+  "case": "tests/unit/test_native_snapshot_cost.py::test_same_cli_read_and_saved_bytes_on_a_full_snapshot",
+  "rebuild": {
+    "artifact": {
+      "id": 18381938198,
+      "name": "linux-rebuild-x64",
+      "bytes": 2480,
+      "sha256": "854edd956a0c826f9e5c2f9cfb02b12d8938fc61cf0555df5b6ad45f026c3044"
+    },
+    "recipe_sha256": "81e624c2d92452ac863423a2387e003da9ebc90e4bc3330b25085123e11ea1b2",
+    "files": 1024,
+    "layout_samples": 48,
+    "cost": [
+      {
+        "control": true,
+        "workspace": false,
+        "local_sources": 18,
+        "bytes": 3728736,
+        "checkout": 20,
+        "cargo": 57,
+        "mapped_source": 0,
+        "mapped_registry": 0,
+        "slot": "raw-root",
+        "sha256": "13034b38afbd6a3fa9b6bd1a9933c615d0aa4bc4dbde4b38a14887e68f34ee97",
+        "elapsed_ms": 37470,
+        "peak_rss_bytes": 597094400
+      },
+      {
+        "control": false,
+        "workspace": false,
+        "local_sources": 18,
+        "bytes": 3727568,
+        "checkout": 0,
+        "cargo": 0,
+        "mapped_source": 20,
+        "mapped_registry": 58,
+        "slot": "prefixes-nested",
+        "sha256": "aeb144a69681e7b665153b53c8017c41562cca58e53e0d1e52444589215fff78",
+        "elapsed_ms": 37180,
+        "peak_rss_bytes": 596148224
+      },
+      {
+        "control": false,
+        "workspace": true,
+        "local_sources": 23,
+        "bytes": 3727464,
+        "checkout": 0,
+        "cargo": 0,
+        "mapped_source": 10,
+        "mapped_registry": 57,
+        "slot": "mapped-nested",
+        "sha256": "8161ed198e63232858e1ea98aa20fdc34c529bcd8b2ce79feb2af22d4e772e4c",
+        "elapsed_ms": 37420,
+        "peak_rss_bytes": 596332544
+      },
+      {
+        "control": false,
+        "workspace": true,
+        "local_sources": 23,
+        "bytes": 3727464,
+        "checkout": 0,
+        "cargo": 0,
+        "mapped_source": 10,
+        "mapped_registry": 57,
+        "slot": "mapped-root",
+        "sha256": "8161ed198e63232858e1ea98aa20fdc34c529bcd8b2ce79feb2af22d4e772e4c",
+        "elapsed_ms": 37050,
+        "peak_rss_bytes": 596533248
+      },
+      {
+        "control": false,
+        "workspace": false,
+        "local_sources": 18,
+        "bytes": 3727248,
+        "checkout": 0,
+        "cargo": 0,
+        "mapped_source": 20,
+        "mapped_registry": 57,
+        "slot": "prefixes-root",
+        "sha256": "cb16704586172715e10dfe3fe77619436661bbcd0350595576512841c048e204",
+        "elapsed_ms": 36400,
+        "peak_rss_bytes": 594554880
+      },
+      {
+        "control": true,
+        "workspace": false,
+        "local_sources": 18,
+        "bytes": 3729272,
+        "checkout": 20,
+        "cargo": 58,
+        "mapped_source": 0,
+        "mapped_registry": 0,
+        "slot": "raw-nested",
+        "sha256": "9086c66bf5063e107e9241c60dcf6ddb4d2430541613433975de66c4f8b3bf88",
+        "elapsed_ms": 36550,
+        "peak_rss_bytes": 596107264
+      }
+    ],
+    "builds": {
+      "raw-root": "13034b38afbd6a3fa9b6bd1a9933c615d0aa4bc4dbde4b38a14887e68f34ee97",
+      "mapped-root": "8161ed198e63232858e1ea98aa20fdc34c529bcd8b2ce79feb2af22d4e772e4c",
+      "raw-nested": "9086c66bf5063e107e9241c60dcf6ddb4d2430541613433975de66c4f8b3bf88",
+      "mapped-nested": "8161ed198e63232858e1ea98aa20fdc34c529bcd8b2ce79feb2af22d4e772e4c"
+    }
+  }
+}
