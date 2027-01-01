@@ -38,17 +38,14 @@ jobs:
           PYTHONUTF8: '1'
         run: |
           New-Item -ItemType Directory -Force output | Out-Null
-          $contracts = @(
-            'tests/unit/test_runtime_pins.py'
-            'tests/unit/test_owned_attempt.py'
-            'tests/unit/test_service_scm_delivery.py'
+          $editorContracts = @(
             'tests/unit/test_expense_window.py::test_paired_editor_requires_both_launch_identities_and_each_refusal'
             'tests/unit/test_expense_window.py::test_observation_schema_precedes_stop_method_checks'
             'tests/unit/test_expense_window.py::test_original_snapshot_requires_a_distinct_launch_and_checks_the_previous_source'
             'tests/unit/test_expense_window.py::test_real_editor_uses_same_run_adapter_without_workspace_program'
             'tests/unit/test_expense_portable_cli.py'
           )
-          python -m pytest -q --tb=short @contracts --junitxml=output/python-contracts.xml
+          python -m pytest -q --tb=short tests/unit/test_runtime_pins.py tests/unit/test_owned_attempt.py tests/unit/test_service_scm_delivery.py @editorContracts --junitxml=output/python-contracts.xml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest -q --tb=short -n 3 --dist=loadfile --max-worker-restart=0 --junitxml=output/python-contracts.xml
       - name: Upload Python contract report

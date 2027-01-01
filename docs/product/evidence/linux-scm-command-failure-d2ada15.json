@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "source": "d2ada1563d158afe9c3f73b6701fbe0f7c2ed0c8",
+  "tree": "d58d9cd6d0dbc4d67f40185b0f56d44e361eaa1e",
+  "run": 53174354910,
+  "attempt": 1,
+  "linux": {
+    "3.11": {
+      "artifact": {
+        "id": 18417416850,
+        "name": "experimental-linux-python-3.11",
+        "bytes": 160473,
+        "sha256": "eb46cd3a0936b0841c339dcc181f1b4f630c5b78db0a421b8fbf06aae561d02d"
+      },
+      "job": 164663426630,
+      "xml": "51d7d517abde88dc6392c00f1b8ecd2c201d4fe939676296fe82cc5b3f32d4a0",
+      "preflight": "b581ff64901dd250562331cc67f7fa0c9bde13ff1806b65710aad6359b15cd2f",
+      "preflight_passed": 11,
+      "counts": {
+        "errors": 0,
+        "failed": 1,
+        "skipped": 1128,
+        "passed": 6314
+      },
+      "subtests": 96,
+      "new_failures": [
+        "tests.unit.test_service_scm_delivery::test_workflow_keeps_scm_separate_and_retains_failure_evidence"
+      ]
+    },
+    "3.12": {
+      "artifact": {
+        "id": 18416882201,
+        "name": "experimental-linux-python-3.12",
+        "bytes": 159205,
+        "sha256": "4b8b0317b0750bbdca83ea88d6c28c360f247aed320afe5796a0ca4225e8f63a"
+      },
+      "job": 164663427098,
+      "xml": "85ea37d311cc7ac117b921a46537caf0fe162422575d2ddc7c8b6c79ce5329c6",
+      "preflight": "d6d31caad23c18ad1eb7a96d8d951dcc36639e3bbb9ea3b273d4e6bd17de8dce",
+      "preflight_passed": 11,
+      "counts": {
+        "errors": 0,
+        "failed": 1,
+        "skipped": 1129,
+        "passed": 6313
+      },
+      "subtests": 96,
+      "new_failures": [
+        "tests.unit.test_service_scm_delivery::test_workflow_keeps_scm_separate_and_retains_failure_evidence"
+      ]
+    }
+  },
+  "installed": false,
+  "saved_window": false
+}

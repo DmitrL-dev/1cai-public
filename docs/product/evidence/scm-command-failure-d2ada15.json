@@ -1,0 +1,34 @@
+{
+  "source": "d2ada1563d158afe9c3f73b6701fbe0f7c2ed0c8",
+  "tree": "d58d9cd6d0dbc4d67f40185b0f56d44e361eaa1e",
+  "run": 53174355009,
+  "job": 164663426703,
+  "artifact": {
+    "id": 18415047300,
+    "name": "python-contract-report",
+    "bytes": 2454,
+    "sha256": "f9dcfd018a86c6485808993b1b2258c71bf5f9b8794bf74648608d138a1b3aac"
+  },
+  "totals": {
+    "passed": 105,
+    "skipped": 0,
+    "extra": 0,
+    "failed": 1
+  },
+  "error": "AssertionError: assert 'tests/unit/test_service_scm_delivery.py' in 'python -m pytest -q --tb=short @contracts --junitxml=output/python-contracts.xml'",
+  "test": "test_workflow_keeps_scm_separate_and_retains_failure_evidence",
+  "line": 141,
+  "selected": {
+    "test_runtime_pins": 33,
+    "test_owned_attempt": 15,
+    "test_service_scm_delivery": 47,
+    "test_expense_window": 5,
+    "test_expense_portable_cli": 6
+  },
+  "full_suite_started": false,
+  "skipped_steps": [
+    "Companion contracts",
+    "Private pipe and runtime download controls",
+    "Scanner tests"
+  ]
+}
