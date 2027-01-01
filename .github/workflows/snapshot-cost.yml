@@ -598,8 +598,24 @@ jobs:
                   (if $os=="macOS" then .parts.host_acl.calls>=.parts.private.calls else true end) and
                   .parts.graph.calls==1 and .parts.manifest.calls==1 and .parts.prepare.calls==1 and
                   ([.parts[].ns]|add)+.other_ns==.enter_ns);
+              def grouped($cli;$library):
+                .frames as $frames |
+                (.scope|digest) and .module_sha256==$library and
+                ($frames|keys)==["single","split"] and
+                $frames.single==[($cli|{selected,raw_bytes,frame_bytes,frame_sha256})] and
+                ($frames.split|length)==4 and
+                all($frames.split[]; .selected==8 and .raw_bytes==65640 and .frame_bytes==91811 and
+                  (.frame_sha256|digest) and .frame_sha256!=$cli.frame_sha256) and
+                ([$frames.split[].frame_sha256]|unique|length)==4 and
+                ([$frames.split[].raw_bytes]|add)==$cli.raw_bytes and
+                ([.samples[] | [.trial,.name]] == [range(1;7) as $t |
+                  (if $t%2==1 then "split","single" else "single","split" end) | [$t,.]]) and
+                all(.samples[];
+                  (.processes|type)=="array" and [.processes[].frame_sha256]==[$frames[.name][].frame_sha256] and
+                  all(.processes[]; (.ns|positive) and (.rss_bytes|positive)) and
+                  .ns==([.processes[].ns]|add) and .rss_bytes==([.processes[].rss_bytes]|max));
               .snapshot as $snapshot | .library as $library | .inventory_pairs |
-              .schema==4 and .observer_sha256==$observer and (.observer_sha256|digest) and
+              .schema==5 and .observer_sha256==$observer and (.observer_sha256|digest) and
               ((.opening_platform=="darwin" and $os=="macOS") or (.opening_platform=="linux" and $os=="Linux")) and
               .opening_observer_sha256==$timer and .opening_reader_sha256==$reader and
               all((.opening_observer_sha256,.opening_reader_sha256);digest) and
@@ -608,6 +624,7 @@ jobs:
               (.cli | .files==1024 and .snapshot==$snapshot and (.snapshot|digest) and
                 .raw_bytes==262560 and .raw_sha256=="bfb8a4848826afa400393c741aa4957a98784502a09018fed44552c5d2d5468f" and
                 .frame_bytes==366444 and pairs(false) and phases and opening) and
+              (.cli as $cli | .grouped | grouped($cli;$library)) and
               (.synthetic_inventory | .files==100000 and
                 .snapshot=="9c604d47c5d9c00e269defaa80f64fd6745e2c8c9604293d24cffa5211d19a5c" and
                 .raw_bytes==96 and .raw_sha256=="467ba9bc62c80ae7696ee789172d4c43d1ff38a73cd8e35d4670eda4b5c4744d" and

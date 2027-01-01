@@ -132,6 +132,60 @@ def _pairs(directory, generation, registry, paths, builds, *, memory, diagnostic
                 frame_bytes=len(expected), frame_sha256=sha256(expected).hexdigest(), samples=rows)
 
 
+def _grouped_requests(directory, generation, registry, paths, build, cli):
+    """Same module, references and order. Each group starts a fresh CLI."""
+    from native_frame_pairs import FRAME_LIMIT, REQUEST_ID, _check_module, _launcher, _peak
+    from native_frame_width import _request
+    from scripts.verification.verify_linux_capture_delivery import run
+
+    source, digest = build
+    snapshot = generation.snapshot
+    scope = sha256(f"semantic-v1\0{registry}\0{snapshot.project_id}".encode()).hexdigest()
+    assert len(paths) == len(set(paths)) == 32
+    frames, requests = {}, {}
+    for name, width in (("single", 32), ("split", 8)):
+        frames[name], requests[name] = [], []
+        groups = [paths[i:i + width] for i in range(0, len(paths), width)]
+        assert [p for group in groups for p in group] == paths
+        for group in groups:
+            payload = b"".join(generation.contents[p] for p in group)
+            refs, expected = _request(generation, group, scope, payload, REQUEST_ID)
+            assert len(expected) <= FRAME_LIMIT
+            requests[name].append((refs, expected))
+            frames[name].append(dict(selected=len(group), raw_bytes=len(payload), frame_bytes=len(expected),
+                                     frame_sha256=sha256(expected).hexdigest()))
+    assert frames["single"][0] == {k: cli[k] for k in frames["single"][0]}
+    assert sum(row["raw_bytes"] for row in frames["split"]) == cli["raw_bytes"]
+    assert len({row["frame_sha256"] for row in frames["split"]}) == 4
+
+    timer = ["-l"] if sys.platform == "darwin" else ["-f", "rss_kib=%M"]
+    module = directory / "_rentgen_semantic.so"
+    with module.open("xb") as out, source.open("rb") as src:
+        shutil.copyfileobj(src, out)
+    common = ["/usr/bin/time", *timer, sys.executable, "-I", "-B", "-X", "utf8", _launcher(directory),
+              "source-batch", "--registry", registry, "--project", snapshot.project_id,
+              "--snapshot", snapshot.snapshot_id, "--semantic-module", module, "--semantic-sha256", digest]
+    rows = []
+    for trial in range(1, 7):
+        order = ("split", "single") if trial % 2 else ("single", "split")
+        for name in order:
+            processes = []
+            for refs, expected in requests[name]:
+                _check_module(module, digest)
+                command = [*common, "--refs", refs]
+                start = perf_counter_ns()
+                code, raw, stderr = run(command, cwd=directory, timeout=240, stdout_limit=FRAME_LIMIT)
+                elapsed = perf_counter_ns() - start
+                _check_module(module, digest)
+                assert code == 0 and raw == expected and elapsed > 0, (trial, name, len(processes), code)
+                processes.append(dict(ns=elapsed, rss_bytes=_peak(stderr), frame_sha256=sha256(raw).hexdigest()))
+            # Processes run sequentially. Add elapsed times, never their peaks.
+            rows.append(dict(trial=trial, name=name, processes=processes,
+                             ns=sum(p["ns"] for p in processes), rss_bytes=max(p["rss_bytes"] for p in processes)))
+    module.unlink()
+    return dict(module_sha256=digest, scope=scope, frames=frames, samples=rows)
+
+
 def inventory_pairs(tmp_path, generation, runtime, control, before, after, *, clock):
     from native_frame_pairs import _check_module
     from rentgen_core.context import SnapshotRef
@@ -175,13 +229,16 @@ def inventory_pairs(tmp_path, generation, runtime, control, before, after, *, cl
                 assert calls["host_acl"] >= calls["private"]
             counts.append(calls)
         assert counts == [counts[0]] * 12
+
+        # Run after the existing measurements, without either observer.
+        grouped = _grouped_requests(root, generation, runtime.registry_path, paths, after, cli)
     for path, digest in builds.values():
         _check_module(path, digest)
     assert runtime.head(generation.principal, generation.snapshot.project_id) == head
     observer = Path(__file__).with_name("native_frame_width.py")
     timer = Path(__file__).with_name("test_native_snapshot_cost.py")
     reader = Path(__file__).with_name("native_path_pairs.py")
-    return dict(schema=4, opening_platform=sys.platform, control=control, before=before[1], after=after[1],
+    return dict(schema=5, grouped=grouped, opening_platform=sys.platform, control=control, before=before[1], after=after[1],
                 opening_observer_sha256=sha256(timer.read_bytes()).hexdigest(),
                 opening_reader_sha256=sha256(reader.read_bytes()).hexdigest(),
                 observer_sha256=sha256(observer.read_bytes()).hexdigest(),
