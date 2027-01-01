@@ -10,6 +10,7 @@ on:
       - tests/unit/native_frame_pairs.py
       - tests/unit/native_frame_width.py
       - tests/unit/native_inventory_pairs.py
+      - docs/product/evidence/snapshot-pins-033bcdf.json
       - tests/unit/native_path_pairs.py
       - scripts/verification/verify_linux_capture_delivery.py
       - tests/unit/test_native_snapshot_facade.py
@@ -162,7 +163,9 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    # Intel took over 35 minutes for setup and the full sequence on 033bcdf.
+    # Give this host room for all samples. Keep per-process limits unchanged.
+    timeout-minutes: ${{ matrix.os == 'macos-15-intel' && 60 || 40 }}
     env:
       CONTROL: f73f274d98509ef25e152fe04df1ec26f4736d3a
       # Verified unified inventory, two sessions per direct read and no bound review.
@@ -291,9 +294,26 @@ jobs:
           set -euo pipefail
           test "$(git -C ../inventory-control rev-parse HEAD)" = "$INVENTORY_CONTROL"
           test "$GITHUB_SHA" != "$INVENTORY_CONTROL"
-          python -I -B - <<'PY'
+          pins=docs/product/evidence/snapshot-pins-033bcdf.json
+          python -I -B - "$pins" "$INVENTORY_CONTROL" <<'PY'
+          from hashlib import sha256
+          import json
+          from pathlib import Path
+          import platform
           import subprocess
-          def sources(root):
+          import sys
+          raw = Path(sys.argv[1]).read_bytes()
+          assert sha256(raw).hexdigest() == "200443361951fd710ee586fb49c6012553cb116a38975ee5babe21611d8638a5"
+          pins = json.loads(raw)
+          assert pins["control"]["source"] == sys.argv[2]
+          assert pins["candidate"]["source"] == pins["source"]
+          if sys.platform == "linux":
+              os_info = platform.freedesktop_os_release()
+              runner = os_info["ID"] + "-" + os_info["VERSION_ID"]
+              assert runner == pins["control"]["runner"] == pins["candidate"]["runner"] == "ubuntu-24.04"
+              assert pins["rebuild"]["builds"]["mapped-root"] == pins["candidate"]["module"]
+              assert pins["rebuild"]["builds"]["mapped-nested"] == pins["candidate"]["module"]
+          def sources(root, role):
               git = ["git", "-C", root]
               crates = ("semantic-core", "input-core", "platform-research", "workbench-index", "workbench-runtime")
               files = [f"rust/{crate}/{part}" for crate in crates for part in ("src", "Cargo.toml", "build.rs")]
@@ -301,8 +321,9 @@ jobs:
               subprocess.run([*git, "diff", "--quiet", "HEAD", "--", *files], check=True)
               assert not subprocess.check_output([*git, "ls-files", "-oz", "--", *files])
               raw = subprocess.check_output([*git, "ls-tree", "-r", "-z", "HEAD", "--", *files])
+              assert sha256(raw).hexdigest() == pins[role]["inputs_sha256"], role
               return {key: value for row in raw.split(b"\0") if row for value, key in [row.split(b"\t", 1)]}
-          old, new = sources("../inventory-control"), sources(".")
+          old, new = sources("../inventory-control", "control"), sources(".", "candidate")
           assert old.keys() == new.keys()
           assert {f for f in old if old[f] != new[f]} == {
               b"rust/semantic-core/src/lib.rs", b"rust/workbench-runtime/src/lib.rs",
@@ -313,7 +334,11 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then
             (cd ../inventory-control && "$RUNNER_TEMP/linux_build" "$target")
             binary="$target/release/lib_rentgen_semantic.so"
-            echo "f78a010dce42b3d24245446278c482dc1ec59c82ca9da7f317b9870bf59b8d1c  $binary" | sha256sum -c -
+            # Keep both actual digests in the log even if the reference changes.
+            sha256sum "$binary" "$RENTGEN_SEMANTIC_MODULE"
+            control_sha="$(jq -er .control.module "$pins")"
+            candidate_sha="$(jq -er .candidate.module "$pins")"
+            printf '%s  %s\n' "$control_sha" "$binary" "$candidate_sha" "$RENTGEN_SEMANTIC_MODULE" | sha256sum -c -
           else
             cargo +1.92.0 build --release --locked --manifest-path ../inventory-control/rust/semantic-core/Cargo.toml \
               --target-dir "$target"

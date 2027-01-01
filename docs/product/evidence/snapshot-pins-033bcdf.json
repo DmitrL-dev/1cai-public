@@ -1,0 +1,131 @@
+{
+  "schema": 1,
+  "scope": "Inventory build inputs and module references only. The failed Linux job did not report a digest or a timed comparison.",
+  "source": "033bcdfcaeb53b270df7602f5b6b846028397c9e",
+  "tree": "770dba66fe5c6204ed7ae44f1824531213eff632",
+  "recipe_sha256": "81e624c2d92452ac863423a2387e003da9ebc90e4bc3330b25085123e11ea1b2",
+  "changed": [
+    "rust/semantic-core/src/lib.rs",
+    "rust/workbench-runtime/src/lib.rs",
+    "rust/workbench-runtime/src/semantic/batch.rs"
+  ],
+  "control": {
+    "source": "3b877d58d77fd6bcbbeb7ff297210b846882bd77",
+    "tree": "530017e26a9e9372ee845105435db6a4d0a62811",
+    "artifacts": [
+      {
+        "id": 18398414406,
+        "name": "owned-archive-binding-linux-x64",
+        "bytes": 1303,
+        "sha256": "537f8f61b352200d6d1059e105a26490a01210245f423eb785886e40aae44be5"
+      },
+      {
+        "id": 18400170033,
+        "name": "owned-review-linux-x64",
+        "bytes": 2380,
+        "sha256": "dca04f5c70bfa6b8271124c56ae4b1f84e52433f4088b4b362f0106191b960c7"
+      }
+    ],
+    "run": 53133739773,
+    "job": 164535828918,
+    "runner": "ubuntu-24.04",
+    "version": "20261129.29.1",
+    "status": "success",
+    "bytes": [
+      3735576
+    ],
+    "module": "a287d5357d181fdfceaea931166c2e5936cc35676100ab1a835d21af54d322b4",
+    "inputs_sha256": "9e9b23d584d3479fb2147f4be5bc9536ee2a2f9420a0543fe87c009d263588cc"
+  },
+  "candidate": {
+    "source": "033bcdfcaeb53b270df7602f5b6b846028397c9e",
+    "tree": "770dba66fe5c6204ed7ae44f1824531213eff632",
+    "artifacts": [
+      {
+        "id": 18401890580,
+        "name": "owned-archive-binding-linux-x64",
+        "bytes": 1318,
+        "sha256": "77f30948fed5ae990977413b591a4932ab2587d174a07348d9f9ec29c58fbda8"
+      },
+      {
+        "id": 18401153620,
+        "name": "owned-review-linux-x64",
+        "bytes": 2394,
+        "sha256": "deeacab09ad11437937c3ca816a8fc5f9a0bdde71b3969b2e45effa2350fa023"
+      }
+    ],
+    "run": 53138016305,
+    "job": 164549181481,
+    "runner": "ubuntu-24.04",
+    "version": "20261129.29.1",
+    "status": "success",
+    "bytes": [
+      3737648
+    ],
+    "module": "bd61a2c368a073f274235739a86afdd339293693813ce66976f0094311e21d2d",
+    "inputs_sha256": "391cd1f86a39f150a6b4a6dc09fc6bc9792dd4ede16b28a4db5e46e34ed3b88c"
+  },
+  "excluded_different_host": {
+    "source": "3b877d58d77fd6bcbbeb7ff297210b846882bd77",
+    "tree": "530017e26a9e9372ee845105435db6a4d0a62811",
+    "artifacts": [
+      {
+        "id": 18399144851,
+        "name": "owned-archive-binding-linux-x64",
+        "bytes": 1292,
+        "sha256": "3790e76233ad478c783452dc933f8f34a49cd7ca76b11972286bd12aa077b07a"
+      },
+      {
+        "id": 18399628904,
+        "name": "owned-review-linux-x64",
+        "bytes": 4107,
+        "sha256": "f3f93c49dd05a49f7f5a242dd9b3edb848362c6f50e7d7f952ad863cfb7dab1d"
+      }
+    ],
+    "run": 53133739756,
+    "job": 164542280984,
+    "runner": "ubuntu-22.04",
+    "version": "20261213.390.1",
+    "status": "success",
+    "bytes": [
+      3735576
+    ],
+    "module": "dcd60e14a19e2ca02691958099bbee39d6f928604375c5266b084c581aba96ca"
+  },
+  "rebuild": {
+    "artifact": {
+      "id": 18401457649,
+      "name": "linux-rebuild-x64",
+      "bytes": 2458,
+      "sha256": "ce000c229acc73450f20672ad83c89219a1a7c3269e2f85096926173ee43338a"
+    },
+    "builds": {
+      "raw-root": "1e1bca03828fbdf52c1a3ae9c1677bea2c864473034a74c47e615ee58d93b68f",
+      "mapped-root": "bd61a2c368a073f274235739a86afdd339293693813ce66976f0094311e21d2d",
+      "raw-nested": "cdaed0bfbfee7873fa9e7a5bb419f1c97b12c14a9c2462dcd3b081a06662f902",
+      "mapped-nested": "bd61a2c368a073f274235739a86afdd339293693813ce66976f0094311e21d2d"
+    },
+    "run": 53138016243,
+    "job": 164549181124,
+    "runner": "ubuntu-24.04",
+    "version": "20261129.29.1",
+    "status": "success",
+    "bytes": []
+  },
+  "failed": {
+    "run": 53138016243,
+    "job": 164549181245,
+    "runner": "ubuntu-24.04",
+    "version": "20261129.29.1",
+    "status": "failure",
+    "bytes": [
+      3697776,
+      3737648,
+      3735576
+    ],
+    "expected": "f78a010dce42b3d24245446278c482dc1ec59c82ca9da7f317b9870bf59b8d1c",
+    "expected_from": "c3c2221822e30b4c8404ae455ad33ec177ce42ec",
+    "stage": "Build the previous exact-path inventory with the same host",
+    "measured": false
+  }
+}
