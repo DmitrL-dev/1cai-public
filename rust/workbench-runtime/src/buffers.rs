@@ -124,14 +124,33 @@ impl Buffers {
         saved: &str,
         active: impl FnMut() -> bool,
     ) -> Result<Batch, Error> {
-        self.check(buffer)?;
-        let original = &buffer.document;
-        let edit = Edit {
-            path: &original.path,
-            content: Some((original.base, Some(saved))),
-        };
-        let batch = self.runtime.apply(expected, [edit], active)?;
-        self.open.remove(&original.key);
+        self.close_many(expected, &[(buffer, saved)], active)
+    }
+
+    /// Restore all texts in one index update. Closing one at a time would
+    /// expose links between a saved provider and a still dirty caller.
+    pub(crate) fn close_many(
+        &mut self,
+        expected: Revision,
+        saved: &[(&Buffer, &str)],
+        active: impl FnMut() -> bool,
+    ) -> Result<Batch, Error> {
+        if saved.is_empty() {
+            return Err(Error::BadDelta);
+        }
+        for (buffer, _) in saved {
+            self.check(buffer)?;
+        }
+        // Runtime checks every pre-edit digest and rejects duplicate paths.
+        // No handle is removed until the complete change set is published.
+        let edits = saved.iter().map(|(buffer, text)| Edit {
+            path: &buffer.document.path,
+            content: Some((buffer.document.base, Some(*text))),
+        });
+        let batch = self.runtime.apply(expected, edits, active)?;
+        for (buffer, _) in saved {
+            self.open.remove(&buffer.document.key);
+        }
         Ok(batch)
     }
 }

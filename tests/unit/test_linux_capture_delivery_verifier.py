@@ -85,7 +85,13 @@ def test_installed_verifier_pins_the_three_saved_read_results(fault):
 
 
 def test_installed_editor_peers_reject_partial_or_mixed_states_and_restored_access():
-    data = dict(schema=1, scope="installed-linux-editor-peers", snapshots=["1" * 64, "2" * 64],
+    before = subject.peer_states()
+    group = dict(states=[dict(before[1], generation=5) for _ in range(3)]
+                 + [dict(before[0], generation=6), before[4]],
+                 outcomes=["other_snapshot", "cancelled", "restored", "access_revoked"],
+                 scanned=2, closed=2, retired_on_denial=True)
+    data = dict(schema=2, scope="installed-linux-editor-peers", snapshots=["1" * 64, "2" * 64],
+                discard_batch=group,
                 module_sha256="a" * 64, scanner_sha256="b" * 64, states=subject.peer_states(), grants=[1, 5],
                 other_snapshot_refused=True, restored_scans=1, reader_retired=True, old_peer_refused=True,
                 batch_denials=["initial", "revoked", "final"], source_detached=True,
@@ -110,6 +116,16 @@ def test_installed_editor_peers_reject_partial_or_mixed_states_and_restored_acce
         states[i][key] = bad
         with pytest.raises(subject.VerificationError):
             check(dict(data, states=states))
+    for change in (dict(scanned=1), dict(closed=True), dict(retired_on_denial=False),
+                   dict(outcomes=group["outcomes"][1:]), dict(states=group["states"][:-1])):
+        with pytest.raises(subject.VerificationError):
+            check(dict(data, discard_batch=dict(group, **change)))
+    for i, key, bad in [(0, "caller", 2), (1, "target", 2), (2, "generation", 6),
+                        (3, "generation", 7), (3, "sha256", before[6]["sha256"]), (4, "target", 1)]:
+        states = subject.discard_batch_states()
+        states[i][key] = bad
+        with pytest.raises(subject.VerificationError):
+            check(dict(data, discard_batch=dict(group, states=states)))
 
 
 def elf():

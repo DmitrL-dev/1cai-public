@@ -176,7 +176,8 @@ jobs:
       MEASURE_FRAMES: ${{ contains(github.event.head_commit.message, '[batch-frame]') }}
       # One current build and one snapshot, independent of the historical transport comparison.
       MEASURE_WIDTH: ${{ contains(github.event.head_commit.message, '[batch-width]') }}
-      # Both versions check every row. Compare decoding every SHA-256 to decoding only the requested rows.
+      # Keep the prior inventory experiment reproducible as editor sources evolve.
+      INVENTORY_ANCHOR: 0527f01a24ef603956a7860a8521c55723465244
       INVENTORY_CONTROL: 35cbba5c60248c63f420ee2ff201b80f9c1437ce
       MEASURE_INVENTORY: ${{ contains(github.event.head_commit.message, '[batch-inventory]') }}
       # Both components use native path splitting. Only private directory checks change.
@@ -208,6 +209,12 @@ jobs:
         with:
           path: inventory-control
           ref: ${{ env.INVENTORY_CONTROL }}
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: runner.os == 'Linux' && env.MEASURE_INVENTORY == 'true'
+        with:
+          path: inventory-anchor
+          ref: ${{ env.INVENTORY_ANCHOR }}
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         if: env.MEASURE_PATHS == 'true'
@@ -340,15 +347,21 @@ jobs:
               assert sha256(raw).hexdigest() == expected, root
               return {key: value for row in raw.split(b"\0") if row for value, key in [row.split(b"\t", 1)]}
           old = sources("../inventory-control", "391cd1f86a39f150a6b4a6dc09fc6bc9792dd4ede16b28a4db5e46e34ed3b88c")
-          new = sources(".", "3c297189da0996bbd0e25318b212023b10af74aaa79ad6f3963bb63c51bd6b96")
+          new = sources(".", "165be0f948fca0788a7c264548974d2ed0d7a1a3fe873c2f4f68c751deae6095")
           assert old.keys() == new.keys()
-          assert {f for f in old if old[f] != new[f]} == {
+          editor = {b"rust/workbench-runtime/src/buffers.rs", b"rust/workbench-runtime/src/semantic/documents.rs"}
+          assert {f for f in old if old[f] != new[f]} == editor | {
               b"rust/semantic-core/src/lib.rs", b"rust/workbench-runtime/src/semantic/mod.rs",
               b"rentgen_core/metadata_runs.py"}
-          # Both binaries run under the same current Python reader. Replacing
-          # just the metadata receipt reader with its prior blob must recover
-          # the complete input set measured on 78a9417.
+          # Isolate the two new editor files before comparing the historical
+          # inventory experiment. The timed module always comes from HEAD.
           prior = dict(new)
+          for path in editor:
+              prior[path] = old[path]
+          rows = b"".join(value + b"\t" + key + b"\0" for key, value in prior.items())
+          assert sha256(rows).hexdigest() == "3c297189da0996bbd0e25318b212023b10af74aaa79ad6f3963bb63c51bd6b96"
+          if sys.platform == "linux":
+              assert sources("../inventory-anchor", "3c297189da0996bbd0e25318b212023b10af74aaa79ad6f3963bb63c51bd6b96") == prior
           prior[b"rentgen_core/metadata_runs.py"] = old[b"rentgen_core/metadata_runs.py"]
           rows = b"".join(value + b"\t" + key + b"\0" for key, value in prior.items())
           assert sha256(rows).hexdigest() == "846b62683ae82ba298f037b927784bb7cd147111ab1393b73397eda4722f071d"
@@ -362,10 +375,14 @@ jobs:
             sha256sum "$binary" "$RENTGEN_SEMANTIC_MODULE"
             control_sha="$(jq -er '.platforms["Linux-X64"].report.library' "$pins")"
             printf '%s  %s\n' "$control_sha" "$binary" | sha256sum -c -
-            # Reuse the measured pair only after checking both real Linux binaries.
+            # Rebuild the exact predecessor separately. The candidate includes
+            # changes in the editor and must match both of its own clean rebuilds.
+            test "$(git -C ../inventory-anchor rev-parse HEAD)" = "$INVENTORY_ANCHOR"
+            prior="$RUNNER_TEMP/inventory-anchor-target"
+            (cd ../inventory-anchor && "$RUNNER_TEMP/linux_build" "$prior")
             repeated="$(jq -er '.platforms["Linux-X64"].report.library' docs/product/evidence/snapshot-digests-78a9417.json)"
-            printf '%s  %s\n' "$repeated" "$RENTGEN_SEMANTIC_MODULE" | sha256sum -c -
-            # confirm-inventory also checks two independent builds of this exact commit.
+            printf '%s  %s\n' "$repeated" "$prior/release/lib_rentgen_semantic.so" | sha256sum -c -
+            # confirm-inventory binds the timed digest to both current builds.
           else
             cargo +1.92.0 build --release --locked --manifest-path ../inventory-control/rust/semantic-core/Cargo.toml \
               --target-dir "$target"

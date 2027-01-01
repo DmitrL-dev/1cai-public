@@ -372,6 +372,11 @@ def peer_states():
     ]
 
 
+def discard_batch_states():
+    saved, dirty, *_ = peer_states()
+    return [dict(dirty, generation=5) for _ in range(3)] + [dict(saved, generation=6), dict(dirty)]
+
+
 def verify_peers(data, module_sha256, scanner_sha256):
     require(type(data) is dict, "Missing editor peer comparison")
     ids = data.get("snapshots")
@@ -381,7 +386,9 @@ def verify_peers(data, module_sha256, scanner_sha256):
             "Expected two distinct captures")
     require(type(grants) is list and len(grants) == 2 and all(type(v) is int and v >= 0 for v in grants)
             and grants[1] == grants[0] + 4, "Expected two grants and two revocations")
-    expected = dict(schema=1, scope="installed-linux-editor-peers", snapshots=ids,
+    discard = dict(states=discard_batch_states(), outcomes=["other_snapshot", "cancelled", "restored", "access_revoked"],
+                   scanned=2, closed=2, retired_on_denial=True)
+    expected = dict(schema=2, scope="installed-linux-editor-peers", snapshots=ids, discard_batch=discard,
                     module_sha256=module_sha256, scanner_sha256=scanner_sha256,
                     states=peer_states(), grants=grants, other_snapshot_refused=True, restored_scans=1,
                     reader_retired=True, old_peer_refused=True, batch_denials=["initial", "revoked", "final"],

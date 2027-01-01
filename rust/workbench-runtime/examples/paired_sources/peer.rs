@@ -144,6 +144,33 @@ impl Reader<'_> {
         })
     }
 
+    // This uses exactly one installed invocation and passes on the actual
+    // source_batch page. Never use a retained body from View::open here.
+    fn saved_group(
+        &self,
+        bindings: &[&Binding],
+        snapshot: &Value,
+        denied: bool,
+    ) -> Result<Vec<u8>, Failure> {
+        let id = snapshot["snapshot_id"].as_str().unwrap();
+        assert_eq!(bindings.len(), 2);
+        let refs: Vec<_> = bindings.iter().zip([CALL_PATH, MODULE]).map(|(binding, path)| {
+            assert!(binding.path==format!("base/{path}") && binding.project_id==self.project && binding.snapshot==id);
+            json!({"snapshot":snapshot,"layer_id":"base","relative_path":path,"raw_sha256":binding.sha256})
+        }).collect();
+        let result = self.invoke(
+            "source-batch",
+            id,
+            &["--refs", &json!(refs).to_string()],
+            denied,
+        );
+        if denied {
+            assert!(result.is_null());
+            return Err(Failure::Access);
+        }
+        serde_json::to_vec(&result["source_batch"]).map_err(|_| Failure::InvalidSource)
+    }
+
     fn saved(&self, snapshot: &Value, text: &str, denied: bool) -> Result<Vec<u8>, Failure> {
         let reference = Self::reference(snapshot, MODULE, text);
         let path = self.root.join("preview/peer-ref.json");
@@ -365,7 +392,7 @@ pub(super) fn run(args: Vec<String>) {
     // admitted by their numbers, module keys or bytes.
     let mut fresh = reader.load(a, BASE, false).unwrap();
     let caller = fresh.open(0, &dirty);
-    fresh.open(1, DRAFT);
+    let changed_target = fresh.open(1, DRAFT);
     let revision = fresh.session.index().unwrap().revision();
     assert_eq!(revision, before);
     assert!(matches!(
@@ -375,7 +402,7 @@ pub(super) fn run(args: Vec<String>) {
         Err(Failure::RefMismatch)
     ));
     observations.push(fresh.check(&dirty, 4, DRAFT, None));
-    fresh
+    let edited_caller = fresh
         .session
         .change(
             revision,
@@ -386,11 +413,82 @@ pub(super) fn run(args: Vec<String>) {
         )
         .unwrap();
     observations.push(fresh.check(CALL, 2, DRAFT, None));
-    fresh.session.retire();
+    // Compare two edited modules as a unit. Both a valid result from the
+    // wrong generation and cancellation after the read leave the pair live.
     let mut newer = reader.load(b, NEXT, false).unwrap();
+    let (changed_caller, update) = fresh
+        .session
+        .change(
+            edited_caller.1.update.revision,
+            &edited_caller.0,
+            3,
+            (digest(dirty.as_bytes()), &dirty),
+            || true,
+        )
+        .unwrap();
+    let start_pair = update.update.revision;
+    let pair = [&changed_caller, &changed_target];
+    let mut group_states = vec![fresh.check(&dirty, 4, DRAFT, None)];
+    let wrong_page = fresh.session.discard_batch(
+        start_pair,
+        &pair,
+        |_| reader.saved_group(&newer.bindings.each_ref(), b, false),
+        || true,
+    );
+    assert!(matches!(wrong_page, Err(Failure::RefMismatch)));
+    group_states.push(fresh.check(&dirty, 4, DRAFT, None));
+
+    let live = std::cell::Cell::new(true);
+    let interrupted = fresh.session.discard_batch(
+        start_pair,
+        &pair,
+        |bindings| {
+            let result = reader.saved_group(bindings, a, false)?;
+            live.set(false);
+            Ok(result)
+        },
+        || live.get(),
+    );
+    assert!(matches!(interrupted, Err(Failure::Cancelled)));
+    group_states.push(fresh.check(&dirty, 4, DRAFT, None));
+
+    let both = fresh
+        .session
+        .discard_batch(
+            start_pair,
+            &pair,
+            |bindings| reader.saved_group(bindings, a, false),
+            || true,
+        )
+        .unwrap();
+    assert_eq!(both.scanned, 2);
+    assert_eq!(both.update.revision.generation, start_pair.generation + 1);
+    group_states.push(fresh.check(CALL, 2, BASE, Some(1)));
+    for old in pair {
+        assert!(matches!(
+            fresh.session.discard(
+                both.update.revision,
+                old,
+                |_| panic!("closed peer"),
+                || true
+            ),
+            Err(Failure::RefMismatch)
+        ));
+    }
+    fresh.session.retire();
     observations.push(newer.check(CALL, 2, NEXT, Some(2)));
-    newer.session.retire();
+    let pending = [newer.open(0, &dirty), newer.open(1, DRAFT)];
+    let selected = newer.session.index().unwrap().revision();
+    group_states.push(newer.check(&dirty, 4, DRAFT, None));
     grant(3);
+    let revoked = newer.session.discard_batch(
+        selected,
+        &pending.each_ref(),
+        |bindings| reader.saved_group(bindings, b, true),
+        || true,
+    );
+    assert!(matches!(revoked, Err(Failure::Access)));
+    assert!(matches!(newer.session.index(), Err(Failure::Access)));
     assert!(reader.load(b, NEXT, true).is_none());
     let final_members = project.invoke("membership-list", &[]);
     assert!(
@@ -401,7 +499,9 @@ pub(super) fn run(args: Vec<String>) {
     assert_eq!(hex(digest(&fs::read(&library).unwrap())), pin);
     println!(
         "{}",
-        json!({"schema":1,"scope":"installed-linux-editor-peers","snapshots":[a["snapshot_id"],b["snapshot_id"]],
+        json!({"schema":2,"scope":"installed-linux-editor-peers","snapshots":[a["snapshot_id"],b["snapshot_id"]],
+        "discard_batch":{"states":group_states,"outcomes":["other_snapshot","cancelled","restored","access_revoked"],
+            "scanned":both.scanned,"closed":pair.len(),"retired_on_denial":true},
         "module_sha256":pin,"scanner_sha256":scanner_sha,"states":observations,"grants":[start,start+4],
         "other_snapshot_refused":true,"restored_scans":restored.scanned,"reader_retired":true,
         "old_peer_refused":true,"batch_denials":["initial","revoked","final"],"source_detached":true,

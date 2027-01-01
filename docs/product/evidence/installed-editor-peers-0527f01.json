@@ -1,0 +1,223 @@
+{
+  "schema": 1,
+  "source": "0527f01a24ef603956a7860a8521c55723465244",
+  "tree": "5c5a75d99f66c7b0470b553eb8bcd1cb596e18fe",
+  "run": 53181113249,
+  "versions": {
+    "3.11": {
+      "artifact": {
+        "id": 18420087065,
+        "name": "experimental-linux-python-3.11",
+        "bytes": 7566894,
+        "sha256": "a183317115159fa438eff2ba1923cadf07c3c71f46cb350d4a2594794eca63ec"
+      },
+      "receipt_sha256": "1def679f5127e7283630c0aedceb81a57b997e74962981859daacd7c9525560d",
+      "report": {
+        "helper_sha256": "06aa1c4ef175b13065cfe74160b83b843a3e1fd9012a9359bf88bc09c92f9c25",
+        "measurement": {
+          "batch_denials": [
+            "initial",
+            "revoked",
+            "final"
+          ],
+          "final_access": false,
+          "grants": [
+            0,
+            4
+          ],
+          "head_unchanged_after_detach": true,
+          "module_sha256": "24df907bf3aeaa9aac07b86048fe5c4cd135c9c09694f328366f04618d21bc1a",
+          "native_session": false,
+          "old_peer_refused": true,
+          "other_snapshot_refused": true,
+          "reader_retired": true,
+          "restored_scans": 1,
+          "scanner_sha256": "af2c6d57093de00f9cebc0a2737e8bd7c45ec4d0a864e367c33ceb9ac7b24a9c",
+          "schema": 1,
+          "scope": "installed-linux-editor-peers",
+          "snapshots": [
+            "a23f4ab779b03bd6badf0f7f0aa7b188e40a5aa22898b714ff06407666fd07d6",
+            "70d9badda7716e625d655a2010a114e7698726093fd9f15d61fb57a406204b53"
+          ],
+          "source_detached": true,
+          "states": [
+            {
+              "caller": 2,
+              "generation": 1,
+              "sha256": [
+                "7391070d1b60c720d3495091055412640d2ff839cd0c5dedc691a3329faebae1",
+                "ecdd9c07a1074c4f00bbba3976e396771ce15dd01cd632c252ccb7f279d1b910"
+              ],
+              "target": 1
+            },
+            {
+              "caller": 4,
+              "generation": 3,
+              "sha256": [
+                "5bf06d5384f83c901bafaf133ba871cc34e6ce0ed7c22dc39dcbb3586da89156",
+                "57623bc93091f165d08b4ff008b47c96a242cf25c3c4ff4a5ad7873d56a6c0af"
+              ],
+              "target": null
+            },
+            {
+              "caller": 4,
+              "generation": 3,
+              "sha256": [
+                "5bf06d5384f83c901bafaf133ba871cc34e6ce0ed7c22dc39dcbb3586da89156",
+                "57623bc93091f165d08b4ff008b47c96a242cf25c3c4ff4a5ad7873d56a6c0af"
+              ],
+              "target": null
+            },
+            {
+              "caller": 4,
+              "generation": 4,
+              "sha256": [
+                "5bf06d5384f83c901bafaf133ba871cc34e6ce0ed7c22dc39dcbb3586da89156",
+                "ecdd9c07a1074c4f00bbba3976e396771ce15dd01cd632c252ccb7f279d1b910"
+              ],
+              "target": 1
+            },
+            {
+              "caller": 4,
+              "generation": 3,
+              "sha256": [
+                "5bf06d5384f83c901bafaf133ba871cc34e6ce0ed7c22dc39dcbb3586da89156",
+                "57623bc93091f165d08b4ff008b47c96a242cf25c3c4ff4a5ad7873d56a6c0af"
+              ],
+              "target": null
+            },
+            {
+              "caller": 2,
+              "generation": 4,
+              "sha256": [
+                "7391070d1b60c720d3495091055412640d2ff839cd0c5dedc691a3329faebae1",
+                "57623bc93091f165d08b4ff008b47c96a242cf25c3c4ff4a5ad7873d56a6c0af"
+              ],
+              "target": null
+            },
+            {
+              "caller": 2,
+              "generation": 1,
+              "sha256": [
+                "7391070d1b60c720d3495091055412640d2ff839cd0c5dedc691a3329faebae1",
+                "da924f4f2ca8213a36710cfe59e78f183c28d3292ed1f4a5c5f4aa399ae4e0a6"
+              ],
+              "target": 2
+            }
+          ]
+        },
+        "source_commit": "0527f01a24ef603956a7860a8521c55723465244",
+        "wheel_sha256": "09d4b1b207ec143756fdf80de5bd091169e92c20815c1195ffddaa7f37ca0391"
+      }
+    },
+    "3.12": {
+      "artifact": {
+        "id": 18420520194,
+        "name": "experimental-linux-python-3.12",
+        "bytes": 7559818,
+        "sha256": "daf1516555b27ee5cf29eb936887cfbdd2b654afee561c8f37a8852e42dcb4e4"
+      },
+      "receipt_sha256": "d8aba0bebe96691380a8b65fb39fd2a39250e8c3399de14e25f02e0b365efc7f",
+      "report": {
+        "helper_sha256": "06aa1c4ef175b13065cfe74160b83b843a3e1fd9012a9359bf88bc09c92f9c25",
+        "measurement": {
+          "batch_denials": [
+            "initial",
+            "revoked",
+            "final"
+          ],
+          "final_access": false,
+          "grants": [
+            0,
+            4
+          ],
+          "head_unchanged_after_detach": true,
+          "module_sha256": "24df907bf3aeaa9aac07b86048fe5c4cd135c9c09694f328366f04618d21bc1a",
+          "native_session": false,
+          "old_peer_refused": true,
+          "other_snapshot_refused": true,
+          "reader_retired": true,
+          "restored_scans": 1,
+          "scanner_sha256": "af2c6d57093de00f9cebc0a2737e8bd7c45ec4d0a864e367c33ceb9ac7b24a9c",
+          "schema": 1,
+          "scope": "installed-linux-editor-peers",
+          "snapshots": [
+            "78277fa2dadc2c7f6be312fb62c9f229f0a385a4d3111f9535c483120ac3f863",
+            "5716e5fc27959edcc3eed7ffc5adcce7d68165958cd6433d40bc340a3c9a1b95"
+          ],
+          "source_detached": true,
+          "states": [
+            {
+              "caller": 2,
+              "generation": 1,
+              "sha256": [
+                "7391070d1b60c720d3495091055412640d2ff839cd0c5dedc691a3329faebae1",
+                "ecdd9c07a1074c4f00bbba3976e396771ce15dd01cd632c252ccb7f279d1b910"
+              ],
+              "target": 1
+            },
+            {
+              "caller": 4,
+              "generation": 3,
+              "sha256": [
+                "5bf06d5384f83c901bafaf133ba871cc34e6ce0ed7c22dc39dcbb3586da89156",
+                "57623bc93091f165d08b4ff008b47c96a242cf25c3c4ff4a5ad7873d56a6c0af"
+              ],
+              "target": null
+            },
+            {
+              "caller": 4,
+              "generation": 3,
+              "sha256": [
+                "5bf06d5384f83c901bafaf133ba871cc34e6ce0ed7c22dc39dcbb3586da89156",
+                "57623bc93091f165d08b4ff008b47c96a242cf25c3c4ff4a5ad7873d56a6c0af"
+              ],
+              "target": null
+            },
+            {
+              "caller": 4,
+              "generation": 4,
+              "sha256": [
+                "5bf06d5384f83c901bafaf133ba871cc34e6ce0ed7c22dc39dcbb3586da89156",
+                "ecdd9c07a1074c4f00bbba3976e396771ce15dd01cd632c252ccb7f279d1b910"
+              ],
+              "target": 1
+            },
+            {
+              "caller": 4,
+              "generation": 3,
+              "sha256": [
+                "5bf06d5384f83c901bafaf133ba871cc34e6ce0ed7c22dc39dcbb3586da89156",
+                "57623bc93091f165d08b4ff008b47c96a242cf25c3c4ff4a5ad7873d56a6c0af"
+              ],
+              "target": null
+            },
+            {
+              "caller": 2,
+              "generation": 4,
+              "sha256": [
+                "7391070d1b60c720d3495091055412640d2ff839cd0c5dedc691a3329faebae1",
+                "57623bc93091f165d08b4ff008b47c96a242cf25c3c4ff4a5ad7873d56a6c0af"
+              ],
+              "target": null
+            },
+            {
+              "caller": 2,
+              "generation": 1,
+              "sha256": [
+                "7391070d1b60c720d3495091055412640d2ff839cd0c5dedc691a3329faebae1",
+                "da924f4f2ca8213a36710cfe59e78f183c28d3292ed1f4a5c5f4aa399ae4e0a6"
+              ],
+              "target": 2
+            }
+          ]
+        },
+        "source_commit": "0527f01a24ef603956a7860a8521c55723465244",
+        "wheel_sha256": "09d4b1b207ec143756fdf80de5bd091169e92c20815c1195ffddaa7f37ca0391"
+      }
+    }
+  },
+  "scope": "installed Linux CLI project, two profiles under one UID, owned BSL modules only",
+  "native_session": false,
+  "editor_ui": false
+}

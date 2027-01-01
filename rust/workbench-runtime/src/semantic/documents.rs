@@ -31,8 +31,17 @@ struct Saved<'a> {
     data: &'a str,
 }
 
-fn saved_text(reply: &[u8], binding: &Binding) -> Result<String> {
-    let row: Saved<'_> = serde_json::from_slice(reply).map_err(|_| Failure::InvalidSource)?;
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedBatch<'a> {
+    scope: &'a str,
+    snapshot: &'a str,
+    total_bytes: usize,
+    #[serde(borrow)]
+    sources: Vec<Saved<'a>>,
+}
+
+fn saved_text(row: Saved<'_>, binding: &Binding) -> Result<String> {
     if !row.r#ref.matches(binding) || row.raw_sha256 != binding.sha256 {
         return Err(Failure::RefMismatch);
     }
@@ -48,7 +57,7 @@ fn saved_text(reply: &[u8], binding: &Binding) -> Result<String> {
     if bytes.len() != row.size_bytes {
         return Err(Failure::InvalidSource);
     }
-    // Buffers::close verifies the actual bytes against the pre-edit digest.
+    // Buffers::close_many verifies the actual bytes against the pre-edit digest.
     String::from_utf8(bytes).map_err(|_| Failure::InvalidSource)
 }
 
@@ -173,9 +182,86 @@ impl Session {
         if !active() {
             return Err(Failure::Cancelled);
         }
-        let text = saved_text(&reply, &document.binding)?;
+        let row = serde_json::from_slice(&reply).map_err(|_| Failure::InvalidSource)?;
+        let text = saved_text(row, &document.binding)?;
         buffers
             .close(expected, &document.handle, &text, active)
             .map_err(mapped)
+    }
+
+    /// Restore 1..=32 distinct open modules as one revision. The host must
+    /// read the given bindings in order in a single freshly authorized
+    /// source-batch call. Return the bytes of its source_batch page, reporting
+    /// permission loss as Access even if cancellation races the denial.
+    pub fn discard_batch(
+        &mut self,
+        expected: Revision,
+        documents: &[&Document],
+        read: impl FnOnce(&[&Binding]) -> Result<Vec<u8>>,
+        mut active: impl FnMut() -> bool,
+    ) -> Result<Batch> {
+        let buffers = self.buffers.as_mut().ok_or(Failure::Access)?;
+        if buffers.index().revision() != expected {
+            return Err(Failure::RefMismatch);
+        }
+        if !(1..=32).contains(&documents.len()) {
+            return Err(Failure::InvalidQuery);
+        }
+        let mut paths = std::collections::BTreeSet::new();
+        let mut bindings = Vec::with_capacity(documents.len());
+        for document in documents {
+            buffers.check(&document.handle).map_err(mapped)?;
+            if !paths.insert(&document.binding.path) {
+                return Err(Failure::InvalidQuery);
+            }
+            bindings.push(document.binding.as_ref());
+        }
+        if !active() {
+            return Err(Failure::Cancelled);
+        }
+        let reply = match read(&bindings) {
+            Err(Failure::Access) => {
+                self.retire();
+                return Err(Failure::Access);
+            }
+            result => result?,
+        };
+        if !active() {
+            return Err(Failure::Cancelled);
+        }
+        if reply.len() > 2 * 1024 * 1024 {
+            return Err(Failure::Limit);
+        }
+        let page: SavedBatch<'_> =
+            serde_json::from_slice(&reply).map_err(|_| Failure::InvalidSource)?;
+        if page.scope != super::hex(expected.scope) || page.snapshot != self.snapshot {
+            return Err(Failure::RefMismatch);
+        }
+        if page.sources.len() != bindings.len() {
+            return Err(Failure::InvalidSource);
+        }
+        if page.total_bytes > super::BatchOutput::Page.limit() {
+            return Err(Failure::Limit);
+        }
+        let mut remaining = page.total_bytes;
+        let mut texts = Vec::with_capacity(bindings.len());
+        for (row, binding) in page.sources.into_iter().zip(bindings) {
+            if !active() {
+                return Err(Failure::Cancelled);
+            }
+            remaining = remaining
+                .checked_sub(row.size_bytes)
+                .ok_or(Failure::InvalidSource)?;
+            texts.push(saved_text(row, binding)?);
+        }
+        if remaining != 0 {
+            return Err(Failure::InvalidSource);
+        }
+        let saved: Vec<_> = documents
+            .iter()
+            .zip(&texts)
+            .map(|(doc, text)| (&doc.handle, text.as_str()))
+            .collect();
+        buffers.close_many(expected, &saved, active).map_err(mapped)
     }
 }
