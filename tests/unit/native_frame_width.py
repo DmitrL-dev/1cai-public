@@ -45,7 +45,7 @@ def _diagnostic_child():
             json.dump(events, stream)
 
 
-def _phases(marks, width, frame_bytes, elapsed):
+def _phases(marks, width, frame_bytes, elapsed, *, raw_bytes=RAW_BYTES, launched=None):
     events = json.loads(marks.read_bytes())
     assert [row[0] for row in events] == ["__enter__", *(["read_source"] * width), "__exit__", "_write_diff_output"]
     assert all(start < end for _, start, end, _ in events)
@@ -54,12 +54,18 @@ def _phases(marks, width, frame_bytes, elapsed):
     assert written - start < elapsed and size == frame_bytes
     read_bytes = sum(row[3] for row in reads)
     read_ns = sum(row[2] - row[1] for row in reads)
-    assert read_bytes == RAW_BYTES and 0 < read_ns < closing - entered
+    assert read_bytes == raw_bytes and 0 < read_ns < closing - entered
+    outside = {}
+    if launched is not None:
+        # Parent and child use the same system-wide perf_counter_ns clock.
+        # Include process creation/imports before the session and teardown after output.
+        assert launched < start and written < launched + elapsed
+        outside = dict(launch_ns=start-launched, finish_ns=launched+elapsed-written)
     # read_source returns retained buffers. Its time is included in active_ns.
     # Rust closes the session during frame construction, before the final access checks.
     return dict(enter_ns=entered-start, active_ns=closing-entered, read_ns=read_ns,
                 read_calls=len(reads), read_bytes=read_bytes, exit_ns=closed-closing,
-                post_close_ns=writing-closed, stdout_ns=written-writing, written_bytes=size)
+                post_close_ns=writing-closed, stdout_ns=written-writing, written_bytes=size, **outside)
 
 
 def _partitions(data, payload):

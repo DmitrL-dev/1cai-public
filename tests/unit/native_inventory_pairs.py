@@ -60,9 +60,9 @@ def _memory_child():
     sys.stdout.buffer.write(elapsed.to_bytes(8, "big") + raw)
 
 
-def _pairs(directory, generation, registry, paths, builds, *, memory):
+def _pairs(directory, generation, registry, paths, builds, *, memory, diagnostic=False):
     from native_frame_pairs import FRAME_LIMIT, REQUEST_ID, _check_module, _launcher, _peak
-    from native_frame_width import _request
+    from native_frame_width import _phases, _request
     from scripts.verification.verify_linux_capture_delivery import run
 
     timer = ["-l"] if sys.platform == "darwin" else ["-f", "rss_kib=%M"]
@@ -73,7 +73,13 @@ def _pairs(directory, generation, registry, paths, builds, *, memory):
     refs, expected = _request(generation, paths, scope, payload, REQUEST_ID)
     assert len(expected) <= FRAME_LIMIT
     module = directory / "_rentgen_semantic.so"
-    common = ["/usr/bin/time", *timer, sys.executable, "-I", "-B", "-X", "utf8"]
+    assert not (memory and diagnostic)
+    interpreter = [sys.executable, "-I", "-B", "-X", "utf8"]
+    marks = directory / "inventory-phases.json"
+    if diagnostic:
+        common = [*interpreter, Path(__file__).with_name("native_frame_width.py").resolve(), marks]
+    else:
+        common = ["/usr/bin/time", *timer, *interpreter]
     if memory:
         common.extend([Path(__file__).resolve(), module])
         tail = [refs, REQUEST_ID]
@@ -98,7 +104,14 @@ def _pairs(directory, generation, registry, paths, builds, *, memory):
             module.unlink()
             if code:
                 raise AssertionError(f"Batch inventory trial {trial}, {name}, memory={memory} failed ({code})")
-            row = dict(name=name, trial=trial, ns=elapsed, rss_bytes=_peak(stderr))
+            row = dict(name=name, trial=trial, ns=elapsed)
+            if diagnostic:
+                assert not stderr
+                row.update(_phases(marks, len(paths), len(raw), elapsed,
+                                   raw_bytes=len(payload), launched=start))
+                marks.unlink()
+            else:
+                row["rss_bytes"] = _peak(stderr)
             if memory:
                 row["native_ns"] = int.from_bytes(raw[:8], "big")
                 assert 0 < row["native_ns"] < elapsed
@@ -125,10 +138,19 @@ def inventory_pairs(tmp_path, generation, runtime, control, before, after):
         root = Path(scratch).resolve(strict=True)
         cli = _pairs(root, generation, runtime.registry_path, paths, builds, memory=False)
         table = _pairs(root, memory, REGISTRY, list(memory.contents), builds, memory=True)
+        # Finish all untouched measurements first. A separate process reports
+        # session start/end, all 32 reads, and the write of the same CLI frame.
+        observed = _pairs(root, generation, runtime.registry_path, paths, builds,
+                          memory=False, diagnostic=True)
+        phases = observed.pop("samples")
+        assert observed == {k: v for k, v in cli.items() if k != "samples"}
+        cli["phases"] = phases
     for path, digest in builds.values():
         _check_module(path, digest)
     assert runtime.head(generation.principal, generation.snapshot.project_id) == head
-    return dict(schema=1, control=control, before=before[1], after=after[1],
+    observer = Path(__file__).with_name("native_frame_width.py")
+    return dict(schema=2, control=control, before=before[1], after=after[1],
+                observer_sha256=sha256(observer.read_bytes()).hexdigest(),
                 cli=cli, synthetic_inventory=table, verifier_sha256=sha256(Path(__file__).read_bytes()).hexdigest())
 
 
