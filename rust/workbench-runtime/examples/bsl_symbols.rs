@@ -3,6 +3,8 @@
 #![forbid(unsafe_code)]
 #[path = "support/corpus.rs"]
 mod corpus;
+#[path = "bsl_symbols/cross.rs"]
+mod cross;
 #[path = "bsl_symbols/edits.rs"]
 mod edits;
 #[path = "bsl_symbols/positions.rs"]
@@ -316,6 +318,9 @@ fn main() -> Result<()> {
         if flag == Path::new("--receivers") {
             return receivers::run(java, jar, work);
         }
+        if flag == Path::new("--common") {
+            return cross::run(java, jar, work);
+        }
     }
     let (args, tier1) = match args.as_slice() {
         [args @ .., flag] if flag == Path::new("--tier1") => (args, true),
@@ -323,7 +328,7 @@ fn main() -> Result<()> {
     };
     let [java, jar, work, root, source, mode] = args else {
         return Err(
-            "JAVA JAR EMPTY_WORK_PATH DATA HANDLER_ROWS per-event|per-module|edit-revert [--tier1] or JAVA JAR EMPTY_WORK_PATH --receivers",
+            "JAVA JAR EMPTY_WORK_PATH DATA HANDLER_ROWS per-event|per-module|edit-revert [--tier1] or JAVA JAR EMPTY_WORK_PATH --receivers|--common",
         );
     };
     let repeat = match mode.to_str() {

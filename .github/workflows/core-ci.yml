@@ -1008,6 +1008,35 @@ jobs:
                   ($pairs[$i][$side].sha256 == $pairs[$i-1][$side].sha256) ==
                   ($pairs[$i][$side].version == $pairs[$i-1][$side].version)))
             )' measurements/notification-receivers.json
+          # A third process tracks what happens to the unchanged caller as
+          # the provider moves, loses Export, changes name and returns.
+          "$new/bsl_symbols" "$java" "$RUNNER_TEMP/lsp-sample/bsl.jar" \
+            "$RUNNER_TEMP/lsp-sample/common" --common > measurements/common-module-edits.json
+          jq -c '[.observations[] | [.change,.core,.lsp]]' measurements/common-module-edits.json
+          jq -e --slurpfile control "$control" '
+            def links($allowed):
+              type=="array" and length<=4 and .==sort and
+              all(.[]; . as $value | ($allowed|index($value))!=null);
+            .schema==1 and .scope=="bsl-common-module-edits" and .native_executed==false and
+            .jar_sha256==$control[0].jar_sha256 and
+            (.observations as $rows |
+              ($rows|map(.change))==["export","moved","private","renamed","missing","restored","export"] and
+              ($rows|map(.versions))==[[1,1],[1,2],[1,3],[1,4],[2,4],[2,5],[3,5]] and
+              ($rows|map(.core))==["other_module","other_module","not_exported","unknown_target",
+                                    "unknown_receiver","unknown_receiver","other_module"] and
+              all($rows[]; keys==["change","core","lsp","sha256","versions"] and
+                (.sha256|length==2 and all(.[]; test("^[a-f0-9]{64}$"))) and
+                (.lsp|keys==["forward","local","reverse"] and
+                  (.forward|links(["provider","renamed","local","other_range"])) and
+                  (.reverse|links(["direct","qualified","other_range"])) and
+                  (.local|links(["direct","qualified","other_range"]) and index("direct")!=null))) and
+              ([$rows[].sha256[0]] | unique | length)==2 and
+              ([$rows[].sha256[1]] | unique | length)==4 and
+              $rows[0].sha256==$rows[6].sha256 and
+              all(range(1;7); . as $i | all([0,1][]; . as $k |
+                ($rows[$i].sha256[$k]==$rows[$i-1].sha256[$k])==
+                ($rows[$i].versions[$k]==$rows[$i-1].versions[$k]))))
+          ' measurements/common-module-edits.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: semantic-corpus-measurements
