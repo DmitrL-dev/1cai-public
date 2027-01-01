@@ -560,6 +560,13 @@ def test_same_cli_read_and_saved_bytes_on_a_full_snapshot(tmp_path, monkeypatch,
             batch=path_pairs(tmp_path, g, runtime, outputs["batch"], diagnose=True, **options),
             limit=path_pairs(large_dir, large, other, outputs["limit"], diagnose=False, **options),
         )
+    if os.getenv("MEASURE_INVENTORY") == "true":
+        from native_inventory_pairs import inventory_pairs
+
+        baseline = Path(os.environ["RENTGEN_INVENTORY_MODULE"]).resolve(strict=True)
+        before = baseline, sha256(baseline.read_bytes()).hexdigest()
+        result["inventory_pairs"] = inventory_pairs(tmp_path, g, runtime, os.environ["INVENTORY_CONTROL"],
+                                                     before, (lib, digest))
     if os.getenv("MEASURE_WIDTH") == "true":
         from native_frame_width import frame_width
 

@@ -1,0 +1,136 @@
+"""Compare native batch inventory strategies in separate POSIX processes."""
+from hashlib import sha256
+from pathlib import Path
+import shutil
+import sys
+from tempfile import TemporaryDirectory
+from time import perf_counter_ns
+from types import SimpleNamespace
+
+
+COUNT = 100_000
+PROJECT = "11111111-1111-4111-8111-111111111111"
+SNAPSHOT = sha256(b"synthetic batch inventory, not a published capture").hexdigest()
+REGISTRY = "/synthetic/inventory"
+
+
+def _synthetic(snapshot):
+    """32 out-of-order selections including both ends of a typed inventory."""
+    indices = [i * (COUNT - 1) // 31 for i in reversed(range(32))]
+    return SimpleNamespace(snapshot=snapshot, contents={
+        f"Templates/T{i:06}.bin": i.to_bytes(3, "big") for i in indices})
+
+
+def _memory_child():
+    """Measure only the native boundary in memory, separately from the real CLI."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from rentgen_core.context import SnapshotRef
+    from rentgen_core.local import _semantic_module
+    from rentgen_core.sources import SourceEntry, SourceRef
+
+    path, digest, refs, request_id = sys.argv[1:]
+    module = _semantic_module(Path(path), digest)
+    snapshot = SnapshotRef(PROJECT, SNAPSHOT, SNAPSHOT)
+    synthetic = _synthetic(snapshot)
+
+    def entry(i):
+        key = f"Templates/T{i:06}.bin"
+        value = i.to_bytes(3, "big")
+        return SourceEntry(SourceRef(snapshot, "base", key, sha256(value).hexdigest()), len(value), None)
+
+    inventory = tuple(entry(i) for i in range(COUNT))
+    events = []
+
+    def read(ref):
+        index = int(ref.relative_path.removesuffix(".bin").removeprefix("Templates/T"))
+        assert inventory[index].ref is ref
+        events.append(ref.relative_path)
+        return synthetic.contents[ref.relative_path]
+
+    def rows():
+        events.append("inventory")
+        return inventory
+
+    session = SimpleNamespace(entries=rows, read_source=read, checkpoint=lambda: events.append("checkpoint"))
+    hooks = (lambda: events.append("exit"), lambda: events.append("authorize"), lambda: False)
+    start = perf_counter_ns()
+    raw = module.sources(REGISTRY, (PROJECT, SNAPSHOT), refs, (False, request_id), session, hooks)
+    elapsed = perf_counter_ns() - start
+    assert events == ["authorize", "inventory", *synthetic.contents, "checkpoint", "exit", "authorize"]
+    sys.stdout.buffer.write(elapsed.to_bytes(8, "big") + raw)
+
+
+def _pairs(directory, generation, registry, paths, builds, *, memory):
+    from native_frame_pairs import FRAME_LIMIT, REQUEST_ID, _check_module, _launcher, _peak
+    from native_frame_width import _request
+    from scripts.verification.verify_linux_capture_delivery import run
+
+    timer = ["-l"] if sys.platform == "darwin" else ["-f", "rss_kib=%M"]
+    snapshot = generation.snapshot
+    scope = sha256(f"semantic-v1\0{registry}\0{snapshot.project_id}".encode()).hexdigest()
+    payload = b"".join(generation.contents[p] for p in paths)
+    assert len(paths) == len(set(paths)) == 32
+    refs, expected = _request(generation, paths, scope, payload, REQUEST_ID)
+    assert len(expected) <= FRAME_LIMIT
+    module = directory / "_rentgen_semantic.so"
+    common = ["/usr/bin/time", *timer, sys.executable, "-I", "-B", "-X", "utf8"]
+    if memory:
+        common.extend([Path(__file__).resolve(), module])
+        tail = [refs, REQUEST_ID]
+    else:
+        common.extend([_launcher(directory), "source-batch", "--registry", registry,
+                       "--project", snapshot.project_id, "--snapshot", snapshot.snapshot_id,
+                       "--semantic-module", module, "--semantic-sha256"])
+        tail = ["--refs", refs]
+    rows = []
+    for trial in range(1, 7):
+        order = ("before", "after") if trial % 2 else ("after", "before")
+        for name in order:
+            path, digest = builds[name]
+            with module.open("xb") as out, path.open("rb") as source:
+                shutil.copyfileobj(source, out)
+            _check_module(module, digest)
+            command = [*common, digest, *tail]
+            start = perf_counter_ns()
+            code, raw, stderr = run(command, cwd=directory, timeout=240, stdout_limit=FRAME_LIMIT + 8)
+            elapsed = perf_counter_ns() - start
+            _check_module(module, digest)
+            module.unlink()
+            if code:
+                raise AssertionError(f"Batch inventory trial {trial}, {name}, memory={memory} failed ({code})")
+            row = dict(name=name, trial=trial, ns=elapsed, rss_bytes=_peak(stderr))
+            if memory:
+                row["native_ns"] = int.from_bytes(raw[:8], "big")
+                assert 0 < row["native_ns"] < elapsed
+                raw = raw[8:]
+            assert raw == expected and elapsed > 0
+            rows.append(dict(row, frame_sha256=sha256(raw).hexdigest()))
+    return dict(snapshot=snapshot.snapshot_id, files=COUNT if memory else len(generation.contents),
+                selected=len(paths), raw_bytes=len(payload), raw_sha256=sha256(payload).hexdigest(),
+                frame_bytes=len(expected), frame_sha256=sha256(expected).hexdigest(), samples=rows)
+
+
+def inventory_pairs(tmp_path, generation, runtime, control, before, after):
+    from native_frame_pairs import _check_module
+    from rentgen_core.context import SnapshotRef
+
+    builds = dict(before=before, after=after)
+    assert before[1] != after[1] and len(generation.contents) == 1024
+    for path, digest in builds.values():
+        _check_module(path, digest)
+    head = runtime.head(generation.principal, generation.snapshot.project_id)
+    paths = [f"Templates/T{i * 32:04}.xml" for i in reversed(range(32))]
+    memory = _synthetic(SnapshotRef(PROJECT, SNAPSHOT, SNAPSHOT))
+    with TemporaryDirectory(dir=tmp_path) as scratch:
+        root = Path(scratch).resolve(strict=True)
+        cli = _pairs(root, generation, runtime.registry_path, paths, builds, memory=False)
+        table = _pairs(root, memory, REGISTRY, list(memory.contents), builds, memory=True)
+    for path, digest in builds.values():
+        _check_module(path, digest)
+    assert runtime.head(generation.principal, generation.snapshot.project_id) == head
+    return dict(schema=1, control=control, before=before[1], after=after[1],
+                cli=cli, synthetic_inventory=table, verifier_sha256=sha256(Path(__file__).read_bytes()).hexdigest())
+
+
+if __name__ == "__main__":
+    _memory_child()

@@ -9,6 +9,7 @@ on:
       - tests/unit/test_native_snapshot_cost.py
       - tests/unit/native_frame_pairs.py
       - tests/unit/native_frame_width.py
+      - tests/unit/native_inventory_pairs.py
       - tests/unit/native_path_pairs.py
       - scripts/verification/verify_linux_capture_delivery.py
       - tests/unit/test_native_snapshot_facade.py
@@ -19,6 +20,7 @@ on:
       - tests/unit/test_git_module_review_cost.py
       - rust/semantic-core/**
       - rust/workbench-runtime/src/semantic/batch.rs
+      - rust/workbench-runtime/src/semantic/mod.rs
       - rentgen_core/generation_verification.py
       - rentgen_core/cli.py
       - rentgen_core/stdio_mcp.py
@@ -169,6 +171,8 @@ jobs:
       MEASURE_FRAMES: ${{ contains(github.event.head_commit.message, '[batch-frame]') }}
       # One current build and one snapshot, independent of the historical transport comparison.
       MEASURE_WIDTH: ${{ contains(github.event.head_commit.message, '[batch-width]') }}
+      INVENTORY_CONTROL: c3c2221822e30b4c8404ae455ad33ec177ce42ec
+      MEASURE_INVENTORY: ${{ contains(github.event.head_commit.message, '[batch-inventory]') }}
       # Both components use native path splitting. Only private directory checks change.
       PATH_CONTROL: c6f32f13212d02386e5305412fda22f8ac756018
       # Repeat the fixed pair even when other workbench sources change.
@@ -192,6 +196,12 @@ jobs:
         with:
           path: previous
           ref: ${{ env.PREVIOUS }}
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: env.MEASURE_INVENTORY == 'true'
+        with:
+          path: inventory-control
+          ref: ${{ env.INVENTORY_CONTROL }}
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         if: env.MEASURE_PATHS == 'true'
@@ -271,6 +281,46 @@ jobs:
           echo "RENTGEN_CHECKPOINT_PREVIOUS_ROOT=$GITHUB_WORKSPACE/previous" >> "$GITHUB_ENV"
           echo "RENTGEN_SEMANTIC_MODULE=$RUNNER_TEMP/_rentgen_semantic.so" >> "$GITHUB_ENV"
           echo "RENTGEN_CHECKPOINT_CONTROL_ROOT=$GITHUB_WORKSPACE/control" >> "$GITHUB_ENV"
+      - name: Build the full batch inventory control with the same host
+        if: env.MEASURE_INVENTORY == 'true'
+        working-directory: current
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C ../inventory-control rev-parse HEAD)" = "$INVENTORY_CONTROL"
+          test "$GITHUB_SHA" != "$INVENTORY_CONTROL"
+          python -I -B - <<'PY'
+          import subprocess
+          def sources(root):
+              git = ["git", "-C", root]
+              crates = ("semantic-core", "input-core", "platform-research", "workbench-index", "workbench-runtime")
+              files = [f"rust/{crate}/{part}" for crate in crates for part in ("src", "Cargo.toml", "build.rs")]
+              files += ["rust/semantic-core/Cargo.lock", "rust/semantic-core/ci", "rentgen_core"]
+              subprocess.run([*git, "diff", "--quiet", "HEAD", "--", *files], check=True)
+              assert not subprocess.check_output([*git, "ls-files", "-oz", "--", *files])
+              raw = subprocess.check_output([*git, "ls-tree", "-r", "-z", "HEAD", "--", *files])
+              return {key: value for row in raw.split(b"\0") if row for value, key in [row.split(b"\t", 1)]}
+          old, new = sources("../inventory-control"), sources(".")
+          assert old.keys() == new.keys()
+          assert {f for f in old if old[f] != new[f]} == {
+              b"rust/semantic-core/src/lib.rs", b"rust/workbench-runtime/src/semantic/mod.rs",
+              b"rust/workbench-runtime/src/semantic/batch.rs"}
+          PY
+          export PYO3_PYTHON="$(command -v python)"
+          target="$RUNNER_TEMP/inventory-control-target"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            (cd ../inventory-control && "$RUNNER_TEMP/linux_build" "$target")
+            binary="$target/release/lib_rentgen_semantic.so"
+            echo "f78a010dce42b3d24245446278c482dc1ec59c82ca9da7f317b9870bf59b8d1c  $binary" | sha256sum -c -
+          else
+            cargo +1.92.0 build --release --locked --manifest-path ../inventory-control/rust/semantic-core/Cargo.toml \
+              --target-dir "$target"
+            binary="$target/release/lib_rentgen_semantic.dylib"
+          fi
+          install -m 700 "$binary" "$target/_rentgen_semantic.so"
+          echo "RENTGEN_INVENTORY_MODULE=$target/_rentgen_semantic.so" >> "$GITHUB_ENV"
+          python -B -m pytest -q --tb=short tests/unit/test_semantic_core.py \
+            -k 'batch_retains_only_selected or batch_checks_even_unrequested or native_batch_holds_only_requested'
       - name: Pin the previous POSIX host and build its matching inventory
         if: env.MEASURE_PATHS == 'true'
         working-directory: current
@@ -448,6 +498,32 @@ jobs:
               all((.before,.buffered,.after);test("^[0-9a-f]{64}$")) and
               (.batch|frame($sizes.batch)) and (.limit|frame($sizes.limit)) and
               .batch.frame_sha256!=.limit.frame_sha256 and .batch.frame_bytes<.limit.frame_bytes
+            ' "$report"
+          fi
+          if [[ "$MEASURE_INVENTORY" == true ]]; then
+            baseline="$(shasum -a 256 "$RENTGEN_INVENTORY_MODULE" | cut -d ' ' -f 1)"
+            verifier="$(shasum -a 256 tests/unit/native_inventory_pairs.py | cut -d ' ' -f 1)"
+            jq -e --arg ctrl "$INVENTORY_CONTROL" --arg old "$baseline" --arg new "$digest" --arg verifier "$verifier" '
+              def positive: type=="number" and .>0 and floor==.;
+              def digest: type=="string" and length==64 and test("^[0-9a-f]+$");
+              def pairs($memory):
+                .frame_sha256 as $hash |
+                .selected==32 and ($hash|digest) and
+                ([.samples[] | [.trial,.name]] == [range(1;7) as $t |
+                  (if $t%2==1 then "before","after" else "after","before" end) | [$t,.]]) and
+                all(.samples[]; .frame_sha256==$hash and (.ns|positive) and (.rss_bytes|positive) and
+                  (if $memory then (.native_ns|positive) and .native_ns<.ns else (has("native_ns")|not) end));
+              .snapshot as $snapshot | .library as $library | .inventory_pairs |
+              .schema==1 and .control==$ctrl and .before==$old and .after==$new and .after==$library and
+              .verifier_sha256==$verifier and .before!=.after and all((.before,.after,.verifier_sha256);digest) and
+              (.cli | .files==1024 and .snapshot==$snapshot and (.snapshot|digest) and
+                .raw_bytes==262560 and .raw_sha256=="bfb8a4848826afa400393c741aa4957a98784502a09018fed44552c5d2d5468f" and
+                .frame_bytes==366444 and pairs(false)) and
+              (.synthetic_inventory | .files==100000 and
+                .snapshot=="9c604d47c5d9c00e269defaa80f64fd6745e2c8c9604293d24cffa5211d19a5c" and
+                .raw_bytes==96 and .raw_sha256=="467ba9bc62c80ae7696ee789172d4c43d1ff38a73cd8e35d4670eda4b5c4744d" and
+                .frame_bytes==16456 and .frame_sha256=="fd76a09b4753638ddc2c2374b7b16f91f355f4d124c62a1561dc1791ea6f2b3f" and
+                pairs(true)) and .cli.frame_sha256!=.synthetic_inventory.frame_sha256
             ' "$report"
           fi
           if [[ "$MEASURE_WIDTH" == true ]]; then
