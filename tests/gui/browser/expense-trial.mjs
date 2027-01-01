@@ -3,7 +3,25 @@ import {expect} from "@playwright/test";
 import assert from "node:assert/strict";
 import {resolve} from "node:path";
 
-export async function checkTrial(page, {fits, scenario, expected, copyBytes, output, narrow}) {
+// Reuse the same visible check in the saved page and the Workbook frame.
+export async function checkStockRule(target, expected) {
+  const panel = target.locator("#stock-rule");
+  const result = panel.locator("#stock-rule-result");
+  await expect(panel.locator("summary")).toBeVisible();
+  await panel.locator("summary").press("Enter");
+  await expect(result).toBeVisible();
+  await expect(result.locator(":scope > strong")).toHaveText("Шаг 6 · RN-002 · CABLE · Весь остаток 107,5 м");
+  await expect(result.locator("mark")).toHaveText([">", ">="]);
+  await expect(result.locator("code")).toHaveText([expected.original, expected.edited]);
+  await expect(result.locator(".rule-variants span")).toHaveText(["Исходный код · Строка 92", "Копия · Строка 92"]);
+  await expect(result.locator("[data-ok=true]")).toHaveText("Проведено · Строка 112");
+  await expect(result.locator("[data-ok=false]")).toHaveText("Отказ · Строка 93");
+  await expect(result.locator("dd")).toHaveText(["Шаги 6, 7", "Шаги 6, 7, 10", "Шаги 6, 7, 8, 9"]);
+  await expect(result).toContainText("В конце истории остатки снова совпадают");
+  assert.ok(await result.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+}
+
+export async function checkTrial(page, {fits, scenario, expected, copyBytes, rule, output, narrow}) {
   const el = selector => page.locator(selector);
   const inspect = el("#inspect-open");
   const inspection = el("#inspect-dialog");
@@ -65,6 +83,13 @@ export async function checkTrial(page, {fits, scenario, expected, copyBytes, out
   const raw = JSON.stringify(expected);
   const copy = await verifyCopy(scenario, raw);
   assert.deepEqual(copy, {ok: true, scenario_json: copyBytes.toString("utf8")});
+  const compare = input => page.evaluate(raw => window.expenseStockRule(raw), input);
+  assert.deepEqual(await compare(copy.scenario_json), {ok: true, rule});
+  const noChange = await compare(JSON.stringify(scenario));
+  assert.equal(noChange.ok, true);
+  assert.equal(noChange.rule.first, null);
+  assert.deepEqual(noChange.rule.movement_changes, []);
+  assert.deepEqual(await compare(JSON.stringify(rule)), {ok: false, error: "INVALID_SCENARIO"});
   const reordered = Object.fromEntries(Object.entries(scenario).reverse());
   assert.deepEqual(await verifyCopy(reordered, JSON.stringify(expected, null, 2)), copy);
   const changed = structuredClone(scenario);
@@ -121,7 +146,13 @@ export async function checkTrial(page, {fits, scenario, expected, copyBytes, out
   await expect(quantity).toHaveValue("2");
   await line.selectOption("2");
   await expect(quantity).toHaveValue("60");
+  await quantity.fill("57,499");
+  await quantity.press("Enter");
+  await el("#stock-rule summary").press("Enter");
+  await expect(el("#stock-rule-result")).toContainText("На этой копии результаты совпали");
+  await expect(el("#stock-rule-result dd")).toHaveCount(0);
   await quantity.fill("57,5");
+  await expect(el("#stock-rule-result")).toBeEmpty();
   await quantity.press("Enter");
   await checkSteps(transitions);
   await line.selectOption("3");
@@ -151,6 +182,10 @@ export async function checkTrial(page, {fits, scenario, expected, copyBytes, out
   await page.screenshot({path: resolve(output, narrow ? "trial-narrow.png" : "trial.png"), animations: "disabled"});
 
   await expect(save).toBeVisible();
+  await checkStockRule(page, rule);
+  await checkWidth(dialog);
+  assert.deepEqual(await snapshot(), before);
+  await page.screenshot({path: resolve(output, narrow ? "stock-rule-narrow.png" : "stock-rule.png"), animations: "disabled"});
   const [download] = await Promise.all([page.waitForEvent("download"), save.click()]);
   assert.equal(download.suggestedFilename(), "rentgen-SKLAD-01-trial-6.json");
   assert.equal(await download.failure(), null);
@@ -197,7 +232,11 @@ export async function checkTrial(page, {fits, scenario, expected, copyBytes, out
   await checkSteps(transitions);
   await show.press("Enter");
   await expect(json).toHaveValue(copyBytes.toString("utf8"));
+  await el("#stock-rule summary").press("Enter");
+  await expect(el("#stock-rule-result mark")).toHaveCount(2);
   await quantity.fill("47,5001");
+  await expect(el("#stock-rule-result")).toBeEmpty();
+  await expect(el("#stock-rule")).toHaveJSProperty("open", false);
   await expect(save).toBeHidden();
   await expect(json).toHaveValue("");
   await expect(result).toBeHidden();

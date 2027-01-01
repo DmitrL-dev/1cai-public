@@ -89,6 +89,9 @@ pub extern "C" fn expense_execute(kind: u32, split: usize) -> usize {
                 .map(|(text, trace)| json!({"ok":true, "workspace_json":text, "trace":trace})),
             16 => bsl::condition::matching_visits(scenario, report)
                 .map(|hits| json!({"ok":true, "hits":hits})),
+            17 if report.is_empty() => {
+                bsl::stock_rule::compare(scenario).map(|rule| json!({"ok":true, "rule":rule}))
+            }
             _ => Err("INVALID_SCENARIO"),
         }
     } else {

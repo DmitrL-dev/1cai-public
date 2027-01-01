@@ -136,6 +136,14 @@ fn execute() -> Result<bool, &'static str> {
                 .map_err(|_| "WRITE_FAILED")?;
             Ok(true)
         }
+        [action, path] if action == "compare-stock-rule" => {
+            print(bsl::stock_rule::compare(&read(
+                path,
+                MAX_SCENARIO,
+                "INVALID_SCENARIO",
+            )?)?)?;
+            Ok(true)
+        }
         [action, path, change] if action == "trial" && !(path == "-" && change == "-") => {
             print(rentgen_posting_core::trial::preview(
                 &read(path, MAX_SCENARIO, "INVALID_SCENARIO")?,
@@ -240,6 +248,7 @@ fn execute() -> Result<bool, &'static str> {
             #[cfg(target_os = "linux")]
             println!("rentgen-expense journal transfer NEW_DIR SCENARIO REPORT RUN_ID TRUSTED_PLAN_SHA256 THROUGH");
             println!("rentgen-expense trial <scenario.json|-> <change.json|->");
+            println!("rentgen-expense compare-stock-rule <scenario.json|->");
             println!("rentgen-expense workspace <workspace.json|->");
             println!("rentgen-expense advance-workspace <workspace.json|-> <scenario.json|->");
             println!("rentgen-expense trial-copy <scenario.json|-> <trial.json|->");

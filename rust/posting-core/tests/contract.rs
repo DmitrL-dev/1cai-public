@@ -74,6 +74,41 @@ fn cli_checks_the_receipt_with_separate_scenario_and_never_accepts_two_stdin_inp
 }
 
 #[test]
+fn cli_compares_only_the_embedded_rule_and_rejects_previous_answers() {
+    let command = "compare-stock-rule";
+    let raw = cli(&[command, INPUT_FILE], b"", 0, "");
+    assert_eq!(raw, cli(&[command, "-"], INPUT, 0, ""));
+    let baseline = parse(&raw);
+    assert_eq!(baseline["schema"], "rentgen.expense.stock-rule/1");
+    assert_eq!(baseline["first"], Value::Null);
+    assert_eq!(baseline["balance_changes"], json!([]));
+    assert_eq!(baseline["steps"], 10);
+    let mut variant = parse(INPUT);
+    variant["commands"][5]["lines"][2]["milli"] = json!(47500);
+    let answer = cli(
+        &[command, "-"],
+        &serde_json::to_vec(&variant).unwrap(),
+        0,
+        "",
+    );
+    let changed = parse(&answer);
+    assert_eq!(changed["source_sha256"], baseline["source_sha256"]);
+    assert_ne!(changed["scenario_sha256"], baseline["scenario_sha256"]);
+    assert_eq!(
+        changed["first"]["edited"],
+        parse(REPORT)["trace"]["steps"][5]
+    );
+    rejected(&[command, "-"], &answer, "INVALID_SCENARIO");
+    rejected(&[command, REPORT_FILE], b"", "INVALID_SCENARIO");
+    rejected(
+        &[command, INPUT_FILE, "other.bsl"],
+        b"",
+        "USAGE: rentgen-expense --help",
+    );
+    assert_eq!(raw, cli(&[command, INPUT_FILE], b"", 0, ""));
+}
+
+#[test]
 fn cli_executes_the_client_source_and_exposes_only_the_embedded_fragment() {
     let bsl = cli(&["run-bsl", INPUT_FILE], b"", 0, "");
     assert_eq!(bsl, cli(&["run-bsl", "-"], INPUT, 0, ""));

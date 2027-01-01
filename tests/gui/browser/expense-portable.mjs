@@ -1,6 +1,7 @@
 // Reopen the exact Linux artifact on a separate runner. No server or native CLI.
 import {chromium, expect, firefox, webkit} from "@playwright/test";
 import {pasteWorkspace} from "./expense-workspace.mjs";
+import {checkStockRule} from "./expense-trial.mjs";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {readFileSync, writeFileSync} from "node:fs";
@@ -11,9 +12,10 @@ import {pathToFileURL} from "node:url";
 const engine = process.argv[2];
 const engines = new Map([["chromium", chromium], ["firefox", firefox], ["webkit", webkit]]);
 assert.ok(process.argv.length === 3 && engines.has(engine), "Expected chromium, firefox or webkit");
-// Both Mac profiles exercise the same Linux-built HTML in hosted Chromium.
+// All Mac profiles exercise the same Linux-built HTML in hosted Chromium.
 const macHosts = new Map([
   ["macos-26", ["ARM64", "arm64", "arm64"]],
+  ["macos-15", ["ARM64", "arm64", "arm64"]],
   ["macos-15-intel", ["X64", "x64", "x86_64"]],
 ]);
 const macProfile = process.platform === "darwin" || process.env.RUNNER_OS === "macOS" ||
@@ -70,6 +72,9 @@ const trialInput = JSON.parse(verified(fixture("trial.json"), receipt.trial_inpu
 const trial = JSON.parse(verified(artifact("trial.json"), receipt.trial));
 const trialCopy = verified(artifact("trial-copy.json"), receipt.trial_copy);
 assert.equal(receipt.trial_copy, trial.trial_sha256);
+const stockRule = JSON.parse(verified(artifact("stock-rule.json"), receipt.stock_rule));
+assert.equal(stockRule.scenario_sha256, receipt.trial_copy);
+assert.equal(stockRule.source_sha256, receipt.client_module);
 const workspace = verified(artifact("workspace.json"), receipt.workspace);
 assert.equal(workspace, JSON.stringify(JSON.parse(verified(fixture("workspace.json"), receipt.workspace_input))));
 const advanced = verified(artifact("advanced-workspace.json"), receipt.advanced_workspace);
@@ -320,10 +325,14 @@ async function checkTrial(page) {
   ]);
   assert.deepEqual(await snapshot(), before);
   await expect(page.locator("#trial-save")).toBeVisible();
+  assert.deepEqual(await page.evaluate(raw => window.expenseStockRule(raw), trialCopy), {ok: true, rule: stockRule});
+  await checkStockRule(page, stockRule);
   await page.locator("#trial-show").press("Enter");
   await expect(page.locator("#trial-json")).toBeFocused();
   await expect(page.locator("#trial-json")).toHaveValue(trialCopy);
   await quantity.fill("47,501");
+  await expect(page.locator("#stock-rule-result")).toBeEmpty();
+  await expect(page.locator("#stock-rule")).toHaveJSProperty("open", false);
   await expect(page.locator("#trial-json")).toHaveValue("");
   await page.click("#trial-run");
   await expect(rows).toHaveCount(1);
@@ -484,7 +493,7 @@ async function exercise(page) {
     latest_step: steps.length, trace_matched: true, reopened_steps: saved.commands.length,
     receipt_verified: true, changed_decision_refused: true,
     example: true, conditional_shortage: true, conditional_reverse: true,
-    ...printChecks, ...queryChecks, trial_matched: true, trial_copy_matched: true, trial_history_intact: true,
+    ...printChecks, ...queryChecks, stock_rule_matched: true, trial_matched: true, trial_copy_matched: true, trial_history_intact: true,
     correction_matched: true, correction_refused: true, invalid_utf8_preserved: true, file_reopens: fileReopens,
     replayed: true, posted_revision: 3, cable_milli: 119999,
   };
@@ -567,7 +576,7 @@ try {
     client_module: receipt.client_module, explanation: receipt.explanation, debug: receipt.debug,
     register: receipt.register, saved: savedHash,
     query_input: receipt.query_input, query: receipt.query, print_form: receipt.print_form,
-    trial_input: receipt.trial_input, trial: receipt.trial, trial_copy: receipt.trial_copy,
+    trial_input: receipt.trial_input, trial: receipt.trial, trial_copy: receipt.trial_copy, stock_rule: receipt.stock_rule,
     workspace_input: receipt.workspace_input, workspace: receipt.workspace,
     advance_history: receipt.advance_history, advanced_workspace: receipt.advanced_workspace,
     application: receipt.application, replay_receipt: receipt.replay_receipt,

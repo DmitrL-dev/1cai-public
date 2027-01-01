@@ -69,6 +69,7 @@ pub(super) enum Binary {
     Equal,
     NotEqual,
     Greater,
+    GreaterEqual,
     Add,
     And,
 }

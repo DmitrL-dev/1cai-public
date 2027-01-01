@@ -14,6 +14,7 @@ import sys
 HOSTS = {
     "windows-2022": ("Windows", "X64", "win32", "AMD64", "windows-x64"),
     "macos-26": ("macOS", "ARM64", "darwin", "arm64", "macos-arm64"),
+    "macos-15": ("macOS", "ARM64", "darwin", "arm64", "macos-15-arm64"),
     "macos-15-intel": ("macOS", "X64", "darwin", "x86_64", "macos-x64"),
 }
 
@@ -71,6 +72,14 @@ def compare(exe, out, golden, target):
     trial_copy = golden / "trial-copy.json"
     assert run("trial-copy", trial_path) == trial_copy.read_bytes()
     assert sha(trial_copy) == json.loads(trial_path.read_bytes())["trial_sha256"]
+    baseline = json.loads(run("compare-stock-rule"))
+    assert baseline["first"] is None and baseline["steps"] == 10
+    rule = golden / "stock-rule.json"
+    result = subprocess.run([exe, "compare-stock-rule", trial_copy], capture_output=True, check=True, timeout=20)
+    assert not result.stderr and result.stdout == rule.read_bytes()
+    comparison = json.loads(result.stdout)
+    assert comparison["scenario_sha256"] == sha(trial_copy)
+    assert comparison["status_changes"] == [6, 7] and comparison["movement_changes"] == [6, 7, 10]
     workspace_input = Path("fixtures/workspace.json")
     workspace = golden / "workspace.json"
     result = subprocess.run([exe, "workspace", workspace_input], capture_output=True, check=True, timeout=20)
@@ -115,7 +124,7 @@ def compare(exe, out, golden, target):
                cli=sha(exe), report=sha(golden/"actual.json"), explanation=sha(golden/"explanation.json"),
                notices=sha(out/"NOTICES.txt"), debug=sha(golden/"debug.json"), register=sha(golden/"register.json"),
                query_input=sha(query_input), query=sha(golden/"query.json"),
-               trial_input=sha(trial_input), trial=sha(trial_path), trial_copy=sha(trial_copy),
+               trial_input=sha(trial_input), trial=sha(trial_path), trial_copy=sha(trial_copy), stock_rule=sha(rule),
                workspace_input=sha(workspace_input), workspace=sha(workspace),
                advance_history=sha(history), advanced_workspace=sha(advanced),
                transfer_plan=sha(golden/"transfer-plan.json"), print_form=sha(golden/"print-form.json"),
@@ -127,7 +136,7 @@ def compare(exe, out, golden, target):
 
 def check_pins(doc, local):
     for key in ("explanation", "debug", "register", "query_input", "query", "trial_input", "trial",
-                "trial_copy", "workspace_input", "workspace", "advance_history", "advanced_workspace",
+                "trial_copy", "stock_rule", "workspace_input", "workspace", "advance_history", "advanced_workspace",
                 "print_form", "replay_receipt", "application", "notices"):
         assert doc[key] == local[key], key
     for key in ("change", "prefix", "corrected"):

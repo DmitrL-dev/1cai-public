@@ -1,0 +1,186 @@
+//! Compare the bundled BSL stock guard with a one-character edit in memory.
+//! No source, expression, balance or previous result can be supplied by the caller.
+use super::{debugger, evaluate, inspect, ledger, Inspection, Source, INVALID, MODULE, OUTPUT};
+use crate::model::Step;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+
+const ORIGINAL: &str = "Если Пара.Значение > Остатки[Пара.Ключ] Тогда";
+const EDITED: &str = "Если Пара.Значение >= Остатки[Пара.Ключ] Тогда";
+
+#[derive(Debug, Serialize)]
+pub struct Comparison {
+    pub schema: &'static str,
+    pub scenario_sha256: String,
+    pub source_sha256: String,
+    pub edited_sha256: String,
+    pub line: usize,
+    pub original: &'static str,
+    pub edited: &'static str,
+    pub steps: usize,
+    pub status_changes: Vec<usize>,
+    pub movement_changes: Vec<usize>,
+    pub balance_changes: Vec<usize>,
+    pub first: Option<Divergence>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Divergence {
+    pub step: usize,
+    pub sku: String,
+    pub requested_milli: i64,
+    pub available_milli: i64,
+    pub original_decision: usize,
+    pub edited_decision: usize,
+    pub original: Step,
+    pub edited: Step,
+}
+
+fn guard_line(source: &Source, statement: &str) -> Result<usize, &'static str> {
+    let mut hits = source
+        .text
+        .lines()
+        .enumerate()
+        .filter(|(_, s)| s.trim() == statement);
+    let (index, _) = hits.next().ok_or(INVALID)?;
+    if hits.next().is_some() {
+        return Err(INVALID);
+    }
+    Ok(source.first_line + index)
+}
+
+// The first different outcome shares the same starting balances in both runs.
+// Read the actual pair from the last guard visited before the changed return.
+// This also handles repeated SKUs and more than one exact depletion in a step.
+fn divergence(
+    module: &str,
+    line: usize,
+    index: usize,
+    original: &Inspection,
+    edited: &Inspection,
+) -> Result<Divergence, &'static str> {
+    let step = index + 1;
+    let before = &original.report.trace.steps[index];
+    let after = &edited.report.trace.steps[index];
+    let scenario = &original.report.scenario;
+    let previous = if index == 0 {
+        &scenario.opening
+    } else {
+        &original.report.trace.steps[index - 1].balances
+    };
+    if before.status != "OK"
+        || after.status != "INSUFFICIENT_STOCK"
+        || before.op != ledger::POST
+        || !before.posted
+        || after.posted
+        || before.document != after.document
+        || before.op != after.op
+        || !after.movements.is_empty()
+        || &after.balances != previous
+    {
+        return Err(OUTPUT);
+    }
+    let recording = debugger::record(module, scenario.clone(), step)?;
+    if recording.source.sha256 != edited.source.sha256
+        || recording.decision != edited.decisions[index]
+    {
+        return Err(OUTPUT);
+    }
+    let event = recording
+        .events
+        .iter()
+        .rev()
+        .find(|event| event.line == line)
+        .ok_or(OUTPUT)?;
+    let sku = event
+        .locals
+        .get("Пара.Ключ")
+        .and_then(|s| s.as_str())
+        .ok_or(OUTPUT)?;
+    let amount = |key: &str| event.locals.get(key).and_then(|v| v.as_i64()).ok_or(OUTPUT);
+    let requested_milli = amount("Пара.Значение")?;
+    let available_milli = amount("Остатки[Пара.Ключ]")?;
+    if requested_milli != available_milli
+        || requested_milli <= 0
+        || !previous
+            .iter()
+            .any(|b| b.sku == sku && b.milli == available_milli)
+        || !before
+            .movements
+            .iter()
+            .any(|m| m.sku == sku && m.delta_milli == -requested_milli)
+        || !before.balances.iter().any(|b| b.sku == sku && b.milli == 0)
+    {
+        return Err(OUTPUT);
+    }
+    Ok(Divergence {
+        step,
+        sku: sku.to_owned(),
+        requested_milli,
+        available_milli,
+        original_decision: original.decisions[index],
+        edited_decision: recording.decision,
+        original: before.clone(),
+        edited: after.clone(),
+    })
+}
+
+/// Replay both versions from the same opening stock. The ledger is an
+/// independent check on the unedited run, never an input to either BSL run.
+pub fn compare(input: &[u8]) -> Result<Comparison, &'static str> {
+    let original = inspect(input)?;
+    let scenario = &original.report.scenario;
+    if ledger::run(scenario)? != original.report.trace {
+        return Err(OUTPUT);
+    }
+    let line = guard_line(&original.source, ORIGINAL)?;
+    if MODULE.matches(ORIGINAL).count() != 1 {
+        return Err(INVALID);
+    }
+    let module = MODULE.replacen(ORIGINAL, EDITED, 1);
+    let edited = evaluate(&module, scenario.clone())?;
+    if guard_line(&edited.source, EDITED)? != line || edited.source.sha256 == original.source.sha256
+    {
+        return Err(INVALID);
+    }
+    let mut status_changes = Vec::new();
+    let mut movement_changes = Vec::new();
+    let mut balance_changes = Vec::new();
+    let mut first = None;
+    for (index, (a, b)) in original
+        .report
+        .trace
+        .steps
+        .iter()
+        .zip(&edited.report.trace.steps)
+        .enumerate()
+    {
+        if a.status != b.status {
+            status_changes.push(index + 1);
+        }
+        if a.movements != b.movements {
+            movement_changes.push(index + 1);
+        }
+        if a.balances != b.balances {
+            balance_changes.push(index + 1);
+        }
+        if first.is_none() && a != b {
+            first = Some(divergence(&module, line, index, &original, &edited)?);
+        }
+    }
+    let digest = Sha256::digest(serde_json::to_vec(scenario).map_err(|_| OUTPUT)?);
+    Ok(Comparison {
+        schema: "rentgen.expense.stock-rule/1",
+        scenario_sha256: format!("{digest:x}"),
+        source_sha256: original.source.sha256,
+        edited_sha256: edited.source.sha256,
+        line,
+        original: ORIGINAL,
+        edited: EDITED,
+        steps: scenario.commands.len(),
+        status_changes,
+        movement_changes,
+        balance_changes,
+        first,
+    })
+}

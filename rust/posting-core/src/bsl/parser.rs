@@ -85,6 +85,7 @@ fn lex(source: &str, mut line: usize) -> Outcome<Vec<Token>> {
                 }
             }
             '<' if input.next_if_eq(&'>').is_some() => text.push('>'),
+            '>' if input.next_if_eq(&'=').is_some() => text.push('='),
             '(' | ')' | ',' | ';' | '.' | '[' | ']' | '=' | '>' | '+' | '-' | '?' => {}
             _ => return Err(syntax(line)),
         }
@@ -384,6 +385,7 @@ impl Parser {
                 "=" => (3, Binary::Equal),
                 "<>" => (3, Binary::NotEqual),
                 ">" => (3, Binary::Greater),
+                ">=" => (3, Binary::GreaterEqual),
                 "+" => (4, Binary::Add),
                 _ => break,
             };

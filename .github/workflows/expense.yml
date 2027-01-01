@@ -217,6 +217,22 @@ jobs:
           "$cli" run-bsl "$copy" > "$RUNNER_TEMP/copy-bsl.json"
           cmp "$RUNNER_TEMP/copy.json" "$RUNNER_TEMP/copy-bsl.json"
           jq -e '.trace.steps | .[5].status == "OK" and .[6].status == "STALE_REVISION"' "$RUNNER_TEMP/copy.json"
+          rule=output/expense/stock-rule.json
+          "$cli" compare-stock-rule "$sample" | jq -e '
+            .schema=="rentgen.expense.stock-rule/1" and .steps==10 and .first==null and
+            .status_changes==[] and .balance_changes==[] and .movement_changes==[]'
+          "$cli" compare-stock-rule "$copy" > "$rule"
+          jq -e --slurpfile old output/expense/actual.json --slurpfile current "$RUNNER_TEMP/copy.json" \
+                --slurpfile trial output/expense/trial.json '
+            .schema=="rentgen.expense.stock-rule/1" and .line==92 and .steps==10 and
+            .scenario_sha256==$trial[0].trial_sha256 and .source_sha256==$trial[0].source_sha256 and
+            .edited_sha256!=.source_sha256 and (.edited_sha256 | test("^[0-9a-f]{64}$")) and
+            .original=="Если Пара.Значение > Остатки[Пара.Ключ] Тогда" and
+            .edited=="Если Пара.Значение >= Остатки[Пара.Ключ] Тогда" and
+            .status_changes==[6,7] and .movement_changes==[6,7,10] and .balance_changes==[6,7,8,9] and
+            .first=={step:6,sku:"CABLE",requested_milli:107500,available_milli:107500,
+              original_decision:112,edited_decision:93,
+              original:$current[0].trace.steps[5],edited:$old[0].trace.steps[5]}' "$rule"
           "$cli" register "$copy" 0 10 | jq -e --slurpfile original output/expense/register.json '
             ([.movements[] | select(.step == 10) | .reverses_step] == [6,6]) and
             ([$original[0].movements[] | select(.step == 10) | .reverses_step] == [7,7,7]) and
@@ -667,6 +683,8 @@ jobs:
         include:
           - os: macos-26
             target: macos-arm64
+          - os: macos-15
+            target: macos-15-arm64
           - os: macos-15-intel
             target: macos-x64
     runs-on: ${{ matrix.os }}
@@ -720,6 +738,8 @@ jobs:
             engine: chromium
           - os: macos-26
             engine: chromium
+          - os: macos-15
+            engine: chromium
           - os: macos-15-intel
             engine: chromium
           - os: ubuntu-22.04
@@ -772,7 +792,7 @@ jobs:
             product_version="$(sw_vers -productVersion)"
             hardware="$(uname -m)"
             case "$HOST_LABEL:$RUNNER_ARCH:$hardware:$product_version" in
-              macos-26:ARM64:arm64:26.*|macos-15-intel:X64:x86_64:15.*) export MACOS_VERSION="$product_version" ;;
+              macos-26:ARM64:arm64:26.*|macos-15:ARM64:arm64:15.*|macos-15-intel:X64:x86_64:15.*) export MACOS_VERSION="$product_version" ;;
               *) exit 1 ;;
             esac
           fi
@@ -848,7 +868,7 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: expense-${{ runner.os }}-${{ matrix.engine }}${{ matrix.os == 'macos-15-intel' && '-intel' || '' }}-diagnostics
+          name: expense-${{ runner.os }}-${{ matrix.engine }}${{ matrix.os == 'macos-15-intel' && '-intel' || matrix.os == 'macos-15' && '-arm64-15' || '' }}-diagnostics
           path: |
             output/portable-failure.png
             output/expense/debug-failure.png
@@ -865,7 +885,7 @@ jobs:
         if: ${{ !cancelled() && steps.portable.outcome == 'success' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: expense-${{ runner.os }}-${{ matrix.engine }}${{ matrix.os == 'macos-15-intel' && '-intel' || '' }}
+          name: expense-${{ runner.os }}-${{ matrix.engine }}${{ matrix.os == 'macos-15-intel' && '-intel' || matrix.os == 'macos-15' && '-arm64-15' || '' }}
           path: output/portable.json
           if-no-files-found: error
       - name: Retain the variable inspection and screenshot

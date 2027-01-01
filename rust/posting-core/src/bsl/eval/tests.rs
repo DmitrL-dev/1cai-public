@@ -8,6 +8,25 @@ fn run(body: &str, input: Json) -> Outcome<(Json, Vec<usize>)> {
 }
 
 #[test]
+fn inclusive_comparison_requires_integers_and_binds_after_addition() {
+    for (input, expected) in [(-3, false), (-2, true), (-1, true), (32, true)] {
+        let (value, _) = run("Возврат X + 1 >= -1;", json!(input)).unwrap();
+        assert_eq!(value, json!(expected));
+    }
+    for other in [json!("4"), json!(true), json!(null)] {
+        assert_eq!(
+            run("Возврат X >= 4;", other).unwrap_err().code,
+            "BSL_RUNTIME"
+        );
+    }
+    assert!(parse(
+        "&НаКлиенте\nФункция F(X)\n Возврат X > = 3;\nКонецФункции",
+        1
+    )
+    .is_err());
+}
+
+#[test]
 fn call_shares_objects_but_locals_are_private_and_map_keys_are_exact() {
     let source = r#"&НаКлиенте
 Функция F(Вход)

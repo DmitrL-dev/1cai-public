@@ -6,6 +6,7 @@ pub mod condition;
 mod debugger;
 mod eval;
 mod parser;
+pub mod stock_rule;
 mod syntax;
 
 #[cfg(test)]

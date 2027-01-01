@@ -1174,6 +1174,74 @@
     return null;
   }
 
+  const stockRule = byId("stock-rule");
+  const ruleResult = byId("stock-rule-result");
+
+  function showStockRule(rule) {
+    const preview = JSON.parse(reviewedTrial);
+    if (rule.schema !== "rentgen.expense.stock-rule/1" ||
+        rule.scenario_sha256 !== preview.trial_sha256 || rule.source_sha256 !== preview.source_sha256 ||
+        !/^[0-9a-f]{64}$/.test(rule.edited_sha256) || rule.source_sha256 === rule.edited_sha256 ||
+        rule.steps !== report.scenario.commands.length ||
+        fragment.source.text.split("\n")[rule.line - fragment.source.first_line]?.trim() !== rule.original ||
+        rule.edited !== rule.original.replace(" > ", " >= ")) throw new Error("Source mismatch");
+    const first = rule.first;
+    if (first && (first.original.status !== "OK" || first.edited.status !== "INSUFFICIENT_STOCK" ||
+        first.requested_milli !== first.available_milli || first.available_milli <= 0 ||
+        first.edited.movements.length || first.step !== rule.status_changes[0]))
+      throw new Error("Different starting stock");
+    const heading = first ? "Шаг " + first.step + " · " + first.original.document + " · " +
+      first.sku + " · Весь остаток " + quantity(first.available_milli) + " " + product(first.sku).unit :
+      "На этой копии результаты совпали";
+    const compare = document.createElement("div");
+    compare.className = "rule-variants";
+    for (const [key, title, operator] of [["original", "Исходный код", ">"], ["edited", "Копия", ">="]]) {
+      const variant = document.createElement("div");
+      const code = document.createElement("code");
+      const [left, right] = rule[key].split(" " + operator + " ");
+      code.append(left + " ", element("mark", operator), " " + right);
+      variant.append(element("span", title + " · Строка " + rule.line), code);
+      if (first) {
+        const success = first[key].status === "OK";
+        const outcome = element("strong", (success ? "Проведено" : "Отказ") + " · Строка " +
+          first[key + "_decision"]);
+        outcome.dataset.ok = success;
+        variant.append(outcome);
+      }
+      compare.append(variant);
+    }
+    ruleResult.append(element("strong", heading), compare);
+    if (first) {
+      const same = !rule.balance_changes.includes(rule.steps);
+      ruleResult.append(element("p", "При равенстве условие >= запрещает выдать весь остаток. " +
+        (same ? "В конце истории остатки снова совпадают." : "Конечные остатки различаются.")));
+      const facts = document.createElement("dl");
+      for (const [label, values] of [["Решения", rule.status_changes], ["Движения", rule.movement_changes],
+          ["Остатки", rule.balance_changes]]) {
+        facts.append(element("dt", label), element("dd", (values.length === 1 ? "Шаг " : "Шаги ") + values.join(", ")));
+      }
+      ruleResult.append(facts);
+    } else {
+      ruleResult.append(element("p", "Попробуйте выдать ровно весь остаток товара. Проверьте количество во всех строках с тем же кодом."));
+    }
+    ruleResult.append(element("small", "В копии сохранится история с новым количеством. Условие в модуле останется прежним."));
+  }
+
+  stockRule.addEventListener("toggle", () => {
+    ruleResult.replaceChildren();
+    if (!stockRule.open) return;
+    const raw = checkedTrialCopy();
+    if (raw === null) return;
+    try {
+      const comparison = window.expenseStockRule(raw);
+      if (!comparison.ok) throw new Error("Stock comparison failed");
+      showStockRule(comparison.rule);
+    } catch {
+      ruleResult.textContent = "Не удалось сверить условия BSL. История и черновик не изменились.";
+    }
+    stockRule.scrollIntoView({block: "start"});
+  });
+
   trialShow.addEventListener("click", () => {
     trialCopyStatus.textContent = "";
     if (!trialJson.hidden) return hideTrialJson();
@@ -1206,6 +1274,8 @@
     hideTrialJson();
     trialInput.setCustomValidity("");
     byId("trial-stock").open = false;
+    stockRule.open = false;
+    ruleResult.replaceChildren();
     byId("trial-steps").replaceChildren();
     byId("trial-balances").replaceChildren();
   }

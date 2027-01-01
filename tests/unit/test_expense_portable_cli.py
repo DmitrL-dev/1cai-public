@@ -13,9 +13,14 @@ REFERENCE = dict(schema=1, source=SOURCE, run="42", attempt="2", scope="expense-
                  native_session=False, scenario="a" * 64, client_module="b" * 64, debug="c" * 64)
 
 
-def test_only_the_two_mac_targets_and_windows_are_accepted():
+def test_only_the_three_mac_targets_and_windows_are_accepted():
     assert cli.check_host("windows-2022", "Windows", "X64", "win32", "AMD64") == "windows-x64"
     assert cli.check_host("macos-26", "macOS", "ARM64", "darwin", "arm64", "26.1", "arm64") == "macos-arm64"
+    assert cli.check_host("macos-15", "macOS", "ARM64", "darwin", "arm64", "15.7.2", "arm64") == "macos-15-arm64"
+    with pytest.raises(AssertionError, match="VERSION"):
+        cli.check_host("macos-15", "macOS", "ARM64", "darwin", "arm64", "26.1", "arm64")
+    with pytest.raises(AssertionError, match="HOST"):
+        cli.check_host("macos-15", "macOS", "X64", "darwin", "x86_64", "15.7.2", "x86_64")
     assert cli.check_host("macos-15-intel", "macOS", "X64", "darwin", "x86_64", "15.7.2", "x86_64") == "macos-x64"
     base = ["macos-26", "macOS", "ARM64", "darwin", "arm64", "26.1", "arm64"]
     for index, other in enumerate(["macos-latest", "Linux", "X64", "linux", "x86_64", "15.7", "x86_64"]):
@@ -41,7 +46,7 @@ def test_same_run_and_attempt_are_required_even_for_the_same_commit():
 
 
 def test_each_compared_artifact_is_bound_to_the_linux_replay():
-    fields = ("explanation debug register query_input query trial_input trial trial_copy "
+    fields = ("explanation debug register query_input query trial_input trial trial_copy stock_rule "
               "workspace_input workspace advance_history advanced_workspace print_form "
               "replay_receipt application notices change prefix corrected").split()
     pins = {key: f"{n:064x}" for n, key in enumerate(fields)}
@@ -81,7 +86,17 @@ def test_matrix_uses_the_exact_replay_and_keeps_architectures_separate():
     mac = jobs["mac-cli"]
     assert mac["runs-on"] == "${{ matrix.os }}"
     assert mac["strategy"]["matrix"]["include"] == [
-        dict(os="macos-26", target="macos-arm64"), dict(os="macos-15-intel", target="macos-x64")]
+        dict(os="macos-26", target="macos-arm64"), dict(os="macos-15", target="macos-15-arm64"),
+        dict(os="macos-15-intel", target="macos-x64")]
+    portable = jobs["portable"]
+    hosts = [row["os"] for row in portable["strategy"]["matrix"]["include"]
+             if row["engine"] == "chromium" and row["os"].startswith("macos-")]
+    assert hosts == [row["os"] for row in mac["strategy"]["matrix"]["include"]]
+    names = [step["with"]["name"] for step in portable["steps"]
+             if step.get("uses", "").startswith("actions/upload-artifact@")
+             and "matrix.engine" in step["with"]["name"]]
+    assert len(names) == 2 and all("matrix.os == 'macos-15' && '-arm64-15'" in name
+                                   and "matrix.os == 'macos-15-intel' && '-intel'" in name for name in names)
     for job, label in ((mac, '"$HOST_LABEL"'), (jobs["portable"], "windows-2022")):
         assert job["needs"] == "replay"
         steps = job["steps"]

@@ -274,6 +274,7 @@ impl<'a> Vm<'a, '_> {
                     (Binary::Equal, a, b) => Ok(Val::Bool(a == b)),
                     (Binary::NotEqual, a, b) => Ok(Val::Bool(a != b)),
                     (Binary::Greater, Val::Number(a), Val::Number(b)) => Ok(Val::Bool(a > b)),
+                    (Binary::GreaterEqual, Val::Number(a), Val::Number(b)) => Ok(Val::Bool(a >= b)),
                     (Binary::Add, Val::Number(a), Val::Number(b)) => a
                         .checked_add(b)
                         .map(Val::Number)
