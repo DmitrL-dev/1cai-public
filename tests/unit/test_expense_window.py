@@ -396,13 +396,18 @@ def test_real_editor_uses_same_run_adapter_without_workspace_program():
                                                "request(state, 'stackTrace'", "registerTextDocumentContentProvider"))
     # A saved-build refusal and reread must never prime the workbench's source
     # provider. First require the visible model and both frames in the live IDE.
-    before, after = probe.split("async function rejectOtherBuild(state) {")
-    checks, rest = after.split("async function previousSession(state, old) {")
+    # Limit the positive source read by function boundaries. Parameters may
+    # change, but the launch must pass the preceding session to both guards.
+    before, after = probe.split("async function rejectOtherBuild(")
+    checks, rest = after.split("async function previousSession(")
     assert "request(state, 'source'" not in before + rest
     assert checks.count("request(state, 'source'") == 1
-    assert checks.index("state.modelReady") < checks.index("visible(state,") < checks.index("request(state, 'source'")
+    assert checks.index("state.modelReady") < checks.index("visible(state,") < checks.index(
+        "await request(state, cmd, args)") < checks.index("await request(state, 'source'")
+    assert "const old = previous.stops[0].frames[0].source;" in checks
     assert rest.index("command(launchCommand)") < rest.index("await inspect(state, 0") < rest.index(
-        "if (state.save) state.crossed = await rejectOtherBuild(state)")
+        "if (state.save) state.crossed = await rejectOtherBuild(state, previous)") < rest.index(
+        "if (previous) state.rejected = await previousSession(state, previous)")
     assert "const launchCommand = state.save?.command ?? 'rentgenExpense.debugDemo';" in rest
     root = Path(__file__).resolve().parents[2]
     assert root == window.ROOT

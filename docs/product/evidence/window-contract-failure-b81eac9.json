@@ -1,0 +1,26 @@
+{
+  "source": "b81eac94424923956fd81af82213d38e4f8eefbb",
+  "tree": "0a22cecfe12b108cd7536992ef7d4b99e0a8b2da",
+  "run": 53167137829,
+  "job": 164640640285,
+  "artifact": {
+    "id": 18414355623,
+    "name": "python-contract-report",
+    "bytes": 134597,
+    "sha256": "f71f379d3f741abe45dd272ce8df913f116d2dd59a1469dcabf99ac44afae53e"
+  },
+  "totals": {
+    "passed": 5806,
+    "skipped": 1635,
+    "extra": 94,
+    "failed": 1
+  },
+  "error": "ValueError: not enough values to unpack (expected 2, got 1)",
+  "test": "test_real_editor_uses_same_run_adapter_without_workspace_program",
+  "line": 399,
+  "skipped_steps": [
+    "Companion contracts",
+    "Private pipe and runtime download controls",
+    "Scanner tests"
+  ]
+}

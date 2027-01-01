@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "source": "b81eac94424923956fd81af82213d38e4f8eefbb",
+  "tree": "0a22cecfe12b108cd7536992ef7d4b99e0a8b2da",
+  "run": 53167137752,
+  "attempt": 1,
+  "linux": {
+    "3.11": {
+      "artifact": {
+        "id": 18415200220,
+        "name": "experimental-linux-python-3.11",
+        "bytes": 159852,
+        "sha256": "e59ce644e907005b6a8d902c6bef145c55cd3d3047a13b30706368ccfebb67d5"
+      },
+      "job": 164640639529,
+      "xml": "818a87fc9a27d8be741dc02a2b848b05a252b01fdf49b8d1da77e1df7866643a",
+      "counts": {
+        "errors": 0,
+        "failed": 1,
+        "skipped": 1128,
+        "passed": 6314
+      },
+      "subtests": 96,
+      "new_failures": [
+        "tests.unit.test_expense_window::test_real_editor_uses_same_run_adapter_without_workspace_program"
+      ]
+    },
+    "3.12": {
+      "artifact": {
+        "id": 18414076703,
+        "name": "experimental-linux-python-3.12",
+        "bytes": 159476,
+        "sha256": "9eb6b1badff95afbe2afa208a04b0440cde944616baa0d88e7c90473477f5e3d"
+      },
+      "job": 164640639290,
+      "xml": "ffe22de5863f171d13d4436c3961db7f30f8c5b167fba7b4e3df7a82c597351a",
+      "counts": {
+        "errors": 0,
+        "failed": 1,
+        "skipped": 1129,
+        "passed": 6313
+      },
+      "subtests": 96,
+      "new_failures": [
+        "tests.unit.test_expense_window::test_real_editor_uses_same_run_adapter_without_workspace_program"
+      ]
+    }
+  },
+  "installed": false,
+  "saved_window": false
+}
