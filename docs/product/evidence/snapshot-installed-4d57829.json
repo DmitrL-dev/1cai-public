@@ -1,0 +1,79 @@
+{
+  "schema": 1,
+  "source": "4d578293647763f689eebed6a15b28ca572e326e",
+  "tree": "5d022af630fa7b11fa96d3c38869b1082c13b4eb",
+  "run": 53160990664,
+  "artifact": {
+    "id": 18411719018,
+    "name": "owned-linux-cli-mcp-py311-x86_64-v1",
+    "bytes": 12729187,
+    "sha256": "2a900893ceb8f06fbbdab0e6e912a819f655401b1a96a369188ef833c55d99fe"
+  },
+  "member": "owned-linux-acceptance.json",
+  "member_sha256": "c8d298c0149358a7e6444214700358d0f30d6aa872c8a9a1a82138caad45ed76",
+  "verification_sha256": {
+    "scripts/verification/owned_linux_sdk_probe.py": "43eebde47787bd3f9c53a7ae516b7e7e9888f8e18d6d26f412be0f0a713b94f4",
+    "scripts/verification/verify_owned_linux_delivery.py": "e5e2be66c39463b00dd1da1e0edc58b4c7510e54bc81f8e676166232d759c4b2"
+  },
+  "accepted": true,
+  "snapshot_diff": {
+    "cli": {
+      "broken_unrelated_head_ignored": true,
+      "explicit_forward": true,
+      "head_database_unchanged": true,
+      "historical_bytes": true,
+      "pagination": true,
+      "reverse_pair": true,
+      "self_pair": true,
+      "unknown_snapshot_refused": true,
+      "wrong_pair_cursor_refused": true
+    },
+    "limitations": [
+      "Source-path byte comparison only; no semantic identity or graph delta.",
+      "Read-operation accounting is conservative; no hard RSS limit or precise during-copy SDK cancellation claim.",
+      "Actual synthetic fixture only; no minimum-platform, native client, EDT or model qualification."
+    ],
+    "schema": 2,
+    "scope": "actual installed explicit retained-pair fixture only",
+    "sdk": {
+      "after_snapshot_sha256": "9e6ffc5b71a5594685591a32b872a71e245a0900bcdefc41838e3c52c5594ce8",
+      "before_snapshot_sha256": "d4024c1b8a2cdf3f08f379a16be02dad067c37aa957ca8122b0f9c35172e1d15",
+      "broken_unrelated_head_ignored": true,
+      "explicit_forward": true,
+      "historical_bytes": true,
+      "live_inputs_removed": true,
+      "output_scope_private": true,
+      "pagination": {
+        "changes": 3,
+        "counts": {
+          "added": 1,
+          "modified": 1,
+          "removed": 1,
+          "unchanged": 2
+        },
+        "limit": 1,
+        "pages": 3
+      },
+      "reverse_pair": true,
+      "revoked_current_read_refused": true,
+      "self_pair": true,
+      "tampered_after_refused": true,
+      "tampered_before_refused": true,
+      "unknown_snapshot_refused": true,
+      "unrelated_head_snapshot_sha256": "d2c87037e1f3b3fa744bc7581c96a1770ace534f2356993398c4c4fba175793a",
+      "wrong_limit_cursor_refused": true,
+      "wrong_pair_cursor_refused": true
+    },
+    "trusted_library_controls": {
+      "combined_copy_budget_refused": true,
+      "descriptors_restored_after_refusals": true,
+      "expired_output_scope_refused": true,
+      "output_scope_pair_mismatch_refused": true,
+      "post_success_authority_revocation_refused": true,
+      "pre_cancel_refused": true,
+      "scope": "isolated installed-library negative controls, not SDK protocol acceptance",
+      "separate_owners_fit": true
+    }
+  },
+  "release_authority": false
+}

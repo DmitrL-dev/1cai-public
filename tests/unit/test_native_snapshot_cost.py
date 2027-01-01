@@ -53,16 +53,21 @@ if detail in ("parts", "opening"):
     # The retained session is synchronous and single-owner. Subtract work
     # counted by child callbacks, e.g. a checkpoint inside a source copy.
     accounted = 0
-    def observe(owner, attribute, label):
+    active = []
+    def observe(owner, attribute, label, *, inside=None):
         method = getattr(owner, attribute)
-        row = parts[label] = {"calls": 0, "ns": 0}
+        row = parts.setdefault(label, {"calls": 0, "ns": 0})
         def measured(*args, **kwargs):
             global accounted
-            if len(marks) != 1:
+            if len(marks) != 1 or (inside is not None and inside not in active):
                 return method(*args, **kwargs)
             nested = accounted
             start = time.perf_counter_ns()
-            result = method(*args, **kwargs)
+            active.append(label)
+            try:
+                result = method(*args, **kwargs)
+            finally:
+                active.pop()
             elapsed = time.perf_counter_ns() - start - (accounted - nested)
             accounted += elapsed
             row["ns"] += elapsed
@@ -76,10 +81,25 @@ if detail in ("parts", "opening"):
     observe(posix, "parse_manifest", "manifest")
     observe(_VerifiedGraph, "__enter__", "graph")
     if detail == "opening":
-        # Charge the full directory verification to one bucket even when
-        # reached from a copy, an inventory pass or an access checkpoint.
-        from rentgen_core._posix_source_tree import Directory
-        observe(Directory, "verify", "directory")
+        from rentgen_core import _posix_source_tree as tree
+        from rentgen_core.authorization import StateTransaction
+        observe(StateTransaction, "require_all", "permissions", inside="checkpoint")
+        observe(tree.Directory, "verify", "directory")
+        if sys.platform == "darwin":
+            # The same helper also checks files. Count only callbacks made
+            # inside the Rust check of the private part of a directory chain.
+            observe(tree, "_private_darwin_acl", "host_acl", inside="private")
+        original_init = tree.Directory.__init__
+        def register(directory, *args, **kwargs):
+            original_init(directory, *args, **kwargs)
+            # Wrap existing bound methods. Do not bind a second chain or
+            # retain descriptors beyond the original directory lifetime.
+            if directory._verify_chain is not None:
+                observe(directory, "_verify_chain", "chain", inside="directory")
+            for name in ("_verify_private", "_verify_darwin"):
+                if getattr(directory, name) is not None:
+                    observe(directory, name, "private", inside="directory")
+        tree.Directory.__init__ = register
 try:
     runpy.run_path(sys.argv[0], run_name="__main__")
 finally:

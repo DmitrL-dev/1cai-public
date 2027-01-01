@@ -159,11 +159,21 @@ def inventory_pairs(tmp_path, generation, runtime, control, before, after, *, cl
         # A second observer measures only the synchronous entry tree. Its
         # timings must not be subtracted from the other CLI processes.
         counts = []
+        assert sys.platform in ("linux", "darwin")
+        labels = {"chain", "checkpoint", "copy", "directory", "graph", "inventory",
+                  "manifest", "permissions", "prepare", "private"}
+        if sys.platform == "darwin":
+            labels.add("host_acl")
         for record in cli["opening"]:
             parts = record["parts"]
-            assert set(parts) == {"copy", "directory", "checkpoint", "inventory", "manifest", "prepare", "graph"}
-            assert parts["copy"]["calls"] == 1028 and parts["directory"]["calls"] >= 2 * parts["copy"]["calls"]
-            counts.append({k: v["calls"] for k, v in parts.items()})
+            assert set(parts) == labels
+            calls = {k: v["calls"] for k, v in parts.items()}
+            assert calls["copy"] == 1028
+            assert 2 * calls["copy"] <= calls["private"] <= calls["chain"] <= calls["directory"]
+            assert calls["permissions"] >= 3 * calls["checkpoint"]
+            if sys.platform == "darwin":
+                assert calls["host_acl"] >= calls["private"]
+            counts.append(calls)
         assert counts == [counts[0]] * 12
     for path, digest in builds.values():
         _check_module(path, digest)
@@ -171,7 +181,7 @@ def inventory_pairs(tmp_path, generation, runtime, control, before, after, *, cl
     observer = Path(__file__).with_name("native_frame_width.py")
     timer = Path(__file__).with_name("test_native_snapshot_cost.py")
     reader = Path(__file__).with_name("native_path_pairs.py")
-    return dict(schema=3, control=control, before=before[1], after=after[1],
+    return dict(schema=4, opening_platform=sys.platform, control=control, before=before[1], after=after[1],
                 opening_observer_sha256=sha256(timer.read_bytes()).hexdigest(),
                 opening_reader_sha256=sha256(reader.read_bytes()).hexdigest(),
                 observer_sha256=sha256(observer.read_bytes()).hexdigest(),

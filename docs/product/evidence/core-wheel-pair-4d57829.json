@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "source": "4d578293647763f689eebed6a15b28ca572e326e",
+  "tree": "5d022af630fa7b11fa96d3c38869b1082c13b4eb",
+  "scope": "Offline Windows and Linux Core development archives. Wheel payloads and ZIP headers. No publishing.",
+  "windows": {
+    "run": 53160990620,
+    "artifact": {
+      "id": 18411075188,
+      "name": "verified-core-development",
+      "bytes": 19459982,
+      "sha256": "a1cdb2f9bedfdba1e74e5569597fd70cb5c8cf7b8dd5b6e88a6f5ede4eb4c493"
+    },
+    "archive_sha256": "29042c80f532ff3a7e252859bcf750e7b2e740789bff4b9359c1c149f9bab6b8",
+    "wheel": {
+      "sha256": "aefd22146fc0ce1a702c932edef605df6323a1d157f8d69ffdca690c5e149943",
+      "bytes": 657915,
+      "stamp": [
+        1980,
+        1,
+        1,
+        0,
+        0,
+        0
+      ],
+      "create_system": 0
+    },
+    "offline_verified_files": 40,
+    "tools": 36
+  },
+  "linux": {
+    "run": 53160990664,
+    "artifact": {
+      "id": 18411719018,
+      "name": "owned-linux-cli-mcp-py311-x86_64-v1",
+      "bytes": 12729187,
+      "sha256": "2a900893ceb8f06fbbdab0e6e912a819f655401b1a96a369188ef833c55d99fe"
+    },
+    "archive_sha256": "ed9a16c22be69066a8bf601404e00a870538c9cc0494c78e48066b7ec55ceab0",
+    "wheel": {
+      "sha256": "09d4b1b207ec143756fdf80de5bd091169e92c20815c1195ffddaa7f37ca0391",
+      "bytes": 657915,
+      "stamp": [
+        2020,
+        2,
+        2,
+        0,
+        0,
+        0
+      ],
+      "create_system": 3
+    },
+    "manifest_files": 210
+  },
+  "payload": {
+    "name": "rentgen_core-0.1.0.dev20-py3-none-any.whl",
+    "files": 164,
+    "python_files": 136,
+    "core_source_files": 122,
+    "record_sha256": "ab2d83c702e8420e5bae93ca7cfde048921744e79c651e6a91fd5f19b5961a17",
+    "record_payloads_verified": 163,
+    "same_bytes": true,
+    "python_sources_matched": 136,
+    "zip_equal_excluding_dos_date_time_and_creator_system": true
+  }
+}

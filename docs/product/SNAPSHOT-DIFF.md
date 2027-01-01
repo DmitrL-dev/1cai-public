@@ -130,6 +130,11 @@ duplicate JSON keys или неверный response ID не превращаю�
 Семь проверок библиотеки в `trusted_library_controls` учитываются отдельно
 от вызовов SDK и CLI.
 
+На [`4d57829`](evidence/snapshot-installed-4d57829.json) повторили проверку
+из [установленного комплекта Linux](evidence/offline-linux-4d57829.json).
+Подтверждены 14 условий для SDK и 9 для CLI. Семь отдельных проверок
+библиотеки прошли. Сеанс работал без импорта из дерева исходников.
+
 Source implementation, локальные controls и CI предыдущего main не заменяют
 actual Linux и installed CLI/официальный SDK. Проверяемая запись связывает:
 

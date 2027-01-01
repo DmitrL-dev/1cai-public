@@ -560,7 +560,7 @@ jobs:
             observer="$(shasum -a 256 tests/unit/native_frame_width.py | cut -d ' ' -f 1)"
             timer="$(shasum -a 256 tests/unit/test_native_snapshot_cost.py | cut -d ' ' -f 1)"
             reader="$(shasum -a 256 tests/unit/native_path_pairs.py | cut -d ' ' -f 1)"
-            jq -e --arg timer "$timer" --arg reader "$reader" \
+            jq -e --arg os "$RUNNER_OS" --arg timer "$timer" --arg reader "$reader" \
               --arg observer "$observer" --arg ctrl "$INVENTORY_CONTROL" --arg old "$baseline" --arg new "$digest" --arg verifier "$verifier" '
               def positive: type=="number" and .>0 and floor==.;
               def digest: type=="string" and length==64 and test("^[0-9a-f]+$");
@@ -588,14 +588,19 @@ jobs:
                   keys==["active_ns","enter_ns","exit_ns","frame_sha256","name","ns","other_ns","parts","trial"] and
                   .frame_sha256==$hash and all((.ns,.enter_ns,.active_ns,.exit_ns,.other_ns);positive) and
                   .enter_ns+.active_ns+.exit_ns<.ns and
-                  (.parts|keys)==["checkpoint","copy","directory","graph","inventory","manifest","prepare"] and
+                  (.parts|keys)==(["chain","checkpoint","copy","directory","graph","inventory","manifest",
+                    "permissions","prepare","private"] + (if $os=="macOS" then ["host_acl"] else [] end) | sort) and
                   all(.parts[]; keys==["calls","ns"] and (.calls|positive) and (.ns|positive)) and
                   .parts.copy.calls==1028 and .parts.inventory.calls==2 and
-                  .parts.directory.calls>=2*.parts.copy.calls and .parts.checkpoint.calls>=2*.parts.copy.calls and
+                  .parts.directory.calls>=.parts.chain.calls and .parts.chain.calls>=.parts.private.calls and
+                  .parts.private.calls>=2*.parts.copy.calls and .parts.checkpoint.calls>=2*.parts.copy.calls and
+                  .parts.permissions.calls>=3*.parts.checkpoint.calls and
+                  (if $os=="macOS" then .parts.host_acl.calls>=.parts.private.calls else true end) and
                   .parts.graph.calls==1 and .parts.manifest.calls==1 and .parts.prepare.calls==1 and
                   ([.parts[].ns]|add)+.other_ns==.enter_ns);
               .snapshot as $snapshot | .library as $library | .inventory_pairs |
-              .schema==3 and .observer_sha256==$observer and (.observer_sha256|digest) and
+              .schema==4 and .observer_sha256==$observer and (.observer_sha256|digest) and
+              ((.opening_platform=="darwin" and $os=="macOS") or (.opening_platform=="linux" and $os=="Linux")) and
               .opening_observer_sha256==$timer and .opening_reader_sha256==$reader and
               all((.opening_observer_sha256,.opening_reader_sha256);digest) and
               .control==$ctrl and .before==$old and .after==$new and .after==$library and
