@@ -47,7 +47,7 @@ def timed(method):
     return call
 Session.__enter__ = timed(Session.__enter__)
 Session.__exit__ = timed(Session.__exit__)
-if detail == "parts":
+if detail in ("parts", "opening"):
     from rentgen_core import _posix_snapshot_session as posix
     from rentgen_core._verified_graph import _VerifiedGraph
     # The retained session is synchronous and single-owner. Subtract work
@@ -75,6 +75,11 @@ if detail == "parts":
     observe(Session, "_prepare", "prepare")
     observe(posix, "parse_manifest", "manifest")
     observe(_VerifiedGraph, "__enter__", "graph")
+    if detail == "opening":
+        # Charge the full directory verification to one bucket even when
+        # reached from a copy, an inventory pass or an access checkpoint.
+        from rentgen_core._posix_source_tree import Directory
+        observe(Directory, "verify", "directory")
 try:
     runpy.run_path(sys.argv[0], run_name="__main__")
 finally:
@@ -565,8 +570,9 @@ def test_same_cli_read_and_saved_bytes_on_a_full_snapshot(tmp_path, monkeypatch,
 
         baseline = Path(os.environ["RENTGEN_INVENTORY_MODULE"]).resolve(strict=True)
         before = baseline, sha256(baseline.read_bytes()).hexdigest()
-        result["inventory_pairs"] = inventory_pairs(tmp_path, g, runtime, os.environ["INVENTORY_CONTROL"],
-                                                     before, (lib, digest))
+        result["inventory_pairs"] = inventory_pairs(
+            tmp_path, g, runtime, os.environ["INVENTORY_CONTROL"], before, (lib, digest), clock=SESSION_CLOCK
+        )
     if os.getenv("MEASURE_WIDTH") == "true":
         from native_frame_width import frame_width
 

@@ -558,7 +558,10 @@ jobs:
             baseline="$(shasum -a 256 "$RENTGEN_INVENTORY_MODULE" | cut -d ' ' -f 1)"
             verifier="$(shasum -a 256 tests/unit/native_inventory_pairs.py | cut -d ' ' -f 1)"
             observer="$(shasum -a 256 tests/unit/native_frame_width.py | cut -d ' ' -f 1)"
-            jq -e --arg observer "$observer" --arg ctrl "$INVENTORY_CONTROL" --arg old "$baseline" --arg new "$digest" --arg verifier "$verifier" '
+            timer="$(shasum -a 256 tests/unit/test_native_snapshot_cost.py | cut -d ' ' -f 1)"
+            reader="$(shasum -a 256 tests/unit/native_path_pairs.py | cut -d ' ' -f 1)"
+            jq -e --arg timer "$timer" --arg reader "$reader" \
+              --arg observer "$observer" --arg ctrl "$INVENTORY_CONTROL" --arg old "$baseline" --arg new "$digest" --arg verifier "$verifier" '
               def positive: type=="number" and .>0 and floor==.;
               def digest: type=="string" and length==64 and test("^[0-9a-f]+$");
               def pairs($memory):
@@ -577,13 +580,29 @@ jobs:
                   all((.ns,.launch_ns,.enter_ns,.active_ns,.read_ns,.exit_ns,.post_close_ns,.stdout_ns,.finish_ns);positive) and
                   .read_ns<.active_ns and
                   .ns==(.launch_ns+.enter_ns+.active_ns+.exit_ns+.post_close_ns+.stdout_ns+.finish_ns));
+              def opening:
+                .frame_sha256 as $hash |
+                ([.opening[] | [.trial,.name]] == [.samples[] | [.trial,.name]]) and
+                ([.opening[].parts | map_values(.calls)] | unique | length)==1 and
+                all(.opening[];
+                  keys==["active_ns","enter_ns","exit_ns","frame_sha256","name","ns","other_ns","parts","trial"] and
+                  .frame_sha256==$hash and all((.ns,.enter_ns,.active_ns,.exit_ns,.other_ns);positive) and
+                  .enter_ns+.active_ns+.exit_ns<.ns and
+                  (.parts|keys)==["checkpoint","copy","directory","graph","inventory","manifest","prepare"] and
+                  all(.parts[]; keys==["calls","ns"] and (.calls|positive) and (.ns|positive)) and
+                  .parts.copy.calls==1028 and .parts.inventory.calls==2 and
+                  .parts.directory.calls>=2*.parts.copy.calls and .parts.checkpoint.calls>=2*.parts.copy.calls and
+                  .parts.graph.calls==1 and .parts.manifest.calls==1 and .parts.prepare.calls==1 and
+                  ([.parts[].ns]|add)+.other_ns==.enter_ns);
               .snapshot as $snapshot | .library as $library | .inventory_pairs |
-              .schema==2 and .observer_sha256==$observer and (.observer_sha256|digest) and
+              .schema==3 and .observer_sha256==$observer and (.observer_sha256|digest) and
+              .opening_observer_sha256==$timer and .opening_reader_sha256==$reader and
+              all((.opening_observer_sha256,.opening_reader_sha256);digest) and
               .control==$ctrl and .before==$old and .after==$new and .after==$library and
               .verifier_sha256==$verifier and .before!=.after and all((.before,.after,.verifier_sha256);digest) and
               (.cli | .files==1024 and .snapshot==$snapshot and (.snapshot|digest) and
                 .raw_bytes==262560 and .raw_sha256=="bfb8a4848826afa400393c741aa4957a98784502a09018fed44552c5d2d5468f" and
-                .frame_bytes==366444 and pairs(false) and phases) and
+                .frame_bytes==366444 and pairs(false) and phases and opening) and
               (.synthetic_inventory | .files==100000 and
                 .snapshot=="9c604d47c5d9c00e269defaa80f64fd6745e2c8c9604293d24cffa5211d19a5c" and
                 .raw_bytes==96 and .raw_sha256=="467ba9bc62c80ae7696ee789172d4c43d1ff38a73cd8e35d4670eda4b5c4744d" and
