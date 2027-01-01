@@ -1,0 +1,134 @@
+{
+  "schema": 1,
+  "source": "4736e6b836ecb50e3e355dbf4dadb20e879764dc",
+  "tree": "b7180e7efe1cca7cdaaddcc3d8d13de5aa2e1065",
+  "run": 53128558127,
+  "job": 164519617529,
+  "artifact": {
+    "id": 18397527751,
+    "name": "semantic-corpus-measurements",
+    "bytes": 91302,
+    "sha256": "20cf89ffdaa41ee55335d7c6842aab8e5b436a66fd5ab1a8b9038b35c6b0736e"
+  },
+  "program_sha256": "4cd4c7110a45605e22e4388182e07c74d714172084f43e8ccbc4cf44873c60f8",
+  "report": {
+    "jar_sha256": "de97f571e6474c5c151cf859294f589ee01152de3b4826b43e1a80b69ee2602a",
+    "native_executed": false,
+    "observations": [
+      [
+        {
+          "core": "local",
+          "lsp_both": true,
+          "sha256": "4f88bf65cdf82a749308b3bf4816e039c84688e72a0651ed1ecff7cd857a4272",
+          "variant": "object",
+          "version": 1
+        },
+        {
+          "core": "local",
+          "lsp_both": true,
+          "sha256": "3d8d88e08bfd11ee6a334c7d6a8c68ad872c6105afb3b39b9518c17af8957942",
+          "variant": "object",
+          "version": 1
+        }
+      ],
+      [
+        {
+          "core": "local",
+          "lsp_both": false,
+          "sha256": "5ec1763aaf471c134e1c7aa896f7ea8d09c9c26d17769801a12a17fd360656df",
+          "variant": "form",
+          "version": 2
+        },
+        {
+          "core": "local",
+          "lsp_both": true,
+          "sha256": "3d8d88e08bfd11ee6a334c7d6a8c68ad872c6105afb3b39b9518c17af8957942",
+          "variant": "object",
+          "version": 1
+        }
+      ],
+      [
+        {
+          "core": "computed",
+          "lsp_both": false,
+          "sha256": "a8ef8b8d3592b4341196079d4a60f9be11d972a18a0bb55b6932363708c461c9",
+          "variant": "argument",
+          "version": 3
+        },
+        {
+          "core": "local",
+          "lsp_both": true,
+          "sha256": "3d8d88e08bfd11ee6a334c7d6a8c68ad872c6105afb3b39b9518c17af8957942",
+          "variant": "object",
+          "version": 1
+        }
+      ],
+      [
+        {
+          "core": "not_exported",
+          "lsp_both": true,
+          "sha256": "64fc950f68e7ebd13e4ddc86c63ae8b077c7d2a23633622b5bf2fe34e09471d1",
+          "variant": "private",
+          "version": 4
+        },
+        {
+          "core": "local",
+          "lsp_both": true,
+          "sha256": "3d8d88e08bfd11ee6a334c7d6a8c68ad872c6105afb3b39b9518c17af8957942",
+          "variant": "object",
+          "version": 1
+        }
+      ],
+      [
+        {
+          "core": "not_exported",
+          "lsp_both": true,
+          "sha256": "64fc950f68e7ebd13e4ddc86c63ae8b077c7d2a23633622b5bf2fe34e09471d1",
+          "variant": "private",
+          "version": 4
+        },
+        {
+          "core": "computed",
+          "lsp_both": false,
+          "sha256": "b7aa9fa0673fbe7fc0eb2cad89657cb645d271e967c65f3faf40cd80c3ba7a0b",
+          "variant": "argument",
+          "version": 2
+        }
+      ],
+      [
+        {
+          "core": "local",
+          "lsp_both": true,
+          "sha256": "4f88bf65cdf82a749308b3bf4816e039c84688e72a0651ed1ecff7cd857a4272",
+          "variant": "object",
+          "version": 5
+        },
+        {
+          "core": "computed",
+          "lsp_both": false,
+          "sha256": "b7aa9fa0673fbe7fc0eb2cad89657cb645d271e967c65f3faf40cd80c3ba7a0b",
+          "variant": "argument",
+          "version": 2
+        }
+      ],
+      [
+        {
+          "core": "local",
+          "lsp_both": true,
+          "sha256": "4f88bf65cdf82a749308b3bf4816e039c84688e72a0651ed1ecff7cd857a4272",
+          "variant": "object",
+          "version": 5
+        },
+        {
+          "core": "local",
+          "lsp_both": true,
+          "sha256": "3d8d88e08bfd11ee6a334c7d6a8c68ad872c6105afb3b39b9518c17af8957942",
+          "variant": "object",
+          "version": 3
+        }
+      ]
+    ],
+    "schema": 1,
+    "scope": "bsl-notification-receivers"
+  }
+}

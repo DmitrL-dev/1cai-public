@@ -1,0 +1,157 @@
+{
+  "schema": 1,
+  "source": "4736e6b836ecb50e3e355dbf4dadb20e879764dc",
+  "tree": "b7180e7efe1cca7cdaaddcc3d8d13de5aa2e1065",
+  "run": 53128558127,
+  "job": 164519617529,
+  "artifact": {
+    "id": 18397527751,
+    "name": "semantic-corpus-measurements",
+    "bytes": 91302,
+    "sha256": "20cf89ffdaa41ee55335d7c6842aab8e5b436a66fd5ab1a8b9038b35c6b0736e"
+  },
+  "scope": "Static candidates only, neither platform execution nor production IDE navigation",
+  "expected_sha256": "2ce92d1eccbc66def920fb677e51d9966a085acf7dc1c5ef6790302170542c49",
+  "control": {
+    "comparison_sha256": "5d7055105ba8b687e8186c65087f76f14886fd5099330bed44ba031e2a535d17",
+    "counts": {
+      "callback_definitions": 37,
+      "callback_references": 37,
+      "callbacks": 57,
+      "declarations": 512,
+      "distinct_names_by_module": 32,
+      "events": 82,
+      "exact_declarations": 512,
+      "exact_definitions": 723,
+      "extra_references": 0,
+      "local_calls": 723,
+      "matched_references": 723,
+      "missing_references": 0,
+      "modules": 14,
+      "receivers": {
+        "idle": {
+          "both": 0,
+          "literals": 3,
+          "neither": 3,
+          "one_way": 0
+        },
+        "this_form": {
+          "both": 0,
+          "literals": 17,
+          "neither": 17,
+          "one_way": 0
+        },
+        "this_object": {
+          "both": 37,
+          "literals": 37,
+          "neither": 0,
+          "one_way": 0
+        }
+      },
+      "reference_queries": 285,
+      "server_symbols": 512,
+      "events_without_symbol": 82,
+      "missing_callback_references": 20
+    },
+    "event_rows": "ccaa376b3621f9c319a9cc2b87e91cd816dd7a99ed1993d87a681b464d01cce5",
+    "jar_sha256": "de97f571e6474c5c151cf859294f589ee01152de3b4826b43e1a80b69ee2602a",
+    "local_modules_only": true,
+    "native_executed": false,
+    "schema": 1,
+    "scope": "bsl-lsp-local-calls-v1",
+    "snapshot": "cef94e200ddede3a34ca692258dc1c5202cafa38a3840068e1827c9b23c67e7e",
+    "write_allowed": false
+  },
+  "observations": [
+    {
+      "first_symbols_us": 9030074,
+      "initialized_us": 4815059,
+      "mode": "per-event",
+      "navigation_us": 644030,
+      "requests": 82,
+      "server_us": 14786526,
+      "symbols_us": 9130280,
+      "tier1": false,
+      "peak_rss_kib": 569520
+    },
+    {
+      "first_symbols_us": 8997578,
+      "initialized_us": 4660029,
+      "mode": "per-module",
+      "navigation_us": 733996,
+      "requests": 14,
+      "server_us": 14580815,
+      "symbols_us": 8999315,
+      "tier1": false,
+      "peak_rss_kib": 545464
+    },
+    {
+      "first_symbols_us": 9086166,
+      "initialized_us": 4808338,
+      "mode": "per-module",
+      "navigation_us": 540492,
+      "requests": 14,
+      "server_us": 14601481,
+      "symbols_us": 9087944,
+      "tier1": true,
+      "peak_rss_kib": 481260
+    },
+    {
+      "edit_revert": {
+        "added": 32,
+        "all_events": 5104,
+        "callback_bindings": {
+          "idle": {
+            "candidate": 3,
+            "candidate_without_lsp": 3,
+            "not_exported": 0
+          },
+          "this_form": {
+            "candidate": 17,
+            "candidate_without_lsp": 17,
+            "not_exported": 0
+          },
+          "this_object": {
+            "candidate": 35,
+            "candidate_without_lsp": 0,
+            "not_exported": 2
+          }
+        },
+        "change_us": 1859817,
+        "in_memory": true,
+        "index_us": 10787225,
+        "rechecked_modules": 14,
+        "restored_callbacks": 57,
+        "restored_events": 82,
+        "shifted_callbacks": 57
+      },
+      "first_symbols_us": 8842771,
+      "initialized_us": 4675995,
+      "mode": "edit-revert",
+      "navigation_us": 530447,
+      "requests": 14,
+      "server_us": 16073522,
+      "symbols_us": 8843181,
+      "tier1": true,
+      "peak_rss_kib": 552996
+    }
+  ],
+  "callback_bindings": {
+    "idle": {
+      "candidate": 3,
+      "candidate_without_lsp": 3,
+      "not_exported": 0
+    },
+    "this_form": {
+      "candidate": 17,
+      "candidate_without_lsp": 17,
+      "not_exported": 0
+    },
+    "this_object": {
+      "candidate": 35,
+      "candidate_without_lsp": 0,
+      "not_exported": 2
+    }
+  },
+  "callback_bindings_origin": "bsl-lsp-edit-revert.json, edit_revert.callback_bindings"
+}
