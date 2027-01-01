@@ -24,6 +24,7 @@ fn posted() -> Case {
     case
 }
 
+#[track_caller]
 pub(super) fn policy(dir: &Path, revision: &str, members: Value) {
     let input = json!({"warehouse":"SKLAD-01","members":members});
     access::replace(dir, OsStr::new(revision), input.to_string().as_bytes()).unwrap();

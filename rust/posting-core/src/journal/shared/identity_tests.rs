@@ -18,6 +18,23 @@ fn roles(writer: u32, editor: u32) -> Value {
     json!([{"uid":writer,"role":"post"},{"uid":editor,"role":"quantity","document":"RN-001",
     "document_revision":1,"line":3,"new_milli":107500}])
 }
+fn initial_post(dir: &Path, request: &Value) -> Value {
+    // A quantity grant must name a successful posting, not a future revision.
+    let early = json!({"warehouse":"SKLAD-01","members":roles(POST, EDIT)});
+    let before = history(dir);
+    assert_eq!(
+        access::replace(dir, OsStr::new("0"), early.to_string().as_bytes()),
+        Err("INVALID_ACCESS")
+    );
+    assert_eq!(access::inspect(dir), Err("NO_ACCESS_POLICY"));
+    assert_eq!(history(dir), before);
+    policy(dir, "0", json!([{"uid":POST,"role":"post"}]));
+    let result = send_as(dir, POST, request).unwrap();
+    assert_eq!(result["step"]["status"], "OK");
+    policy(dir, "1", roles(POST, EDIT));
+    result
+}
+
 fn users(a: u32, b: u32) -> Value {
     // Deliberately reversed input. Stored policy is canonical.
     json!([{"uid":b,"history_uid":EDIT},{"uid":a,"history_uid":POST}])
@@ -47,9 +64,8 @@ fn restored(dir: &Path, label: &str) -> (PathBuf, String) {
 fn one_post_then_one_quantity_pair_survive_two_moves_and_uid_reuse() {
     let case = Case::create();
     let origin = case.store();
-    policy(&origin, "0", roles(POST, EDIT));
     let request = post();
-    let receipt = send_as(&origin, POST, &request).unwrap();
+    let receipt = initial_post(&origin, &request);
     assert_eq!(receipt["request_id"], "U23001:STEP-1");
     assert_eq!(receipt["step"]["status"], "OK");
     let (dir, pin) = restored(&origin, "first");
@@ -145,8 +161,7 @@ fn one_post_then_one_quantity_pair_survive_two_moves_and_uid_reuse() {
 fn bad_or_incomplete_bindings_publish_nothing() {
     let case = Case::create();
     let origin = case.store();
-    policy(&origin, "0", roles(POST, EDIT));
-    send_as(&origin, POST, &post()).unwrap();
+    initial_post(&origin, &post());
     send_as(&origin, EDIT, &edit("ADJUST", 107500)).unwrap();
     let (dir, pin) = restored(&origin, "copy");
     let input = mapping(&pin, users(A, B));
@@ -199,16 +214,14 @@ fn bad_or_incomplete_bindings_publish_nothing() {
 fn another_valid_journal_with_the_same_roles_cannot_use_a_foreign_policy() {
     let case = Case::create();
     let source = case.store();
-    policy(&source, "0", roles(POST, EDIT));
-    send_as(&source, POST, &post()).unwrap();
+    initial_post(&source, &post());
     let (dir, pin) = restored(&source, "one");
     bind(&dir, &mapping(&pin, users(A, B))).unwrap();
     policy(&dir, "1", roles(A, B));
     let other = Case::create();
-    policy(&other.store(), "0", roles(POST, EDIT));
     let mut request = post();
     request["operation"]["request_id"] = json!("OTHER");
-    send_as(&other.store(), POST, &request).unwrap();
+    initial_post(&other.store(), &request);
     let live = dir.join("history.json");
     let swapped = fs::read(other.store().join("history.json")).unwrap();
     fs::write(&live, &swapped).unwrap();
