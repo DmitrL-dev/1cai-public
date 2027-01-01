@@ -1,0 +1,68 @@
+{
+  "source": "78a9417686b70a5bf84bca937ce4b21515cbc427",
+  "tree": "43c3c8820de32ac8b0ae5e1ed004395b967275ff",
+  "run": 53149463172,
+  "attempt": 1,
+  "schema": 1,
+  "scope": "VSIX contents from verified-core-development only. Installed window and paired timing are separate checks.",
+  "previous": "35cbba5c60248c63f420ee2ff201b80f9c1437ce",
+  "control_archive": {
+    "name": "verified-core-development",
+    "run": 53144017205,
+    "id": 18403702050,
+    "bytes": 19455450,
+    "sha256": "5f0e06418b414ce7c9111bae6cae822c37714a378f31a599d77d88428f778969"
+  },
+  "candidate_archive": {
+    "id": 18406470328,
+    "name": "verified-core-development",
+    "bytes": 19458382,
+    "sha256": "cb16e1d7a0d57da88d4f87fde8c5f3a1b746b4a4280829a721b40e3539bd00c0"
+  },
+  "control_vsix": "29432d72dd87fa2805078bd3ec0691ca3d8d6c92600b2fa82012d4f81b64ed7a",
+  "candidate_vsix": "771e68aca84008941d676d3384fd029017835f31c7e19c519a441538c6cb7410",
+  "entries": 75,
+  "changes": [
+    {
+      "entry": "README.md",
+      "before": "ec7424e7f10038e5eec48a71d89c52438623a4d80fdd20dfa996d94ef75bc60b",
+      "after": "43a428e5c3c3295bbbcb032e4992c331426c9cfcf898e7481c965df8adb33dfb"
+    },
+    {
+      "entry": "package.json",
+      "before": "07be42b94815b6a6931a3911f25160ec3268d978b3fcd7ae59c9b894ee1529bb",
+      "after": "62e5ba12e746cfcc5c10260eb56960132eb9f86ac66693e4c8f918264102dff9"
+    },
+    {
+      "entry": "lib/views.cjs",
+      "before": "7cfdd7cc0920a8b4c3716fdf7f492d3ac888c3c6506f6ccc102f63a885636239",
+      "after": "b1f55cf1ee4022d7136f1b757d795e5091a398bbcb7db4955724ce061e497ebb"
+    },
+    {
+      "entry": "lib/semantic-view.cjs",
+      "before": "81ee74a1d318f49d17644622fe05a9b6e21ce9001816d2084e5de9d7e7a38e20",
+      "after": "7c161a1981f9d675f0e38c3b71de95b78d87ec78e43d32417f6b10090311911f"
+    },
+    {
+      "entry": "test/workbench-views.test.cjs",
+      "before": "69207a401b5833914afd56e50dbea6892f6dd985d7f536c3f0e9ed1b597482cb",
+      "after": "60d5fbf62a76bf903d9d06730ffbae0285cbe6338fb63e3147d03e42b11c0f35"
+    }
+  ],
+  "command": {
+    "command": "rentgen.referencesFromSelection",
+    "title": "Рентген: найти вызовы выделенного имени",
+    "enablement": "rentgen.ready && rentgen.semanticAvailable && resourceScheme == rentgen-view && resourceExtname =~ /^[.]bsl$/i && editorHasSelection && !editorHasMultipleSelections"
+  },
+  "menus": [
+    {
+      "command": "rentgen.referencesFromSelection",
+      "when": "rentgen.ready && rentgen.semanticAvailable && resourceScheme == rentgen-view && resourceExtname =~ /^[.]bsl$/i && editorHasSelection && !editorHasMultipleSelections"
+    },
+    {
+      "command": "rentgen.referencesFromSelection",
+      "when": "rentgen.ready && rentgen.semanticAvailable && resourceScheme == rentgen-view && resourceExtname =~ /^[.]bsl$/i && editorHasSelection && !editorHasMultipleSelections",
+      "group": "navigation@4"
+    }
+  ]
+}

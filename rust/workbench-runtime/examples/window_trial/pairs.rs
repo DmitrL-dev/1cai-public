@@ -11,11 +11,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-// Isolate the restore command between two installed and accepted VSIX files.
-// The control was checked on 4736e6b, the candidate on 3b877d5.
-const SOURCE: &str = "4736e6b836ecb50e3e355dbf4dadb20e879764dc";
-const VSIX: &str = "728e50a83836148c73df29bfd2b1e46c3d6852b1c01db349aaf88cec3a711e5b";
-const CANDIDATE_VSIX: &str = "29432d72dd87fa2805078bd3ec0691ca3d8d6c92600b2fa82012d4f81b64ed7a";
+// Isolate the command for finding references from a selected BSL identifier.
+// Both VSIX inputs have been compared to their respective source commits.
+const SOURCE: &str = "35cbba5c60248c63f420ee2ff201b80f9c1437ce";
+const VSIX: &str = "29432d72dd87fa2805078bd3ec0691ca3d8d6c92600b2fa82012d4f81b64ed7a";
+const CANDIDATE_VSIX: &str = "771e68aca84008941d676d3384fd029017835f31c7e19c519a441538c6cb7410";
 const SAMPLES: usize = 12;
 
 // Six adjacent pairs alternate which installed version runs first.
@@ -140,7 +140,7 @@ fn copy(source: &Path, to: &Path, files: &BTreeMap<String, String>) {
     assert_eq!(file_hashes(to), *files);
 }
 
-const ENTRY_FILES: [&str; 7] = [
+const ENTRY_FILES: [&str; 8] = [
     "extension.cjs",
     "lib/views.cjs",
     "lib/rust-index.cjs",
@@ -148,45 +148,53 @@ const ENTRY_FILES: [&str; 7] = [
     "lib/metadata-view.cjs",
     "lib/revision-ui.cjs",
     "lib/edit-ui.cjs",
+    "lib/semantic-view.cjs",
 ];
 
 fn entries(files: &BTreeMap<String, String>) -> Value {
     json!(ENTRY_FILES.map(|key| &files[key]))
 }
 
-const RESTORE_CHANGES: [&str; 8] = [
+const REFERENCE_CHANGES: [&str; 5] = [
     "README.md",
     "package.json",
-    "extension.cjs",
-    "lib/edit-ui.cjs",
-    "lib/revision-ui.cjs",
-    "lib/rust-index.cjs",
-    "test/edit-ui.test.cjs",
-    "test/revision.test.cjs",
+    "lib/views.cjs",
+    "lib/semantic-view.cjs",
+    "test/workbench-views.test.cjs",
 ];
 
-fn restore_only_delta(old: &BTreeMap<String, String>, new: &BTreeMap<String, String>) -> bool {
+fn references_only_delta(old: &BTreeMap<String, String>, new: &BTreeMap<String, String>) -> bool {
     old.keys().eq(new.keys())
         && ENTRY_FILES
             .iter()
-            .chain(RESTORE_CHANGES.iter())
+            .chain(REFERENCE_CHANGES.iter())
             .all(|key| old.contains_key(*key))
         && old
             .iter()
-            .all(|(name, hash)| (hash != &new[name]) == RESTORE_CHANGES.contains(&name.as_str()))
+            .all(|(name, hash)| (hash != &new[name]) == REFERENCE_CHANGES.contains(&name.as_str()))
 }
 
 // Each installed manifest already matches its pinned archive except for
 // installer metadata. Verify the sole permitted command change separately.
-fn restore_manifest(mut old: Value, mut new: Value) -> bool {
+fn references_manifest(mut old: Value, mut new: Value) -> bool {
     for package in [&mut old, &mut new] {
         let Some(fields) = package.as_object_mut() else {
             return false;
         };
         fields.remove("__metadata");
     }
-    let command = json!({"command":"rentgen.restoreEditBuffer","title":"Рентген: вернуть сохранённый текст рабочей копии","icon":"$(discard)","enablement":"rentgen.ready && rentgen.restoreEditAvailable && resourceScheme == file && activeEditorIsDirty"});
-    let palette = json!({"command":"rentgen.restoreEditBuffer","when":"rentgen.restoreEditAvailable && resourceScheme == file && activeEditorIsDirty"});
+    let command = json!({"command":"rentgen.referencesFromSelection","title":"Рентген: найти вызовы выделенного имени","enablement":"rentgen.ready && rentgen.semanticAvailable && resourceScheme == rentgen-view && resourceExtname =~ /^[.]bsl$/i && editorHasSelection && !editorHasMultipleSelections"});
+    let palette = json!({"command":"rentgen.referencesFromSelection","when":"rentgen.ready && rentgen.semanticAvailable && resourceScheme == rentgen-view && resourceExtname =~ /^[.]bsl$/i && editorHasSelection && !editorHasMultipleSelections"});
+    let context = json!([{"command":"rentgen.referencesFromSelection","when":"rentgen.ready && rentgen.semanticAvailable && resourceScheme == rentgen-view && resourceExtname =~ /^[.]bsl$/i && editorHasSelection && !editorHasMultipleSelections","group":"navigation@4"}]);
+    if old.pointer("/contributes/menus/editor~1context").is_some()
+        || new
+            .pointer_mut("/contributes/menus")
+            .and_then(Value::as_object_mut)
+            .and_then(|menus| menus.remove("editor/context"))
+            != Some(context)
+    {
+        return false;
+    }
     for (path, expected) in [
         ("/contributes/commands", command),
         ("/contributes/menus/commandPalette", palette),
@@ -215,15 +223,15 @@ fn restore_manifest(mut old: Value, mut new: Value) -> bool {
 fn comparison_rejects_missing_extra_and_unchanged_files() {
     let old: BTreeMap<_, _> = ENTRY_FILES
         .into_iter()
-        .chain(RESTORE_CHANGES)
+        .chain(REFERENCE_CHANGES)
         .chain(["lib/other.cjs"])
         .map(|name| (name.to_owned(), "before".to_owned()))
         .collect();
     let mut new = old.clone();
-    for name in RESTORE_CHANGES {
+    for name in REFERENCE_CHANGES {
         new.insert(name.to_owned(), "after".to_owned());
     }
-    assert!(restore_only_delta(&old, &new));
+    assert!(references_only_delta(&old, &new));
     for (name, prior) in &old {
         let mut bad = new.clone();
         let different = if prior == &new[name] {
@@ -232,30 +240,35 @@ fn comparison_rejects_missing_extra_and_unchanged_files() {
             "before"
         };
         bad.insert(name.clone(), different.to_owned());
-        assert!(!restore_only_delta(&old, &bad));
+        assert!(!references_only_delta(&old, &bad));
         bad.remove(name);
-        assert!(!restore_only_delta(&old, &bad));
+        assert!(!references_only_delta(&old, &bad));
         let mut missing = old.clone();
         missing.remove(name);
         if name != "lib/other.cjs" {
-            assert!(!restore_only_delta(&missing, &bad));
+            assert!(!references_only_delta(&missing, &bad));
         }
     }
     new.insert("extra.cjs".to_owned(), "extra".to_owned());
-    assert!(!restore_only_delta(&old, &new));
-    assert!(!restore_only_delta(&BTreeMap::new(), &BTreeMap::new()));
+    assert!(!references_only_delta(&old, &new));
+    assert!(!references_only_delta(&BTreeMap::new(), &BTreeMap::new()));
 }
 
 #[test]
 fn comparison_normalizes_installer_metadata_only() {
     let existing = json!({"command":"rentgen.pickMetadata"});
-    let added = json!({"command":"rentgen.restoreEditBuffer","title":"Рентген: вернуть сохранённый текст рабочей копии","icon":"$(discard)","enablement":"rentgen.ready && rentgen.restoreEditAvailable && resourceScheme == file && activeEditorIsDirty"});
-    let shown = json!({"command":"rentgen.restoreEditBuffer","when":"rentgen.restoreEditAvailable && resourceScheme == file && activeEditorIsDirty"});
+    let added = json!({"command":"rentgen.referencesFromSelection","title":"Рентген: найти вызовы выделенного имени","enablement":"rentgen.ready && rentgen.semanticAvailable && resourceScheme == rentgen-view && resourceExtname =~ /^[.]bsl$/i && editorHasSelection && !editorHasMultipleSelections"});
+    let shown = json!({"command":"rentgen.referencesFromSelection","when":"rentgen.ready && rentgen.semanticAvailable && resourceScheme == rentgen-view && resourceExtname =~ /^[.]bsl$/i && editorHasSelection && !editorHasMultipleSelections"});
     let package = |commands: Value, palette: Value| json!({"contributes":{"commands":commands,"menus":{"commandPalette":palette}},"__metadata":{"source":"installer"}});
+    let candidate = |commands: Value, palette: Value| {
+        let mut after = package(commands, palette);
+        after["contributes"]["menus"]["editor/context"] = json!([{"command":"rentgen.referencesFromSelection","when":"rentgen.ready && rentgen.semanticAvailable && resourceScheme == rentgen-view && resourceExtname =~ /^[.]bsl$/i && editorHasSelection && !editorHasMultipleSelections","group":"navigation@4"}]);
+        after
+    };
     let old = package(json!([existing]), json!([existing]));
-    let mut new = package(json!([existing, added]), json!([shown, existing]));
+    let mut new = candidate(json!([existing, added]), json!([shown, existing]));
     new["__metadata"] = json!({"another":"installation"});
-    assert!(restore_manifest(old.clone(), new.clone()));
+    assert!(references_manifest(old.clone(), new.clone()));
     for sequence in [
         json!([]),
         json!([existing]),
@@ -263,9 +276,9 @@ fn comparison_normalizes_installer_metadata_only() {
         json!([existing, added, added]),
         json!(null),
     ] {
-        assert!(!restore_manifest(
+        assert!(!references_manifest(
             old.clone(),
-            package(sequence, json!([shown, existing]))
+            candidate(sequence, json!([shown, existing]))
         ));
     }
     for palette in [
@@ -275,15 +288,20 @@ fn comparison_normalizes_installer_metadata_only() {
         json!([existing, shown, shown]),
         json!(null),
     ] {
-        assert!(!restore_manifest(
+        assert!(!references_manifest(
             old.clone(),
-            package(json!([existing, added]), palette)
+            candidate(json!([existing, added]), palette)
         ));
     }
     for (pointer, substitute) in [
         ("/contributes/commands/1/enablement", json!("true")),
         ("/contributes/commands/1/title", json!("other")),
-        ("/contributes/commands/1/icon", json!("other")),
+        (
+            "/contributes/menus/editor~1context/0/command",
+            json!("other"),
+        ),
+        ("/contributes/menus/editor~1context/0/when", json!("true")),
+        ("/contributes/menus/editor~1context/0/group", json!("other")),
         ("/contributes/commands/0/command", json!("other")),
         ("/contributes/menus/commandPalette/0/when", json!("true")),
         (
@@ -297,21 +315,33 @@ fn comparison_normalizes_installer_metadata_only() {
     ] {
         let mut bad = new.clone();
         *bad.pointer_mut(pointer).unwrap() = substitute;
-        assert!(!restore_manifest(old.clone(), bad));
+        assert!(!references_manifest(old.clone(), bad));
     }
     let mut bad = new.clone();
+    bad["contributes"]["menus"]
+        .as_object_mut()
+        .unwrap()
+        .remove("editor/context");
+    assert!(!references_manifest(old.clone(), bad));
+    let mut duplicate = new.clone();
+    duplicate["contributes"]["menus"]["editor/context"]
+        .as_array_mut()
+        .unwrap()
+        .push(shown.clone());
+    assert!(!references_manifest(old.clone(), duplicate));
+    let mut bad = new.clone();
     bad["main"] = json!("other.cjs");
-    assert!(!restore_manifest(old.clone(), bad));
+    assert!(!references_manifest(old.clone(), bad));
     for (before, after) in [
         (json!([added]), json!([added, added])),
         (json!([existing]), json!([existing, added])),
     ] {
-        assert!(!restore_manifest(
+        assert!(!references_manifest(
             package(before, json!([shown, existing])),
-            package(after, json!([shown, existing, shown]))
+            candidate(after, json!([shown, existing, shown]))
         ));
     }
-    assert!(!restore_manifest(Value::Null, Value::Null));
+    assert!(!references_manifest(Value::Null, Value::Null));
 }
 
 struct Runner<'a> {
@@ -647,7 +677,7 @@ pub(super) fn run(root: &Path, supervisor: &Path, commit: &str) {
             "schema":1,"source_commit":commit,"control_source":SOURCE,
             "expected_control":VSIX,"actual_control":control_digest,
             "expected_candidate":CANDIDATE_VSIX,"actual_candidate":candidate_digest,
-            "installed_candidate":bindings["vsix_sha256"],"expected_changes":RESTORE_CHANGES
+            "installed_candidate":bindings["vsix_sha256"],"expected_changes":REFERENCE_CHANGES
         }),
     );
     assert_eq!(control_digest, VSIX);
@@ -657,8 +687,8 @@ pub(super) fn run(root: &Path, supervisor: &Path, commit: &str) {
     let old = inventory(&prior);
     let new = inventory(current);
     let probe = probe_files(supervisor.parent().unwrap());
-    assert!(restore_only_delta(&old, &new));
-    assert!(restore_manifest(
+    assert!(references_only_delta(&old, &new));
+    assert!(references_manifest(
         read(&prior.join("package.json")),
         read(&current.join("package.json"))
     ));
@@ -716,7 +746,7 @@ pub(super) fn run(root: &Path, supervisor: &Path, commit: &str) {
         let mut report = json!({"schema":1,"scope":"installed-companion-same-core-and-wasm-v1",
             "publication_probe_sha256":probe["publication.cjs"],
             "source_commit":commit,"control_source":SOURCE,"control_vsix_sha256":VSIX,
-            "changed_entries":RESTORE_CHANGES,
+            "changed_entries":REFERENCE_CHANGES,
             "shell":shell,"editor_sha256":nav["editor_sha256"],"wheel_sha256":nav["wheel_sha256"],
             "vsix_sha256":nav["vsix_sha256"],"wasm_sha256":nav["wasm_sha256"],
             "source_sha256":scenario["original_sha256"],"control_entries":entries(&old),

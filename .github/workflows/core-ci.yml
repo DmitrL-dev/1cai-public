@@ -550,11 +550,11 @@ jobs:
           retention-days: 14
       # Two empty-profile series, then an independent Theia series with a
       # visible file and one interrupted restore. Keep the controls on failure.
-      - name: Check out the accepted Companion before edit buffer restore
+      - name: Check out the accepted Companion before references from selection
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[editor-pairs]')
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: 4736e6b836ecb50e3e355dbf4dadb20e879764dc
+          ref: 35cbba5c60248c63f420ee2ff201b80f9c1437ce
           path: output/reload-control
           sparse-checkout: |
             integrations/open-editor
@@ -570,7 +570,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $control = git -C output/reload-control rev-parse HEAD
-          if ($control -cne '4736e6b836ecb50e3e355dbf4dadb20e879764dc') { throw 'Unexpected reload control' }
+          if ($control -cne '35cbba5c60248c63f420ee2ff201b80f9c1437ce') { throw 'Unexpected reload control' }
           python -I -B output/reload-control/integrations/vscode-rentgen/build.py --output (Join-Path $env:EDITOR_WORKDIR 'control.vsix')
           $supervisor = (Resolve-Path scripts/verification/editor_workbench/supervisor.py).Path
           cargo +1.92.0 run --locked --offline --manifest-path rust/workbench-runtime/Cargo.toml --example window_trial -- $env:EDITOR_WORKDIR pairs $supervisor $env:GITHUB_SHA
