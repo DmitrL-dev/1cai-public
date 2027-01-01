@@ -318,8 +318,8 @@ fn main() -> Result<()> {
         if flag == Path::new("--receivers") {
             return receivers::run(java, jar, work);
         }
-        if flag == Path::new("--common") {
-            return cross::run(java, jar, work);
+        if flag == Path::new("--common") || flag == Path::new("--closed") {
+            return cross::run(java, jar, work, flag == Path::new("--closed"));
         }
     }
     let (args, tier1) = match args.as_slice() {
@@ -328,7 +328,7 @@ fn main() -> Result<()> {
     };
     let [java, jar, work, root, source, mode] = args else {
         return Err(
-            "JAVA JAR EMPTY_WORK_PATH DATA HANDLER_ROWS per-event|per-module|edit-revert [--tier1] or JAVA JAR EMPTY_WORK_PATH --receivers|--common",
+            "JAVA JAR EMPTY_WORK_PATH DATA HANDLER_ROWS per-event|per-module|edit-revert [--tier1] or JAVA JAR EMPTY_WORK_PATH --receivers|--common|--closed",
         );
     };
     let repeat = match mode.to_str() {

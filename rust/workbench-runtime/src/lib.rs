@@ -6,6 +6,7 @@ use sha2::{Digest as _, Sha256};
 use std::collections::BTreeSet;
 use unicode_normalization::UnicodeNormalization;
 pub mod bsl_update;
+pub mod buffers;
 mod edt;
 pub mod git_binding;
 pub mod module_identity;

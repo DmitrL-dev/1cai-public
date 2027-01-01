@@ -1037,6 +1037,41 @@ jobs:
                 ($rows[$i].sha256[$k]==$rows[$i-1].sha256[$k])==
                 ($rows[$i].versions[$k]==$rows[$i-1].versions[$k]))))
           ' measurements/common-module-edits.json
+          # Discard edits without asking the server to open either closed file.
+          "$new/bsl_symbols" "$java" "$RUNNER_TEMP/lsp-sample/bsl.jar" \
+            "$RUNNER_TEMP/lsp-sample/closed" --closed > measurements/common-module-close.json
+          jq -c '[.observations[] | [.change,.core,.lsp]]' measurements/common-module-close.json
+          jq -e --slurpfile open measurements/common-module-edits.json '
+            def links($allowed):
+              type=="array" and length<=4 and .==sort and
+              all(.[]; . as $value | ($allowed|index($value))!=null);
+            keys==["jar_sha256","native_executed","observations","schema","scope"] and
+            .schema==1 and .scope=="bsl-common-module-close" and .native_executed==false and
+            .jar_sha256==$open[0].jar_sha256 and
+            (.observations as $rows | $open[0].observations as $control |
+              ($rows|map(.change))==["open","move_provider","move_caller","close_provider","open_private",
+                "close_provider","open_provider","close_caller","open_moved","change_receiver","close_caller","open_caller"] and
+              ($rows|map(.versions))==[[1,1],[1,2],[2,2],[2,0],[2,1],[2,0],[2,1],[0,1],[1,1],[2,1],[0,1],[1,1]] and
+              ($rows|map(.scanned))==[0,1,1,1,1,1,0,1,1,1,1,0] and
+              ([$rows[].sha256[0]]|unique|length)==3 and
+              all(range(0;12); . as $i | $rows[$i] |
+                keys==["change","core","generation","lsp","scanned","sha256","versions"] and
+                .generation==($i+3) and
+                .core==(if $i==4 then "not_exported" elif $i==9 then "unknown_receiver" else "other_module" end) and
+                (.sha256|type=="array" and length==2 and all(.[]; length==64 and test("^[a-f0-9]+$"))) and
+                .sha256[1]==$control[([0,1,1,0,2,0,0,0,0,0,0,0][$i])].sha256[1] and
+                .sha256[0]==(if $i<2 or $i==7 or $i>9 then $control[0].sha256[0]
+                              elif $i==9 then "5c1ee80d1051f2c69efcf9a24b66cc6e9d47feffb0704587bb694b1f0e267078"
+                              else "e5c87aa494f65b7fb724a9a21627e7105bdcb246433b0a3b73428bde42d14908" end) and
+                (.lsp|keys==["forward","local","reverse"]) and
+                (if .versions[0]==0 then .lsp.forward==null and .lsp.local==null
+                 else (.lsp.local|links(["direct","qualified","other_range"]) and index("direct")!=null) and
+                      (.lsp.forward|links(["provider","local","other_range"] +
+                          (if $rows[$i].versions[1]==0 then ["discarded_provider"] else [] end))) end) and
+                (if .versions[1]==0 then .lsp.reverse==null
+                 else (.lsp.reverse|links(["direct","qualified","other_range"] +
+                          (if $rows[$i].versions[0]==0 then ["discarded_call","discarded_direct"] else [] end))) end)))
+          ' measurements/common-module-close.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: semantic-corpus-measurements

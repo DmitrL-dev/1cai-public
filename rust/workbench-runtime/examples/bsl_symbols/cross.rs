@@ -1,5 +1,8 @@
 //! Synthetic qualified and local calls with the same spelling. Change one
 //! open module at a time. No user sources or native runtime are involved.
+#[path = "closed.rs"]
+mod closed;
+
 use super::positions::{lines, local, locations, table, Span};
 use super::protocol::{self, Client, Result};
 use rentgen_workbench_index::{Error, Limits, Target, Unresolved};
@@ -149,11 +152,18 @@ fn classify(
     Ok(result)
 }
 
+struct Layout {
+    opened: [bool; 2],
+    caller_offset: u32,
+    declaration: u32,
+    renamed: bool,
+}
+
 fn observe(
     client: &mut Client,
     uris: &[String; 2],
     texts: &[String; 2],
-    step: usize,
+    layout: Layout,
 ) -> Result<Value> {
     let rows = [lines(&texts[0]), lines(&texts[1])];
     let symbol = |side: usize, name: &str, point: Span, client: &mut Client| -> Result<()> {
@@ -167,52 +177,86 @@ fn observe(
         }
         Ok(())
     };
-    let here = local(&rows[0], (6, 11), NAME)?;
-    let renamed = matches!(step, 3 | 4);
+    let Layout {
+        opened,
+        caller_offset: offset,
+        declaration,
+        renamed,
+    } = layout;
+    let here = local(&rows[0], (6 + offset, 11), NAME)?;
     let name = if renamed {
         "отдатьпартию"
     } else {
         NAME
     };
-    let there = local(
-        &rows[1],
-        (if (1..=4).contains(&step) { 3 } else { 1 }, 11),
-        name,
-    )?;
+    let there = local(&rows[1], (declaration, 11), name)?;
     // An updated documentSymbol is the synchronization point before either
     // direction is queried, including edits to the unchanged caller's target.
-    symbol(1, name, there, client)?;
-    symbol(0, NAME, here, client)?;
-    let direct = local(&rows[0], (2, 5), NAME)?;
-    let call = local(&rows[0], (3, 14), NAME)?;
-    let own = client.request("textDocument/definition", at(&uris[0], direct))?;
-    if locations(&own, &uris[0], &rows[0], NAME, false)? != [here] {
-        return Err("CROSS_LOCAL_LSP");
+    // Never ask for a closed document. Querying it could mask a stale
+    // index by implicitly loading its saved contents into the server.
+    if opened[1] {
+        symbol(1, name, there, client)?;
     }
-    let definition = client.request("textDocument/definition", at(&uris[0], call))?;
-    let forward = classify(
-        &definition,
-        uris,
-        &[
+    let direct = local(&rows[0], (2 + offset, 5), NAME)?;
+    let call = local(&rows[0], (3 + offset, 14), NAME)?;
+    let forward = if opened[0] {
+        symbol(0, NAME, here, client)?;
+        let own = client.request("textDocument/definition", at(&uris[0], direct))?;
+        if locations(&own, &uris[0], &rows[0], NAME, false)? != [here] {
+            return Err("CROSS_LOCAL_LSP");
+        }
+        let definition = client.request("textDocument/definition", at(&uris[0], call))?;
+        let mut targets = vec![
             (1, there, if renamed { "renamed" } else { "provider" }),
             (0, here, "local"),
-        ],
-    )?;
+        ];
+        if !opened[1] {
+            targets.push((
+                1,
+                Span {
+                    line: there.line + 2,
+                    ..there
+                },
+                "discarded_provider",
+            ));
+        }
+        Some(classify(&definition, uris, &targets)?)
+    } else {
+        None
+    };
     let mut references = |side: usize, point: Span| {
         let mut request = at(&uris[side], point);
         request["context"] = json!({"includeDeclaration":false});
         let found = client.request("textDocument/references", request)?;
-        classify(
-            &found,
-            uris,
-            &[(0, call, "qualified"), (0, direct, "direct")],
-        )
+        let mut sites = vec![(0, call, "qualified"), (0, direct, "direct")];
+        if !opened[0] {
+            sites.push((
+                0,
+                Span {
+                    line: call.line + 1,
+                    ..call
+                },
+                "discarded_call",
+            ));
+            sites.push((
+                0,
+                Span {
+                    line: direct.line + 1,
+                    ..direct
+                },
+                "discarded_direct",
+            ));
+        }
+        classify(&found, uris, &sites)
     };
-    let local_refs = references(0, here)?;
-    if !local_refs.contains(&"direct") {
+    let local_refs = opened[0].then(|| references(0, here)).transpose()?;
+    if local_refs
+        .as_ref()
+        .is_some_and(|links| !links.contains(&"direct"))
+    {
         return Err("CROSS_LOCAL_REFERENCES");
     }
-    let reverse = references(1, there)?;
+    let reverse = opened[1].then(|| references(1, there)).transpose()?;
     Ok(json!({"forward":forward,"reverse":reverse,"local":local_refs}))
 }
 
@@ -248,8 +292,18 @@ fn probe(client: &mut Client, root: &str) -> Result<Value> {
                 )?;
             }
         }
-        let lsp =
-            observe(client, &uris, &texts, step).inspect_err(|_| eprintln!("Cross step {step}"))?;
+        let lsp = observe(
+            client,
+            &uris,
+            &texts,
+            Layout {
+                opened: [true, true],
+                caller_offset: 0,
+                declaration: if (1..=4).contains(&step) { 3 } else { 1 },
+                renamed: matches!(step, 3 | 4),
+            },
+        )
+        .inspect_err(|_| eprintln!("Cross step {step}"))?;
         let hashes = texts.each_ref().map(|s| hex(digest(s.as_bytes())));
         observations.push(
             json!({"change":change,"versions":versions,"sha256":hashes,"core":binding,"lsp":lsp}),
@@ -295,7 +349,7 @@ fn sources() -> Vec<(String, String)> {
     all
 }
 
-pub fn run(java: &Path, jar: &Path, work: &Path) -> Result<()> {
+pub fn run(java: &Path, jar: &Path, work: &Path, close: bool) -> Result<()> {
     if !java.is_absolute() || !java.is_file() || !jar.is_absolute() {
         return Err("RUNTIME");
     }
@@ -309,7 +363,14 @@ pub fn run(java: &Path, jar: &Path, work: &Path) -> Result<()> {
         fs::write(path, text.as_bytes()).map_err(|_| "CROSS_STAGE")?;
     }
     let root = super::file_uri(&work)?;
-    let report = protocol::run(java, jar, &work, true, move |client| probe(client, &root))?;
+    let disk = work.clone();
+    let report = protocol::run(java, jar, &work, true, move |client| {
+        if close {
+            closed::probe(client, &root, &disk)
+        } else {
+            probe(client, &root)
+        }
+    })?;
     for (name, text) in files {
         if fs::read(work.join(name)).map_err(|_| "CROSS_DISK")? != text.as_bytes() {
             return Err("CROSS_DISK_CHANGED");
