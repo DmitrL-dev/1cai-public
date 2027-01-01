@@ -970,6 +970,47 @@ def test_batch_retains_only_selected_original_refs_during_read(installed, route)
 
 
 @native
+@pytest.mark.parametrize("route", [(False, None), (True, None), (False, "00000000-0000-4000-8000-000000000001")])
+def test_batch_uses_exact_source_spelling_across_python_and_rust(installed, route):
+    from rentgen_core.local import _semantic_module
+
+    g, runtime, (lib, digest, _) = installed
+    module = _semantic_module(lib, digest)
+    identity = PROJECT, g.snapshot.snapshot_id
+    pin = asdict(g.snapshot)
+    # These pairs share an index search key. Exact source references still
+    # name different input bytes, including when only one is selected.
+    names = ["Модули/Ёж.bsl", "модули/ёж.bsl", "e\u0301/Straße", "é/strasse", "🧾/Форма.bsl", "я" * 2174]
+    contents = {name: bytes([n]) for n, name in enumerate(names)}
+    requests = [dict(snapshot=pin, layer_id="base", relative_path=name,
+                     raw_sha256=hashlib.sha256(contents[name]).hexdigest()) for name in names]
+    reads = []
+
+    class Text(str):
+        pass
+
+    def rows():
+        return [SimpleNamespace(size_bytes=1, ref=SimpleNamespace(
+            snapshot=g.snapshot, layer_id=Text("base"), relative_path=Text(r["relative_path"]),
+            raw_sha256=Text(r["raw_sha256"]))) for r in requests]
+
+    def read(ref):
+        reads.append(ref.relative_path)
+        return contents[ref.relative_path]
+
+    session = SimpleNamespace(entries=rows, read_source=read, checkpoint=lambda: None)
+    hooks = (lambda: None, lambda: None, lambda: False)
+    for selected in (requests[::-1], requests[::2]):
+        reads.clear()
+        wire = module.sources(str(runtime.registry_path), identity, json.dumps(selected), route, session, hooks)
+        answer = json.loads(wire)
+        values = (answer["result"]["source_batch"] if route[1] else answer)["sources"]
+        assert [row["ref"] for row in values] == selected
+        assert reads == [r["relative_path"] for r in selected]
+        assert [base64.b64decode(row["data"], validate=True) for row in values] == [contents[k] for k in reads]
+
+
+@native
 def test_batch_checks_even_unrequested_rows_and_counts_before_read(installed):
     from rentgen_core.local import _semantic_module
 
@@ -998,6 +1039,15 @@ def test_batch_checks_even_unrequested_rows_and_counts_before_read(installed):
         ([other, other], 0, "SEMANTIC_INVALID_SOURCE"),
         ([other, requested], 0, "SEMANTIC_INVALID_SOURCE"),
         ([row(dict(peer, raw_sha256="g" * 64))], 0, "SEMANTIC_INVALID_SOURCE"),
+        ([row(dict(peer, raw_sha256="A" * 64))], 0, "SEMANTIC_INVALID_SOURCE"),
+        ([row(dict(peer, raw_sha256="a" * 63))], 0, "SEMANTIC_INVALID_SOURCE"),
+        ([row(dict(peer, relative_path="я" * 2174 + "x"))], 0, "SEMANTIC_INVALID_SOURCE"),
+        ([row(dict(peer, relative_path="Модуль/../Документ"))], 0, "SEMANTIC_INVALID_SOURCE"),
+        ([row(dict(peer, relative_path="a\0b"))], 0, "SEMANTIC_INVALID_SOURCE"),
+        ([row(dict(peer, relative_path="a//b"))], 0, "SEMANTIC_INVALID_SOURCE"),
+        ([row(dict(peer, relative_path="a\\b"))], 0, "SEMANTIC_INVALID_SOURCE"),
+        ([row(dict(peer, relative_path="ё/É")), other, row(dict(peer, relative_path="ё/É"))],
+         0, "SEMANTIC_INVALID_SOURCE"),
         ([row(dict(peer, layer_id="base/foreign"))], 0, "SEMANTIC_INVALID_SOURCE"),
         ([row(dict(peer, snapshot=dict(peer["snapshot"], manifest_hash="!" * 64)))], 0, "SEMANTIC_INVALID_SOURCE"),
         ([other], -1, "SEMANTIC_INVALID_SOURCE"),

@@ -16,6 +16,7 @@ use rentgen_workbench_runtime::{
         hash, identity::Request as IdentityRequest, scope, text, BatchOutput, Capture, Entry,
         Failure, Query, Request, Result,
     },
+    source_path,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -118,20 +119,24 @@ impl Batch {
             let row = row?;
             let source = row.getattr("ref")?;
             let pin = source.getattr("snapshot")?;
-            let layer: String = source.getattr("layer_id")?.extract()?;
-            let relative: String = source.getattr("relative_path")?.extract()?;
-            let path = format!("{layer}/{relative}");
+            // Borrow the Python strings only within this call. The admitted path
+            // owns its bytes before we query the next attribute or retain a ref.
+            let path = source_path(
+                source.getattr("layer_id")?.extract::<&str>()?,
+                source.getattr("relative_path")?.extract::<&str>()?,
+            )
+            .map_err(|_| invalid(py, Failure::InvalidSource))?;
             if !pin.getattr("project_id")?.eq(self.project.as_str())?
                 || !pin.getattr("snapshot_id")?.eq(self.snapshot.as_str())?
                 || !pin.getattr("manifest_hash")?.eq(self.snapshot.as_str())?
-                || layer.contains('/')
-                || path_key(&path).is_err()
                 || files.len() + peers.len() == len
             {
                 return Err(invalid(py, Failure::InvalidSource));
             }
             let kept_path = if requested.is_some_and(|paths| !paths.contains(&path)) {
-                if !peers.insert(path) {
+                // Keep all bytes for exact duplicate detection, but the peer
+                // table never appends to a path and needs no capacity field.
+                if !peers.insert(path.into_boxed_str()) {
                     return Err(invalid(py, Failure::InvalidSource));
                 }
                 None
@@ -141,7 +146,7 @@ impl Batch {
                 }
                 Some(path)
             };
-            let sha = hash(&source.getattr("raw_sha256")?.extract::<String>()?)
+            let sha = hash(source.getattr("raw_sha256")?.extract::<&str>()?)
                 .map_err(|e| invalid(py, e))?;
             let size = row.getattr("size_bytes")?.extract()?;
             if let Some(path) = kept_path {

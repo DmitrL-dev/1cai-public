@@ -19,6 +19,7 @@ on:
       - tests/unit/test_retained_directory_chain.py
       - tests/unit/test_git_module_review_cost.py
       - rust/semantic-core/**
+      - rust/workbench-runtime/src/lib.rs
       - rust/workbench-runtime/src/semantic/batch.rs
       - rust/workbench-runtime/src/semantic/mod.rs
       - rentgen_core/generation_verification.py
@@ -171,7 +172,8 @@ jobs:
       MEASURE_FRAMES: ${{ contains(github.event.head_commit.message, '[batch-frame]') }}
       # One current build and one snapshot, independent of the historical transport comparison.
       MEASURE_WIDTH: ${{ contains(github.event.head_commit.message, '[batch-width]') }}
-      INVENTORY_CONTROL: c3c2221822e30b4c8404ae455ad33ec177ce42ec
+      # Both revisions select exact paths. Only path construction and row ownership differ.
+      INVENTORY_CONTROL: 3b877d58d77fd6bcbbeb7ff297210b846882bd77
       MEASURE_INVENTORY: ${{ contains(github.event.head_commit.message, '[batch-inventory]') }}
       # Both components use native path splitting. Only private directory checks change.
       PATH_CONTROL: c6f32f13212d02386e5305412fda22f8ac756018
@@ -281,7 +283,7 @@ jobs:
           echo "RENTGEN_CHECKPOINT_PREVIOUS_ROOT=$GITHUB_WORKSPACE/previous" >> "$GITHUB_ENV"
           echo "RENTGEN_SEMANTIC_MODULE=$RUNNER_TEMP/_rentgen_semantic.so" >> "$GITHUB_ENV"
           echo "RENTGEN_CHECKPOINT_CONTROL_ROOT=$GITHUB_WORKSPACE/control" >> "$GITHUB_ENV"
-      - name: Build the full batch inventory control with the same host
+      - name: Build the previous exact-path inventory with the same host
         if: env.MEASURE_INVENTORY == 'true'
         working-directory: current
         shell: bash
@@ -303,7 +305,7 @@ jobs:
           old, new = sources("../inventory-control"), sources(".")
           assert old.keys() == new.keys()
           assert {f for f in old if old[f] != new[f]} == {
-              b"rust/semantic-core/src/lib.rs", b"rust/workbench-runtime/src/semantic/mod.rs",
+              b"rust/semantic-core/src/lib.rs", b"rust/workbench-runtime/src/lib.rs",
               b"rust/workbench-runtime/src/semantic/batch.rs"}
           PY
           export PYO3_PYTHON="$(command -v python)"

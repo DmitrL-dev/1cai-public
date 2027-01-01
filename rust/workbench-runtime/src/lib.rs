@@ -42,8 +42,10 @@ fn folded(input: &str) -> String {
 pub fn digest(raw: &[u8]) -> Digest {
     Sha256::digest(raw).into()
 }
+const MAX_PATH_BYTES: usize = 4353;
+
 fn validate_path(path: &str) -> Result<(), Error> {
-    if path.len() > 4353
+    if path.len() > MAX_PATH_BYTES
         || memchr::memchr3(b':', b'\\', 0, path.as_bytes()).is_some()
         || path.split('/').any(|s| matches!(s, "" | "." | ".."))
         || !path.contains('/')
@@ -52,6 +54,17 @@ fn validate_path(path: &str) -> Result<(), Error> {
     }
     Ok(())
 }
+/// Check a source reference and keep its original, byte-exact spelling.
+/// A batch validates inventory paths without building a case-folded index.
+pub fn source_path(layer: &str, relative: &str) -> Result<String, Error> {
+    if layer.len() + 1 + relative.len() > MAX_PATH_BYTES || layer.contains('/') {
+        return Err(Error::BadDelta);
+    }
+    let path = [layer, "/", relative].concat();
+    validate_path(&path)?;
+    Ok(path)
+}
+
 pub fn path_key(path: &str) -> Result<Key, Error> {
     Ok(folded_path(path)?.into())
 }

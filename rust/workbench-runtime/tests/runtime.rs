@@ -142,3 +142,43 @@ fn path_validation_and_folding_keep_exact_boundaries_for_inventory_keys() {
     assert!(path_key(&limit).is_ok());
     assert!(path_key(&(limit + "y")).is_err());
 }
+
+#[test]
+fn source_paths_keep_exact_spelling_and_the_index_boundaries() {
+    for (layer, relative) in [
+        ("base", "a.bsl"),
+        ("Base", "A.bsl"),
+        ("Ёж", "ФОРМА/Модуль.bsl"),
+        ("addon", "e\u{301}/Straße"),
+        ("addon", "é/strasse"),
+        ("B", "🧾/Печать.bsl"),
+        ("", "file"),
+        ("base", ""),
+        ("base", "/file"),
+        ("..", "file"),
+        ("base", "file/"),
+        ("base", "a//b"),
+        ("base", "a/./b"),
+        ("base", "../file"),
+        ("base", "a:b"),
+        ("base", "a\\b"),
+        ("base", "a\0b"),
+    ] {
+        let joined = format!("{layer}/{relative}");
+        let path = source_path(layer, relative);
+        assert_eq!(path.is_ok(), path_key(&joined).is_ok());
+        if let Ok(raw) = path {
+            assert_eq!(raw, joined);
+        }
+    }
+    // Moving the layer separator still makes a different, invalid reference.
+    assert!(source_path("base/other", "module.bsl").is_err());
+    assert_eq!(
+        source_path("base", "other/module.bsl").unwrap(),
+        "base/other/module.bsl"
+    );
+    let edge = "я".repeat(2174);
+    assert_eq!(source_path("base", &edge).unwrap().len(), 4353);
+    assert!(source_path("base", &(edge + "x")).is_err());
+    assert!(source_path(&"x".repeat(4353), "file").is_err());
+}

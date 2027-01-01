@@ -1,6 +1,6 @@
 //! Bounded source frames. A plain batch never opens a lexical cache.
 use super::{check, hash, hex, scope, with_verified, Capture, Entry, Failure, Result};
-use crate::path_key;
+use crate::source_path;
 use base64::{display::Base64Display, engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -180,9 +180,9 @@ impl BatchOutput<'_> {
             {
                 return Err(Failure::RefMismatch);
             }
-            let path = format!("{}/{}", r.layer_id, r.relative_path);
-            if r.layer_id.contains('/') || path_key(&path).is_err() || !unique.insert(path.clone())
-            {
+            let path =
+                source_path(&r.layer_id, &r.relative_path).map_err(|_| Failure::InvalidQuery)?;
+            if !unique.insert(path.clone()) {
                 return Err(Failure::InvalidQuery);
             }
             wanted.push((path, hash(&r.raw_sha256).map_err(|_| Failure::RefMismatch)?));
