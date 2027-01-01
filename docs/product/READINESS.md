@@ -8,6 +8,58 @@
 
 ## Статус разработки 1 января 2027, UTC
 
+### Проверка на 9719fbd
+
+На [этой версии](https://github.com/DmitrL-dev/1cai-public/commit/9719fbdf28b17826927607685d39c6dc7c192893)
+прошли шесть из семи процессов CI. Завершились успешно
+[Core](https://github.com/DmitrL-dev/1cai-public/actions/runs/53187798759),
+[снимки](https://github.com/DmitrL-dev/1cai-public/actions/runs/53187798677),
+[браузер](https://github.com/DmitrL-dev/1cai-public/actions/runs/53187798667),
+[страницы](https://github.com/DmitrL-dev/1cai-public/actions/runs/53187798666),
+[диагностика](https://github.com/DmitrL-dev/1cai-public/actions/runs/53187798705)
+и [накладная со второй попытки](https://github.com/DmitrL-dev/1cai-public/actions/runs/53187798721/attempts/2).
+
+**Где остановилась проверка.** В [установке и отладке](https://github.com/DmitrL-dev/1cai-public/actions/runs/53187798681)
+прошли три задания из четырёх. На Linux с Python 3.11 после полного набора
+тестов [шаг 35](https://github.com/DmitrL-dev/1cai-public/actions/runs/53187798681/job/164705957810)
+остановился при вызове `rentgen_capture`. Для 1 024 файлов
+[замеров чтения через MCP нет](evidence/batch-capture-failure-9719fbd.json).
+В журнал не попали код отказа и состояние проекта после вызова.
+В следующем прогоне проверяем их и повторяем захват на 64 и 1 024 файлах.
+
+| Набор Python | Прошло | Пропущено | Ошибок в тестах |
+| --- | ---: | ---: | ---: |
+| [Windows, 3.11](https://github.com/DmitrL-dev/1cai-public/actions/runs/53187798759/job/164705958389) | 5 823 | 1 635 | 0 |
+| [Linux, 3.11](https://github.com/DmitrL-dev/1cai-public/actions/runs/53187798681/job/164705957810) | 6 331 | 1 128 | 0 |
+| [Linux, 3.12](https://github.com/DmitrL-dev/1cai-public/actions/runs/53187798681/job/164705958080) | 6 330 | 1 129 | 0 |
+
+**Накладная.** Для [macOS 26](https://github.com/DmitrL-dev/1cai-public/actions/runs/53187798721/job/164706778495)
+в первой попытке не выделили машину. Во второй прошли все 21 задание,
+включая [276 тестов Rust на Linux](https://github.com/DmitrL-dev/1cai-public/actions/runs/53187798721/job/164713184563).
+Сверили [33 архива](evidence/expense-9719fbd.json). В [обеих попытках](evidence/expense-attempts-9719fbd.json)
+совпали 44 из 49 файлов автономной поставки, включая HTML, WebAssembly
+и отчёты о шагах 6, 7 и 10. При одновременном исправлении первыми
+приходили разные заявки. В обоих случаях была одна отмена и одна новая
+выдача. Остаток кабеля 5 м. На [шаге 4 примера с 8 м](evidence/expense-stock-step-narrow-9719fbd.png)
+первая версия отклонила команду до проверки товара, вторая провела её.
+Сеанса в исходном клиенте не было.
+
+**Отладка.** В VSCodium на [Windows](evidence/saved-windows-9719fbd.json)
+и [Linux](evidence/saved-editor-9719fbd.json) после двух сохранений
+вернулись к снимку. В [прямом повторе](evidence/saved-replay-9719fbd.json)
+два адаптера остановились на строке 93 с вызовами на строках 48 и 49.
+Проверка отзыва права чтения при остановке остаётся открытой.
+
+**Индекс и редакторы.** На [обеих версиях Python](evidence/installed-editor-peers-9719fbd.json)
+сверили семь состояний индекса двух открытых модулей и ещё пять
+при [групповой отмене](WORKBENCH.md#групповая-отмена-правок).
+[В CLI](INDEX-MEASUREMENTS.md#чтение-32-файлов-на-9719fbd) один пакет
+опередил четыре во всех 18 парах. В [двух редакторах](INDEX-MEASUREMENTS.md#редакторы-на-9719fbd)
+проверили 36 запусков и 260 чтений. Для Zword [проверили потерю доступа](INDEX-MEASUREMENTS.md#открытие-сравнения-на-9719fbd)
+в одном из двух проектов с собственными библиотеками. У внешнего сервера
+BSL в [24 состояниях](evidence/bsl-reopen-9719fbd.json) сохранились
+четыре расхождения до повторного открытия модуля.
+
 ### Проверка на 0527f01
 
 На [этой версии](https://github.com/DmitrL-dev/1cai-public/commit/0527f01a24ef603956a7860a8521c55723465244)
