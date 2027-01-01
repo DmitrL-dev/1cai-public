@@ -86,6 +86,7 @@
   window.expenseTrial = (scenario, change) => call(JSON.stringify(scenario), JSON.stringify(change), 12);
   window.expenseTrialCopy = (scenario, raw) => call(JSON.stringify(scenario), raw, 13);
   window.expenseStockRule = raw => call(raw, null, 17);
+  window.expenseStockRegister = raw => call(raw, null, 18);
   window.expenseVerifyComparison = (scenario, raw) => call(JSON.stringify(scenario), raw, 10);
   window.expenseAttest = scenario => call(JSON.stringify(scenario), null, 5);
   window.expenseVerifyReceipt = (scenario, raw) => call(JSON.stringify(scenario), raw, 6);

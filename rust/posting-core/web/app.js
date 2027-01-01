@@ -1228,7 +1228,60 @@
     return goods;
   }
 
-  function showStockRule(rule, scenario) {
+  function returnSide(scenario, change, key, title, book) {
+    const side = element("div", "", "rule-side");
+    side.dataset.version = key;
+    side.append(element("span", title));
+    const origin = change[key];
+    const returned = book.movements.filter(row => row.step === change.step);
+    if (origin === null) {
+      if (returned.length) throw new Error("Refused cancellation moved stock");
+      side.append(element("p", "Отмена отклонена. Товар не вернулся."));
+      return side;
+    }
+    const issue = scenario.commands[origin - 1];
+    const issued = book.movements.filter(row => row.step === origin);
+    if (!Number.isInteger(origin) || origin >= change.step || issue?.op !== "post" ||
+        issue.document !== change.document || !returned.length || issued.length !== returned.length ||
+        returned.some((row, i) => row.op !== "cancel" || row.document !== change.document ||
+          row.reverses_step !== origin || issued[i].op !== "post" || issued[i].document !== change.document ||
+          issued[i].sku !== row.sku || issued[i].delta_milli !== -row.delta_milli || row.delta_milli <= 0))
+      throw new Error("Different reversal");
+    const totals = returned.map(row => row.sku + " +" + quantity(row.delta_milli) + " " + product(row.sku).unit);
+    const details = document.createElement("details");
+    const lines = document.createElement("ol");
+    for (const {sku, milli} of issue.lines) {
+      lines.append(element("li", sku + " · " + quantity(milli) + " " + product(sku).unit));
+    }
+    details.append(element("summary", "Выдача на шаге " + origin), lines);
+    side.append(element("p", totals.join(" · ")), details);
+    return side;
+  }
+
+  function ruleReturns(comparison, scenario) {
+    const result = document.createDocumentFragment();
+    for (const change of comparison.reversal_changes) {
+      const command = scenario.commands[change.step - 1];
+      if (command?.op !== "cancel" || command.document !== change.document || change.original === change.edited)
+        throw new Error("Invalid cancellation");
+      const section = element("section", "", "rule-return");
+      section.dataset.step = change.step;
+      const title = element("h3", "Шаг " + change.step + " · Отмена " + change.document);
+      const columns = element("div", "", "rule-sides");
+      columns.append(returnSide(scenario, change, "original", "Исходный код", comparison.original),
+        returnSide(scenario, change, "edited", "Копия", comparison.edited));
+      section.append(title, columns);
+      result.append(section);
+    }
+    return result;
+  }
+
+  function showStockRule(comparison, scenario) {
+    const {rule, original, edited} = comparison;
+    if (comparison.schema !== "rentgen.expense.stock-register/1" ||
+        ![original, edited].every(book => book.schema === "rentgen.expense.register/1" &&
+          book.warehouse === scenario.warehouse && book.after === 0 && book.through === rule.steps))
+      throw new Error("Different register");
     const preview = JSON.parse(reviewedTrial);
     if (rule.schema !== "rentgen.expense.stock-rule/1" ||
         rule.scenario_sha256 !== preview.trial_sha256 || rule.source_sha256 !== preview.source_sha256 ||
@@ -1271,22 +1324,23 @@
           ["Остатки", rule.balance_changes]]) {
         facts.append(element("dt", label), element("dd", (values.length === 1 ? "Шаг " : "Шаги ") + values.join(", ")));
       }
-      ruleResult.append(ruleGoods(first, scenario), facts);
+      ruleResult.append(ruleGoods(first, scenario), ruleReturns(comparison, scenario), facts);
     } else {
       ruleResult.append(element("p", "Попробуйте выдать ровно весь остаток товара. Проверьте количество во всех строках с тем же кодом."));
     }
     ruleResult.append(element("small", "В копии сохранится история с новым количеством. Условие в модуле останется прежним."));
   }
 
-  stockRule.addEventListener("toggle", () => {
+  stockRule.addEventListener("toggle", event => {
+    if (event.target !== stockRule) return;
     ruleResult.replaceChildren();
     if (!stockRule.open) return;
     const raw = checkedTrialCopy();
     if (raw === null) return;
     try {
-      const comparison = window.expenseStockRule(raw);
-      if (!comparison.ok) throw new Error("Stock comparison failed");
-      showStockRule(comparison.rule, JSON.parse(raw));
+      const result = window.expenseStockRegister(raw);
+      if (!result.ok) throw new Error("Stock comparison failed");
+      showStockRule(result.comparison, JSON.parse(raw));
     } catch {
       ruleResult.textContent = "Не удалось сверить условия BSL. История и черновик не изменились.";
     }

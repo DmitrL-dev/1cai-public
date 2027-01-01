@@ -2,7 +2,7 @@
 // no substitute for the library compiled into this exact offline document.
 import {chromium, expect} from "@playwright/test";
 import {exerciseImpact} from "./expense-impact.mjs";
-import {checkStockRule, checkTrial} from "./expense-trial.mjs";
+import {checkReturnLinks, checkStockRule, checkTrial} from "./expense-trial.mjs";
 import {pasteWorkspace, reopenWorkspace, saveEditedWorkspace} from "./expense-workspace.mjs";
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
@@ -43,6 +43,14 @@ const trialExpected = JSON.parse(trialBytes);
 const trialCopy = readFileSync(resolve(output, "trial-copy.json"));
 const ruleBytes = readFileSync(resolve(output, "stock-rule.json"));
 const stockRule = JSON.parse(ruleBytes);
+const stockRegisterBytes = readFileSync(resolve(output, "stock-register.json"));
+const stockRegister = JSON.parse(stockRegisterBytes);
+assert.deepEqual(execFileSync(cli, ["compare-stock-register", "-"], {input: trialCopy, timeout: 10000}), stockRegisterBytes);
+assert.deepEqual(stockRegister.rule, stockRule);
+assert.deepEqual(stockRegister.original, JSON.parse(execFileSync(cli, ["register", "-", "0", "10"],
+  {input: trialCopy, timeout: 10000})));
+assert.deepEqual(stockRegister.edited, register);
+assert.deepEqual(stockRegister.reversal_changes, [{step: 10, document: "RN-002", original: 6, edited: 7}]);
 assert.deepEqual(execFileSync(cli, ["compare-stock-rule", "-"], {input: trialCopy, timeout: 10000}), ruleBytes);
 assert.equal(stockRule.scenario_sha256, hash(trialCopy));
 assert.deepEqual(stockRule.first.edited, expected.trace.steps[5]);
@@ -583,7 +591,7 @@ await openOffline("workbook-html", 1280, 970, async page => {
   await expect(frame.locator('#trial-steps > li[data-step="7"]')).toHaveAttribute("data-after", "STALE_REVISION");
   await expect(frame.locator('#trial-steps > li[data-step="10"]')).toContainText("Отменяет шаг 6");
   await expect(frame.locator("#trial-save")).toBeHidden();
-  await checkStockRule(frame, stockRule);
+  await checkStockRule(frame, stockRule, stockRegister, trialCopy.toString("utf8"));
   await frame.locator("#trial-show").press("Enter");
   await expect(frame.locator("#trial-json")).toBeFocused();
   await expect(frame.locator("#trial-json")).toHaveValue(trialCopy.toString("utf8"));
@@ -613,7 +621,8 @@ await openOffline("workbook-html", 1280, 970, async page => {
   const work = await pasteWorkspace(frame, workspace, advanced, true);
   return {...work, example: true, example_cancelled: true, workspace: hash(workspace), steps: 10, text_transfer: true, native_session: false, html: hash(unpacked),
     sandbox: "allow-scripts", focus_checked: ["replace", "inspect", "register", "impact", "trial", "compare"],
-    trial_history_intact: true, trial_copy: hash(trialCopy), stock_rule: hash(ruleBytes), local_actions: ["new-key", "post-key", "new-click", "post-click"]};
+    trial_history_intact: true, trial_copy: hash(trialCopy), stock_rule: hash(ruleBytes),
+    stock_register: hash(stockRegisterBytes), local_actions: ["new-key", "post-key", "new-click", "post-click"]};
 });
 
 await openOffline("narrow", 360, 800, async (page, fits) => {
@@ -660,9 +669,11 @@ let downloadedTrial;
 for (const [name, width, height] of [["trial", 1280, 960], ["trial-narrow", 360, 800]]) {
   await openOffline(name, width, height, async (page, fits) => {
     downloadedTrial = await checkTrial(page, {fits, scenario: expected.scenario, expected: trialExpected,
-      copyBytes: trialCopy, rule: stockRule, output, narrow: width === 360});
+      copyBytes: trialCopy, rule: stockRule, stockRegister, output, narrow: width === 360});
     return {steps: expected.trace.steps.length, affected: trialExpected.steps.map(row => row.step),
       stock_rule: hash(ruleBytes), stock_rule_screen: hash(readFileSync(resolve(output, name.replace("trial", "stock-rule") + ".png"))),
+      stock_register: hash(stockRegisterBytes),
+      stock_return_screen: hash(readFileSync(resolve(output, name.replace("trial", "stock-return") + ".png"))),
       trial_copy: hash(downloadedTrial), history_intact: true, draft_intact: true, boundary_milli: [47500, 47501],
       screenshot: hash(readFileSync(resolve(output, name + ".png")))};
   });
@@ -693,6 +704,35 @@ await openOffline("trial-reopened", 1024, 820, async page => {
   return {steps: replayed.trace.steps.length, trial_copy: hash(downloadedTrial),
     selected: replayed.trace.steps[5].status, next: replayed.trace.steps[6].status,
     reverses: last.map(item => item.reverses_step)};
+});
+
+await openOffline("stock-links", 1024, 820, async page => {
+  const path = resolve(fixtures, "stock-links.json");
+  const input = readFileSync(path);
+  const trial = execFileSync(cli, ["trial", path, "-"], {
+    input: JSON.stringify({step: 2, line: 1, new_milli: 8000}), timeout: 10000,
+  });
+  const copy = execFileSync(cli, ["trial-copy", path, "-"], {input: trial, timeout: 10000});
+  const variant = JSON.parse(input);
+  variant.commands[1].lines[0].milli = 8000;
+  assert.deepEqual(JSON.parse(copy), variant);
+  const raw = execFileSync(cli, ["compare-stock-register", "-"], {input: copy, timeout: 10000});
+  const books = JSON.parse(raw);
+  assert.equal(books.rule.scenario_sha256, hash(copy));
+  assert.deepEqual(books.rule.movement_changes, [2, 4, 6, 7, 8, 9]);
+  assert.deepEqual(books.reversal_changes, [
+    {step: 5, document: "RN-002", original: 2, edited: 4},
+    {step: 8, document: "RN-004", original: null, edited: 7},
+    {step: 9, document: "RN-003", original: 6, edited: null},
+  ]);
+  const returned = book => book.movements.filter(m => m.step === 5).map(m => [m.delta_milli, m.reverses_step]);
+  assert.deepEqual(returned(books.original), [[8000, 2]]);
+  assert.deepEqual(returned(books.edited), [[8000, 4]]);
+  await checkReturnLinks(page, input, copy.toString("utf8"), books);
+  writeFileSync(resolve(output, "stock-links.json"), input, {flag: "wx"});
+  writeFileSync(resolve(output, "stock-links-register.json"), raw, {flag: "wx"});
+  return {scenario: hash(input), trial_copy: hash(copy), stock_register: hash(raw),
+    links: books.reversal_changes, history_intact: true};
 });
 
 let downloadedWorkspace;
@@ -732,7 +772,7 @@ const receipt = {
   register: hash(readFileSync(resolve(output, "register.json"))),
   query_input: hash(queryInput), query: hash(queryBytes), print_form: hash(printBytes),
   trial_input: hash(trialInput), trial: hash(trialBytes), trial_copy: hash(trialCopy), stock_rule: hash(ruleBytes),
-  workspace_input: hash(workspaceInput), workspace: hash(workspace),
+  stock_register: hash(stockRegisterBytes), workspace_input: hash(workspaceInput), workspace: hash(workspace),
   advance_history: hash(advanceHistory), advanced_workspace: hash(advanced),
   application: hash(appBytes), replay_receipt: hash(replayBytes),
   correction_journal: hash(correctionBytes), prefix: hash(prefix), change: hash(change), corrected: hash(corrected),

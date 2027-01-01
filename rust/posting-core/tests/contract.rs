@@ -109,6 +109,37 @@ fn cli_compares_only_the_embedded_rule_and_rejects_previous_answers() {
 }
 
 #[test]
+fn stock_register_accepts_only_scenarios_and_returns_the_unchanged_rule_result() {
+    let cmd = "compare-stock-register";
+    let baseline = cli(&[cmd, INPUT_FILE], b"", 0, "");
+    assert_eq!(baseline, cli(&[cmd, "-"], INPUT, 0, ""));
+    let stable = parse(&baseline);
+    assert_eq!(stable["schema"], "rentgen.expense.stock-register/1");
+    assert_eq!(stable["original"], stable["edited"]);
+    assert_eq!(stable["reversal_changes"], json!([]));
+    let mut variant = parse(INPUT);
+    variant["commands"][5]["lines"][2]["milli"] = json!(47500);
+    let raw = serde_json::to_vec(&variant).unwrap();
+    let result = parse(&cli(&[cmd, "-"], &raw, 0, ""));
+    assert_eq!(
+        result["rule"],
+        parse(&cli(&["compare-stock-rule", "-"], &raw, 0, ""))
+    );
+    assert_eq!(
+        result["reversal_changes"],
+        json!([{"step":10,"document":"RN-002","original":6,"edited":7}])
+    );
+    rejected(&[cmd, "-"], &baseline, "INVALID_SCENARIO");
+    rejected(&[cmd, REPORT_FILE], b"", "INVALID_SCENARIO");
+    rejected(
+        &[cmd, INPUT_FILE, "-"],
+        b"",
+        "USAGE: rentgen-expense --help",
+    );
+    assert_eq!(baseline, cli(&[cmd, "-"], INPUT, 0, ""));
+}
+
+#[test]
 fn cli_executes_the_client_source_and_exposes_only_the_embedded_fragment() {
     let bsl = cli(&["run-bsl", INPUT_FILE], b"", 0, "");
     assert_eq!(bsl, cli(&["run-bsl", "-"], INPUT, 0, ""));

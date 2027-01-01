@@ -144,6 +144,14 @@ fn execute() -> Result<bool, &'static str> {
             )?)?)?;
             Ok(true)
         }
+        [action, path] if action == "compare-stock-register" => {
+            print(bsl::stock_rule::compare_register(&read(
+                path,
+                MAX_SCENARIO,
+                "INVALID_SCENARIO",
+            )?)?)?;
+            Ok(true)
+        }
         [action, path, change] if action == "trial" && !(path == "-" && change == "-") => {
             print(rentgen_posting_core::trial::preview(
                 &read(path, MAX_SCENARIO, "INVALID_SCENARIO")?,
@@ -249,6 +257,7 @@ fn execute() -> Result<bool, &'static str> {
             println!("rentgen-expense journal transfer NEW_DIR SCENARIO REPORT RUN_ID TRUSTED_PLAN_SHA256 THROUGH");
             println!("rentgen-expense trial <scenario.json|-> <change.json|->");
             println!("rentgen-expense compare-stock-rule <scenario.json|->");
+            println!("rentgen-expense compare-stock-register <scenario.json|->");
             println!("rentgen-expense workspace <workspace.json|->");
             println!("rentgen-expense advance-workspace <workspace.json|-> <scenario.json|->");
             println!("rentgen-expense trial-copy <scenario.json|-> <trial.json|->");

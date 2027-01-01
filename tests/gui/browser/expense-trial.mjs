@@ -4,11 +4,11 @@ import assert from "node:assert/strict";
 import {resolve} from "node:path";
 
 // Reuse the same visible check in the saved page and the Workbook frame.
-export async function checkStockRule(target, expected) {
+export async function checkStockRule(target, expected, comparison, raw) {
   const panel = target.locator("#stock-rule");
   const result = panel.locator("#stock-rule-result");
-  await expect(panel.locator("summary")).toBeVisible();
-  await panel.locator("summary").press("Enter");
+  await expect(panel.locator(":scope > summary")).toBeVisible();
+  await panel.locator(":scope > summary").press("Enter");
   await expect(result).toBeVisible();
   await expect(result.locator(":scope > strong")).toHaveText("Шаг 6 · RN-002 · CABLE · Весь остаток 107,5 м");
   await expect(result.locator("mark")).toHaveText([">", ">="]);
@@ -30,6 +30,33 @@ export async function checkStockRule(target, expected) {
     await expect(table.locator("td")).toHaveText(cells);
     assert.ok(await table.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
   }
+  assert.deepEqual(await panel.evaluate((node, input) =>
+    node.ownerDocument.defaultView.expenseStockRegister(input), raw), {ok: true, comparison});
+  const reversal = result.locator(".rule-return");
+  await expect(reversal).toHaveCount(1);
+  await expect(reversal).toHaveAttribute("data-step", "10");
+  await expect(reversal.locator("h3")).toHaveText("Шаг 10 · Отмена RN-002");
+  for (const [version, label, total, origin, items] of [
+    ["original", "Исходный код", "CABLE +107,5 м · SWITCH +2 шт.", 6,
+      ["SWITCH · 2 шт.", "CABLE · 60 м", "CABLE · 47,5 м"]],
+    ["edited", "Копия", "CABLE +7,5 м · SWITCH +3 шт. · DUCT +15 м", 7,
+      ["DUCT · 15 м", "SWITCH · 3 шт.", "CABLE · 7,5 м"]],
+  ]) {
+    const side = reversal.locator('[data-version="' + version + '"]');
+    await expect(side.locator("span")).toHaveText(label);
+    await expect(side.locator("p")).toHaveText(total);
+    const details = side.locator("details");
+    const summary = details.locator("summary");
+    await expect(details).toHaveJSProperty("open", false);
+    await expect(summary).toHaveText("Выдача на шаге " + origin);
+    await summary.press("Enter");
+    await expect(details).toHaveJSProperty("open", true);
+    await expect(details.locator("li")).toHaveText(items);
+    await expect(details.locator("ol")).toBeVisible();
+    assert.ok(await side.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+  }
+  await expect(reversal.locator("details[open]")).toHaveCount(2);
+  await expect(panel).toHaveJSProperty("open", true);
   const [left, right] = await result.locator(".rule-variants [data-ok]").evaluateAll(nodes =>
     nodes.map(node => ({left: node.getBoundingClientRect().left, top: node.getBoundingClientRect().top})));
   if (Math.abs(left.left - right.left) > 1) assert.ok(Math.abs(left.top - right.top) <= 1);
@@ -38,7 +65,59 @@ export async function checkStockRule(target, expected) {
   assert.ok(await result.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
 }
 
-export async function checkTrial(page, {fits, scenario, expected, copyBytes, rule, output, narrow}) {
+// A return can change origin without changing its amount. The last two
+// cancellations in this example are accepted on opposite sides only.
+export async function checkReturnLinks(page, input, copy, expected) {
+  const el = selector => page.locator(selector);
+  await el("#file").setInputFiles({name: "stock-links.json", mimeType: "application/json", buffer: input});
+  await expect(el("#history button")).toHaveCount(9);
+  const rejected = el('#history button[data-step="2"]');
+  await rejected.click();
+  await expect(el("#status")).toHaveAttribute("data-status", "INSUFFICIENT_STOCK");
+  await el("#inspect-open").press("Enter");
+  await el("#inspect-result #trial-open").press("Enter");
+  await expect(el("#trial-fit")).toHaveText("Подставить 8 м");
+  await el("#trial-fit").press("Enter");
+  await expect(el("#trial-quantity")).toHaveValue("8");
+  await el("#trial-run").click();
+  await el("#stock-rule > summary").press("Enter");
+  const changes = el("#stock-rule-result .rule-return");
+  await expect(changes.locator("h3")).toHaveText([
+    "Шаг 5 · Отмена RN-002", "Шаг 8 · Отмена RN-004", "Шаг 9 · Отмена RN-003",
+  ]);
+  const refused = "Отмена отклонена. Товар не вернулся.";
+  await expect(changes.locator("p")).toHaveText([
+    "CABLE +8 м", "CABLE +8 м", refused, "CABLE +5 м", "CABLE +10 м", refused,
+  ]);
+  for (const [i, origins] of [[0, [2, 4]], [1, [null, 7]], [2, [6, null]]]) {
+    for (const [column, step] of origins.entries()) {
+      const side = changes.nth(i).locator(".rule-side").nth(column);
+      await expect(side).toHaveAttribute("data-version", column === 0 ? "original" : "edited");
+      const summary = side.locator("summary");
+      if (step === null) {
+        await expect(side.locator("details")).toHaveCount(0);
+      } else {
+        await expect(summary).toHaveText("Выдача на шаге " + step);
+        await summary.press("Enter");
+        await expect(side.locator("li")).toHaveText("CABLE · " + [8, 5, 10][i] + " м");
+        await expect(side.locator("li")).toBeVisible();
+      }
+    }
+  }
+  await expect(changes.locator("details[open]")).toHaveCount(4);
+  await el("#trial-show").press("Enter");
+  await expect(el("#trial-json")).toHaveValue(copy);
+  assert.deepEqual(await page.evaluate(raw => window.expenseStockRegister(raw), copy), {ok: true, comparison: expected});
+  await el("#trial-close").click();
+  await el("#inspect-close").click();
+  await expect(rejected).toHaveAttribute("aria-current", "step");
+  await expect(el("#status")).toHaveAttribute("data-status", "INSUFFICIENT_STOCK");
+  await el("#copy-open").click();
+  assert.deepEqual(JSON.parse(await el("#scenario-json").inputValue()), JSON.parse(input));
+  await el("#copy-close").click();
+}
+
+export async function checkTrial(page, {fits, scenario, expected, copyBytes, rule, stockRegister, output, narrow}) {
   const el = selector => page.locator(selector);
   const inspect = el("#inspect-open");
   const inspection = el("#inspect-dialog");
@@ -102,6 +181,8 @@ export async function checkTrial(page, {fits, scenario, expected, copyBytes, rul
   assert.deepEqual(copy, {ok: true, scenario_json: copyBytes.toString("utf8")});
   const compare = input => page.evaluate(raw => window.expenseStockRule(raw), input);
   assert.deepEqual(await compare(copy.scenario_json), {ok: true, rule});
+  assert.deepEqual(await page.evaluate(raw => window.expenseStockRegister(raw), JSON.stringify(stockRegister)),
+    {ok: false, error: "INVALID_SCENARIO"});
   const noChange = await compare(JSON.stringify(scenario));
   assert.equal(noChange.ok, true);
   assert.equal(noChange.rule.first, null);
@@ -165,14 +246,14 @@ export async function checkTrial(page, {fits, scenario, expected, copyBytes, rul
   await expect(quantity).toHaveValue("60");
   await quantity.fill("57,499");
   await quantity.press("Enter");
-  await el("#stock-rule summary").press("Enter");
+  await el("#stock-rule > summary").press("Enter");
   await expect(el("#stock-rule-result")).toContainText("На этой копии результаты совпали");
-  await expect(el("#stock-rule-result dd, #stock-rule-result table")).toHaveCount(0);
+  await expect(el("#stock-rule-result dd, #stock-rule-result table, #stock-rule-result .rule-return")).toHaveCount(0);
   await quantity.fill("57,5");
   await expect(el("#stock-rule-result")).toBeEmpty();
   await quantity.press("Enter");
   await checkSteps(transitions);
-  await el("#stock-rule summary").press("Enter");
+  await el("#stock-rule > summary").press("Enter");
   await expect(el('#stock-rule-result [data-sku="CABLE"] caption')).toHaveText("CABLE · 57,5 + 50 = 107,5 м");
   assert.deepEqual(await snapshot(), before);
   await line.selectOption("3");
@@ -202,10 +283,13 @@ export async function checkTrial(page, {fits, scenario, expected, copyBytes, rul
   await page.screenshot({path: resolve(output, narrow ? "trial-narrow.png" : "trial.png"), animations: "disabled"});
 
   await expect(save).toBeVisible();
-  await checkStockRule(page, rule);
+  await checkStockRule(page, rule, stockRegister, copy.scenario_json);
   await checkWidth(dialog);
   assert.deepEqual(await snapshot(), before);
+  await el("#stock-rule").evaluate(node => node.scrollIntoView({block: "start", behavior: "instant"}));
   await page.screenshot({path: resolve(output, narrow ? "stock-rule-narrow.png" : "stock-rule.png"), animations: "disabled"});
+  await el(".rule-return").evaluate(node => node.scrollIntoView({block: "center", behavior: "instant"}));
+  await page.screenshot({path: resolve(output, narrow ? "stock-return-narrow.png" : "stock-return.png"), animations: "disabled"});
   const [download] = await Promise.all([page.waitForEvent("download"), save.click()]);
   assert.equal(download.suggestedFilename(), "rentgen-SKLAD-01-trial-6.json");
   assert.equal(await download.failure(), null);
@@ -252,7 +336,7 @@ export async function checkTrial(page, {fits, scenario, expected, copyBytes, rul
   await checkSteps(transitions);
   await show.press("Enter");
   await expect(json).toHaveValue(copyBytes.toString("utf8"));
-  await el("#stock-rule summary").press("Enter");
+  await el("#stock-rule > summary").press("Enter");
   await expect(el("#stock-rule-result mark")).toHaveCount(2);
   await quantity.fill("47,5001");
   await expect(el("#stock-rule-result")).toBeEmpty();

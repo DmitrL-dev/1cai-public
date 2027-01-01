@@ -643,6 +643,15 @@ dialog .actions { justify-content: flex-end; padding: 18px 0 0; border: 0; }
   .rule-goods tr > * { padding-inline: 4px; }
   #stock-rule-result { padding-inline: 9px; }
 }
+.rule-return { margin: 14px 0; scroll-margin-block: 12px; }
+.rule-return h3 { font-size: 15px; margin: 0 0 8px; }
+.rule-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(292px, 100%), 1fr)); gap: 8px; }
+.rule-side { font-size: 14px; padding: 10px 12px; border-radius: 7px; background: white; font-variant-numeric: tabular-nums; }
+.rule-side > span { font-size: 13px; color: var(--muted); }
+#stock-rule-result .rule-side p { margin: 5px 0; }
+.rule-side ol { margin: 2px 0 0; padding-left: 24px; }
+.rule-side li { padding: 3px 0; }
+.rule-side li::marker { color: var(--muted); }
 #stock-rule-result dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin: 12px 0; font-size: 14px; }
 #stock-rule-result dt { color: var(--muted); }
 #stock-rule-result dd { margin: 0; font-variant-numeric: tabular-nums; }

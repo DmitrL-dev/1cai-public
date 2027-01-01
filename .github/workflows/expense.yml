@@ -233,10 +233,18 @@ jobs:
             .first=={step:6,sku:"CABLE",requested_milli:107500,available_milli:107500,
               original_decision:112,edited_decision:93,
               original:$current[0].trace.steps[5],edited:$old[0].trace.steps[5]}' "$rule"
-          "$cli" register "$copy" 0 10 | jq -e --slurpfile original output/expense/register.json '
+          copy_register="$RUNNER_TEMP/trial-register.json"
+          "$cli" register "$copy" 0 10 > "$copy_register"
+          jq -e --slurpfile original output/expense/register.json '
             ([.movements[] | select(.step == 10) | .reverses_step] == [6,6]) and
             ([$original[0].movements[] | select(.step == 10) | .reverses_step] == [7,7,7]) and
-            ([.balances[].closing_milli] == [$original[0].balances[].closing_milli])'
+            ([.balances[].closing_milli] == [$original[0].balances[].closing_milli])' "$copy_register"
+          "$cli" compare-stock-register "$copy" > output/expense/stock-register.json
+          jq -e --slurpfile rule "$rule" --slurpfile current "$copy_register" \
+            --slurpfile old output/expense/register.json '
+            .=={schema:"rentgen.expense.stock-register/1",rule:$rule[0],
+              original:$current[0],edited:$old[0],
+              reversal_changes:[{step:10,document:"RN-002",original:6,edited:7}]}' output/expense/stock-register.json
           jq '.new_milli = 47501' rust/posting-core/fixtures/trial.json | "$cli" trial "$sample" - > "$RUNNER_TEMP/refused.json"
           if "$cli" trial-copy "$sample" "$RUNNER_TEMP/refused.json" > "$RUNNER_TEMP/blocked.json" 2> "$RUNNER_TEMP/refusal.txt"; then exit 1; fi
           test ! -s "$RUNNER_TEMP/blocked.json"
@@ -675,38 +683,53 @@ jobs:
       archive: ${{ needs.replay.outputs.artifact_id }}
       cli: ${{ needs.replay.outputs.cli_sha256 }}
 
-  mac-cli:
+  # Reserve one Mac per image. Build the native CLI and observe Chromium on
+  # that same host. A failed native step must not suppress browser diagnostics.
+  portable:
     needs: replay
-    # Share one slot per Mac image with Chromium in this attempt only.
-    concurrency:
-      group: expense-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}-native
-      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
         include:
+          - os: windows-2022
+            engine: chromium
           - os: macos-26
+            engine: chromium
             target: macos-arm64
           - os: macos-15
+            engine: chromium
             target: macos-15-arm64
           - os: macos-15-intel
+            engine: chromium
             target: macos-x64
+          - os: ubuntu-22.04
+            engine: firefox
+          - os: ubuntu-22.04
+            engine: webkit
+          - os: ubuntu-22.04
+            engine: chromium
+          - os: windows-2022
+            engine: cli
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # WebKit on Jammy also installs the media libraries before the offline test.
+    timeout-minutes: ${{ matrix.engine == 'webkit' && 40 || 20 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: '3.12.10'
-      - name: Fetch the exact Linux replay from this run
+      - name: Fetch the exact Linux page from this run
+        id: page_bytes
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           artifact-ids: ${{ needs.replay.outputs.artifact_id }}
           merge-multiple: true
           path: output/expense
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        if: startsWith(matrix.os, 'macos-')
+        with:
+          python-version: '3.12.10'
       - name: Test the native CLI and drive its conditional debugger over stdio
+        if: startsWith(matrix.os, 'macos-')
         shell: bash
         working-directory: rust/posting-core
         env:
@@ -722,6 +745,7 @@ jobs:
           python -I -B ../../scripts/verification/expense_portable_cli.py "$HOST_LABEL"
           git diff --exit-code HEAD
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: startsWith(matrix.os, 'macos-')
         with:
           name: expense-cli-${{ matrix.target }}
           path: |
@@ -731,50 +755,14 @@ jobs:
             output/${{ matrix.target }}-cli.json
             output/dap-${{ matrix.target }}.json
           if-no-files-found: error
-
-  portable:
-    needs: replay
-    # Keep each non-Mac engine independent. Only two jobs may share a group.
-    concurrency:
-      group: expense-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}-${{ startsWith(matrix.os, 'macos-') && 'native' || matrix.engine }}
-      cancel-in-progress: false
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-2022
-            engine: chromium
-          - os: macos-26
-            engine: chromium
-          - os: macos-15
-            engine: chromium
-          - os: macos-15-intel
-            engine: chromium
-          - os: ubuntu-22.04
-            engine: firefox
-          - os: ubuntu-22.04
-            engine: webkit
-          - os: ubuntu-22.04
-            engine: chromium
-          - os: windows-2022
-            engine: cli
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        id: node_runtime
+        if: ${{ !cancelled() && steps.page_bytes.outcome == 'success' }}
         with:
           node-version: '24.15.0'
-      - name: Fetch the exact Linux page from this run
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          artifact-ids: ${{ needs.replay.outputs.artifact_id }}
-          merge-multiple: true
-          path: output/expense
       - name: Install only the selected browser
-        if: matrix.engine != 'cli'
+        id: browser_bin
+        if: ${{ !cancelled() && steps.node_runtime.outcome == 'success' && matrix.engine != 'cli' }}
         shell: bash
         env:
           ENGINE: ${{ matrix.engine }}
@@ -789,7 +777,7 @@ jobs:
           fi
       - name: Exercise the unchanged HTML offline
         id: portable
-        if: matrix.engine != 'cli'
+        if: ${{ !cancelled() && steps.browser_bin.outcome == 'success' }}
         shell: bash
         env:
           ENGINE: ${{ matrix.engine }}

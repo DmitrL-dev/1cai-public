@@ -80,6 +80,18 @@ def compare(exe, out, golden, target):
     comparison = json.loads(result.stdout)
     assert comparison["scenario_sha256"] == sha(trial_copy)
     assert comparison["status_changes"] == [6, 7] and comparison["movement_changes"] == [6, 7, 10]
+    books = json.loads(run("compare-stock-register"))
+    register = json.loads((golden / "register.json").read_bytes())
+    assert books == dict(schema="rentgen.expense.stock-register/1", rule=baseline, original=register,
+                         edited=register, reversal_changes=[])
+    stock_register = golden / "stock-register.json"
+    result = subprocess.run([exe, "compare-stock-register", trial_copy], capture_output=True, check=True, timeout=20)
+    assert not result.stderr and result.stdout == stock_register.read_bytes()
+    books = json.loads(result.stdout)
+    assert books["rule"] == comparison and books["edited"] == register
+    assert books["reversal_changes"] == [dict(step=10, document="RN-002", original=6, edited=7)]
+    issued = subprocess.run([exe, "register", trial_copy, "0", "10"], capture_output=True, check=True, timeout=20)
+    assert not issued.stderr and json.loads(issued.stdout) == books["original"]
     workspace_input = Path("fixtures/workspace.json")
     workspace = golden / "workspace.json"
     result = subprocess.run([exe, "workspace", workspace_input], capture_output=True, check=True, timeout=20)
@@ -125,6 +137,7 @@ def compare(exe, out, golden, target):
                notices=sha(out/"NOTICES.txt"), debug=sha(golden/"debug.json"), register=sha(golden/"register.json"),
                query_input=sha(query_input), query=sha(golden/"query.json"),
                trial_input=sha(trial_input), trial=sha(trial_path), trial_copy=sha(trial_copy), stock_rule=sha(rule),
+               stock_register=sha(stock_register),
                workspace_input=sha(workspace_input), workspace=sha(workspace),
                advance_history=sha(history), advanced_workspace=sha(advanced),
                transfer_plan=sha(golden/"transfer-plan.json"), print_form=sha(golden/"print-form.json"),
@@ -136,7 +149,7 @@ def compare(exe, out, golden, target):
 
 def check_pins(doc, local):
     for key in ("explanation", "debug", "register", "query_input", "query", "trial_input", "trial",
-                "trial_copy", "stock_rule", "workspace_input", "workspace", "advance_history", "advanced_workspace",
+                "trial_copy", "stock_rule", "stock_register", "workspace_input", "workspace", "advance_history", "advanced_workspace",
                 "print_form", "replay_receipt", "application", "notices"):
         assert doc[key] == local[key], key
     for key in ("change", "prefix", "corrected"):

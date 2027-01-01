@@ -46,7 +46,7 @@ def test_same_run_and_attempt_are_required_even_for_the_same_commit():
 
 
 def test_each_compared_artifact_is_bound_to_the_linux_replay():
-    fields = ("explanation debug register query_input query trial_input trial trial_copy stock_rule "
+    fields = ("explanation debug register query_input query trial_input trial trial_copy stock_rule stock_register "
               "workspace_input workspace advance_history advanced_workspace print_form "
               "replay_receipt application notices change prefix corrected").split()
     pins = {key: f"{n:064x}" for n, key in enumerate(fields)}
@@ -76,27 +76,40 @@ def test_dap_cannot_borrow_a_different_binary_replay_or_conditional_trace():
             cli.check_dap({**report, key: value}, REFERENCE, pin, "darwin")
 
 
-def test_mac_pairs_share_only_their_own_runner_queue():
+def test_each_mac_runs_both_checks_with_a_single_replay():
     jobs = yaml.safe_load((ROOT / ".github/workflows/expense.yml").read_bytes())["jobs"]
-    # At most one job running and one pending. A third could evict a waiting job.
-    groups = {}
-    for key, suffix in (("mac-cli", "native"),
-                        ("portable", "${{ startsWith(matrix.os, 'macos-') && 'native' || matrix.engine }}")):
-        job = jobs[key]
-        assert job["strategy"]["fail-fast"] is False
-        assert job["concurrency"] == {
-            "group": "expense-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}-" + suffix,
-            "cancel-in-progress": False,
-        }
-        for row in job["strategy"]["matrix"]["include"]:
-            host = row["os"]
-            kind = "native" if host.startswith("macos-") else row["engine"]
-            groups.setdefault((host, kind), []).append(row.get("engine", key))
-    for (host, _), jobs_in_group in groups.items():
-        if host.startswith("macos-"):
-            assert jobs_in_group == ["mac-cli", "chromium"]
-        else:
-            assert len(jobs_in_group) == 1
+    assert "mac-cli" not in jobs
+    job = jobs["portable"]
+    assert job["strategy"]["fail-fast"] is False and job["runs-on"] == "${{ matrix.os }}"
+    assert job["timeout-minutes"] == "${{ matrix.engine == 'webkit' && 40 || 20 }}"
+    rows = job["strategy"]["matrix"]["include"]
+    assert [row for row in rows if row["os"].startswith("macos-")] == [
+        dict(os="macos-26", engine="chromium", target="macos-arm64"),
+        dict(os="macos-15", engine="chromium", target="macos-15-arm64"),
+        dict(os="macos-15-intel", engine="chromium", target="macos-x64")]
+    assert len(rows) == 8
+    assert {(row["os"], row["engine"]) for row in rows if "target" not in row} == {
+        ("ubuntu-22.04", "chromium"), ("ubuntu-22.04", "firefox"), ("ubuntu-22.04", "webkit"),
+        ("windows-2022", "chromium"), ("windows-2022", "cli")}
+    steps = job["steps"]
+    inputs, = [s for s in steps if s.get("uses", "").startswith("actions/download-artifact@")]
+    assert inputs["id"] == "page_bytes"
+    host_setup, driver, publish = [s for s in steps if s.get("if") == "startsWith(matrix.os, 'macos-')"]
+    assert host_setup["uses"].startswith("actions/setup-python@")
+    assert driver["env"]["HOST_LABEL"] == "${{ matrix.os }}"
+    assert "expense_portable_cli.py" in driver["run"]
+    assert publish["uses"].startswith("actions/upload-artifact@")
+    assert publish["with"]["name"] == "expense-cli-${{ matrix.target }}"
+    # A native failure keeps the job red, while the browser still gets a
+    # chance to report. Never run the page if an input or install failed.
+    previous = inputs
+    for key, guard in (("node_runtime", ""), ("browser_bin", " && matrix.engine != 'cli'"), ("portable", "")):
+        step, = [s for s in steps if s.get("id") == key]
+        assert steps.index(previous) < steps.index(step)
+        assert step["if"] == "${{ !cancelled() && steps." + previous["id"] + ".outcome == 'success'" + guard + " }}"
+        previous = step
+    assert not any(s.get("continue-on-error") for s in steps)
+    assert "expense-portable.mjs" in previous["run"]
 
 
 def test_matrix_uses_the_exact_replay_and_keeps_architectures_separate():
@@ -106,31 +119,23 @@ def test_matrix_uses_the_exact_replay_and_keeps_architectures_separate():
     for event in ("push", "pull_request"):
         assert {script, "tests/unit/test_expense_portable_cli.py"} <= set(triggers[event]["paths"])
     jobs = wf["jobs"]
-    mac = jobs["mac-cli"]
-    assert mac["runs-on"] == "${{ matrix.os }}"
-    assert mac["strategy"]["matrix"]["include"] == [
-        dict(os="macos-26", target="macos-arm64"), dict(os="macos-15", target="macos-15-arm64"),
-        dict(os="macos-15-intel", target="macos-x64")]
     portable = jobs["portable"]
-    hosts = [row["os"] for row in portable["strategy"]["matrix"]["include"]
-             if row["engine"] == "chromium" and row["os"].startswith("macos-")]
-    assert hosts == [row["os"] for row in mac["strategy"]["matrix"]["include"]]
     names = [step["with"]["name"] for step in portable["steps"]
              if step.get("uses", "").startswith("actions/upload-artifact@")
              and "matrix.engine" in step["with"]["name"]]
     assert len(names) == 2 and all("matrix.os == 'macos-15' && '-arm64-15'" in name
                                    and "matrix.os == 'macos-15-intel' && '-intel'" in name for name in names)
-    for job, label in ((mac, '"$HOST_LABEL"'), (jobs["portable"], "windows-2022")):
-        assert job["needs"] == "replay"
-        steps = job["steps"]
-        fetch, = [s["with"] for s in steps if s.get("uses", "").startswith("actions/download-artifact@")]
-        assert fetch == {"artifact-ids": "${{ needs.replay.outputs.artifact_id }}",
-                         "merge-multiple": True, "path": "output/expense"}
-        driver, = [s for s in steps if script in s.get("run", "")]
+    assert portable["needs"] == "replay"
+    steps = portable["steps"]
+    fetch, = [s["with"] for s in steps if s.get("uses", "").startswith("actions/download-artifact@")]
+    assert fetch == {"artifact-ids": "${{ needs.replay.outputs.artifact_id }}",
+                     "merge-multiple": True, "path": "output/expense"}
+    for label in ('"$HOST_LABEL"', "windows-2022"):
+        command = f"python -I -B ../../{script} {label}"
+        driver, = [s for s in steps if command in s.get("run", "")]
         assert driver["working-directory"] == "rust/posting-core"
         assert "test --locked --offline --all-targets" in driver["run"]
-        assert f"python -I -B ../../{script} {label}" in driver["run"]
-    upload = mac["steps"][-1]["with"]
+    upload, = [s["with"] for s in steps if s.get("with", {}).get("name") == "expense-cli-${{ matrix.target }}"]
     assert upload["name"] == "expense-cli-${{ matrix.target }}" and upload["if-no-files-found"] == "error"
     assert upload["path"].splitlines() == [
         "rust/posting-core/target/release/rentgen-expense", "LICENSE", "output/NOTICES.txt",

@@ -1,7 +1,10 @@
 //! Check the two BSL runs against a manual boundary case as well as a real trial export.
 use rentgen_posting_core::{
-    bsl::{embedded_module, stock_rule::compare},
-    trial, MAX_SCENARIO,
+    bsl::{
+        embedded_module,
+        stock_rule::{compare, compare_register, RegisterComparison, ReversalChange},
+    },
+    register, trial, MAX_SCENARIO,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -157,5 +160,134 @@ fn substitution_of_source_or_receipts_is_not_a_scenario() {
         serde_json::to_vec(&compare(SAMPLE).unwrap()).unwrap(),
     ] {
         assert_eq!(compare(&input).unwrap_err(), "INVALID_SCENARIO");
+        assert_eq!(compare_register(&input).unwrap_err(), "INVALID_SCENARIO");
     }
+}
+
+fn registers(commands: Value) -> RegisterComparison {
+    let input = serde_json::to_vec(&json!({
+        "schema":"rentgen.expense/1", "warehouse":"W",
+        "opening":[{"sku":"A","milli":10}], "commands":commands,
+    }))
+    .unwrap();
+    compare_register(&input).unwrap()
+}
+
+fn issue(document: &str, milli: i64) -> Value {
+    json!({"op":"post","document":document,"expected_revision":0,"lines":[{"sku":"A","milli":milli}]})
+}
+
+fn cancel(document: &str) -> Value {
+    json!({"op":"cancel","document":document,"expected_revision":1,"lines":[]})
+}
+
+#[test]
+fn an_identical_return_can_reverse_different_postings() {
+    // Z holds two units. N takes the last eight only in the original.
+    // Once Z is cancelled the copy issues the same eight from a different step.
+    let pair = registers(json!([
+        issue("Z", 2),
+        issue("N", 8),
+        cancel("Z"),
+        issue("N", 8),
+        cancel("N")
+    ]));
+    assert_eq!(pair.rule.movement_changes, [2, 4]);
+    assert_eq!(pair.rule.status_changes, [2, 4]);
+    assert_eq!(pair.rule.balance_changes, [2, 3]);
+    assert_eq!(pair.original.balances, pair.edited.balances);
+    assert_eq!(
+        pair.reversal_changes,
+        [ReversalChange {
+            step: 5,
+            document: "N".into(),
+            original: Some(2),
+            edited: Some(4)
+        }]
+    );
+    for book in [&pair.original, &pair.edited] {
+        let last = book.movements.last().unwrap();
+        assert_eq!((last.step, last.delta_milli), (5, 8));
+        assert_eq!((book.posted, book.cancelled, book.rejected), (2, 2, 1));
+    }
+}
+
+#[test]
+fn refusal_on_either_side_carries_no_invented_reversal() {
+    let pair = registers(json!([
+        issue("N", 10),
+        issue("P", 5),
+        cancel("P"),
+        cancel("N")
+    ]));
+    assert_eq!(
+        serde_json::to_value(&pair.reversal_changes).unwrap(),
+        json!([
+            {"document":"P","step":3,"original":null,"edited":2},
+            {"document":"N","step":4,"original":1,"edited":null}
+        ])
+    );
+    assert_eq!(pair.original.movements.len(), 2);
+    assert_eq!(pair.edited.movements.len(), 2);
+    assert_eq!(pair.original.balances[0].closing_milli, 10);
+    assert_eq!(pair.edited.balances[0].closing_milli, 10);
+}
+
+#[test]
+fn register_comparison_preserves_the_rule_and_matches_independent_books() {
+    let trial = trial::preview(SAMPLE, PROPOSAL).unwrap();
+    let raw = trial::verified_copy(SAMPLE, &serde_json::to_vec(&trial).unwrap()).unwrap();
+    let result = compare_register(raw.as_bytes()).unwrap();
+    assert_eq!(result.schema, "rentgen.expense.stock-register/1");
+    assert_eq!(
+        serde_json::to_vec(&result.rule).unwrap(),
+        serde_json::to_vec(&compare(raw.as_bytes()).unwrap()).unwrap()
+    );
+    assert_eq!(
+        result.original,
+        register::query(raw.as_bytes(), 0, 10).unwrap()
+    );
+    // In this fixture the >= refusal reproduces the pre-trial ledger exactly.
+    assert_eq!(result.edited, register::query(SAMPLE, 0, 10).unwrap());
+    assert_eq!(
+        result.reversal_changes,
+        [ReversalChange {
+            step: 10,
+            document: "RN-002".into(),
+            original: Some(6),
+            edited: Some(7)
+        }]
+    );
+    let returned = |book: &register::Register| {
+        book.movements
+            .iter()
+            .filter(|row| row.step == 10)
+            .map(|row| (row.sku.clone(), row.delta_milli, row.reverses_step))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        returned(&result.original),
+        [
+            ("CABLE".to_owned(), 107500, Some(6)),
+            ("SWITCH".to_owned(), 2000, Some(6))
+        ]
+    );
+    assert_eq!(
+        returned(&result.edited),
+        [
+            ("CABLE".to_owned(), 7500, Some(7)),
+            ("SWITCH".to_owned(), 3000, Some(7)),
+            ("DUCT".to_owned(), 15000, Some(7))
+        ]
+    );
+    for (a, b) in result.original.balances.iter().zip(&result.edited.balances) {
+        assert_eq!((&a.sku, a.closing_milli), (&b.sku, b.closing_milli));
+    }
+    assert_ne!(result.original.balances, result.edited.balances);
+    let same = compare_register(SAMPLE).unwrap();
+    assert_eq!(same.original, same.edited);
+    assert!(same.reversal_changes.is_empty());
+    let empty = registers(json!([]));
+    assert_eq!(empty.original, empty.edited);
+    assert!(empty.reversal_changes.is_empty() && empty.original.movements.is_empty());
 }

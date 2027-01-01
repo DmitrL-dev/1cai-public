@@ -1,0 +1,18 @@
+{
+  "schema": "rentgen.expense/1",
+  "warehouse": "SKLAD-01",
+  "opening": [
+    {"sku": "CABLE", "milli": 10000}
+  ],
+  "commands": [
+    {"op": "post", "document": "RN-001", "expected_revision": 0, "lines": [{"sku": "CABLE", "milli": 2000}]},
+    {"op": "post", "document": "RN-002", "expected_revision": 0, "lines": [{"sku": "CABLE", "milli": 9000}]},
+    {"op": "cancel", "document": "RN-001", "expected_revision": 1, "lines": []},
+    {"op": "post", "document": "RN-002", "expected_revision": 0, "lines": [{"sku": "CABLE", "milli": 8000}]},
+    {"op": "cancel", "document": "RN-002", "expected_revision": 1, "lines": []},
+    {"op": "post", "document": "RN-003", "expected_revision": 0, "lines": [{"sku": "CABLE", "milli": 10000}]},
+    {"op": "post", "document": "RN-004", "expected_revision": 0, "lines": [{"sku": "CABLE", "milli": 5000}]},
+    {"op": "cancel", "document": "RN-004", "expected_revision": 1, "lines": []},
+    {"op": "cancel", "document": "RN-003", "expected_revision": 1, "lines": []}
+  ]
+}

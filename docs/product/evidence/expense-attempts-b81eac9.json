@@ -1,0 +1,986 @@
+{
+  "source": "b81eac94424923956fd81af82213d38e4f8eefbb",
+  "tree": "0a22cecfe12b108cd7536992ef7d4b99e0a8b2da",
+  "run": 53167137707,
+  "attempt": 2,
+  "workflow_passed": true,
+  "jobs": {
+    "continue-journal / restore": 164654549190,
+    "independent (dap)": 164653972713,
+    "independent (query-cost)": 164653972766,
+    "independent (transfer)": 164653972742,
+    "independent (upgrade)": 164653972731,
+    "independent (users)": 164653972746,
+    "independent (window)": 164653972801,
+    "mac-cli (macos-15, macos-15-arm64)": 164653973037,
+    "mac-cli (macos-15-intel, macos-x64)": 164653972992,
+    "mac-cli (macos-26, macos-arm64)": 164653973169,
+    "portable (macos-15, chromium)": 164653974661,
+    "portable (macos-15-intel, chromium)": 164653973983,
+    "portable (macos-26, chromium)": 164653974719,
+    "portable (ubuntu-22.04, chromium)": 164653973158,
+    "portable (ubuntu-22.04, firefox)": 164653973118,
+    "portable (ubuntu-22.04, webkit)": 164653973114,
+    "portable (windows-2022, chromium)": 164653973157,
+    "portable (windows-2022, cli)": 164653973128,
+    "reopen-journal / restore": 164654701342,
+    "replay": 164652751615,
+    "rollback-return / transition": 164654658749,
+    "rollback-seed / transition": 164653972816,
+    "rollback-update / transition": 164654395824,
+    "rollback-verify / transition": 164655040233
+  },
+  "artifacts": {
+    "expense-Linux-chromium": {
+      "id": 18413733702,
+      "name": "expense-Linux-chromium",
+      "bytes": 1748,
+      "sha256": "0c4ba936fd93d186dbe797e9c29942744feaf8a091f910e64e34b756d710f1a4"
+    },
+    "expense-Linux-firefox": {
+      "id": 18414401330,
+      "name": "expense-Linux-firefox",
+      "bytes": 1741,
+      "sha256": "20f8d5c1ae1b6890804017f6f1fc01bfe6e6e29a1733f9a671f8c1eba9e27e1c"
+    },
+    "expense-Linux-webkit": {
+      "id": 18414595787,
+      "name": "expense-Linux-webkit",
+      "bytes": 1736,
+      "sha256": "7d517131e67a50c09185e21ab0d1df355a1d2b3863216c5bccae20b055f223b8"
+    },
+    "expense-Windows-chromium": {
+      "id": 18413633718,
+      "name": "expense-Windows-chromium",
+      "bytes": 1747,
+      "sha256": "8c287ff6fa278bab57cb24d80a1df2446a92042dc5ef0a74b31a06dfa73080ad"
+    },
+    "expense-cli-macos-15-arm64": {
+      "id": 18415416119,
+      "name": "expense-cli-macos-15-arm64",
+      "bytes": 420954,
+      "sha256": "38e5720abe6ea882bf6bd96b7928ff48418340a01113481990ce4441f96d81a8"
+    },
+    "expense-cli-macos-arm64": {
+      "id": 18413004548,
+      "name": "expense-cli-macos-arm64",
+      "bytes": 420956,
+      "sha256": "2ef4c4fdb01b325b19e040bffe25badf8b974e72cff61240030f2c693625018a"
+    },
+    "expense-cli-macos-x64": {
+      "id": 18413559217,
+      "name": "expense-cli-macos-x64",
+      "bytes": 448641,
+      "sha256": "3c69b2259eb5306fd70948e02c0c0cdab557366a3b24b628fc5a84a1f97d7a16"
+    },
+    "expense-cli-windows": {
+      "id": 18413069227,
+      "name": "expense-cli-windows",
+      "bytes": 359975,
+      "sha256": "ded2cd93472edb491e7faddbea0eb33dbb9ec78e36778548ff96bf8dc51a134b"
+    },
+    "expense-dap-linux": {
+      "id": 18414496474,
+      "name": "expense-dap-linux",
+      "bytes": 736,
+      "sha256": "e2bbf7a938092fa419ffd58429d0c1d2f4101b031e5c1a303e653a36df3381d3"
+    },
+    "expense-dap-windows": {
+      "id": 18414166956,
+      "name": "expense-dap-windows",
+      "bytes": 740,
+      "sha256": "d5900a7fca684ba55e366fa4c5aac5788cc2b13de8f6c5cc71f050a3578cd7ed"
+    },
+    "expense-debug-linux": {
+      "id": 18414681759,
+      "name": "expense-debug-linux",
+      "bytes": 743004,
+      "sha256": "c3b564768150e44d715d13368b5b3665ec16008706ccda47ad1dea8c6483ebbc"
+    },
+    "expense-debugger-linux-x64": {
+      "id": 18413334766,
+      "name": "expense-debugger-linux-x64",
+      "bytes": 613983,
+      "sha256": "3418c83d0a14000b8b23519a852bb6db574a00637fc5334663157f79319a500c"
+    },
+    "expense-debugger-win32-x64": {
+      "id": 18413897495,
+      "name": "expense-debugger-win32-x64",
+      "bytes": 381981,
+      "sha256": "c468bb11b838b398cc7e1ba59d7d9a1419bdda15ee19f6502a4224a59bfccbdf"
+    },
+    "expense-macOS-chromium": {
+      "id": 18415146257,
+      "name": "expense-macOS-chromium",
+      "bytes": 1806,
+      "sha256": "57c6509e740dcd68cad84cadc8a7a258dfa965d3ca6ade46bf2d833f1a568e94"
+    },
+    "expense-macOS-chromium-arm64-15": {
+      "id": 18415136903,
+      "name": "expense-macOS-chromium-arm64-15",
+      "bytes": 1805,
+      "sha256": "e7b6391f4ed2a5b0b1254bf452604f9885444139d7525ddffd73868ad49b014f"
+    },
+    "expense-macOS-chromium-intel": {
+      "id": 18414234277,
+      "name": "expense-macOS-chromium-intel",
+      "bytes": 1809,
+      "sha256": "9f50fc7487db05403c0c1e59611cad8d6765ef0366cf442709c9bbcc5e9af165"
+    },
+    "expense-move-continued": {
+      "id": 18414592279,
+      "name": "expense-move-continued",
+      "bytes": 1385,
+      "sha256": "b6f6be700572d16f5557c1b06af6b96ce067a80477335024f49448fbdd0074a2"
+    },
+    "expense-move-reopened": {
+      "id": 18414322469,
+      "name": "expense-move-reopened",
+      "bytes": 854,
+      "sha256": "414aea5e84f21e128929065c0d2fac3f1441fe6251aaeef224df28084d06dfad"
+    },
+    "expense-move-source": {
+      "id": 18414047236,
+      "name": "expense-move-source",
+      "bytes": 504,
+      "sha256": "61fd3314760f78909df8513cbaf4227b09272e63f66a4805297d662442c805f9"
+    },
+    "expense-offline": {
+      "id": 18414537213,
+      "name": "expense-offline",
+      "bytes": 3088582,
+      "sha256": "e65a049cf13363161126bd33681b672d4926ce8f14ee05db413f3f06860a279f"
+    },
+    "expense-query-cost-linux": {
+      "id": 18414292185,
+      "name": "expense-query-cost-linux",
+      "bytes": 1946,
+      "sha256": "1c20b7875d72422ccfc237c50a701ab43fb1e053e9bf7905e287d079b925327c"
+    },
+    "expense-rollback-input-return": {
+      "id": 18413519487,
+      "name": "expense-rollback-input-return",
+      "bytes": 2008,
+      "sha256": "8cacd300eb5f97f5c44e03918a8ce81614de39332bfc637c5bed05b9f7a23966"
+    },
+    "expense-rollback-input-seed": {
+      "id": 18414253706,
+      "name": "expense-rollback-input-seed",
+      "bytes": 963,
+      "sha256": "f0fd90ef5b50bbde5bdab27a3fdd52ae9916a0da9a2de4192f48737737657018"
+    },
+    "expense-rollback-input-update": {
+      "id": 18414631109,
+      "name": "expense-rollback-input-update",
+      "bytes": 990,
+      "sha256": "57a633e2c6da77a8afa318e4f2eb3b380dcc45b70d26db65a106600ca448c60b"
+    },
+    "expense-rollback-return": {
+      "id": 18414446836,
+      "name": "expense-rollback-return",
+      "bytes": 1049,
+      "sha256": "d5d58851a80e46eac057e1732ffb3ce648dcaadabbd7a3c16c1de511751c6e25"
+    },
+    "expense-rollback-seed": {
+      "id": 18415125082,
+      "name": "expense-rollback-seed",
+      "bytes": 860,
+      "sha256": "862092ae14e32015bba01a78fe46469437cbc079f5329db26e4df34273c1f1d3"
+    },
+    "expense-rollback-update": {
+      "id": 18414491654,
+      "name": "expense-rollback-update",
+      "bytes": 1163,
+      "sha256": "679c7a1f00c9f87712a3065425123967d2f13054d677fc77309decb945382258"
+    },
+    "expense-rollback-verify": {
+      "id": 18414662136,
+      "name": "expense-rollback-verify",
+      "bytes": 1126,
+      "sha256": "86c1f2548354f6f6c22b5c19969ec3932849491324febd27020ffcf38e0f2c4d"
+    },
+    "expense-transfer-linux": {
+      "id": 18414785304,
+      "name": "expense-transfer-linux",
+      "bytes": 2000,
+      "sha256": "50cd6e9626478c7392009a9138a3e628866f3615c58ad0962d47b4c9b676de17"
+    },
+    "expense-upgrade-linux": {
+      "id": 18414985670,
+      "name": "expense-upgrade-linux",
+      "bytes": 145064,
+      "sha256": "0fa87fee70ba68972ba9e26d5d216d6cb192ee83899c78c37ffb205b142f8f32"
+    },
+    "expense-users-linux": {
+      "id": 18413323748,
+      "name": "expense-users-linux",
+      "bytes": 2032,
+      "sha256": "e719a2629ee4454ed37435622224e315ceda835229c272e06c86cea520673da3"
+    },
+    "expense-window-linux": {
+      "id": 18413449431,
+      "name": "expense-window-linux",
+      "bytes": 1890,
+      "sha256": "e1f60c36d81086704ed7daabaaf48e6408acf15486e0958fc91395a2e7f1aceb"
+    },
+    "expense-window-windows": {
+      "id": 18413832652,
+      "name": "expense-window-windows",
+      "bytes": 2516,
+      "sha256": "deaf2e35877d0b93e2672521acbd9e0e0362a1bb7b1d78d709253e0ca63492ab"
+    }
+  },
+  "unresolved": [],
+  "native_session": false,
+  "release_authority": false,
+  "schema": 2,
+  "scope": "synthetic-expense-retry",
+  "compared_attempt": 1,
+  "equal_sha256": {
+    "html": "0d5e94545097ccbeaf0cbba77e6e600561fefa99ea77d57f7f12035d35c97b61",
+    "wasm": "1c4574d562471436b8d1751405636efcd4c66a48abec6c920c2a60442d1cf8d2",
+    "cli": "e1cca2d04b52a297d8116bb428c67bd801997052550b6f1bfa3cb8bf756fa5e7",
+    "workbook": "837ec9841330bf39612871ccda5af5e603ee40633adfb4d1a2ddd78642e88d9f",
+    "client_module": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496",
+    "notices": "18179f0a19081e9e45b5ec469da0beeba60cd1e02ab9af1d6eda456e64585e3c",
+    "explanation": "1ef7f60ff73472d5c1612cce631dfb1ba98dbab7a32567dee9dcef430f832b2c",
+    "debug": "b06d4f28843b12a07071559a9d13cbdb7bcbbefcff39fa3aa6eb7a0cd08e62c8",
+    "register": "fc6d1195baa8ac352544dc52b27dad4e73d83db42fa535f9a9c448a36651a374",
+    "query_input": "a19b3b4c9121c29b4337688c0aa2d254b681ce61db6a46a0aaf99d4ac4f5fa9a",
+    "query": "2b8b77feb1016a5f9ef4fb0dc3fe6572508641afb219efd327c1519ca91d0547",
+    "print_form": "4b124066113fbe3cd1e01396258d92f73cd853b79e0aec726a06d95e1582e699",
+    "trial_input": "453f6e5ba13b9dbe420468c93eab774f4364f4ebfbb09ffb28537a506e42ce08",
+    "trial": "745a1d538944a2ac8b74ad608bd6a951f30eb7bf59dc21146b50b15c42b77ef3",
+    "trial_copy": "4a7b696ffcd4eda946649b3536a01ebcbfb816dc5c54e762338c04301ce9d9e2",
+    "stock_rule": "cd23184fb72c43168485d15daff76b5b6f1b78e45e5f27377e79080b4797bfe5",
+    "workspace_input": "f2933a271ffaa710d1aef26e749014c276cf5d8ced45e383217a8a275de2928a",
+    "workspace": "1d189e5c7374c1832a1076ac469af2d8614ba29e559bc60726dd410514f89b23",
+    "advance_history": "ee2af9539d1b2f09a0b32ee244993c82a306eaf4cf56b1630471324db6440eae",
+    "advanced_workspace": "76baa7b603d7386a6560063d1fc8380ac18c3bbc99115ceb127971406a708c8e",
+    "application": "587bb1fb1454ce1738b5c279beaaeb99a9eeaa4ed6e64ccba0dddf58220a7146",
+    "replay_receipt": "d42862997c706a8d771a50a4d90fa9afc542f3e223008cf75252cc1e3c5af2ed",
+    "prefix": "da5e3863540ebd4ae7edafed9311de3bfef67fb74f6791348410a60dd1edac1f",
+    "change": "0876ae54bd414e4029e425e4f13c7934de2e4d5d2956e850823d2fc7beea879c",
+    "corrected": "17e97552c19f6a79efb46de478e6bbe471f326e57c24e9aa57d37a3000316971",
+    "scenario": "6e4673b617382830fa758cb5a41acf015cde778c9324f0db97740af505081abc",
+    "expected": "d1bec48b2d8dd60df1ef38c8549e3e733ae7b7a5acff8324a37fc5be498f73a8"
+  },
+  "changed_sha256": {
+    "correction_journal": "cd27948c9a6fe46ba2e84907a67d22cfa1f6529b54b52725e0e201d26a3c6a4e"
+  },
+  "offline_members": {
+    "total": 41,
+    "changed": [
+      "correction-journal.json",
+      "journal.json",
+      "verification.json"
+    ]
+  },
+  "portable": {
+    "expense-Linux-webkit": {
+      "engine": "webkit",
+      "browser": "26.0",
+      "offline": true,
+      "requests": [],
+      "page_errors": [],
+      "stock_rule": "cd23184fb72c43168485d15daff76b5b6f1b78e45e5f27377e79080b4797bfe5"
+    },
+    "expense-macOS-chromium-intel": {
+      "engine": "chromium",
+      "arch": "x64",
+      "browser": "141.0.7390.37",
+      "offline": true,
+      "requests": [],
+      "page_errors": [],
+      "product_version": "15.8.3",
+      "stock_rule": "cd23184fb72c43168485d15daff76b5b6f1b78e45e5f27377e79080b4797bfe5"
+    },
+    "expense-macOS-chromium": {
+      "engine": "chromium",
+      "arch": "arm64",
+      "browser": "141.0.7390.37",
+      "offline": true,
+      "requests": [],
+      "page_errors": [],
+      "product_version": "26.7.3",
+      "stock_rule": "cd23184fb72c43168485d15daff76b5b6f1b78e45e5f27377e79080b4797bfe5"
+    },
+    "expense-Linux-firefox": {
+      "engine": "firefox",
+      "browser": "142.0.1",
+      "offline": true,
+      "requests": [],
+      "page_errors": [],
+      "stock_rule": "cd23184fb72c43168485d15daff76b5b6f1b78e45e5f27377e79080b4797bfe5"
+    },
+    "expense-Windows-chromium": {
+      "engine": "chromium",
+      "browser": "141.0.7390.37",
+      "offline": true,
+      "requests": [],
+      "page_errors": [],
+      "stock_rule": "cd23184fb72c43168485d15daff76b5b6f1b78e45e5f27377e79080b4797bfe5"
+    },
+    "expense-Linux-chromium": {
+      "engine": "chromium",
+      "browser": "141.0.7390.37",
+      "offline": true,
+      "requests": [],
+      "page_errors": [],
+      "stock_rule": "cd23184fb72c43168485d15daff76b5b6f1b78e45e5f27377e79080b4797bfe5"
+    },
+    "expense-macOS-chromium-arm64-15": {
+      "engine": "chromium",
+      "arch": "arm64",
+      "browser": "141.0.7390.37",
+      "offline": true,
+      "requests": [],
+      "page_errors": [],
+      "product_version": "15.8.3",
+      "stock_rule": "cd23184fb72c43168485d15daff76b5b6f1b78e45e5f27377e79080b4797bfe5"
+    }
+  },
+  "macos_cli": {
+    "macos-15-arm64": {
+      "cli": {
+        "schema": 1,
+        "source": "b81eac94424923956fd81af82213d38e4f8eefbb",
+        "run": "53167137707",
+        "attempt": "2",
+        "platform": "macos-15-arm64",
+        "cli": "03dc27426d1ea45cbb3026865ed9b21b1dbcae088ffa67b7be17fdfd29a7cd23",
+        "report": "e91c3f0e3e74213e71b18bd003826706ea55de691dbca8590d2854371c94b100",
+        "explanation": "1ef7f60ff73472d5c1612cce631dfb1ba98dbab7a32567dee9dcef430f832b2c",
+        "notices": "18179f0a19081e9e45b5ec469da0beeba60cd1e02ab9af1d6eda456e64585e3c",
+        "debug": "b06d4f28843b12a07071559a9d13cbdb7bcbbefcff39fa3aa6eb7a0cd08e62c8",
+        "register": "fc6d1195baa8ac352544dc52b27dad4e73d83db42fa535f9a9c448a36651a374",
+        "query_input": "a19b3b4c9121c29b4337688c0aa2d254b681ce61db6a46a0aaf99d4ac4f5fa9a",
+        "query": "2b8b77feb1016a5f9ef4fb0dc3fe6572508641afb219efd327c1519ca91d0547",
+        "trial_input": "453f6e5ba13b9dbe420468c93eab774f4364f4ebfbb09ffb28537a506e42ce08",
+        "trial": "745a1d538944a2ac8b74ad608bd6a951f30eb7bf59dc21146b50b15c42b77ef3",
+        "trial_copy": "4a7b696ffcd4eda946649b3536a01ebcbfb816dc5c54e762338c04301ce9d9e2",
+        "stock_rule": "cd23184fb72c43168485d15daff76b5b6f1b78e45e5f27377e79080b4797bfe5",
+        "workspace_input": "f2933a271ffaa710d1aef26e749014c276cf5d8ced45e383217a8a275de2928a",
+        "workspace": "1d189e5c7374c1832a1076ac469af2d8614ba29e559bc60726dd410514f89b23",
+        "advance_history": "ee2af9539d1b2f09a0b32ee244993c82a306eaf4cf56b1630471324db6440eae",
+        "advanced_workspace": "76baa7b603d7386a6560063d1fc8380ac18c3bbc99115ceb127971406a708c8e",
+        "transfer_plan": "de2b9bac523e68ab61117adb970845c2b46d21969d5793f87d4ac9a16be706fd",
+        "print_form": "4b124066113fbe3cd1e01396258d92f73cd853b79e0aec726a06d95e1582e699",
+        "replay_receipt": "d42862997c706a8d771a50a4d90fa9afc542f3e223008cf75252cc1e3c5af2ed",
+        "application": "587bb1fb1454ce1738b5c279beaaeb99a9eeaa4ed6e64ccba0dddf58220a7146",
+        "change_sha256": "0876ae54bd414e4029e425e4f13c7934de2e4d5d2956e850823d2fc7beea879c",
+        "prefix_sha256": "da5e3863540ebd4ae7edafed9311de3bfef67fb74f6791348410a60dd1edac1f",
+        "corrected_sha256": "17e97552c19f6a79efb46de478e6bbe471f326e57c24e9aa57d37a3000316971",
+        "correction_refused": true,
+        "identical": true,
+        "journal_refused": true,
+        "native_session": false,
+        "host_label": "macos-15",
+        "product_version": "15.8.3",
+        "architecture": "arm64",
+        "verifier": "975f6e4d8f003587b5fa437ca5cf7037a57420d22f64ed919667734fda9262f8",
+        "reference": "d9f014ce92f02c6aac6f4f7a8b3cbd4b463385f5e1cb1a5c5ace8627716a5b10",
+        "dap": "ad0cdc9de44453b9048d6bd91cffae5708ffd49b7705e13f68901f7175784109"
+      },
+      "dap": {
+        "schema": 1,
+        "scope": "expense-dap",
+        "source": "b81eac94424923956fd81af82213d38e4f8eefbb",
+        "run": "53167137707",
+        "attempt": "2",
+        "platform": "darwin",
+        "native_session": false,
+        "cli": "03dc27426d1ea45cbb3026865ed9b21b1dbcae088ffa67b7be17fdfd29a7cd23",
+        "scenario": "6e4673b617382830fa758cb5a41acf015cde778c9324f0db97740af505081abc",
+        "module": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496",
+        "conditional": {
+          "lines": [
+            89,
+            92
+          ],
+          "event_indexes": [
+            16,
+            20,
+            23,
+            22,
+            23,
+            24,
+            23,
+            20
+          ],
+          "refused": 4
+        },
+        "recording": "b06d4f28843b12a07071559a9d13cbdb7bcbbefcff39fa3aa6eb7a0cd08e62c8",
+        "step": 6,
+        "events": 25,
+        "breakpoint_lines": [
+          89,
+          89,
+          89,
+          92,
+          92,
+          93
+        ],
+        "checks": [
+          "source_bytes",
+          "input_pins",
+          "program_and_path_refused",
+          "stack",
+          "locals",
+          "paging",
+          "stale_references",
+          "hover",
+          "watch",
+          "read_only",
+          "breakpoints",
+          "stopOnEntry",
+          "next",
+          "stepBack",
+          "reverseContinue",
+          "source_before_entry",
+          "one_ready_ack",
+          "conditional_breakpoints",
+          "conditional_reverse",
+          "conditional_clear",
+          "terminated",
+          "disconnect",
+          "invalid_frame",
+          "duplicate_field"
+        ]
+      },
+      "bytes": 799776
+    },
+    "macos-arm64": {
+      "cli": {
+        "schema": 1,
+        "source": "b81eac94424923956fd81af82213d38e4f8eefbb",
+        "run": "53167137707",
+        "attempt": "2",
+        "platform": "macos-arm64",
+        "cli": "c121243e875fde18fc98ab5fb668eb95a0aefd084973bb2f7049c693a2b049bc",
+        "report": "e91c3f0e3e74213e71b18bd003826706ea55de691dbca8590d2854371c94b100",
+        "explanation": "1ef7f60ff73472d5c1612cce631dfb1ba98dbab7a32567dee9dcef430f832b2c",
+        "notices": "18179f0a19081e9e45b5ec469da0beeba60cd1e02ab9af1d6eda456e64585e3c",
+        "debug": "b06d4f28843b12a07071559a9d13cbdb7bcbbefcff39fa3aa6eb7a0cd08e62c8",
+        "register": "fc6d1195baa8ac352544dc52b27dad4e73d83db42fa535f9a9c448a36651a374",
+        "query_input": "a19b3b4c9121c29b4337688c0aa2d254b681ce61db6a46a0aaf99d4ac4f5fa9a",
+        "query": "2b8b77feb1016a5f9ef4fb0dc3fe6572508641afb219efd327c1519ca91d0547",
+        "trial_input": "453f6e5ba13b9dbe420468c93eab774f4364f4ebfbb09ffb28537a506e42ce08",
+        "trial": "745a1d538944a2ac8b74ad608bd6a951f30eb7bf59dc21146b50b15c42b77ef3",
+        "trial_copy": "4a7b696ffcd4eda946649b3536a01ebcbfb816dc5c54e762338c04301ce9d9e2",
+        "stock_rule": "cd23184fb72c43168485d15daff76b5b6f1b78e45e5f27377e79080b4797bfe5",
+        "workspace_input": "f2933a271ffaa710d1aef26e749014c276cf5d8ced45e383217a8a275de2928a",
+        "workspace": "1d189e5c7374c1832a1076ac469af2d8614ba29e559bc60726dd410514f89b23",
+        "advance_history": "ee2af9539d1b2f09a0b32ee244993c82a306eaf4cf56b1630471324db6440eae",
+        "advanced_workspace": "76baa7b603d7386a6560063d1fc8380ac18c3bbc99115ceb127971406a708c8e",
+        "transfer_plan": "de2b9bac523e68ab61117adb970845c2b46d21969d5793f87d4ac9a16be706fd",
+        "print_form": "4b124066113fbe3cd1e01396258d92f73cd853b79e0aec726a06d95e1582e699",
+        "replay_receipt": "d42862997c706a8d771a50a4d90fa9afc542f3e223008cf75252cc1e3c5af2ed",
+        "application": "587bb1fb1454ce1738b5c279beaaeb99a9eeaa4ed6e64ccba0dddf58220a7146",
+        "change_sha256": "0876ae54bd414e4029e425e4f13c7934de2e4d5d2956e850823d2fc7beea879c",
+        "prefix_sha256": "da5e3863540ebd4ae7edafed9311de3bfef67fb74f6791348410a60dd1edac1f",
+        "corrected_sha256": "17e97552c19f6a79efb46de478e6bbe471f326e57c24e9aa57d37a3000316971",
+        "correction_refused": true,
+        "identical": true,
+        "journal_refused": true,
+        "native_session": false,
+        "host_label": "macos-26",
+        "product_version": "26.7.3",
+        "architecture": "arm64",
+        "verifier": "975f6e4d8f003587b5fa437ca5cf7037a57420d22f64ed919667734fda9262f8",
+        "reference": "d9f014ce92f02c6aac6f4f7a8b3cbd4b463385f5e1cb1a5c5ace8627716a5b10",
+        "dap": "a78f3994ba194d37ee9f8d1b7b2741b96c2b0ab238a6164a52d4d10e05a1543f"
+      },
+      "dap": {
+        "schema": 1,
+        "scope": "expense-dap",
+        "source": "b81eac94424923956fd81af82213d38e4f8eefbb",
+        "run": "53167137707",
+        "attempt": "2",
+        "platform": "darwin",
+        "native_session": false,
+        "cli": "c121243e875fde18fc98ab5fb668eb95a0aefd084973bb2f7049c693a2b049bc",
+        "scenario": "6e4673b617382830fa758cb5a41acf015cde778c9324f0db97740af505081abc",
+        "module": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496",
+        "conditional": {
+          "lines": [
+            89,
+            92
+          ],
+          "event_indexes": [
+            16,
+            20,
+            23,
+            22,
+            23,
+            24,
+            23,
+            20
+          ],
+          "refused": 4
+        },
+        "recording": "b06d4f28843b12a07071559a9d13cbdb7bcbbefcff39fa3aa6eb7a0cd08e62c8",
+        "step": 6,
+        "events": 25,
+        "breakpoint_lines": [
+          89,
+          89,
+          89,
+          92,
+          92,
+          93
+        ],
+        "checks": [
+          "source_bytes",
+          "input_pins",
+          "program_and_path_refused",
+          "stack",
+          "locals",
+          "paging",
+          "stale_references",
+          "hover",
+          "watch",
+          "read_only",
+          "breakpoints",
+          "stopOnEntry",
+          "next",
+          "stepBack",
+          "reverseContinue",
+          "source_before_entry",
+          "one_ready_ack",
+          "conditional_breakpoints",
+          "conditional_reverse",
+          "conditional_clear",
+          "terminated",
+          "disconnect",
+          "invalid_frame",
+          "duplicate_field"
+        ]
+      },
+      "bytes": 799776
+    },
+    "macos-x64": {
+      "cli": {
+        "schema": 1,
+        "source": "b81eac94424923956fd81af82213d38e4f8eefbb",
+        "run": "53167137707",
+        "attempt": "2",
+        "platform": "macos-x64",
+        "cli": "7f86c159303257839bab9e735b79edd9fab5f5f6695c4505cde60c166256b1d4",
+        "report": "e91c3f0e3e74213e71b18bd003826706ea55de691dbca8590d2854371c94b100",
+        "explanation": "1ef7f60ff73472d5c1612cce631dfb1ba98dbab7a32567dee9dcef430f832b2c",
+        "notices": "18179f0a19081e9e45b5ec469da0beeba60cd1e02ab9af1d6eda456e64585e3c",
+        "debug": "b06d4f28843b12a07071559a9d13cbdb7bcbbefcff39fa3aa6eb7a0cd08e62c8",
+        "register": "fc6d1195baa8ac352544dc52b27dad4e73d83db42fa535f9a9c448a36651a374",
+        "query_input": "a19b3b4c9121c29b4337688c0aa2d254b681ce61db6a46a0aaf99d4ac4f5fa9a",
+        "query": "2b8b77feb1016a5f9ef4fb0dc3fe6572508641afb219efd327c1519ca91d0547",
+        "trial_input": "453f6e5ba13b9dbe420468c93eab774f4364f4ebfbb09ffb28537a506e42ce08",
+        "trial": "745a1d538944a2ac8b74ad608bd6a951f30eb7bf59dc21146b50b15c42b77ef3",
+        "trial_copy": "4a7b696ffcd4eda946649b3536a01ebcbfb816dc5c54e762338c04301ce9d9e2",
+        "stock_rule": "cd23184fb72c43168485d15daff76b5b6f1b78e45e5f27377e79080b4797bfe5",
+        "workspace_input": "f2933a271ffaa710d1aef26e749014c276cf5d8ced45e383217a8a275de2928a",
+        "workspace": "1d189e5c7374c1832a1076ac469af2d8614ba29e559bc60726dd410514f89b23",
+        "advance_history": "ee2af9539d1b2f09a0b32ee244993c82a306eaf4cf56b1630471324db6440eae",
+        "advanced_workspace": "76baa7b603d7386a6560063d1fc8380ac18c3bbc99115ceb127971406a708c8e",
+        "transfer_plan": "de2b9bac523e68ab61117adb970845c2b46d21969d5793f87d4ac9a16be706fd",
+        "print_form": "4b124066113fbe3cd1e01396258d92f73cd853b79e0aec726a06d95e1582e699",
+        "replay_receipt": "d42862997c706a8d771a50a4d90fa9afc542f3e223008cf75252cc1e3c5af2ed",
+        "application": "587bb1fb1454ce1738b5c279beaaeb99a9eeaa4ed6e64ccba0dddf58220a7146",
+        "change_sha256": "0876ae54bd414e4029e425e4f13c7934de2e4d5d2956e850823d2fc7beea879c",
+        "prefix_sha256": "da5e3863540ebd4ae7edafed9311de3bfef67fb74f6791348410a60dd1edac1f",
+        "corrected_sha256": "17e97552c19f6a79efb46de478e6bbe471f326e57c24e9aa57d37a3000316971",
+        "correction_refused": true,
+        "identical": true,
+        "journal_refused": true,
+        "native_session": false,
+        "host_label": "macos-15-intel",
+        "product_version": "15.8.3",
+        "architecture": "x86_64",
+        "verifier": "975f6e4d8f003587b5fa437ca5cf7037a57420d22f64ed919667734fda9262f8",
+        "reference": "d9f014ce92f02c6aac6f4f7a8b3cbd4b463385f5e1cb1a5c5ace8627716a5b10",
+        "dap": "9fb7afe19124ff2c8868154c68f3b3b3123aef3dae6904d6a3a79f076c65c6e0"
+      },
+      "dap": {
+        "schema": 1,
+        "scope": "expense-dap",
+        "source": "b81eac94424923956fd81af82213d38e4f8eefbb",
+        "run": "53167137707",
+        "attempt": "2",
+        "platform": "darwin",
+        "native_session": false,
+        "cli": "7f86c159303257839bab9e735b79edd9fab5f5f6695c4505cde60c166256b1d4",
+        "scenario": "6e4673b617382830fa758cb5a41acf015cde778c9324f0db97740af505081abc",
+        "module": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496",
+        "conditional": {
+          "lines": [
+            89,
+            92
+          ],
+          "event_indexes": [
+            16,
+            20,
+            23,
+            22,
+            23,
+            24,
+            23,
+            20
+          ],
+          "refused": 4
+        },
+        "recording": "b06d4f28843b12a07071559a9d13cbdb7bcbbefcff39fa3aa6eb7a0cd08e62c8",
+        "step": 6,
+        "events": 25,
+        "breakpoint_lines": [
+          89,
+          89,
+          89,
+          92,
+          92,
+          93
+        ],
+        "checks": [
+          "source_bytes",
+          "input_pins",
+          "program_and_path_refused",
+          "stack",
+          "locals",
+          "paging",
+          "stale_references",
+          "hover",
+          "watch",
+          "read_only",
+          "breakpoints",
+          "stopOnEntry",
+          "next",
+          "stepBack",
+          "reverseContinue",
+          "source_before_entry",
+          "one_ready_ack",
+          "conditional_breakpoints",
+          "conditional_reverse",
+          "conditional_clear",
+          "terminated",
+          "disconnect",
+          "invalid_frame",
+          "duplicate_field"
+        ]
+      },
+      "bytes": 854936
+    }
+  },
+  "correction_runs": [
+    {
+      "attempt": "1",
+      "attempts": 8,
+      "duplicate_successes": 3,
+      "stale": 4,
+      "rejected_unchanged": true,
+      "restored_retry": true,
+      "receipt": {
+        "schema": "rentgen.expense.correction/1",
+        "request_id": "FIX",
+        "base_sha256": "975c3ab8daa26ce37bbae614486f2429992387795f9d13e0bfad8568c75a4cb0",
+        "scenario_sha256": "b90dd48f517650a16ee6ba9ff4ea4500116d456c968d4d59af1f2f3440913aae",
+        "cancel": {
+          "schema": "rentgen.expense.receipt/1",
+          "request_id": "FIX-C",
+          "position": 2,
+          "step": {
+            "document": "RN-001",
+            "op": "cancel",
+            "revision": 2,
+            "posted": false,
+            "status": "OK",
+            "movements": [
+              {
+                "sku": "CABLE",
+                "delta_milli": 12500
+              },
+              {
+                "sku": "SOCKET",
+                "delta_milli": 4000
+              }
+            ],
+            "balances": [
+              {
+                "sku": "CABLE",
+                "milli": 120000
+              },
+              {
+                "sku": "SOCKET",
+                "milli": 40000
+              },
+              {
+                "sku": "SWITCH",
+                "milli": 24000
+              },
+              {
+                "sku": "DUCT",
+                "milli": 75000
+              }
+            ]
+          }
+        },
+        "post": {
+          "schema": "rentgen.expense.receipt/1",
+          "request_id": "FIX-P",
+          "position": 3,
+          "step": {
+            "document": "RN-001",
+            "op": "post",
+            "revision": 3,
+            "posted": true,
+            "status": "OK",
+            "movements": [
+              {
+                "sku": "CABLE",
+                "delta_milli": -115000
+              },
+              {
+                "sku": "SOCKET",
+                "delta_milli": -4000
+              }
+            ],
+            "balances": [
+              {
+                "sku": "CABLE",
+                "milli": 5000
+              },
+              {
+                "sku": "SOCKET",
+                "milli": 36000
+              },
+              {
+                "sku": "SWITCH",
+                "milli": 24000
+              },
+              {
+                "sku": "DUCT",
+                "milli": 75000
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "attempt": "2",
+      "attempts": 8,
+      "duplicate_successes": 3,
+      "stale": 4,
+      "rejected_unchanged": true,
+      "restored_retry": true,
+      "receipt": {
+        "schema": "rentgen.expense.correction/1",
+        "request_id": "FIX",
+        "base_sha256": "975c3ab8daa26ce37bbae614486f2429992387795f9d13e0bfad8568c75a4cb0",
+        "scenario_sha256": "b90dd48f517650a16ee6ba9ff4ea4500116d456c968d4d59af1f2f3440913aae",
+        "cancel": {
+          "schema": "rentgen.expense.receipt/1",
+          "request_id": "FIX-C",
+          "position": 2,
+          "step": {
+            "document": "RN-001",
+            "op": "cancel",
+            "revision": 2,
+            "posted": false,
+            "status": "OK",
+            "movements": [
+              {
+                "sku": "CABLE",
+                "delta_milli": 12500
+              },
+              {
+                "sku": "SOCKET",
+                "delta_milli": 4000
+              }
+            ],
+            "balances": [
+              {
+                "sku": "CABLE",
+                "milli": 120000
+              },
+              {
+                "sku": "SOCKET",
+                "milli": 40000
+              },
+              {
+                "sku": "SWITCH",
+                "milli": 24000
+              },
+              {
+                "sku": "DUCT",
+                "milli": 75000
+              }
+            ]
+          }
+        },
+        "post": {
+          "schema": "rentgen.expense.receipt/1",
+          "request_id": "FIX-P",
+          "position": 3,
+          "step": {
+            "document": "RN-001",
+            "op": "post",
+            "revision": 3,
+            "posted": true,
+            "status": "OK",
+            "movements": [
+              {
+                "sku": "CABLE",
+                "delta_milli": -115000
+              },
+              {
+                "sku": "SOCKET",
+                "delta_milli": -4000
+              }
+            ],
+            "balances": [
+              {
+                "sku": "CABLE",
+                "milli": 5000
+              },
+              {
+                "sku": "SOCKET",
+                "milli": 36000
+              },
+              {
+                "sku": "SWITCH",
+                "milli": 24000
+              },
+              {
+                "sku": "DUCT",
+                "milli": 75000
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "stock_rule": {
+    "schema": "rentgen.expense.stock-rule/1",
+    "scenario_sha256": "4a7b696ffcd4eda946649b3536a01ebcbfb816dc5c54e762338c04301ce9d9e2",
+    "source_sha256": "10a908707b470e345088a83b1bb0ce42764636d539a27a0af7521e57f6ad6496",
+    "edited_sha256": "4b617a32fbfd948555dfc3962bdb538696f1d82318e71cdd9a2194494a02505e",
+    "line": 92,
+    "original": "Если Пара.Значение > Остатки[Пара.Ключ] Тогда",
+    "edited": "Если Пара.Значение >= Остатки[Пара.Ключ] Тогда",
+    "steps": 10,
+    "status_changes": [
+      6,
+      7
+    ],
+    "movement_changes": [
+      6,
+      7,
+      10
+    ],
+    "balance_changes": [
+      6,
+      7,
+      8,
+      9
+    ],
+    "first": {
+      "step": 6,
+      "sku": "CABLE",
+      "requested_milli": 107500,
+      "available_milli": 107500,
+      "original_decision": 112,
+      "edited_decision": 93,
+      "original": {
+        "document": "RN-002",
+        "op": "post",
+        "revision": 1,
+        "posted": true,
+        "status": "OK",
+        "movements": [
+          {
+            "sku": "CABLE",
+            "delta_milli": -107500
+          },
+          {
+            "sku": "SWITCH",
+            "delta_milli": -2000
+          }
+        ],
+        "balances": [
+          {
+            "sku": "CABLE",
+            "milli": 0
+          },
+          {
+            "sku": "SOCKET",
+            "milli": 36000
+          },
+          {
+            "sku": "SWITCH",
+            "milli": 22000
+          },
+          {
+            "sku": "DUCT",
+            "milli": 75000
+          }
+        ]
+      },
+      "edited": {
+        "document": "RN-002",
+        "op": "post",
+        "revision": 0,
+        "posted": false,
+        "status": "INSUFFICIENT_STOCK",
+        "movements": [],
+        "balances": [
+          {
+            "sku": "CABLE",
+            "milli": 107500
+          },
+          {
+            "sku": "SOCKET",
+            "milli": 36000
+          },
+          {
+            "sku": "SWITCH",
+            "milli": 24000
+          },
+          {
+            "sku": "DUCT",
+            "milli": 75000
+          }
+        ]
+      }
+    }
+  },
+  "contention": [
+    {
+      "attempt": 1,
+      "first_request": [
+        "ISSUE-1",
+        "ISSUE-1",
+        "ISSUE-0",
+        "ISSUE-0",
+        "ISSUE-0",
+        "ISSUE-0"
+      ],
+      "attempts_per_trial": 8,
+      "postings_per_trial": 1,
+      "refusals_per_trial": 1
+    },
+    {
+      "attempt": 2,
+      "first_request": [
+        "ISSUE-0",
+        "ISSUE-1",
+        "ISSUE-1",
+        "ISSUE-1",
+        "ISSUE-1",
+        "ISSUE-0"
+      ],
+      "attempts_per_trial": 8,
+      "postings_per_trial": 1,
+      "refusals_per_trial": 1
+    }
+  ]
+}

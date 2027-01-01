@@ -184,4 +184,21 @@ fn maximum_turnover_is_exact_and_every_reversal_links_to_its_own_post() {
         assert_eq!(movement.reverses_step, (step % 2 == 0).then_some(step - 1));
         assert_eq!(movement.delta_milli, if step % 2 == 0 { MAX } else { -MAX });
     }
+
+    // Keep every posting and cancellation on both sides, at full code width.
+    // The two books and their one shared rule comparison must fit one report.
+    let mut both = input;
+    for command in &mut both.commands {
+        for line in &mut command.lines {
+            line.milli -= 1;
+        }
+    }
+    let pair = rentgen_posting_core::bsl::stock_rule::compare_register(
+        &serde_json::to_vec(&both).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(pair.original, pair.edited);
+    assert_eq!(pair.original.movements.len(), 64 * 32);
+    assert!(pair.reversal_changes.is_empty());
+    assert!(serde_json::to_vec(&pair).unwrap().len() <= MAX_REPORT);
 }

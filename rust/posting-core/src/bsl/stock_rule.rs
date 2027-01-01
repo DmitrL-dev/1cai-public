@@ -1,7 +1,9 @@
 //! Compare the bundled BSL stock guard with a one-character edit in memory.
 //! No source, expression, balance or previous result can be supplied by the caller.
 use super::{debugger, evaluate, inspect, ledger, Inspection, Source, INVALID, MODULE, OUTPUT};
-use crate::model::Step;
+use crate::model::{Report, Step};
+use crate::register::{self, Register};
+use crate::MAX_REPORT;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -34,6 +36,26 @@ pub struct Divergence {
     pub edited_decision: usize,
     pub original: Step,
     pub edited: Step,
+}
+
+/// Turnovers are reconstructed independently for the two BSL executions.
+/// Both registers cover the complete scenario and use absolute step numbers.
+#[derive(Debug, Serialize)]
+pub struct RegisterComparison {
+    pub schema: &'static str,
+    pub rule: Comparison,
+    pub original: Register,
+    pub edited: Register,
+    pub reversal_changes: Vec<ReversalChange>,
+}
+
+/// A missing origin means that the cancellation did not take effect on that side.
+#[derive(Debug, Eq, PartialEq, Serialize)]
+pub struct ReversalChange {
+    pub step: usize,
+    pub document: String,
+    pub original: Option<usize>,
+    pub edited: Option<usize>,
 }
 
 fn guard_line(source: &Source, statement: &str) -> Result<usize, &'static str> {
@@ -128,6 +150,10 @@ fn divergence(
 /// Replay both versions from the same opening stock. The ledger is an
 /// independent check on the unedited run, never an input to either BSL run.
 pub fn compare(input: &[u8]) -> Result<Comparison, &'static str> {
+    replays(input).map(|(comparison, _, _)| comparison)
+}
+
+fn replays(input: &[u8]) -> Result<(Comparison, Report, Report), &'static str> {
     let original = inspect(input)?;
     let scenario = &original.report.scenario;
     if ledger::run(scenario)? != original.report.trace {
@@ -169,7 +195,7 @@ pub fn compare(input: &[u8]) -> Result<Comparison, &'static str> {
         }
     }
     let digest = Sha256::digest(serde_json::to_vec(scenario).map_err(|_| OUTPUT)?);
-    Ok(Comparison {
+    let comparison = Comparison {
         schema: "rentgen.expense.stock-rule/1",
         scenario_sha256: format!("{digest:x}"),
         source_sha256: original.source.sha256,
@@ -182,5 +208,50 @@ pub fn compare(input: &[u8]) -> Result<Comparison, &'static str> {
         movement_changes,
         balance_changes,
         first,
-    })
+    };
+    Ok((comparison, original.report, edited.report))
+}
+
+// Every movement of an accepted cancellation refers to the same posting.
+// A document can have several items, so report each changed origin only once.
+fn reversal_links(book: &Register) -> Vec<Option<usize>> {
+    let mut links = vec![None; book.through];
+    for row in &book.movements {
+        if let Some(origin) = row.reverses_step {
+            links[row.step - 1] = Some(origin);
+        }
+    }
+    links
+}
+
+/// Reconcile each run against its own movements. The edited BSL rule can
+/// legitimately refuse a posting which the unmodified ledger accepts.
+pub fn compare_register(input: &[u8]) -> Result<RegisterComparison, &'static str> {
+    let (rule, left, right) = replays(input)?;
+    let original = register::from_replay(&left, 0, rule.steps)?;
+    let edited = register::from_replay(&right, 0, rule.steps)?;
+    let a = reversal_links(&original);
+    let b = reversal_links(&edited);
+    let mut reversal_changes = Vec::new();
+    for (index, command) in left.scenario.commands.iter().enumerate() {
+        if a[index] != b[index] {
+            reversal_changes.push(ReversalChange {
+                step: index + 1,
+                document: command.document.clone(),
+                original: a[index],
+                edited: b[index],
+            });
+        }
+    }
+    let comparison = RegisterComparison {
+        schema: "rentgen.expense.stock-register/1",
+        rule,
+        original,
+        edited,
+        reversal_changes,
+    };
+    if serde_json::to_vec(&comparison).map_err(|_| OUTPUT)?.len() > MAX_REPORT {
+        return Err("OUTPUT_TOO_LARGE");
+    }
+    Ok(comparison)
 }

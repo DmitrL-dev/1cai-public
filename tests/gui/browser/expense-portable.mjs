@@ -73,6 +73,9 @@ const trial = JSON.parse(verified(artifact("trial.json"), receipt.trial));
 const trialCopy = verified(artifact("trial-copy.json"), receipt.trial_copy);
 assert.equal(receipt.trial_copy, trial.trial_sha256);
 const stockRule = JSON.parse(verified(artifact("stock-rule.json"), receipt.stock_rule));
+const stockRegister = JSON.parse(verified(artifact("stock-register.json"), receipt.stock_register));
+assert.deepEqual(stockRegister.rule, stockRule);
+assert.deepEqual(stockRegister.edited, register);
 assert.equal(stockRule.scenario_sha256, receipt.trial_copy);
 assert.equal(stockRule.source_sha256, receipt.client_module);
 const workspace = verified(artifact("workspace.json"), receipt.workspace);
@@ -326,7 +329,7 @@ async function checkTrial(page) {
   assert.deepEqual(await snapshot(), before);
   await expect(page.locator("#trial-save")).toBeVisible();
   assert.deepEqual(await page.evaluate(raw => window.expenseStockRule(raw), trialCopy), {ok: true, rule: stockRule});
-  await checkStockRule(page, stockRule);
+  await checkStockRule(page, stockRule, stockRegister, trialCopy);
   await page.locator("#trial-show").press("Enter");
   await expect(page.locator("#trial-json")).toBeFocused();
   await expect(page.locator("#trial-json")).toHaveValue(trialCopy);
@@ -493,7 +496,8 @@ async function exercise(page) {
     latest_step: steps.length, trace_matched: true, reopened_steps: saved.commands.length,
     receipt_verified: true, changed_decision_refused: true,
     example: true, conditional_shortage: true, conditional_reverse: true,
-    ...printChecks, ...queryChecks, stock_rule_matched: true, trial_matched: true, trial_copy_matched: true, trial_history_intact: true,
+    ...printChecks, ...queryChecks, stock_rule_matched: true, stock_register_matched: true,
+    trial_matched: true, trial_copy_matched: true, trial_history_intact: true,
     correction_matched: true, correction_refused: true, invalid_utf8_preserved: true, file_reopens: fileReopens,
     replayed: true, posted_revision: 3, cable_milli: 119999,
   };
@@ -577,7 +581,7 @@ try {
     register: receipt.register, saved: savedHash,
     query_input: receipt.query_input, query: receipt.query, print_form: receipt.print_form,
     trial_input: receipt.trial_input, trial: receipt.trial, trial_copy: receipt.trial_copy, stock_rule: receipt.stock_rule,
-    workspace_input: receipt.workspace_input, workspace: receipt.workspace,
+    stock_register: receipt.stock_register, workspace_input: receipt.workspace_input, workspace: receipt.workspace,
     advance_history: receipt.advance_history, advanced_workspace: receipt.advanced_workspace,
     application: receipt.application, replay_receipt: receipt.replay_receipt,
     corrected: receipt.corrected, correction_journal: receipt.correction_journal,
