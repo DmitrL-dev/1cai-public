@@ -33,17 +33,21 @@ def editor_command(launch, base, mode):
         return [launch["editor"], "--user-data-dir=" + user, "--disable-gpu",
                 "--extensions-dir=" + launch["extensions"], "--extensionDevelopmentPath=" + launch["harness"],
                 "--disable-workspace-trust", "--skip-welcome", "--skip-release-notes", "--new-window", workspace]
-    if mode not in {"install", "first", "peer", "restart"}:
+    if mode not in {"install", "first", "peer", "restart", "project-peer"}:
         raise ValueError("Unknown editor mode")
+    if mode == "project-peer" and launch.get("project_peer") is not True:
+        raise ValueError("Second project was not prepared")
+    profile = "profile-b" if mode == "project-peer" else "profile"
+    user = {"peer": "peer-user", "project-peer": "project-user"}.get(mode, "editor-user")
     editor = Path(launch["editor"])
-    common = ["--user-data-dir", str(base / ("peer-user" if mode == "peer" else "editor-user")), "--extensions-dir", str(base / "extensions")]
+    common = ["--user-data-dir", str(base / user), "--extensions-dir", str(base / "extensions")]
     if mode == "install":
         return [str(editor), str(editor.parent / "resources/app/out/cli.js"), *common,
                 "--install-extension", launch["vsix"]]
     # Extension test mode disables persistent storage in this pinned editor.
     return [str(editor), *common, "--extensionDevelopmentPath=" + launch["harness"],
             "--disable-workspace-trust", "--skip-welcome", "--skip-release-notes", "--disable-gpu",
-            "--new-window", str(base / "profile/workspace")]
+            "--new-window", str(base / profile / "workspace")]
 
 
 def job_peak(child):
@@ -96,7 +100,7 @@ def job_sampler(path, expected):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--launch", required=True, type=Path)
-    parser.add_argument("--mode", required=True, choices=("install", "first", "peer", "restart", *TRIALS))
+    parser.add_argument("--mode", required=True, choices=("install", "first", "peer", "restart", "project-peer", *TRIALS))
     args = parser.parse_args()
     if sys.platform != "win32":
         raise RuntimeError("Real Windows editor required")
@@ -109,11 +113,13 @@ def main():
         editor_sha = hashlib.file_digest(stream, "sha256").hexdigest()
     if not editor.resolve(strict=True).is_relative_to(base) or editor_sha != launch["editor_exe_sha256"]:
         raise RuntimeError("Editor executable binding differs")
-    profile = base / "profile"
+    profile = base / ("profile-b" if args.mode == "project-peer" else "profile")
     # Pair members share the exact captured workspace and durable selection.
     # Every process has a fresh editor profile. The installed BSL runtime
     # under local-app-data stays fixed, as in the primary navigation trial.
     private = base / args.mode if args.mode in RELOADS else base
+    if args.mode == "project-peer":
+        private = profile
     original = {key.upper(): value for key, value in os.environ.items()}
     system = Path(original["SYSTEMROOT"])
     # Editor, extension and Java receive no GitHub/Azure/SSH/model credentials.

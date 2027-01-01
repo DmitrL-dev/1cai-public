@@ -157,6 +157,42 @@ def fixture_version(executable, source, flag):
                    stdin=subprocess.DEVNULL, capture_output=True)
 
 
+def prepare_project_peer(root, scanner, layers, profile, primary):
+    """A second installed profile, sharing only the registry and Windows account."""
+    peer = root.with_name("profile-b")
+    peer.mkdir()
+    source = peer / "source"
+    source.mkdir()
+    write_sources(source)
+    body = ORIGINAL.replace("Value = 1;", "Value = 73;").encode()
+    (source / "base" / MODULE).write_bytes(body)
+    registry = Path(profile["registry"])
+    project = cli(registry, None, "project-register", "--source-root", source,
+                  "--state-root", peer / "state", "--name", "Owned second editor project")["project_id"]
+    cli(registry, project, "layers-set", "--expected-revision", 1, "--layers-json", layers)
+    cli(registry, project, "capture", "--scanner", scanner.resolve(strict=True))
+    head = cli(registry, project, "project-head")
+    snap = head["snapshot"]
+    rows = cli(registry, project, "source-list", "--snapshot", snap["snapshot_id"], "--kind", "module")
+    ref, = [entry["ref"] for entry in rows["entries"]
+            if entry["ref"]["layer_id"] == "base" and entry["ref"]["relative_path"] == MODULE]
+    if (project == profile["project_id"] or snap["project_id"] != project or snap != ref["snapshot"]
+            or snap["snapshot_id"] == primary["snapshot"]["snapshot_id"]
+            or ref["raw_sha256"] != hashlib.sha256(body).hexdigest() or ref["raw_sha256"] == primary["raw_sha256"]):
+        raise RuntimeError("Expected two isolated project captures at the same path")
+    workspace = peer / "workspace"
+    workspace.mkdir()
+    (workspace / "README.txt").write_text("Owned second editor fixture.\n", "utf-8")
+    (peer / "local-app-data").mkdir()
+    shutil.copyfile(root / "workbench.wasm", peer / "workbench.wasm")
+    # Only the base CLI and Rust WASM are needed. Do not reuse a Git repository,
+    # semantic cache, user settings, or the first project's BSL installation.
+    config = {k: profile[k] for k in ("schema", "registry", "python", "core_version", "workbench_wasm_sha256")}
+    write(peer / "profile.json", dict(config, project_id=project))
+    write(peer / "scenario.json", dict(schema=1, workspace=str(workspace), head=head, snapshot=snap,
+                                       ref=ref, module=MODULE, original_sha256=ref["raw_sha256"], other=primary))
+
+
 def prepare(args):
     import rentgen_core
     from rentgen_core.local_identity import current_local_principal
@@ -241,6 +277,11 @@ def prepare(args):
         scenario["attachment_ref"] = target
     if commits:
         scenario["git"] = dict(commits, ancestor_snapshot=ancestor["snapshot_id"])
+    if args.project_peer:
+        if not args.git_fixture or args.durable_navigation or args.with_attachment:
+            raise RuntimeError("Only the main Windows recovery trial supports a second project")
+        prepare_project_peer(root, args.scanner, layers, profile, ref)
+        scenario["project_peer"] = True
     write(root / "scenario.json", scenario)
     return {"prepared": True, "project_id": project, "snapshot_id": ref["snapshot"]["snapshot_id"], "runtime": runtime}
 
@@ -284,6 +325,7 @@ elif __name__ == "__main__":
     parser.add_argument("--git-fixture", type=Path)
     parser.add_argument("--durable-navigation", action="store_true")
     parser.add_argument("--with-attachment", action="store_true")
+    parser.add_argument("--project-peer", action="store_true")
     try:
         result = prepare(parser.parse_args())
     except Exception as error:

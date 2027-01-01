@@ -436,6 +436,7 @@ jobs:
         env:
           EDITOR_WORKDIR: ${{ steps.editor_paths.outputs.work }}
           CI_TRIGGER_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          PROJECT_PEER: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[editor-projects]') }}
           PYTHONUTF8: '1'
         shell: pwsh
         run: |
@@ -444,7 +445,9 @@ jobs:
           if ($kits.Count -ne 1 -or $vsix.Count -ne 1) { throw 'Expected one exact Core kit and Companion VSIX' }
           $commit = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/verification/editor_workbench/run.py --checkout . --kit $kits[0].FullName --build-receipt output/editor-input/core-kit/acceptance.json --vsix $vsix[0].FullName --expected-commit $commit --trigger-head $env:CI_TRIGGER_HEAD --output $env:EDITOR_WORKDIR
+          $projectArgs = @()
+          if ($env:PROJECT_PEER -eq 'true') { $projectArgs += '--project-peer' }
+          python scripts/verification/editor_workbench/run.py @projectArgs --checkout . --kit $kits[0].FullName --build-receipt output/editor-input/core-kit/acceptance.json --vsix $vsix[0].FullName --expected-commit $commit --trigger-head $env:CI_TRIGGER_HEAD --output $env:EDITOR_WORKDIR
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Bind the development WebAssembly module to the installed editor receipt
         shell: pwsh

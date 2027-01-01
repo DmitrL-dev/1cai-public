@@ -239,6 +239,7 @@ def modules(monkeypatch):
 
 def phase(which="first"):
     fields = {
+        "project-peer": ["second_project_opened", "second_project_retained", "foreign_project_refused", "second_project_rechecked"],
         "peer": ["rust_navigation", "peer_overlap", "stale_refused"],
         "first": ["cancelled_before_edit", "rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
                   "concurrent_cli", "stale_refused", "revoked_write_refused", "forged_handle_refused",
@@ -468,6 +469,129 @@ def test_editor_install_still_uses_exact_vsix_and_unknown_launch_mode_refuses(mo
     assert not any(arg.startswith("--extensionDevelopmentPath") for arg in command)
     with pytest.raises(ValueError, match="Unknown editor mode"):
         supervisor.editor_command(launch, tmp_path, "unknown")
+
+
+def test_two_projects_require_distinct_profiles_and_one_registry(modules, tmp_path):
+    inputs, runner = modules
+    supervisor = inputs.load(HERE / "supervisor.py", "editor_project_supervisor")
+    launch = {"editor": str(tmp_path / "VSCodium.exe"), "harness": str(HERE)}
+    with pytest.raises(ValueError, match="Second project"):
+        supervisor.editor_command(launch, tmp_path, "project-peer")
+    command = supervisor.editor_command(launch | {"project_peer": True}, tmp_path, "project-peer")
+    assert command[command.index("--user-data-dir") + 1] == str(tmp_path / "project-user")
+    assert command[command.index("--extensions-dir") + 1] == str(tmp_path / "extensions")
+    assert command[-1] == str(tmp_path / "profile-b/workspace")
+
+    primary, peer = tmp_path / "profile", tmp_path / "profile-b"
+    registry, relative = str(primary / "registry.sqlite3"), "Forms/F/Module.bsl"
+    wasm = hashlib.sha256(b"module").hexdigest()
+    def write(path, value):
+        path.write_text(json.dumps(value), encoding="utf-8")
+    projects = []
+    for root, code in [(primary, b"first"), (peer, b"second")]:
+        target = root / "source/base" / relative
+        target.parent.mkdir(parents=True)
+        target.write_bytes(code)
+        (root / "workbench.wasm").write_bytes(b"module")
+        config = dict(schema=1, registry=registry, project_id=root.name, workbench_wasm_sha256=wasm,
+                      python="installed", core_version="development")
+        snapshot = dict(project_id=root.name, snapshot_id=hashlib.sha256(code + b"revision").hexdigest())
+        raw = hashlib.sha256(code).hexdigest()
+        ref = dict(snapshot=snapshot, layer_id="base", relative_path=relative, raw_sha256=raw)
+        scenario = dict(module=relative, workspace=str(root / "workspace"), head=dict(snapshot=snapshot),
+                        ref=ref, snapshot=snapshot, original_sha256=raw)
+        scenario.update({"other": projects[0]["ref"]} if projects else {"project_peer": True})
+        projects.append(scenario)
+        write(root / "profile.json", config)
+        write(root / "scenario.json", scenario)
+    binding, public = runner.project_inputs(primary, wasm)
+    assert public["primary_sha256"] != public["second_sha256"] and public["common_registry"] is True
+    assert set(public) == {"schema", "common_registry", "relative_path_sha256", "primary_sha256", "second_sha256"}
+    assert relative not in json.dumps(public) and "profile" not in json.dumps(public)
+    for name, value in [("registry", "another"), ("project_id", primary.name), ("semantic", {})]:
+        write(peer / "profile.json", {**config, name: value})
+        with pytest.raises(RuntimeError):
+            runner.project_inputs(primary, wasm)
+    write(peer / "profile.json", config)
+    for name, value in [("other", projects[1]["ref"]), ("module", "Another.bsl"),
+                        ("original_sha256", projects[0]["original_sha256"])]:
+        write(peer / "scenario.json", {**scenario, name: value})
+        with pytest.raises(RuntimeError):
+            runner.project_inputs(primary, wasm)
+    write(peer / "scenario.json", scenario)
+    assert runner.project_inputs(primary, wasm)[0] == binding
+    target.write_bytes(b"first")
+    with pytest.raises(RuntimeError, match="module differs"):
+        runner.project_inputs(primary, wasm)
+
+
+def test_overlapping_project_receipt_needs_both_reloads_and_cleanup(modules):
+    _, runner = modules
+    confirm = {"second_window_ready": True, "first_project_still_blocked": True, "both_projects_reopened": True}
+    restart = runner.reduce_phase(phase("restart") | confirm)
+    second = runner.reduce_phase(phase("project-peer") | {"process_id": 456, "private": "never publish"})
+    assert "private" not in second
+    phases = {"restart": dict(restart, owned_process_cleanup=True), "project-peer": dict(second, owned_process_cleanup=True)}
+    runner.project_phases(phases)
+    with pytest.raises(RuntimeError, match="Two hosts"):
+        runner.project_phases({**phases, "project-peer": {**phases["project-peer"], "process_id": 123}})
+    for name, flags in [("restart", set(confirm)), ("project-peer", runner.PHASE_FLAGS["project-peer"])]:
+        with pytest.raises(RuntimeError):
+            runner.project_phases({name: phases[name]})
+        for flag in flags | {"owned_process_cleanup"}:
+            invalid = dict(phases[name])
+            invalid.pop(flag)
+            for case in [invalid, {**invalid, flag: 1}, {**invalid, flag: False}]:
+                with pytest.raises(RuntimeError, match="overlapping projects"):
+                    runner.project_phases({**phases, name: case})
+                if flag != "owned_process_cleanup":
+                    with pytest.raises(RuntimeError):
+                        runner.reduce_phase(case)
+    failed = dict(failed_phase(), phase="project-peer", checkpoint="project-peer.references",
+                  second_project_opened=True, second_project_retained=True)
+    assert runner.reduce_phase_failure(failed, "project-peer") == failed
+    with pytest.raises(RuntimeError, match="checkpoint"):
+        runner.reduce_phase_failure({**failed, "checkpoint": "restart.project-ready"}, "project-peer")
+
+
+def test_both_host_failures_preserve_primary_and_join_partner(modules, tmp_path):
+    from threading import Event
+    _, runner = modules
+    entered, stopped = Event(), Event()
+    root_error = RuntimeError("first failure")
+    state = {"phases": {"first": {"accepted": True}}}
+    def attempt(name, receipt, target):
+        receipt["phase_failures"] = {name: {"accepted": False}}
+        if name == "project-peer":
+            assert entered.wait(timeout=10)
+            stopped.set()
+            raise RuntimeError("partner failure")
+        entered.set()
+        raise root_error
+    with pytest.raises(RuntimeError) as caught:
+        runner.paired_hosts(attempt, "restart", "project-peer", state, None, tmp_path)
+    assert caught.value is root_error and stopped.is_set()
+    assert set(state["phase_failures"]) == {"restart", "project-peer"}
+    assert state["phases"] == {"first": {"accepted": True}}
+
+
+def test_peer_failure_propagates_inside_an_unrelated_exception_handler(modules, tmp_path):
+    _, runner = modules
+    state = {}
+    peer_error = RuntimeError("only the peer failed")
+    def attempt(name, receipt, _):
+        if name == "project-peer":
+            receipt["phase_failures"] = {name: {"accepted": False}}
+            raise peer_error
+        receipt["phases"] = {name: {"process_id": 12}}
+    try:
+        raise ValueError("handled earlier error")
+    except ValueError:
+        with pytest.raises(RuntimeError) as caught:
+            runner.paired_hosts(attempt, "restart", "project-peer", state, None, tmp_path)
+    assert caught.value is peer_error
+    assert state["phase_failures"] == {"project-peer": {"accepted": False}}
+    assert state["phases"] == {"restart": {"process_id": 12}}
 
 
 def test_job_sample_requires_one_exact_nonzero_extension_host_identity(modules, tmp_path):

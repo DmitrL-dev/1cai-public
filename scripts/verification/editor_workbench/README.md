@@ -68,6 +68,25 @@ explicit environment allowlist without GitHub, model, SSH or cloud credentials.
 The fixture keeps its read/admin permissions to restore its temporary permission
 change; it does not claim complete membership removal or Windows account isolation.
 
+### Two projects with the same form path
+
+With `[editor-projects]` in the push message, the Windows job passes
+`--project-peer`. A second, independent host starts alongside the recovery
+host. It has its own profile, workspace, source tree, state directory and
+editor user data. Both profiles register their project for the same
+synthetic reader in one registry. Both hosts use the same installed VSIX
+and pinned WASM. Their forms have the same relative path and different text.
+
+The second host opens its own form, preserves a reversed selection and reads
+the form again while the first reader has lost project access. It checks
+both the foreign reference (`PROJECT_MISMATCH`) and a foreign snapshot
+under its own project ID (`SNAPSHOT_NOT_FOUND`). The first host checks
+redaction and its dirty buffer before regaining access. Five barriers place
+the other host's reads inside this interval and after recovery. Missing
+acknowledgements, changed identities, a missing phase or a shared process
+ID fail the run. Only synthetic bindings and checksums go into the extra
+project receipt. This does not qualify two different OS accounts.
+
 ### Unlinked form events
 
 The extension layer has an extra event on line 2 of `Form.xml`. Its only

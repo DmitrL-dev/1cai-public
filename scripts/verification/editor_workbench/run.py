@@ -19,7 +19,9 @@ HERE = Path(__file__).resolve().parent
 MAX_COMPANION_DELTA_ENTRIES = 32
 REDACTION_FLAGS = {"fixture_source_redacted", "fixture_draft_redacted",
                    "fixture_bsl_update_redacted", "fixture_stale_views_blocked"}
+PROJECT_RECOVERY = {"second_window_ready", "first_project_still_blocked", "both_projects_reopened"}
 PHASE_FLAGS = {
+    "project-peer": {"second_project_opened", "second_project_retained", "foreign_project_refused", "second_project_rechecked"},
     "peer": {"rust_navigation", "peer_overlap", "stale_refused"},
     "first": {"cancelled_before_edit", "rust_navigation", "rust_reused", "opened_project", "metadata_search", "manual_draft_saved", "real_bsl", "problems_exact_revision",
               "concurrent_cli", "stale_refused", "revoked_write_refused", "forged_handle_refused",
@@ -36,7 +38,9 @@ PHASE_CHECKPOINTS = {"environment", "activation", "initial-inventories", "final-
     "restart.selection", "restart.current-head", "restart.historical-draft", "restart.intent-recovery", "restart.compare",
     "restart.receipt-replay", "restart.historical-bsl", "restart.source", "restart.edt", "first.update-drafts", "restart.bsl-updates",
     "restart.git-base", "restart.git-return", "restart.git-preview", "restart.git-resolution", "first.semantic", "restart.semantic",
-    "restart.read-grant", "restart.read-refusal", "restart.read-recovery"}
+    "restart.read-grant", "restart.read-refusal", "restart.read-recovery",
+    "restart.project-ready", "restart.project-blocked", "restart.project-restored",
+    "project-peer.open", "project-peer.wait", "project-peer.refused", "project-peer.references", "project-peer.recovery"}
 PHASE_ERROR_CODES = {"ERR_ASSERTION", "ETIMEDOUT", "PROJECT_FORBIDDEN", "DRAFT_CONFLICT",
     "WORKBENCH_STATE_INVALID", "WORKBENCH_PROFILE_MISMATCH", "UNKNOWN_VIEW_HANDLE",
     "TRUST_REQUIRED", "EDITOR_PROFILE_REQUIRED", "WINDOWS_PROFILE_REQUIRED"}
@@ -171,6 +175,12 @@ def reduce_phase(value):
     require(value.get("schema") == 1 and type(value.get("process_id")) is int and value["process_id"] > 0
             and value.get("model_calls") == 0 and value.get("live_1c_apply") is False
             and value.get("fault_model") == "durable_intent_commit_unobserved", "Editor scope/provenance differs")
+    if value["phase"] == "project-peer":
+        allowed.update(PHASE_FLAGS["project-peer"])
+    if PROJECT_RECOVERY.intersection(value):
+        require(value["phase"] == "restart" and all(value.get(flag) is True for flag in PROJECT_RECOVERY),
+                "Incomplete project recovery")
+        allowed.update(PROJECT_RECOVERY)
     if value["phase"] in {"first","restart"}:
         verified = value.get("verified_set_id")
         require(type(verified) is str and re.fullmatch("[0-9a-f]{64}", verified), "Missing verified source set")
@@ -248,7 +258,7 @@ def _phase_value(value):
 
 def reduce_phase_failure(value, phase):
     require(type(value) is dict and phase in PHASE_FLAGS, "Invalid failed editor phase")
-    flags = set().union(*PHASE_FLAGS.values())
+    flags = PROJECT_RECOVERY.union(*PHASE_FLAGS.values())
     metadata = {"schema", "accepted", "phase", "runtime", "process_id", "editor_api_version", "app_name", "scope",
                 "fault_model", "model_calls", "live_1c_apply", "bsl", "checkpoint", "error", "open_us"}
     require(set(value) <= metadata | flags and value.get("schema") == 1 and type(value["schema"]) is int
@@ -338,6 +348,70 @@ def phase_attempt(command_args, *, output, evidence, profile, phase, receipt, ac
     acceptance.save(receipt)
 
 
+def paired_hosts(attempt, primary, other, receipt, acceptance, evidence):
+    """The partner has one writer. Always join both process owners before returning."""
+    peer = {}
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        partner = pool.submit(attempt, other, peer, AcceptanceReceipt(evidence / (other + ".json")))
+        primary_complete = False
+        try:
+            attempt(primary, receipt, acceptance)
+            primary_complete = True
+        finally:
+            try:
+                partner.result()
+            except Exception:
+                if primary_complete:
+                    raise
+            finally:
+                if peer.get("phase_failures"):
+                    receipt.setdefault("phase_failures", {}).update(peer["phase_failures"])
+                receipt.setdefault("phases", {}).update(peer.get("phases", {}))
+    phases = receipt["phases"]
+    require(phases[primary]["process_id"] != phases[other]["process_id"], "Two hosts required")
+
+
+def project_inputs(profile, wasm_hash):
+    """Bind both synthetic projects, without exposing the private paths or principal."""
+    peer = profile.with_name("profile-b")
+    def read(root, name):
+        return json.loads((root / name).read_text("utf-8"))
+    first, second = (read(root, "profile.json") for root in (profile, peer))
+    a, b = (read(root, "scenario.json") for root in (profile, peer))
+    require(first["registry"] == second["registry"] == str(profile / "registry.sqlite3")
+            and first["python"] == second["python"] and first["core_version"] == second["core_version"]
+            and first["workbench_wasm_sha256"] == second["workbench_wasm_sha256"] == wasm_hash
+            and digest(peer / "workbench.wasm") == wasm_hash, "Project runtimes differ")
+    require(set(second) == {"schema", "core_version", "project_id", "registry", "python", "workbench_wasm_sha256"}
+            and first["project_id"] != second["project_id"] and a.get("project_peer") is True
+            and b["other"] == a["ref"] and a["module"] == b["module"]
+            and a["snapshot"]["snapshot_id"] != b["snapshot"]["snapshot_id"]
+            and a["original_sha256"] != b["original_sha256"], "Invalid second project")
+    for config, item, root in [(first, a, profile), (second, b, peer)]:
+        ref = item["ref"]
+        require(item["workspace"] == str(root / "workspace") and ref["layer_id"] == "base"
+                and ref["relative_path"] == a["module"]
+                and ref["snapshot"] == item["snapshot"] == item["head"]["snapshot"]
+                and ref["snapshot"]["project_id"] == config["project_id"]
+                and ref["raw_sha256"] == item["original_sha256"]
+                and re.fullmatch("[0-9a-f]{64}", ref["raw_sha256"]), "Project source binding differs")
+    files = tree(peer / "source")
+    require(files["base/" + b["module"]]["sha256"] == b["original_sha256"], "Project module differs")
+    pins = [digest(root / name) for root in (profile, peer) for name in ("profile.json", "scenario.json")]
+    return (files, pins), {"schema": 1, "common_registry": True,
+                           "relative_path_sha256": hashlib.sha256(a["module"].encode()).hexdigest(),
+                           "primary_sha256": a["original_sha256"], "second_sha256": b["original_sha256"]}
+
+
+def project_phases(phases):
+    for name, flags in (("restart", PROJECT_RECOVERY), ("project-peer", PHASE_FLAGS["project-peer"])):
+        phase = phases.get(name, {})
+        require(phase.get("accepted") is True and phase.get("phase") == name
+                and phase.get("owned_process_cleanup") is True
+                and all(phase.get(flag) is True for flag in flags), "Incomplete overlapping projects")
+    require(phases["restart"]["process_id"] != phases["project-peer"]["process_id"], "Two hosts required")
+
+
 def verify(args):
     require(sys.platform == "win32" and sys.version_info[:2] == (3, 11), "Real Windows CPython3.11 required; no skipped success")
     parent = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
@@ -391,7 +465,10 @@ def verify(args):
         git_fixture_hash = digest(git_fixture)
         command([python, "-I", "-B", HERE / "fixture.py", "--root", profile, "--scanner", kit / "bsl-scan.exe",
                  "--git-fixture", git_fixture,
-                 "--wasm", wasm, "--semantic", semantic, "--java-home", roots[0], "--jar", downloads / "bsl.jar"], output, evidence, "prepare-fixture", timeout=240)
+                 "--wasm", wasm, "--semantic", semantic, "--java-home", roots[0], "--jar", downloads / "bsl.jar",
+                 *(["--project-peer"] if args.project_peer else [])], output, evidence, "prepare-fixture", timeout=240)
+        if args.project_peer:
+            project_binding = project_inputs(profile, wasm_hash)
         require(digest(profile / "_rentgen_semantic.pyd") == semantic_hash, "Unbound semantic module")
         git_pin = json.loads((profile / "profile.json").read_text("utf-8"))["semantic"]["git_base"]
         git_dir = profile / "source/.git"
@@ -409,6 +486,11 @@ def verify(args):
         launch = {"schema": 1, "editor": str(editor), "editor_exe_sha256": digest(editor),
                   "editor_api_version": PINS["editor"]["api_version"], "vsix": str(vsix),
                   "harness": str(HERE), "companion_id": binding["companion_id"], "companion_version": binding["companion_version"]}
+        if args.project_peer:
+            launch["project_peer"] = True
+            extra = output / "project-user/User"
+            extra.mkdir(parents=True)
+            shutil.copyfile(settings / "settings.json", extra / "settings.json")
         launch_file = output / "launch.json"
         save(launch_file, launch)
         command([python, "-I", "-B", HERE / "supervisor.py", "--launch", launch_file, "--mode", "install"], output, evidence, "install-vsix", timeout=150)
@@ -425,24 +507,18 @@ def verify(args):
         phases = receipt["phases"] = {}
         def attempt(phase, state, target):
             phase_attempt([python, "-I", "-B", HERE / "supervisor.py", "--launch", launch_file, "--mode", phase],
-                          output=output, evidence=evidence, profile=profile, phase=phase, receipt=state,
+                          output=output, evidence=evidence,
+                          profile=output / "profile-b" if phase == "project-peer" else profile, phase=phase, receipt=state,
                           acceptance=target)
 
-        # Only one writer per receipt. Wait for both owned process trees even on failure.
-        peer = {}
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            other = pool.submit(attempt, "peer", peer, AcceptanceReceipt(evidence / "peer.json"))
-            try:
-                attempt("first", receipt, acceptance)
-            finally:
-                try:
-                    other.result()
-                finally:
-                    if peer.get("phase_failures"):
-                        receipt.setdefault("phase_failures", {}).update(peer["phase_failures"])
-                    phases.update(peer.get("phases", {}))
-        require(phases["first"]["process_id"] != phases["peer"]["process_id"], "Two hosts required")
-        attempt("restart", receipt, acceptance)
+        paired_hosts(attempt, "first", "peer", receipt, acceptance, evidence)
+        if args.project_peer:
+            paired_hosts(attempt, "restart", "project-peer", receipt, acceptance, evidence)
+            project_phases(phases)
+            require(project_inputs(profile, wasm_hash) == project_binding, "Second project inputs changed")
+            receipt["project_pair"] = project_binding[1]
+        else:
+            attempt("restart", receipt, acceptance)
         require(phases["first"]["process_id"] != phases["restart"]["process_id"], "Fresh Host not observed")
         require(phases["first"]["verified_set_id"] == phases["restart"]["verified_set_id"],
                 "Restart verified a different source set")
@@ -484,4 +560,5 @@ if __name__ == "__main__":
         parser.add_argument("--" + name, required=True, type=Path)
     for name in ("expected-commit", "trigger-head"):
         parser.add_argument("--" + name, required=True)
+    parser.add_argument("--project-peer", action="store_true")
     verify(parser.parse_args())

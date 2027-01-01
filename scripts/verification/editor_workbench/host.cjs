@@ -136,14 +136,91 @@ function descriptor(result, ref) {
 }
 
 // Each barrier is an atomic directory creation in the new private CI profile.
-async function barrier(root, name, otherPhase) {
-  for (let n = 0; n < 600; n++) {
+async function barrier(root, name, otherPhase, attempts = 600) {
+  for (let n = 0; n < attempts; n++) {
     const files = await fs.readdir(root);
     if (files.includes(name)) return;
     if (files.includes('phase-' + otherPhase + '.json')) throw new Error('EDITOR_PEER_EXITED');
     await new Promise(resolve => setTimeout(resolve, 250));
   }
   throw Object.assign(new Error('EDITOR_BARRIER_TIMEOUT'), {code:'ETIMEDOUT'});
+}
+
+// This host uses a second profile, project, and workspace. Only the installed
+// binaries, registry, and OS reader are shared with the restarting editor.
+async function projectWindow(api, config, scenario, root, report) {
+  checkpoint(report, 'project-peer.open');
+  const primary = path.join(path.dirname(root), 'profile');
+  const cli = cliFor(config);
+  const {ref, other} = scenario;
+  assert.equal(ref.layer_id, 'base');
+  assert.equal(ref.layer_id, other.layer_id);
+  assert.equal(ref.relative_path, other.relative_path);
+  assert.equal(ref.snapshot.project_id, config.project_id);
+  assert.notEqual(ref.snapshot.project_id, other.snapshot.project_id);
+  assert.notEqual(ref.snapshot.snapshot_id, other.snapshot.snapshot_id);
+  assert.notEqual(ref.raw_sha256, other.raw_sha256);
+  const membership = await cli('membership-list');
+  assert.deepEqual(await cli('project-head'), scenario.head);
+  await api.selectSnapshot(ref.snapshot);
+  const row = (await api.sources()).find(item =>
+    item.ref?.relative_path === ref.relative_path && item.ref.layer_id === ref.layer_id);
+  assert.deepEqual(row.ref, ref);
+  await vscode.commands.executeCommand('rentgen.openSelection', row.token);
+  const editor = vscode.window.activeTextEditor;
+  const doc = editor.document;
+  const version = doc.version;
+  const saved = api.workbenchSnapshot();
+  assert.deepEqual(saved.selection, {kind:'source', ref});
+  editor.selection = new vscode.Selection(1, 15, 1, 10);
+  const check = () => {
+    assert.equal(api.ready, true);
+    assert.equal(api.projectId, config.project_id);
+    assert.deepEqual(api.selectedSnapshot(), ref.snapshot);
+    assert.deepEqual(api.workbenchSnapshot(), saved);
+    assert.equal(vscode.window.activeTextEditor, editor);
+    assert.equal(editor.document, doc);
+    assert.ok(!doc.isDirty && !doc.isClosed && vscode.workspace.textDocuments.includes(doc));
+    assert.equal(doc.version, version);
+    assert.deepEqual(api.revisionBinding(doc.uri).ref, ref);
+    assert.equal(sha(Buffer.from(doc.getText())), ref.raw_sha256);
+    assert.equal(editor.selections.length, 1);
+    assert.equal(editor.selection.isReversed, true);
+    assert.equal(doc.getText(editor.selection), 'Probe');
+  };
+  check();
+  report.second_project_opened = true;
+  await fs.mkdir(path.join(root, 'project-open'));
+  // The first host performs the full restart sequence before revocation.
+  // Wait in this editor so both real documents are open at the same time.
+  checkpoint(report, 'project-peer.wait');
+  await barrier(primary, 'project-blocked', 'restart', 1200);
+  const reread = async () => {
+    check();
+    const before = api.sourceRestoreStatus();
+    await vscode.commands.executeCommand('rentgen.reloadWorkbench');
+    const after = api.sourceRestoreStatus();
+    assert.notEqual(after, before);
+    assert.equal(after.path, 'retained');
+    assert.equal(after.direct, true);
+    check();
+    assert.deepEqual(await cli('project-head'), scenario.head);
+    assert.deepEqual(await cli('membership-list'), membership);
+  };
+  checkpoint(report, 'project-peer.refused');
+  await reread();
+  report.second_project_retained = true;
+  checkpoint(report, 'project-peer.references');
+  await assert.rejects(api.openSourceRef(other), /PROJECT_MISMATCH/);
+  await assert.rejects(api.selectSnapshot({...other.snapshot, project_id:config.project_id}), /SNAPSHOT_NOT_FOUND/);
+  check();
+  report.foreign_project_refused = true;
+  await fs.mkdir(path.join(root, 'project-reread'));
+  checkpoint(report, 'project-peer.recovery');
+  await barrier(primary, 'project-restored', 'restart');
+  await reread();
+  report.second_project_rechecked = true;
+  await fs.mkdir(path.join(root, 'project-stable'));
 }
 
 async function peerWindow(api, scenario, root, report) {
@@ -975,6 +1052,14 @@ async function checkReadRecovery(api,config,scenario,expected,root,report,compar
     assert.equal(await fs.readFile(file,'utf8'),'initial\n');
   };
   await intact();
+  const peer = scenario.project_peer ? path.join(path.dirname(root), 'profile-b') : null;
+  if (peer) {
+    checkpoint(report,'restart.project-ready');
+    await barrier(peer, 'project-open', 'project-peer');
+    layout();
+    await intact();
+    report.second_window_ready = true;
+  }
   const initial=await cli('membership-list');
   const admin={id:'fixture-admin:'+config.project_id,authority:'local_os'};
   const target=path.join(root,'reader-test-controller.json');
@@ -1027,6 +1112,17 @@ async function checkReadRecovery(api,config,scenario,expected,root,report,compar
     await blocked();
     await intact();
     report.fixture_read_revoked=true;
+    if (peer) {
+      checkpoint(report,'restart.project-blocked');
+      await fs.mkdir(path.join(root, 'project-blocked'));
+      await barrier(peer, 'project-reread', 'project-peer');
+      assert.equal(api.error, 'PROJECT_FORBIDDEN');
+      await assert.rejects(vscode.commands.executeCommand('rentgen.reloadWorkbench'), /PROJECT_FORBIDDEN/);
+      layout();
+      await blocked();
+      await intact();
+      report.first_project_still_blocked = true;
+    }
   } finally {
     restored=await change('restore',removed.revision);
     await cli('membership-revoke','--principal-json',target,'--operation-id',randomUUID(),
@@ -1064,6 +1160,16 @@ async function checkReadRecovery(api,config,scenario,expected,root,report,compar
   assert.equal(vscode.window.activeTextEditor?.document,opened);
   report.fixture_stale_views_blocked=true;
   report.fixture_read_reopened=true;
+  if (peer) {
+    checkpoint(report,'restart.project-restored');
+    await fs.mkdir(path.join(root, 'project-restored'));
+    await barrier(peer, 'project-stable', 'project-peer');
+    await blocked();
+    assert.equal(vscode.window.activeTextEditor?.document, opened);
+    assert.deepEqual(api.revisionBinding(opened.uri).ref, scenario.ref);
+    assert.deepEqual(await cli('project-head'), head);
+    report.both_projects_reopened = true;
+  }
 }
 
 async function phaseTwo(api, config, scenario, root, report) {
@@ -1217,7 +1323,7 @@ exports.run = async () => {
   assert.equal(process.platform, 'win32');
   const root = process.env.RENTGEN_EDITOR_PROFILE;
   const phase = process.env.RENTGEN_WORKBENCH_PHASE;
-  assert.ok(root && ['first', 'peer', 'restart'].includes(phase));
+  assert.ok(root && ['first', 'peer', 'restart', 'project-peer'].includes(phase));
   const config = await read(path.join(root, 'profile.json'));
   const scenario = await read(path.join(root, 'scenario.json'));
   const launch = await read(process.env.RENTGEN_WORKBENCH_LAUNCH);
@@ -1241,7 +1347,13 @@ exports.run = async () => {
     for (const name of ['repairRuns', 'platformRuns', 'testRuns']) assert.deepEqual(await api[name](), []);
     if (phase === 'first') await phaseOne(api, config, scenario, root, report);
     else if (phase === 'peer') await peerWindow(api, scenario, root, report);
-    else await phaseTwo(api, config, scenario, root, report);
+    else if (phase === 'project-peer') {
+      assert.equal(launch.project_peer, true);
+      await projectWindow(api, config, scenario, root, report);
+    } else {
+      assert.equal(scenario.project_peer === true, launch.project_peer === true);
+      await phaseTwo(api, config, scenario, root, report);
+    }
     checkpoint(report, 'final-inventories');
     for (const name of ['repairRuns', 'platformRuns', 'testRuns']) assert.deepEqual(await api[name](), []);
     checkpoint(report, 'complete');
