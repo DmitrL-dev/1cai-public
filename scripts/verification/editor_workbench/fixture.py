@@ -241,7 +241,7 @@ def prepare(args):
     runtime = install_bsl(args.java_home.resolve(strict=True), args.jar.resolve(strict=True), local)
     workspace = root / "workspace"
     workspace.mkdir()
-    (workspace / "README.txt").write_text("Owned synthetic workbench acceptance. No AI or live1C apply.\n", "utf-8")
+    (workspace / "README.txt").write_text("Rentgen editor sample. Synthetic data only. No AI or changes to live data.\n", "utf-8")
     wasm = root / "workbench.wasm"
     shutil.copyfile(args.wasm, wasm)
     profile = {"workbench_wasm_sha256": hashlib.sha256(wasm.read_bytes()).hexdigest(), "schema": 1, "core_version": importlib.metadata.version("rentgen-core"),

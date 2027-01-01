@@ -42,6 +42,8 @@ SURFACES = (
     "scripts/verification/verify_linux_capture_delivery.py", "scripts/verification/publication_overlap_probe.py",
     "scripts/verification/verify_owned_linux_delivery.py", "scripts/verification/owned_linux_sdk_probe.py",
     "scripts/verification/verify_metadata_migration.py",
+    "scripts/verification/editor_workbench/fixture.py", "scripts/verification/editor_workbench/README.md",
+    "rust/posting-core/TRANSFER.md",
     "docs/product/INDEPENDENT-RUNTIME.md", "docs/product/PLATFORM-ACCEPTANCE.md",
     "docs/product/IDE-DEVELOPMENT-PLAN.md", "docs/product/BREAKPOINTS.md",
     "docs/product/EDT-COMMAND-BOUNDARY.md", "docs/product/EDT-METADATA-DESIGN.md",
@@ -64,7 +66,7 @@ SURFACES = (
     "integrations/expense-bsl/ExpenseDemo/**/*.xml", "integrations/expense-bsl/ExpenseDemo/**/*.bsl",
 )
 LINK = re.compile(r"""https?://[^\s<>"']+|\b(?:href|src|srcset)\s*=\s*(?:"[^"]*"|'[^']*')""", re.I)
-PLATFORM = re.compile(r"(?:\b|(?<=[а-яё]))1[C\u0421](?:ai|аи|enterprise)?(?:\b|(?=[а-яё]))", re.I)
+PLATFORM = re.compile(r"(?:\b|(?<=[а-яё])|(?<=\blive)|(?<=\bnative))1[C\u0421](?:ai|аи|enterprise)?(?:\b|(?=[а-яё]))", re.I)
 # Preserve historical evidence locations and previously published deep links.
 LEGACY_PATH = re.compile(
     r"`C:/1cAI/output/product-readiness-2026-09-08(?:/(?:open-codium-qwen4b|open-editor-acceptance)\.json)?`"
@@ -101,6 +103,9 @@ def test_product_name_boundaries():
     assert _has_platform_name('content: "1СAI"')
     assert _has_platform_name("пакет 1САИ")
     assert _has_platform_name("тесты1С и применение")
+    assert _has_platform_name("No live1C apply")
+    assert _has_platform_name("native1С")
+    assert not _has_platform_name("digest 7c74add1051c")
     assert _has_platform_name("1Спродукт")
     assert _has_platform_name("Пример 1С в `C:/1cAI/output/product-readiness-2026-09-08`")
     assert not _has_platform_name("Записи в `C:/1cAI/output/product-readiness-2026-09-08`")
