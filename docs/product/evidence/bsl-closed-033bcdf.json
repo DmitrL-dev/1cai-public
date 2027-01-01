@@ -1,0 +1,301 @@
+{
+  "schema": 1,
+  "source": "033bcdfcaeb53b270df7602f5b6b846028397c9e",
+  "tree": "770dba66fe5c6204ed7ae44f1824531213eff632",
+  "run": 53138016330,
+  "job": 164549182251,
+  "artifact": {
+    "id": 18401491093,
+    "name": "semantic-corpus-measurements",
+    "bytes": 91300,
+    "sha256": "4ae56a82d1f3317a383c4ce9b17c080fbb23f7db65600f27207ad1485b3d35df"
+  },
+  "member_sha256": "3dd7904cb0be771dbd3a1d290ff98953b755f55fc3259474dcbd253b6ecb08fa",
+  "program_sha256": "fc951476d48fd5f5155f86fe9c3cba0d714505a175488d8068316f05a2233407",
+  "caller_sha256": "882679c4157b8761614c78800576e811848bcbab9064d40a830bcefb3f207a4b",
+  "buffers_sha256": "eca56b02c9845de917e499336436db7d1ff99ac7271f0f8811ee6b2da441e9a1",
+  "report": {
+    "jar_sha256": "de97f571e6474c5c151cf859294f589ee01152de3b4826b43e1a80b69ee2602a",
+    "native_executed": false,
+    "observations": [
+      {
+        "change": "open",
+        "core": "other_module",
+        "generation": 3,
+        "lsp": {
+          "forward": [
+            "provider"
+          ],
+          "local": [
+            "direct"
+          ],
+          "reverse": [
+            "qualified"
+          ]
+        },
+        "scanned": 0,
+        "sha256": [
+          "8020e2e3d6594b3803dfc9bd0e0e3b2af43a6e3d433ac71cd8424cd0db60bfad",
+          "2aa9593d4b511ce599c758ff77d7fdb02e6e4b25978eae16e6f38c6b62dcf935"
+        ],
+        "versions": [
+          1,
+          1
+        ]
+      },
+      {
+        "change": "move_provider",
+        "core": "other_module",
+        "generation": 4,
+        "lsp": {
+          "forward": [
+            "provider"
+          ],
+          "local": [
+            "direct"
+          ],
+          "reverse": [
+            "qualified"
+          ]
+        },
+        "scanned": 1,
+        "sha256": [
+          "8020e2e3d6594b3803dfc9bd0e0e3b2af43a6e3d433ac71cd8424cd0db60bfad",
+          "b7d4f84d286f22f93f22ea59d2eb6e3488672a9a75c6026159d2cfcffab6df8c"
+        ],
+        "versions": [
+          1,
+          2
+        ]
+      },
+      {
+        "change": "move_caller",
+        "core": "other_module",
+        "generation": 5,
+        "lsp": {
+          "forward": [
+            "provider"
+          ],
+          "local": [
+            "direct"
+          ],
+          "reverse": [
+            "qualified"
+          ]
+        },
+        "scanned": 1,
+        "sha256": [
+          "e5c87aa494f65b7fb724a9a21627e7105bdcb246433b0a3b73428bde42d14908",
+          "b7d4f84d286f22f93f22ea59d2eb6e3488672a9a75c6026159d2cfcffab6df8c"
+        ],
+        "versions": [
+          2,
+          2
+        ]
+      },
+      {
+        "change": "close_provider",
+        "core": "other_module",
+        "generation": 6,
+        "lsp": {
+          "forward": [
+            "discarded_provider"
+          ],
+          "local": [
+            "direct"
+          ],
+          "reverse": null
+        },
+        "scanned": 1,
+        "sha256": [
+          "e5c87aa494f65b7fb724a9a21627e7105bdcb246433b0a3b73428bde42d14908",
+          "2aa9593d4b511ce599c758ff77d7fdb02e6e4b25978eae16e6f38c6b62dcf935"
+        ],
+        "versions": [
+          2,
+          0
+        ]
+      },
+      {
+        "change": "open_private",
+        "core": "not_exported",
+        "generation": 7,
+        "lsp": {
+          "forward": [],
+          "local": [
+            "direct"
+          ],
+          "reverse": []
+        },
+        "scanned": 1,
+        "sha256": [
+          "e5c87aa494f65b7fb724a9a21627e7105bdcb246433b0a3b73428bde42d14908",
+          "39faf4ffaaa0c2654335ba4e914be834de92d5e932f4528fddc6be2072bfe409"
+        ],
+        "versions": [
+          2,
+          1
+        ]
+      },
+      {
+        "change": "close_provider",
+        "core": "other_module",
+        "generation": 8,
+        "lsp": {
+          "forward": [],
+          "local": [
+            "direct"
+          ],
+          "reverse": null
+        },
+        "scanned": 1,
+        "sha256": [
+          "e5c87aa494f65b7fb724a9a21627e7105bdcb246433b0a3b73428bde42d14908",
+          "2aa9593d4b511ce599c758ff77d7fdb02e6e4b25978eae16e6f38c6b62dcf935"
+        ],
+        "versions": [
+          2,
+          0
+        ]
+      },
+      {
+        "change": "open_provider",
+        "core": "other_module",
+        "generation": 9,
+        "lsp": {
+          "forward": [
+            "provider"
+          ],
+          "local": [
+            "direct"
+          ],
+          "reverse": [
+            "qualified"
+          ]
+        },
+        "scanned": 0,
+        "sha256": [
+          "e5c87aa494f65b7fb724a9a21627e7105bdcb246433b0a3b73428bde42d14908",
+          "2aa9593d4b511ce599c758ff77d7fdb02e6e4b25978eae16e6f38c6b62dcf935"
+        ],
+        "versions": [
+          2,
+          1
+        ]
+      },
+      {
+        "change": "close_caller",
+        "core": "other_module",
+        "generation": 10,
+        "lsp": {
+          "forward": null,
+          "local": null,
+          "reverse": [
+            "discarded_call"
+          ]
+        },
+        "scanned": 1,
+        "sha256": [
+          "8020e2e3d6594b3803dfc9bd0e0e3b2af43a6e3d433ac71cd8424cd0db60bfad",
+          "2aa9593d4b511ce599c758ff77d7fdb02e6e4b25978eae16e6f38c6b62dcf935"
+        ],
+        "versions": [
+          0,
+          1
+        ]
+      },
+      {
+        "change": "open_moved",
+        "core": "other_module",
+        "generation": 11,
+        "lsp": {
+          "forward": [
+            "provider"
+          ],
+          "local": [
+            "direct"
+          ],
+          "reverse": [
+            "qualified"
+          ]
+        },
+        "scanned": 1,
+        "sha256": [
+          "e5c87aa494f65b7fb724a9a21627e7105bdcb246433b0a3b73428bde42d14908",
+          "2aa9593d4b511ce599c758ff77d7fdb02e6e4b25978eae16e6f38c6b62dcf935"
+        ],
+        "versions": [
+          1,
+          1
+        ]
+      },
+      {
+        "change": "change_receiver",
+        "core": "unknown_receiver",
+        "generation": 12,
+        "lsp": {
+          "forward": [],
+          "local": [
+            "direct"
+          ],
+          "reverse": []
+        },
+        "scanned": 1,
+        "sha256": [
+          "5c1ee80d1051f2c69efcf9a24b66cc6e9d47feffb0704587bb694b1f0e267078",
+          "2aa9593d4b511ce599c758ff77d7fdb02e6e4b25978eae16e6f38c6b62dcf935"
+        ],
+        "versions": [
+          2,
+          1
+        ]
+      },
+      {
+        "change": "close_caller",
+        "core": "other_module",
+        "generation": 13,
+        "lsp": {
+          "forward": null,
+          "local": null,
+          "reverse": []
+        },
+        "scanned": 1,
+        "sha256": [
+          "8020e2e3d6594b3803dfc9bd0e0e3b2af43a6e3d433ac71cd8424cd0db60bfad",
+          "2aa9593d4b511ce599c758ff77d7fdb02e6e4b25978eae16e6f38c6b62dcf935"
+        ],
+        "versions": [
+          0,
+          1
+        ]
+      },
+      {
+        "change": "open_caller",
+        "core": "other_module",
+        "generation": 14,
+        "lsp": {
+          "forward": [
+            "provider"
+          ],
+          "local": [
+            "direct"
+          ],
+          "reverse": [
+            "qualified"
+          ]
+        },
+        "scanned": 0,
+        "sha256": [
+          "8020e2e3d6594b3803dfc9bd0e0e3b2af43a6e3d433ac71cd8424cd0db60bfad",
+          "2aa9593d4b511ce599c758ff77d7fdb02e6e4b25978eae16e6f38c6b62dcf935"
+        ],
+        "versions": [
+          1,
+          1
+        ]
+      }
+    ],
+    "schema": 1,
+    "scope": "bsl-common-module-close"
+  }
+}

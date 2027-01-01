@@ -1,0 +1,168 @@
+{
+  "schema": 1,
+  "source": "033bcdfcaeb53b270df7602f5b6b846028397c9e",
+  "tree": "770dba66fe5c6204ed7ae44f1824531213eff632",
+  "run": 53138016174,
+  "attempt": 1,
+  "scope": "Linux CLI connected to a Rust document session. Two local profiles, one UID. No installed editor or native platform session in this check.",
+  "by_version": {
+    "3.11": {
+      "artifact": {
+        "id": 18401429059,
+        "name": "experimental-linux-python-3.11",
+        "bytes": 7522622,
+        "sha256": "87ea63b26957941bd26c0c9764eae5b7c80e40054f94a742fbe9bbdd7a91aae4"
+      },
+      "file": "output/installed-linux-capture/preview-pairs.json",
+      "sha256": "6987889e17f1a0af972a3041c1da2eb48100eec8b1d751cb844bc4e357de8a10",
+      "wheel_sha256": "63c3f34c6a7c196cf440d33fbad5743c65d7a0f66b4869a6ff651f7679189308",
+      "helper_sha256": "d03e981f922c7b740bc490f3796216423a0d4985889d9dfed50fb277ea574159",
+      "module_sha256": "bd61a2c368a073f274235739a86afdd339293693813ce66976f0094311e21d2d",
+      "scanner_sha256": "1d1408a8ec3485f89722474795468e4c99e5dca11a175f7d4e3ea4e404353171",
+      "base": "4257b1808e897fe748d17ed79717aba089a7051d38175f1b681e8d1e6b3fa9b9",
+      "upstream": "7ba3ab05099569cadc8ecfaab6b3ec1ebcd62fe085c572f3ee9b81d6cd968455",
+      "base_module_input": "83941bb824e1e4225e224c497812aa72385581c26f7a8c990b0a7da901b7d4f3",
+      "access": {
+        "discard": {
+          "definitions": 1024,
+          "edited_sha256": "3428afbccff984df5ac7c516edf5ef8370b5f5b2bee3adf4ffd98bcc1d5868f1",
+          "old_document_refused": true,
+          "other_snapshot_refused": true,
+          "retired_after_regrant": true,
+          "revoked": true,
+          "saved_sha256": "3a51af3a5962414d209bdf0630fcbe11cbef531128528e9064670a5592548f91",
+          "scanned": 1,
+          "schema": 1,
+          "scope": "retained-document-discard",
+          "stale_revision_refused": true
+        },
+        "end_revision": 4,
+        "final_access": false,
+        "head_unchanged": true,
+        "index_unchanged": true,
+        "module_and_draft_denials": [
+          "initial",
+          "revoked",
+          "receipt_replay",
+          "final"
+        ],
+        "pinned_drafts": {
+          "edit_replayed": true,
+          "edit_sha256": "3428afbccff984df5ac7c516edf5ef8370b5f5b2bee3adf4ffd98bcc1d5868f1",
+          "revisions": [
+            1,
+            2,
+            1
+          ],
+          "save_sha256": "3428afbccff984df5ac7c516edf5ef8370b5f5b2bee3adf4ffd98bcc1d5868f1",
+          "scope": "linux-pinned-snapshot-drafts-v1",
+          "start_sha256": "3a51af3a5962414d209bdf0630fcbe11cbef531128528e9064670a5592548f91",
+          "wrong_pin_refused": true
+        },
+        "pinned_source_denials": [
+          "initial",
+          "revoked",
+          "receipt_replay",
+          "final"
+        ],
+        "reads": [
+          {
+            "draft_sha256": "3428afbccff984df5ac7c516edf5ef8370b5f5b2bee3adf4ffd98bcc1d5868f1",
+            "elapsed_us": 165143,
+            "module_input_id": "83941bb824e1e4225e224c497812aa72385581c26f7a8c990b0a7da901b7d4f3",
+            "peak_rss_bytes": 37957632,
+            "pinned_source_sha256": "3a51af3a5962414d209bdf0630fcbe11cbef531128528e9064670a5592548f91"
+          },
+          {
+            "draft_sha256": "3428afbccff984df5ac7c516edf5ef8370b5f5b2bee3adf4ffd98bcc1d5868f1",
+            "elapsed_us": 163566,
+            "module_input_id": "83941bb824e1e4225e224c497812aa72385581c26f7a8c990b0a7da901b7d4f3",
+            "peak_rss_bytes": 37965824,
+            "pinned_source_sha256": "3a51af3a5962414d209bdf0630fcbe11cbef531128528e9064670a5592548f91"
+          }
+        ],
+        "scope": "linux-two-profiles-one-uid-v1",
+        "start_revision": 0
+      }
+    },
+    "3.12": {
+      "artifact": {
+        "id": 18402911536,
+        "name": "experimental-linux-python-3.12",
+        "bytes": 7517029,
+        "sha256": "6df1a2540aaed9d982ef83cda3f5bd98c18ab6f0b9a27cf2e2e18a51c1e16e56"
+      },
+      "file": "output/installed-linux-capture/preview-pairs.json",
+      "sha256": "ac2fea54cd524c2ef0fa45902e9fe80751e7275a91977a3c9dd728544d23cb63",
+      "wheel_sha256": "63c3f34c6a7c196cf440d33fbad5743c65d7a0f66b4869a6ff651f7679189308",
+      "helper_sha256": "d03e981f922c7b740bc490f3796216423a0d4985889d9dfed50fb277ea574159",
+      "module_sha256": "bd61a2c368a073f274235739a86afdd339293693813ce66976f0094311e21d2d",
+      "scanner_sha256": "1d1408a8ec3485f89722474795468e4c99e5dca11a175f7d4e3ea4e404353171",
+      "base": "688639d8d383c5eb95d5320a3c80bfdcf63c5a0a61f07e9ff9196321679e79de",
+      "upstream": "cf8bac408b135de3865685f7f9338fe32c99963bc72dda5f1296cd4dd276d6d6",
+      "base_module_input": "c2882b2cdd1a355f7ebaaa2419eaccdb6974e57a7752406982d6ccef1d4fef55",
+      "access": {
+        "discard": {
+          "definitions": 1024,
+          "edited_sha256": "3428afbccff984df5ac7c516edf5ef8370b5f5b2bee3adf4ffd98bcc1d5868f1",
+          "old_document_refused": true,
+          "other_snapshot_refused": true,
+          "retired_after_regrant": true,
+          "revoked": true,
+          "saved_sha256": "3a51af3a5962414d209bdf0630fcbe11cbef531128528e9064670a5592548f91",
+          "scanned": 1,
+          "schema": 1,
+          "scope": "retained-document-discard",
+          "stale_revision_refused": true
+        },
+        "end_revision": 4,
+        "final_access": false,
+        "head_unchanged": true,
+        "index_unchanged": true,
+        "module_and_draft_denials": [
+          "initial",
+          "revoked",
+          "receipt_replay",
+          "final"
+        ],
+        "pinned_drafts": {
+          "edit_replayed": true,
+          "edit_sha256": "3428afbccff984df5ac7c516edf5ef8370b5f5b2bee3adf4ffd98bcc1d5868f1",
+          "revisions": [
+            1,
+            2,
+            1
+          ],
+          "save_sha256": "3428afbccff984df5ac7c516edf5ef8370b5f5b2bee3adf4ffd98bcc1d5868f1",
+          "scope": "linux-pinned-snapshot-drafts-v1",
+          "start_sha256": "3a51af3a5962414d209bdf0630fcbe11cbef531128528e9064670a5592548f91",
+          "wrong_pin_refused": true
+        },
+        "pinned_source_denials": [
+          "initial",
+          "revoked",
+          "receipt_replay",
+          "final"
+        ],
+        "reads": [
+          {
+            "draft_sha256": "3428afbccff984df5ac7c516edf5ef8370b5f5b2bee3adf4ffd98bcc1d5868f1",
+            "elapsed_us": 276908,
+            "module_input_id": "c2882b2cdd1a355f7ebaaa2419eaccdb6974e57a7752406982d6ccef1d4fef55",
+            "peak_rss_bytes": 38400000,
+            "pinned_source_sha256": "3a51af3a5962414d209bdf0630fcbe11cbef531128528e9064670a5592548f91"
+          },
+          {
+            "draft_sha256": "3428afbccff984df5ac7c516edf5ef8370b5f5b2bee3adf4ffd98bcc1d5868f1",
+            "elapsed_us": 282145,
+            "module_input_id": "c2882b2cdd1a355f7ebaaa2419eaccdb6974e57a7752406982d6ccef1d4fef55",
+            "peak_rss_bytes": 38408192,
+            "pinned_source_sha256": "3a51af3a5962414d209bdf0630fcbe11cbef531128528e9064670a5592548f91"
+          }
+        ],
+        "scope": "linux-two-profiles-one-uid-v1",
+        "start_revision": 0
+      }
+    }
+  }
+}

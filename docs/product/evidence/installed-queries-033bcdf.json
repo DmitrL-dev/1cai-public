@@ -1,0 +1,373 @@
+{
+  "schema": 1,
+  "source": "033bcdfcaeb53b270df7602f5b6b846028397c9e",
+  "tree": "770dba66fe5c6204ed7ae44f1824531213eff632",
+  "run": 53138016174,
+  "scope": "Synthetic offline CPython 3.11 Linux candidate with a separate development module. No publication.",
+  "artifacts": [
+    {
+      "id": 18402911536,
+      "name": "experimental-linux-python-3.12",
+      "bytes": 7517029,
+      "sha256": "6df1a2540aaed9d982ef83cda3f5bd98c18ab6f0b9a27cf2e2e18a51c1e16e56"
+    },
+    {
+      "id": 18402087825,
+      "name": "owned-linux-cli-mcp-py311-x86_64-v1",
+      "bytes": 12729107,
+      "sha256": "f3a01145c197569284c6e7229f424ac8667fda34b16258becddac357ff07b8a3"
+    },
+    {
+      "id": 18402326179,
+      "name": "semantic-development-linux-py311-x86_64",
+      "bytes": 1528950,
+      "sha256": "92b4c67a86220ccaa441f29a55aa8bbc28469dd465679cce1bd0248e96be2d61"
+    },
+    {
+      "id": 18401429059,
+      "name": "experimental-linux-python-3.11",
+      "bytes": 7522622,
+      "sha256": "87ea63b26957941bd26c0c9764eae5b7c80e40054f94a742fbe9bbdd7a91aae4"
+    }
+  ],
+  "manifest": {
+    "abi": 1,
+    "acceptance_sha256": "5ae66b5b3f0a50c350d79c78842f1b44bbfbaeee165ad026c07e9c700b1ad021",
+    "archive_sha256": "218d359381852fc032b04b2cd9c95e1ada99b2c4f9633a562571369937b6b247",
+    "development_only": true,
+    "files": {
+      "Cargo.lock": {
+        "sha256": "fa3422f6da79f9cbedff8d1f82392cfe930c725eac69a45ae33d685bef75ec16",
+        "size_bytes": 13667
+      },
+      "NOTICES.txt": {
+        "sha256": "3b0f88e3041c7202e63aefce525557f2a19088c19a1224f586319bb861948a63",
+        "size_bytes": 78931
+      },
+      "_rentgen_semantic.so": {
+        "sha256": "bd61a2c368a073f274235739a86afdd339293693813ce66976f0094311e21d2d",
+        "size_bytes": 3737648
+      }
+    },
+    "installed_inventory": "bbdf5ed562b32e5e0e9b918298c26008ad2219d9b250a4d32d2de8c4902b1b2a",
+    "kind": "rentgen-semantic-development-linux-v1",
+    "manifest_sha256": "eaa865db429443a55f5cc926bc033df7b2744a4450896321aa60bd89719b467e",
+    "mcp": "1.30.0",
+    "probe_inputs_sha256": "69da47d50c60a76ca6bd65d8f8d15e7b60bcde7497f2ca97a28918015bcddbf7",
+    "profile": "owned-linux-cli-mcp-py311-x86_64-v1",
+    "pyo3": "0.29.0",
+    "python": "3.11.15",
+    "python_abi": "abi3-py311",
+    "release_authority": false,
+    "scenario_sha256": "7dd606712024ef201e14ca3d12c8144197b40d5688d6bb6cf5ef97d9a43a64ba",
+    "schema": 1,
+    "source_commit": "033bcdfcaeb53b270df7602f5b6b846028397c9e",
+    "source_probe_sha256": "d418a2345860c1079a4624451c5d55c1e3d581fc28f256e85825f6c83befe187",
+    "source_tree": "770dba66fe5c6204ed7ae44f1824531213eff632",
+    "target": "x86_64-unknown-linux-gnu",
+    "verifier_sha256": "dae109c099d077f7d7577134ba4781b830220c600afc56c7207957abab9bc7fd",
+    "wheel_sha256": "63c3f34c6a7c196cf440d33fbad5743c65d7a0f66b4869a6ff651f7679189308"
+  },
+  "result": {
+    "schema": 1,
+    "source_commit": "033bcdfcaeb53b270df7602f5b6b846028397c9e",
+    "source_tree": "770dba66fe5c6204ed7ae44f1824531213eff632",
+    "module_sha256": "bd61a2c368a073f274235739a86afdd339293693813ce66976f0094311e21d2d",
+    "bundle_sha256": "61df148a00f126a87055e0d69eb229f2af865bb09805ace0046f559fac3148ee",
+    "release_authority": false,
+    "notices_sha256": "3b0f88e3041c7202e63aefce525557f2a19088c19a1224f586319bb861948a63",
+    "cargo_lock_sha256": "fa3422f6da79f9cbedff8d1f82392cfe930c725eac69a45ae33d685bef75ec16",
+    "manifest_sha256": "eaa865db429443a55f5cc926bc033df7b2744a4450896321aa60bd89719b467e",
+    "acceptance_sha256": "5ae66b5b3f0a50c350d79c78842f1b44bbfbaeee165ad026c07e9c700b1ad021",
+    "wheel_sha256": "63c3f34c6a7c196cf440d33fbad5743c65d7a0f66b4869a6ff651f7679189308",
+    "archive_sha256": "218d359381852fc032b04b2cd9c95e1ada99b2c4f9633a562571369937b6b247",
+    "installed_inventory": "bbdf5ed562b32e5e0e9b918298c26008ad2219d9b250a4d32d2de8c4902b1b2a",
+    "mcp": "1.30.0",
+    "development_only": true,
+    "observations": [
+      {
+        "channel": "sdk-first",
+        "snapshot": "e4cc9b1484c19df40b312abd035cda4bf5c8bc6ce9daaab183438bb545485f82",
+        "scanned": 2,
+        "reused": 0,
+        "line": 2
+      },
+      {
+        "channel": "cli-restart",
+        "snapshot": "e4cc9b1484c19df40b312abd035cda4bf5c8bc6ce9daaab183438bb545485f82",
+        "scanned": 0,
+        "reused": 2,
+        "line": 2
+      },
+      {
+        "channel": "sdk-restart",
+        "snapshot": "e4cc9b1484c19df40b312abd035cda4bf5c8bc6ce9daaab183438bb545485f82",
+        "scanned": 0,
+        "reused": 2,
+        "line": 2
+      },
+      {
+        "channel": "sdk-update",
+        "snapshot": "6c21ea2c9e5ab0200621311fe26bfdd273287d24722756640a7cf429f537cd26",
+        "scanned": 1,
+        "reused": 1,
+        "line": 3
+      },
+      {
+        "channel": "sdk-regrant",
+        "snapshot": "6c21ea2c9e5ab0200621311fe26bfdd273287d24722756640a7cf429f537cd26",
+        "scanned": 0,
+        "reused": 2,
+        "line": 3
+      },
+      {
+        "channel": "cli-update",
+        "snapshot": "6c21ea2c9e5ab0200621311fe26bfdd273287d24722756640a7cf429f537cd26",
+        "scanned": 0,
+        "reused": 2,
+        "line": 3
+      }
+    ],
+    "source_cycles": {
+      "method": "linux-inotify",
+      "files_per_snapshot": 8,
+      "native": {
+        "cli": {
+          "list": [
+            1,
+            1
+          ],
+          "read": [
+            1,
+            1
+          ],
+          "batch": [
+            1,
+            1
+          ],
+          "semantic": [
+            1,
+            1
+          ]
+        },
+        "mcp": {
+          "list": [
+            1,
+            1
+          ],
+          "read": [
+            1,
+            1
+          ],
+          "batch": [
+            1,
+            1
+          ],
+          "semantic": [
+            1,
+            1
+          ]
+        }
+      },
+      "plain": {
+        "cli": {
+          "list": 1,
+          "read": 1
+        },
+        "mcp": {
+          "list": 1,
+          "read": 1
+        }
+      },
+      "denied": {
+        "cli": {
+          "list": 0,
+          "read": 0,
+          "batch": 0,
+          "semantic": 0
+        },
+        "mcp": {
+          "list": 0,
+          "read": 0,
+          "batch": 0,
+          "semantic": 0
+        }
+      },
+      "plain_by_snapshot": {
+        "snapshots": [
+          "e4cc9b1484c19df40b312abd035cda4bf5c8bc6ce9daaab183438bb545485f82",
+          "6c21ea2c9e5ab0200621311fe26bfdd273287d24722756640a7cf429f537cd26"
+        ],
+        "allowed": {
+          "cli": {
+            "list": [
+              1,
+              1
+            ],
+            "read": [
+              1,
+              1
+            ]
+          },
+          "mcp": {
+            "list": [
+              1,
+              1
+            ],
+            "read": [
+              1,
+              1
+            ]
+          }
+        },
+        "denied": {
+          "cli": {
+            "list": [
+              0,
+              0
+            ],
+            "read": [
+              0,
+              0
+            ]
+          },
+          "mcp": {
+            "list": [
+              0,
+              0
+            ],
+            "read": [
+              0,
+              0
+            ]
+          }
+        },
+        "regranted": {
+          "cli": {
+            "list": [
+              1,
+              1
+            ],
+            "read": [
+              1,
+              1
+            ]
+          },
+          "mcp": {
+            "list": [
+              1,
+              1
+            ],
+            "read": [
+              1,
+              1
+            ]
+          }
+        }
+      }
+    },
+    "unrequested_source": {
+      "changed_bytes": 1,
+      "restored": true,
+      "plain": {
+        "cli": "SNAPSHOT_CORRUPT",
+        "mcp": "SNAPSHOT_CORRUPT"
+      },
+      "native": {
+        "cli": "SNAPSHOT_CORRUPT",
+        "mcp": "SNAPSHOT_CORRUPT"
+      }
+    },
+    "project_isolation": {
+      "plain": {
+        "sessions": 1,
+        "mcp": {
+          "a": [
+            "OK",
+            "PROJECT_FORBIDDEN",
+            "OK"
+          ],
+          "b": [
+            "OK",
+            "OK",
+            "OK"
+          ]
+        },
+        "cursor": "INVALID_SOURCE_CURSOR",
+        "mcp_snapshot": "SNAPSHOT_NOT_FOUND",
+        "cli_ref": "SOURCE_REF_MISMATCH",
+        "cli": {
+          "a": [
+            "OK",
+            "PROJECT_FORBIDDEN",
+            "OK"
+          ],
+          "b": [
+            "OK",
+            "OK",
+            "OK"
+          ]
+        }
+      },
+      "native": {
+        "sessions": 2,
+        "mcp": {
+          "a": [
+            "OK",
+            "PROJECT_FORBIDDEN",
+            "OK"
+          ],
+          "b": [
+            "OK",
+            "OK",
+            "OK"
+          ]
+        },
+        "cli": {
+          "a": [
+            "OK",
+            "PROJECT_FORBIDDEN",
+            "OK"
+          ],
+          "b": [
+            "OK",
+            "OK",
+            "OK"
+          ]
+        },
+        "cursor": "INVALID_SOURCE_CURSOR",
+        "mcp_snapshot": "SNAPSHOT_NOT_FOUND",
+        "cli_ref": "SOURCE_REF_MISMATCH",
+        "mcp_project": "MCP_PROJECT_FORBIDDEN",
+        "mcp_ref": "MCP_PROJECT_FORBIDDEN",
+        "batch_hash": "SOURCE_REF_MISMATCH"
+      },
+      "same_path_distinct_bytes": true,
+      "read_only_b": true,
+      "heads_unchanged": true,
+      "sources_absent": true
+    },
+    "reauthorized": [
+      "rentgen_source_list",
+      "rentgen_source_read",
+      "rentgen_source_batch",
+      "rentgen_semantic_query"
+    ],
+    "refused_cursor": "INVALID_SOURCE_CURSOR",
+    "refused_pair": "SOURCE_REF_MISMATCH",
+    "source_absent": true,
+    "head_unchanged": true,
+    "recovery": {
+      "cli_refused": "SEMANTIC_MODULE_UNAVAILABLE",
+      "sdk_refused": "SEMANTIC_MODULE_UNAVAILABLE",
+      "cache_unchanged": true,
+      "head_unchanged": true,
+      "changed_bytes": 1,
+      "fresh_directory": true,
+      "restored_sha256": "bd61a2c368a073f274235739a86afdd339293693813ce66976f0094311e21d2d"
+    },
+    "scanner_enabled_during_reads": false,
+    "output_scope_private": true,
+    "paired_modules": 2
+  }
+}
