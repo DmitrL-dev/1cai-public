@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "source": "3b877d58d77fd6bcbbeb7ff297210b846882bd77",
+  "tree": "530017e26a9e9372ee845105435db6a4d0a62811",
+  "run": 53133739867,
+  "platform": "Linux",
+  "diagnostics": {
+    "3.11": {
+      "job": 164535829671,
+      "artifact": {
+        "id": 18400831547,
+        "name": "experimental-linux-python-3.11",
+        "bytes": 158928,
+        "sha256": "1ef2411fafd23a41b885f46ab9def345973b447df69f74b1c770e78337c0990e"
+      },
+      "counts": {
+        "failed": 1,
+        "passed": 6277,
+        "skipped": 1125,
+        "errors": 0
+      },
+      "subtests": 96,
+      "baseline_passed": false,
+      "diagnostic_sha256": "29d4748d983a818d9010c3b8ab22ba853ef8489af12d0165a10d0dca8a71431f",
+      "baseline_report_sha256": "cf5e0e89fd94a7f65cb3c8929c550f2a3adf1807ead9d3dac15aac9ba6f7f94c"
+    },
+    "3.12": {
+      "job": 164535829893,
+      "artifact": {
+        "id": 18400915456,
+        "name": "experimental-linux-python-3.12",
+        "bytes": 157481,
+        "sha256": "83ef287fa3317086c42c3bf2ac478befcc3a1fcb3d3adec960a521acdb527697"
+      },
+      "counts": {
+        "failed": 1,
+        "passed": 6276,
+        "skipped": 1126,
+        "errors": 0
+      },
+      "subtests": 96,
+      "baseline_passed": false,
+      "diagnostic_sha256": "0323fdc21f78b8394c0e40f27b8f8eef86eff32260f9aa0512c95c66c8f0c62c",
+      "baseline_report_sha256": "95ed4129a6d06972c88d7d335146e72e94a712840adbdca6709e1eb616352a09"
+    }
+  },
+  "case": "tests.unit.test_expense_window::test_paired_editor_requires_both_launch_identities_and_each_refusal",
+  "expected": "OBSERVATION",
+  "actual": "METHOD",
+  "line": 56,
+  "qualified_kit": false,
+  "reader_measurement": false,
+  "verified_save_replay": false
+}

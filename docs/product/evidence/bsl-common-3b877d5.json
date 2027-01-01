@@ -1,0 +1,167 @@
+{
+  "schema": 1,
+  "source": "3b877d58d77fd6bcbbeb7ff297210b846882bd77",
+  "tree": "530017e26a9e9372ee845105435db6a4d0a62811",
+  "run": 53133739756,
+  "job": 164535829425,
+  "artifact": {
+    "id": 18398723290,
+    "name": "semantic-corpus-measurements",
+    "bytes": 91244,
+    "sha256": "0133f8ad683d9035b99d05cf9d92849dd2e12323addf5f8297464f924f64c8a3"
+  },
+  "program_sha256": "882679c4157b8761614c78800576e811848bcbab9064d40a830bcefb3f207a4b",
+  "report": {
+    "jar_sha256": "de97f571e6474c5c151cf859294f589ee01152de3b4826b43e1a80b69ee2602a",
+    "native_executed": false,
+    "observations": [
+      {
+        "change": "export",
+        "core": "other_module",
+        "lsp": {
+          "forward": [
+            "provider"
+          ],
+          "local": [
+            "direct"
+          ],
+          "reverse": [
+            "qualified"
+          ]
+        },
+        "sha256": [
+          "8020e2e3d6594b3803dfc9bd0e0e3b2af43a6e3d433ac71cd8424cd0db60bfad",
+          "2aa9593d4b511ce599c758ff77d7fdb02e6e4b25978eae16e6f38c6b62dcf935"
+        ],
+        "versions": [
+          1,
+          1
+        ]
+      },
+      {
+        "change": "moved",
+        "core": "other_module",
+        "lsp": {
+          "forward": [
+            "provider"
+          ],
+          "local": [
+            "direct"
+          ],
+          "reverse": [
+            "qualified"
+          ]
+        },
+        "sha256": [
+          "8020e2e3d6594b3803dfc9bd0e0e3b2af43a6e3d433ac71cd8424cd0db60bfad",
+          "b7d4f84d286f22f93f22ea59d2eb6e3488672a9a75c6026159d2cfcffab6df8c"
+        ],
+        "versions": [
+          1,
+          2
+        ]
+      },
+      {
+        "change": "private",
+        "core": "not_exported",
+        "lsp": {
+          "forward": [],
+          "local": [
+            "direct"
+          ],
+          "reverse": []
+        },
+        "sha256": [
+          "8020e2e3d6594b3803dfc9bd0e0e3b2af43a6e3d433ac71cd8424cd0db60bfad",
+          "39faf4ffaaa0c2654335ba4e914be834de92d5e932f4528fddc6be2072bfe409"
+        ],
+        "versions": [
+          1,
+          3
+        ]
+      },
+      {
+        "change": "renamed",
+        "core": "unknown_target",
+        "lsp": {
+          "forward": [],
+          "local": [
+            "direct"
+          ],
+          "reverse": []
+        },
+        "sha256": [
+          "8020e2e3d6594b3803dfc9bd0e0e3b2af43a6e3d433ac71cd8424cd0db60bfad",
+          "7d30cfcf3509f13241cbc2f04bd22e7c79d9a8feccc9e4122d5f3e4b1a3cabb3"
+        ],
+        "versions": [
+          1,
+          4
+        ]
+      },
+      {
+        "change": "missing",
+        "core": "unknown_receiver",
+        "lsp": {
+          "forward": [],
+          "local": [
+            "direct"
+          ],
+          "reverse": []
+        },
+        "sha256": [
+          "e37ceb745f84148b106e0ff814481549a8cdd8aa7505d2514d3108693ff3d08e",
+          "7d30cfcf3509f13241cbc2f04bd22e7c79d9a8feccc9e4122d5f3e4b1a3cabb3"
+        ],
+        "versions": [
+          2,
+          4
+        ]
+      },
+      {
+        "change": "restored",
+        "core": "unknown_receiver",
+        "lsp": {
+          "forward": [],
+          "local": [
+            "direct"
+          ],
+          "reverse": []
+        },
+        "sha256": [
+          "e37ceb745f84148b106e0ff814481549a8cdd8aa7505d2514d3108693ff3d08e",
+          "2aa9593d4b511ce599c758ff77d7fdb02e6e4b25978eae16e6f38c6b62dcf935"
+        ],
+        "versions": [
+          2,
+          5
+        ]
+      },
+      {
+        "change": "export",
+        "core": "other_module",
+        "lsp": {
+          "forward": [
+            "provider"
+          ],
+          "local": [
+            "direct"
+          ],
+          "reverse": [
+            "qualified"
+          ]
+        },
+        "sha256": [
+          "8020e2e3d6594b3803dfc9bd0e0e3b2af43a6e3d433ac71cd8424cd0db60bfad",
+          "2aa9593d4b511ce599c758ff77d7fdb02e6e4b25978eae16e6f38c6b62dcf935"
+        ],
+        "versions": [
+          3,
+          5
+        ]
+      }
+    ],
+    "schema": 1,
+    "scope": "bsl-common-module-edits"
+  }
+}
